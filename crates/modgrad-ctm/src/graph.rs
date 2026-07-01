@@ -6616,6 +6616,69 @@ impl<D: TensorDeviceG> RegionalWeightsTyped<D> {
         Ok(())
     }
 
+    /// BATCHED GPU train step (M1 GPU engine): one forward+backward over a
+    /// whole batch, on-device. Computes the per-example ImaginationLoss
+    /// gradient on the host (cheap — `out_dims` is tiny), then runs the
+    /// batched backward so the heavy GEMMs stay resident. `grads` is
+    /// accumulated into (caller zeroes before the batch and steps the
+    /// optimiser after). Returns `(mean_loss, correct_last_tick_count)`.
+    ///
+    /// `observations` is `[batch × raw_obs_dim]`, `targets` is `[batch]`.
+    pub fn regional_train_step_batched(
+        &self,
+        observations: &[f32],
+        targets: &[usize],
+        batch: usize,
+        grads: &mut RegionalGradientsTyped<D>,
+    ) -> Result<(f32, usize), BackendErrorG> {
+        let cfg = &self.config;
+        let n_sync = cfg.n_global_sync;
+        let od = cfg.out_dims;
+
+        // Initial states: B copies of each region's start activated/trace.
+        let mut ra: Vec<Vec<f32>> = Vec::with_capacity(self.regions.len());
+        let mut rt: Vec<Vec<f32>> = Vec::with_capacity(self.regions.len());
+        for r in &self.regions {
+            let sa = r.start_activated.to_vec()?;
+            let st = r.start_trace.to_vec()?;
+            ra.push((0..batch).flat_map(|_| sa.clone()).collect());
+            rt.push((0..batch).flat_map(|_| st.clone()).collect());
+        }
+        let mut ga = vec![0.0f32; batch * n_sync];
+        let mut gb = vec![1.0f32; batch * n_sync];
+
+        let (preds_b, cache) = self.regional_forward_typed_batched_with_cache(
+            observations, &mut ra, &mut rt, &mut ga, &mut gb, batch,
+        )?;
+        let n_outer = preds_b.len();
+
+        // Per-example ImaginationLoss → d_predictions [batch × od] per tick.
+        let loss_fn = crate::loss::ImaginationLoss::default();
+        let mut d_preds_b: Vec<Vec<f32>> = (0..n_outer).map(|_| vec![0.0f32; batch * od]).collect();
+        let mut total_loss = 0.0f32;
+        let mut correct = 0usize;
+        for b in 0..batch {
+            let preds_ex: Vec<Vec<f32>> = (0..n_outer)
+                .map(|t| preds_b[t][b * od..(b + 1) * od].to_vec()).collect();
+            let certs: Vec<[f32; 2]> = preds_ex.iter()
+                .map(|p| { let c = compute_certainty(p); [1.0 - c, c] }).collect();
+            let (loss, d_ex) = loss_fn.compute(&preds_ex, &certs, &targets[b]);
+            total_loss += loss;
+            let pc = preds_ex.last().unwrap().iter().enumerate()
+                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+                .map(|(i, _)| i).unwrap_or(0);
+            if pc == targets[b] { correct += 1; }
+            for t in 0..n_outer.min(d_ex.len()) {
+                d_preds_b[t][b * od..(b + 1) * od].copy_from_slice(&d_ex[t]);
+            }
+        }
+
+        let mut throwaway = TensorG::<D>::zeros(batch * cfg.raw_obs_dim)?;
+        self.regional_backward_typed_batched(&cache, &d_preds_b, grads, &mut throwaway)?;
+
+        Ok((total_loss / batch.max(1) as f32, correct))
+    }
+
     /// Total trainable parameters — matches `RegionalWeights::n_params`
     /// for the ported subsystems. Excludes deferred ones (router,
     /// cereb_projection) which would add their own counts.
@@ -6925,6 +6988,38 @@ mod regional_weights_typed_tests {
         for i in 0..db.len() {
             assert!((db[i] - dobs_s[i]).abs() < 2e-4, "d_obs[{i}]: {} vs {}", db[i], dobs_s[i]);
         }
+    }
+
+    #[test]
+    fn cpu_regional_train_step_batched_learns() {
+        // End-to-end: batched forward → ImaginationLoss → batched backward →
+        // AdamW step must drive the loss down on a fixed batch (the model can
+        // memorise a small deterministic obs→target mapping).
+        let cfg = small_regional_cfg();
+        let w = RegionalWeights::new(cfg);
+        let mut typed = RegionalWeightsTyped::<Cpu>::from_untyped(&w).unwrap();
+        let obs_dim = typed.config.raw_obs_dim;
+        let od = typed.config.out_dims;
+        let batch = 4usize;
+        let obs: Vec<f32> = (0..batch * obs_dim)
+            .map(|i| ((i * 5 % 9) as f32 - 4.0) * 0.2).collect();
+        let targets: Vec<usize> = (0..batch).map(|b| b % od).collect();
+
+        let mut opt = RegionalAdamWTyped::<Cpu>::new(&typed).unwrap().with_lr(3e-3);
+        let mut grads = RegionalGradientsTyped::<Cpu>::zeros(&typed).unwrap();
+
+        let mut first = 0.0f32;
+        let mut last = 0.0f32;
+        for step in 0..25 {
+            grads.zero().unwrap();
+            let (loss, _correct) = typed
+                .regional_train_step_batched(&obs, &targets, batch, &mut grads).unwrap();
+            opt.step(&mut typed, &mut grads).unwrap();
+            if step == 0 { first = loss; }
+            last = loss;
+        }
+        assert!(last < first,
+            "batched train step did not reduce loss: first={first} last={last}");
     }
 
     #[test]
