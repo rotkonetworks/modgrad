@@ -1256,6 +1256,72 @@ mod rocm_impl {
             }
         }
 
+        // Batched ROCm overrides (increment 3): keep the whole [batch × …]
+        // buffer RESIDENT and loop over examples with offset device pointers.
+        // Each per-example call is the fast strided-batched-over-neurons SGEMM
+        // (super_linear_*_resident_batched_f32) — no from_host re-upload, no
+        // host round-trip. The default impl bounced every example through the
+        // host, which is exactly what made the ROCm train step lose to CPU.
+        fn super_linear_fwd_batched(
+            x: &HipBuffer, weight: &HipBuffer, bias: &HipBuffer,
+            out: &mut HipBuffer, batch: usize,
+            n_neurons: usize, in_per: usize, out_per: usize,
+        ) -> Result<(), BackendError> {
+            let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
+            let xp = x.device_ptr() as *const f32;
+            let wp = weight.device_ptr() as *const f32;
+            let bp = bias.device_ptr() as *const f32;
+            let op = out.device_ptr() as *mut f32;
+            for b in 0..batch {
+                unsafe {
+                    super::super::ops::super_linear_fwd_resident(
+                        xp.add(b * in_sz), wp, bp, op.add(b * out_sz),
+                        n_neurons, in_per, out_per,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+
+        fn super_linear_bwd_dw_batched(
+            d_out: &HipBuffer, trace: &HipBuffer, d_weights: &mut HipBuffer,
+            batch: usize, n_neurons: usize, in_per: usize, out_per: usize,
+        ) -> Result<(), BackendError> {
+            let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
+            let dop = d_out.device_ptr() as *const f32;
+            let trp = trace.device_ptr() as *const f32;
+            let dwp = d_weights.device_ptr() as *mut f32;
+            // beta=1 accumulation into the shared dW → batch-summed grads.
+            for b in 0..batch {
+                unsafe {
+                    super::super::ops::super_linear_bwd_dw_resident(
+                        dop.add(b * out_sz), trp.add(b * in_sz), dwp,
+                        n_neurons, in_per, out_per,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+
+        fn super_linear_bwd_dx_batched(
+            d_out: &HipBuffer, weights: &HipBuffer, d_trace: &mut HipBuffer,
+            batch: usize, n_neurons: usize, in_per: usize, out_per: usize,
+        ) -> Result<(), BackendError> {
+            let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
+            let dop = d_out.device_ptr() as *const f32;
+            let wp = weights.device_ptr() as *const f32;
+            let dtp = d_trace.device_ptr() as *mut f32;
+            for b in 0..batch {
+                unsafe {
+                    super::super::ops::super_linear_bwd_dx_resident(
+                        dop.add(b * out_sz), wp, dtp.add(b * in_sz),
+                        n_neurons, in_per, out_per,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+
         fn glu_bwd(
             d_out: &HipBuffer, x: &HipBuffer, d_x: &mut HipBuffer,
             n_rows: usize, half_size: usize,
