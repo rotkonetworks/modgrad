@@ -2010,7 +2010,7 @@ fn nlm_forward_with_cache<D: TensorDevice>(
 /// d_model × out_per]`) so `nlm_backward_batched` can walk reverse. Forward
 /// math is identical to `nlm_forward_batched` — verified bit-for-bit in tests.
 #[allow(dead_code)] // consumed by nlm_backward_batched / the batched cached forward
-fn nlm_forward_with_cache_batched<D: TensorDevice>(
+pub fn nlm_forward_with_cache_batched<D: TensorDevice>(
     trace: &Tensor<D>,
     stage1: &tensor_typed::SuperLinear<D>,
     stage2: Option<&tensor_typed::SuperLinear<D>>,

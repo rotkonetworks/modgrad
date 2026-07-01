@@ -129,6 +129,72 @@ pub trait Device: 'static + Send + Sync {
         n_neurons: usize, in_per: usize, out_per: usize,
     ) -> Result<(), BackendError>;
 
+    /// Batched per-neuron SuperLinear forward over `batch` examples that
+    /// share the same per-neuron weights (M1 increment 3 — the NLM is the
+    /// dominant per-tick cost). `x`/`out` are `[batch × n_neurons × {in_per,
+    /// out_per}]`. The default runs the per-example loop (correct on every
+    /// backend); backends override for a batch-resident path.
+    #[allow(clippy::too_many_arguments)]
+    fn super_linear_fwd_batched(
+        x: &Self::Buffer, weight: &Self::Buffer, bias: &Self::Buffer,
+        out: &mut Self::Buffer, batch: usize,
+        n_neurons: usize, in_per: usize, out_per: usize,
+    ) -> Result<(), BackendError> {
+        let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
+        let mut x_h = vec![0.0f32; batch * in_sz];
+        x.copy_to_host(&mut x_h)?;
+        let mut out_h = vec![0.0f32; batch * out_sz];
+        for b in 0..batch {
+            let xb = Self::from_host(&x_h[b * in_sz..(b + 1) * in_sz])?;
+            let mut ob = Self::zeros(out_sz)?;
+            Self::super_linear_fwd(&xb, weight, bias, &mut ob, n_neurons, in_per, out_per)?;
+            ob.copy_to_host(&mut out_h[b * out_sz..(b + 1) * out_sz])?;
+        }
+        out.copy_from_host(&out_h)?;
+        Ok(())
+    }
+
+    /// Batched SuperLinear backward, gradient w.r.t. weights (ACCUMULATES,
+    /// batch-summed). Default = per-example loop.
+    #[allow(clippy::too_many_arguments)]
+    fn super_linear_bwd_dw_batched(
+        d_out: &Self::Buffer, trace: &Self::Buffer, d_weights: &mut Self::Buffer,
+        batch: usize, n_neurons: usize, in_per: usize, out_per: usize,
+    ) -> Result<(), BackendError> {
+        let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
+        let mut do_h = vec![0.0f32; batch * out_sz];
+        let mut tr_h = vec![0.0f32; batch * in_sz];
+        d_out.copy_to_host(&mut do_h)?;
+        trace.copy_to_host(&mut tr_h)?;
+        for b in 0..batch {
+            let dob = Self::from_host(&do_h[b * out_sz..(b + 1) * out_sz])?;
+            let trb = Self::from_host(&tr_h[b * in_sz..(b + 1) * in_sz])?;
+            Self::super_linear_bwd_dw(&dob, &trb, d_weights, n_neurons, in_per, out_per)?;
+        }
+        Ok(())
+    }
+
+    /// Batched SuperLinear backward, gradient w.r.t. input trace (per-example,
+    /// OVERWRITES `d_trace [batch × n_neurons × in_per]`). Default = loop.
+    #[allow(clippy::too_many_arguments)]
+    fn super_linear_bwd_dx_batched(
+        d_out: &Self::Buffer, weights: &Self::Buffer, d_trace: &mut Self::Buffer,
+        batch: usize, n_neurons: usize, in_per: usize, out_per: usize,
+    ) -> Result<(), BackendError> {
+        let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
+        let mut do_h = vec![0.0f32; batch * out_sz];
+        d_out.copy_to_host(&mut do_h)?;
+        let mut dtr_h = vec![0.0f32; batch * in_sz];
+        for b in 0..batch {
+            let dob = Self::from_host(&do_h[b * out_sz..(b + 1) * out_sz])?;
+            let mut dtrb = Self::zeros(in_sz)?;
+            Self::super_linear_bwd_dx(&dob, weights, &mut dtrb, n_neurons, in_per, out_per)?;
+            dtrb.copy_to_host(&mut dtr_h[b * in_sz..(b + 1) * in_sz])?;
+        }
+        d_trace.copy_from_host(&dtr_h)?;
+        Ok(())
+    }
+
     /// Row-wise layer normalisation: `y = γ ⊙ (x - μ)/√(σ² + ε) + β`.
     /// `x` and `out` are `[n_rows × n_cols]`; `gamma` and `beta` are
     /// `[n_cols]` (broadcast across rows). Epsilon is pinned at
@@ -661,6 +727,74 @@ impl Device for Cpu {
             out_per,
         };
         super::CpuBackend::new().dispatch(&mut op)
+    }
+
+    // Batched CPU overrides (increment 3): slice the big [batch × …] host
+    // buffers directly and dispatch the per-example op — NO per-example
+    // Tensor/HostBuffer allocation, which was the dominant NLM cost.
+    fn super_linear_fwd_batched(
+        x: &HostBuffer, weight: &HostBuffer, bias: &HostBuffer,
+        out: &mut HostBuffer, batch: usize,
+        n_neurons: usize, in_per: usize, out_per: usize,
+    ) -> Result<(), BackendError> {
+        use super::Backend;
+        let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
+        let (xs, ws, bs) = (x.as_slice(), weight.as_slice(), bias.as_slice());
+        let os = out.as_mut_slice();
+        let backend = super::CpuBackend::new();
+        for b in 0..batch {
+            let mut op = super::Op::SuperLinearFwd {
+                trace: &xs[b * in_sz..(b + 1) * in_sz],
+                weights: ws, biases: bs,
+                out: &mut os[b * out_sz..(b + 1) * out_sz],
+                cache: None,
+                d_model: n_neurons, memory_length: in_per, out_per,
+            };
+            backend.dispatch(&mut op)?;
+        }
+        Ok(())
+    }
+
+    fn super_linear_bwd_dw_batched(
+        d_out: &HostBuffer, trace: &HostBuffer, d_weights: &mut HostBuffer,
+        batch: usize, n_neurons: usize, in_per: usize, out_per: usize,
+    ) -> Result<(), BackendError> {
+        use super::Backend;
+        let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
+        let (dos, trs) = (d_out.as_slice(), trace.as_slice());
+        let dws = d_weights.as_mut_slice();
+        let backend = super::CpuBackend::new();
+        for b in 0..batch {
+            let mut op = super::Op::SuperLinearBwdDw {
+                d_out: &dos[b * out_sz..(b + 1) * out_sz],
+                trace: &trs[b * in_sz..(b + 1) * in_sz],
+                d_weights: dws, // accumulates across the batch
+                d_model: n_neurons, memory_length: in_per, out_per,
+            };
+            backend.dispatch(&mut op)?;
+        }
+        Ok(())
+    }
+
+    fn super_linear_bwd_dx_batched(
+        d_out: &HostBuffer, weights: &HostBuffer, d_trace: &mut HostBuffer,
+        batch: usize, n_neurons: usize, in_per: usize, out_per: usize,
+    ) -> Result<(), BackendError> {
+        use super::Backend;
+        let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
+        let (dos, ws) = (d_out.as_slice(), weights.as_slice());
+        let dts = d_trace.as_mut_slice();
+        let backend = super::CpuBackend::new();
+        for b in 0..batch {
+            let mut op = super::Op::SuperLinearBwdDx {
+                d_out: &dos[b * out_sz..(b + 1) * out_sz],
+                weights: ws,
+                d_trace: &mut dts[b * in_sz..(b + 1) * in_sz],
+                d_model: n_neurons, memory_length: in_per, out_per,
+            };
+            backend.dispatch(&mut op)?;
+        }
+        Ok(())
     }
 
     fn silu_bwd(
@@ -2067,16 +2201,13 @@ impl<D: Device> SuperLinear<D> {
         x: &Tensor<D>,
         batch: usize,
     ) -> Result<Tensor<D>, BackendError> {
-        let in_sz = self.n_neurons * self.in_per;
         let out_sz = self.n_neurons * self.out_per;
-        let x_host = x.to_vec()?;
-        let mut out_host = vec![0.0f32; batch * out_sz];
-        for b in 0..batch {
-            let xb = Tensor::<D>::from_slice(&x_host[b * in_sz..(b + 1) * in_sz])?;
-            let ob = self.forward(&xb)?;
-            out_host[b * out_sz..(b + 1) * out_sz].copy_from_slice(&ob.to_vec()?);
-        }
-        Tensor::<D>::from_slice(&out_host)
+        let mut out = Tensor::<D>::zeros(batch * out_sz)?;
+        D::super_linear_fwd_batched(
+            &x.buffer, &self.weights.buffer, &self.biases.buffer, &mut out.buffer,
+            batch, self.n_neurons, self.in_per, self.out_per,
+        )?;
+        Ok(out)
     }
 
     /// Batch-capable backward. `d_out`/`trace` are `[batch × n_neurons ×
@@ -2092,19 +2223,26 @@ impl<D: Device> SuperLinear<D> {
         d_trace: &mut Tensor<D>,
         batch: usize,
     ) -> Result<(), BackendError> {
-        let in_sz = self.n_neurons * self.in_per;
         let out_sz = self.n_neurons * self.out_per;
-        let do_host = d_out.to_vec()?;
-        let tr_host = trace.to_vec()?;
-        let mut dtr_host = vec![0.0f32; batch * in_sz];
+        // dW (accumulate over batch) + d_trace (per-example, overwrite).
+        D::super_linear_bwd_dw_batched(
+            &d_out.buffer, &trace.buffer, &mut d_weights.buffer,
+            batch, self.n_neurons, self.in_per, self.out_per,
+        )?;
+        D::super_linear_bwd_dx_batched(
+            &d_out.buffer, &self.weights.buffer, &mut d_trace.buffer,
+            batch, self.n_neurons, self.in_per, self.out_per,
+        )?;
+        // d_biases += Σ_b d_out[b] (per-neuron passthrough). Small reduction
+        // (n_neurons × out_per); one download + one upload.
+        let mut do_h = vec![0.0f32; batch * out_sz];
+        d_out.buffer.copy_to_host(&mut do_h)?;
+        let mut db_h = vec![0.0f32; out_sz];
+        d_biases.buffer.copy_to_host(&mut db_h)?;
         for b in 0..batch {
-            let dob = Tensor::<D>::from_slice(&do_host[b * out_sz..(b + 1) * out_sz])?;
-            let trb = Tensor::<D>::from_slice(&tr_host[b * in_sz..(b + 1) * in_sz])?;
-            let mut dtrb = Tensor::<D>::zeros(in_sz)?;
-            self.backward(&dob, &trb, d_weights, d_biases, &mut dtrb)?;
-            dtr_host[b * in_sz..(b + 1) * in_sz].copy_from_slice(&dtrb.to_vec()?);
+            for i in 0..out_sz { db_h[i] += do_h[b * out_sz + i]; }
         }
-        *d_trace = Tensor::<D>::from_slice(&dtr_host)?;
+        d_biases.buffer.copy_from_host(&db_h)?;
         Ok(())
     }
 }
