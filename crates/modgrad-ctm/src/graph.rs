@@ -5408,8 +5408,7 @@ impl<D: TensorDeviceG> RegionalGradientsTyped<D> {
             zero_linear_grads::<D>(cg)?;
         }
         zero_linear_grads::<D>(&mut self.obs_proj)?;
-        let n = self.global_decay.len();
-        self.global_decay = TensorG::<D>::zeros(n)?;
+        self.global_decay.fill_zero()?;
         zero_linear_grads::<D>(&mut self.output_proj)?;
         if let Some(g) = self.outer_exit_gate.as_mut() {
             zero_linear_grads::<D>(g)?;
@@ -5445,8 +5444,8 @@ impl<D: TensorDeviceG> RegionalGradientsTyped<D> {
 }
 
 fn zero_linear_grads<D: TensorDeviceG>(g: &mut LinearGradsTyped<D>) -> Result<(), BackendErrorG> {
-    g.d_w = TensorG::<D>::zeros(g.d_w.len())?;
-    g.d_b = TensorG::<D>::zeros(g.d_b.len())?;
+    g.d_w.fill_zero()?;
+    g.d_b.fill_zero()?;
     Ok(())
 }
 
@@ -5463,10 +5462,10 @@ fn accumulate_linear_grads<D: TensorDeviceG>(
 fn zero_ctm_grads<D: TensorDeviceG>(
     g: &mut crate::weights::CtmGradientsTyped<D>,
 ) -> Result<(), BackendErrorG> {
-    macro_rules! zt { ($t:expr) => { $t = TensorG::<D>::zeros($t.len())?; }; }
+    macro_rules! zt { ($t:expr) => { $t.fill_zero()?; }; }
     zt!(g.nlm_s1_w); zt!(g.nlm_s1_b);
-    if let Some(t) = g.nlm_s2_w.as_mut() { *t = TensorG::<D>::zeros(t.len())?; }
-    if let Some(t) = g.nlm_s2_b.as_mut() { *t = TensorG::<D>::zeros(t.len())?; }
+    if let Some(t) = g.nlm_s2_w.as_mut() { t.fill_zero()?; }
+    if let Some(t) = g.nlm_s2_b.as_mut() { t.fill_zero()?; }
     zt!(g.d_start_activated); zt!(g.d_start_trace);
     zt!(g.kv_proj_w); zt!(g.kv_proj_b);
     zt!(g.kv_ln_d_gamma); zt!(g.kv_ln_d_beta);
@@ -5475,8 +5474,8 @@ fn zero_ctm_grads<D: TensorDeviceG>(
     zt!(g.mha_out_w); zt!(g.mha_out_b);
     zt!(g.d_decay_out); zt!(g.d_decay_action);
     zt!(g.out_proj_w); zt!(g.out_proj_b);
-    if let Some(t) = g.exit_gate_w.as_mut() { *t = TensorG::<D>::zeros(t.len())?; }
-    if let Some(t) = g.exit_gate_b.as_mut() { *t = TensorG::<D>::zeros(t.len())?; }
+    if let Some(t) = g.exit_gate_w.as_mut() { t.fill_zero()?; }
+    if let Some(t) = g.exit_gate_b.as_mut() { t.fill_zero()?; }
     Ok(())
 }
 
@@ -5531,17 +5530,17 @@ fn zero_unet_grads<D: TensorDeviceG>(
     g: &mut crate::synapse::UNetGradsTyped<D>,
 ) -> Result<(), BackendErrorG> {
     let zero_block = |b: &mut crate::synapse::SynapseBlockGradsTyped<D>| -> Result<(), BackendErrorG> {
-        b.d_w = TensorG::<D>::zeros(b.d_w.len())?;
-        b.d_b = TensorG::<D>::zeros(b.d_b.len())?;
-        b.d_gamma = TensorG::<D>::zeros(b.d_gamma.len())?;
-        b.d_beta = TensorG::<D>::zeros(b.d_beta.len())?;
+        b.d_w.fill_zero()?;
+        b.d_b.fill_zero()?;
+        b.d_gamma.fill_zero()?;
+        b.d_beta.fill_zero()?;
         Ok(())
     };
     zero_block(&mut g.first)?;
     for d in &mut g.downs { zero_block(d)?; }
     for u in &mut g.ups { zero_block(u)?; }
-    for t in &mut g.skip_d_gamma { *t = TensorG::<D>::zeros(t.len())?; }
-    for t in &mut g.skip_d_beta { *t = TensorG::<D>::zeros(t.len())?; }
+    for t in &mut g.skip_d_gamma { t.fill_zero()?; }
+    for t in &mut g.skip_d_beta { t.fill_zero()?; }
     Ok(())
 }
 

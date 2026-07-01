@@ -71,6 +71,15 @@ pub trait Device: 'static + Send + Sync {
     /// Allocate `n` zeroed f32s on this device.
     fn zeros(n: usize) -> Result<Self::Buffer, BackendError>;
 
+    /// Zero an EXISTING buffer in place — no new allocation. Used to reset
+    /// gradient buffers between train steps without the per-tensor hipMalloc
+    /// storm that reallocating `zeros()` incurs (increment 3). Default uploads
+    /// a host zero vec (avoids the malloc); backends override with memset.
+    fn fill_zero(buf: &mut Self::Buffer) -> Result<(), BackendError> {
+        let zeros = vec![0.0f32; buf.len()];
+        buf.copy_from_host(&zeros)
+    }
+
     /// Upload host data to a fresh device buffer.
     fn from_host(xs: &[f32]) -> Result<Self::Buffer, BackendError>;
 
@@ -416,6 +425,11 @@ impl Device for Cpu {
 
     fn zeros(n: usize) -> Result<HostBuffer, BackendError> {
         Ok(HostBuffer::new(n))
+    }
+
+    fn fill_zero(buf: &mut HostBuffer) -> Result<(), BackendError> {
+        buf.as_mut_slice().fill(0.0);
+        Ok(())
     }
 
     fn from_host(xs: &[f32]) -> Result<HostBuffer, BackendError> {
@@ -1002,6 +1016,22 @@ mod rocm_impl {
             Ok(buf)
         }
 
+        fn fill_zero(buf: &mut HipBuffer) -> Result<(), BackendError> {
+            // Single-launch device memset — no hipMalloc, no host upload.
+            // Reset grad buffers between train steps cheaply (increment 3).
+            unsafe extern "C" {
+                fn hipMemset(dst: *mut std::os::raw::c_void, value: std::os::raw::c_int, size: usize) -> i32;
+            }
+            let bytes = buf.len() * 4;
+            let err = unsafe {
+                hipMemset(buf.device_ptr() as *mut std::os::raw::c_void, 0, bytes)
+            };
+            if err != 0 {
+                return Err(BackendError::Runtime(format!("hipMemset (fill_zero): {err}")));
+            }
+            Ok(())
+        }
+
         fn from_host(xs: &[f32]) -> Result<HipBuffer, BackendError> {
             let buf = HipBuffer::new(xs.len() * 4)?;
             buf.copy_from_host(xs)?;
@@ -1536,6 +1566,12 @@ impl<D: Device> Tensor<D> {
             shape: vec![n],
             _marker: PhantomData,
         })
+    }
+
+    /// Zero this tensor's buffer IN PLACE — no reallocation. Cheap reset
+    /// for grad buffers between train steps (device memset on ROCm).
+    pub fn fill_zero(&mut self) -> Result<(), BackendError> {
+        D::fill_zero(&mut self.buffer)
     }
 
     /// Allocate a zeroed tensor with explicit shape. Total element

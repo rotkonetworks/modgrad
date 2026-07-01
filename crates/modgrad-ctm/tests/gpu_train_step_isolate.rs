@@ -38,30 +38,41 @@ fn isolate_train_step_stage() {
     mark("upload");
     let typed = RegionalWeightsTyped::<Rocm>::from_untyped(&w).expect("upload");
 
-    mark("forward-with-cache");
-    let mut ra: Vec<Vec<f32>> = typed.regions.iter()
-        .map(|r| { let sa = r.start_activated.to_vec().unwrap(); (0..batch).flat_map(|_| sa.clone()).collect() }).collect();
-    let mut rt: Vec<Vec<f32>> = typed.regions.iter()
-        .map(|r| { let st = r.start_trace.to_vec().unwrap(); (0..batch).flat_map(|_| st.clone()).collect() }).collect();
-    let mut ga = vec![0.0f32; batch * n_sync];
-    let mut gb = vec![1.0f32; batch * n_sync];
-    let (preds, cache) = typed.regional_forward_typed_batched_with_cache(
-        &obs, &mut ra, &mut rt, &mut ga, &mut gb, batch).expect("forward");
-    println!("forward ok: {} ticks", preds.len());
-
-    mark("backward");
+    use std::time::Instant;
     let od = out_dims;
-    let d_preds: Vec<Vec<f32>> = (0..preds.len()).map(|_| vec![0.01f32; batch * od]).collect();
-    let mut grads = RegionalGradientsTyped::<Rocm>::zeros(&typed).unwrap();
-    let mut dobs = TensorG::<Rocm>::zeros(batch * obs_dim).unwrap();
-    typed.regional_backward_typed_batched(&cache, &d_preds, &mut grads, &mut dobs).expect("backward");
-    println!("backward ok");
-
-    mark("adamw");
     let mut typed = typed;
     let mut opt = RegionalAdamWTyped::<Rocm>::new(&typed).unwrap().with_lr(3e-3);
-    opt.step(&mut typed, &mut grads).expect("adamw");
-    println!("adamw ok");
+    let iters = 5;
+    let (mut t_fwd, mut t_bwd, mut t_adam) = (0.0f64, 0.0f64, 0.0f64);
+    mark("timing forward/backward/adamw x5");
+    for it in 0..(iters + 1) {
+        let mut ra: Vec<Vec<f32>> = typed.regions.iter()
+            .map(|r| { let sa = r.start_activated.to_vec().unwrap(); (0..batch).flat_map(|_| sa.clone()).collect() }).collect();
+        let mut rt: Vec<Vec<f32>> = typed.regions.iter()
+            .map(|r| { let st = r.start_trace.to_vec().unwrap(); (0..batch).flat_map(|_| st.clone()).collect() }).collect();
+        let mut ga = vec![0.0f32; batch * n_sync];
+        let mut gb = vec![1.0f32; batch * n_sync];
 
+        let t = Instant::now();
+        let (preds, cache) = typed.regional_forward_typed_batched_with_cache(
+            &obs, &mut ra, &mut rt, &mut ga, &mut gb, batch).expect("forward");
+        let e_fwd = t.elapsed().as_secs_f64() * 1e3;
+
+        let d_preds: Vec<Vec<f32>> = (0..preds.len()).map(|_| vec![0.01f32; batch * od]).collect();
+        let mut grads = RegionalGradientsTyped::<Rocm>::zeros(&typed).unwrap();
+        let mut dobs = TensorG::<Rocm>::zeros(batch * obs_dim).unwrap();
+        let t = Instant::now();
+        typed.regional_backward_typed_batched(&cache, &d_preds, &mut grads, &mut dobs).expect("backward");
+        let e_bwd = t.elapsed().as_secs_f64() * 1e3;
+
+        let t = Instant::now();
+        opt.step(&mut typed, &mut grads).expect("adamw");
+        let e_adam = t.elapsed().as_secs_f64() * 1e3;
+
+        if it > 0 { t_fwd += e_fwd; t_bwd += e_bwd; t_adam += e_adam; } // skip warm
+    }
+    println!("STAGE forward: {:.1} ms/step", t_fwd / iters as f64);
+    println!("STAGE backward: {:.1} ms/step", t_bwd / iters as f64);
+    println!("STAGE adamw: {:.1} ms/step", t_adam / iters as f64);
     mark("DONE");
 }
