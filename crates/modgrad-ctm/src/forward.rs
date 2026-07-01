@@ -1026,9 +1026,82 @@ fn nlm_forward_batched<D: TensorDevice>(
 /// Per-tick batched cache (M1) — the batched analog of [`TickCacheTyped`].
 /// Host `Vec`s are `[batch × …]`; tensors carry the batch dim; `mha` is a
 /// per-example B-loop. Consumed by `ctm_backward_typed_batched`.
+/// Batched single-token MHA forward (M1 increment 3 — residency/de-loop).
+/// Replaces the per-example B-loop over `multihead_attention_with_cache_typed`
+/// with two batched Linear GEMMs. For `n_tokens == 1`:
+///   attn_out = out_proj( V ),  V = in_proj(kv)[2·d_input .. 3·d_input]
+/// (softmax over one token = 1.0; Q/K irrelevant to the output). `kv` is
+/// `[batch × d_input]`. Returns `(attn_out [batch × d_input], cache)`.
+fn mha_single_token_forward_batched<D: TensorDevice>(
+    kv: &[f32],
+    batch: usize,
+    d_input: usize,
+    in_proj: &tensor_typed::Linear<D>,
+    out_proj: &tensor_typed::Linear<D>,
+) -> Result<(Vec<f32>, BatchedMhaCacheTyped<D>), BackendError> {
+    let kv_t = Tensor::<D>::from_slice(kv)?;
+    let mut proj = Tensor::<D>::zeros(batch * 3 * d_input)?;
+    in_proj.forward_batched(&kv_t, &mut proj, batch)?;
+    let proj_h: Vec<f32> = proj.to_vec()?;
+    let mut v = vec![0.0f32; batch * d_input];
+    for b in 0..batch {
+        let src = b * 3 * d_input + 2 * d_input;
+        v[b * d_input..(b + 1) * d_input].copy_from_slice(&proj_h[src..src + d_input]);
+    }
+    let v_t = Tensor::<D>::from_slice(&v)?;
+    let mut out = Tensor::<D>::zeros(batch * d_input)?;
+    out_proj.forward_batched(&v_t, &mut out, batch)?;
+    let attn = out.to_vec()?;
+    Ok((attn, BatchedMhaCacheTyped { v_batched: v, kv_batched: kv.to_vec(), _marker: std::marker::PhantomData }))
+}
+
+/// Batched single-token MHA backward. `d_out` is `[batch × d_input]`.
+/// Accumulates out_proj + in_proj grads (V rows only) and returns
+/// `d_kv [batch × d_input]`. `d_q_in` is exactly zero for `n_tokens == 1`,
+/// so the caller leaves the q path at zero.
+#[allow(clippy::too_many_arguments)]
+fn mha_single_token_backward_batched<D: TensorDevice>(
+    d_out: &[f32],
+    cache: &BatchedMhaCacheTyped<D>,
+    batch: usize,
+    d_input: usize,
+    in_proj: &tensor_typed::Linear<D>,
+    out_proj: &tensor_typed::Linear<D>,
+    d_in_w: &mut Tensor<D>, d_in_b: &mut Tensor<D>,
+    d_out_w: &mut Tensor<D>, d_out_b: &mut Tensor<D>,
+) -> Result<Vec<f32>, BackendError> {
+    let d_out_t = Tensor::<D>::from_slice(d_out)?;
+    let v_t = Tensor::<D>::from_slice(&cache.v_batched)?;
+    let mut d_v = Tensor::<D>::zeros(batch * d_input)?;
+    out_proj.backward_batched(&d_out_t, &v_t, d_out_w, d_out_b, &mut d_v, batch)?;
+    let d_v_h: Vec<f32> = d_v.to_vec()?;
+
+    let mut upstream = vec![0.0f32; batch * 3 * d_input];
+    for b in 0..batch {
+        let dst = b * 3 * d_input + 2 * d_input;
+        upstream[dst..dst + d_input].copy_from_slice(&d_v_h[b * d_input..(b + 1) * d_input]);
+    }
+    let up_t = Tensor::<D>::from_slice(&upstream)?;
+    let kv_t = Tensor::<D>::from_slice(&cache.kv_batched)?;
+    let mut d_kv = Tensor::<D>::zeros(batch * d_input)?;
+    in_proj.backward_batched(&up_t, &kv_t, d_in_w, d_in_b, &mut d_kv, batch)?;
+    d_kv.to_vec()
+}
+
+/// Batched single-token MHA cache. For `n_tokens == 1` (every flat CTM
+/// region) the attention softmax is over one element → weight 1.0, so the
+/// output collapses to `out_proj(V(in_proj(kv)))` — the Q/K paths carry
+/// EXACTLY zero gradient and heads/scale are irrelevant to the output.
+/// Backward needs only V (for out_proj) and kv (for in_proj), batched.
+pub struct BatchedMhaCacheTyped<D: TensorDevice> {
+    pub v_batched: Vec<f32>,  // [batch × d_input] — concat_heads = V
+    pub kv_batched: Vec<f32>, // [batch × d_input] — in_proj backward input
+    pub _marker: std::marker::PhantomData<D>,
+}
+
 pub struct BatchedTickCacheTyped<D: TensorDevice> {
     pub sync_action: Vec<f32>,
-    pub mha: Vec<MhaCacheTyped<D>>,
+    pub mha: BatchedMhaCacheTyped<D>,
     pub attn_out: Vec<f32>,
     pub activated_pre_tick: Vec<f32>,
     pub activated_post: Vec<f32>,
@@ -1124,18 +1197,13 @@ pub fn ctm_forward_typed_batched_with_cache<D: TensorDevice>(
         w.q_proj.forward_batched(&sa_t, &mut q_t, batch)?;
         let q_host: Vec<f32> = q_t.to_vec()?;
 
-        // MHA B-loop, keeping per-example caches.
-        let mut attn_all = vec![0.0f32; batch * d_in];
-        let mut mha = Vec::with_capacity(batch);
-        for b in 0..batch {
-            let (ao, c) = multihead_attention_with_cache_typed::<D>(
-                &q_host[b * d_in..(b + 1) * d_in],
-                &kv_host[b * d_in..(b + 1) * d_in],
-                n_tokens, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj,
-            )?;
-            attn_all[b * d_in..(b + 1) * d_in].copy_from_slice(&ao);
-            mha.push(c);
-        }
+        // Batched single-token MHA (increment 3): two GEMMs, no B-loop.
+        // q_host is computed above for the sync-action cache; it does not
+        // affect the single-token output (softmax over 1 token = 1.0).
+        let _ = &q_host;
+        let (attn_all, mha) = mha_single_token_forward_batched::<D>(
+            &kv_host, batch, d_in, &w.mha_in_proj, &w.mha_out_proj,
+        )?;
 
         let mut pre_syn = vec![0.0f32; batch * (d_in + d)];
         for b in 0..batch {
@@ -1586,21 +1654,17 @@ pub fn ctm_backward_typed_batched<D: TensorDevice>(
             d_activated_carry[b * d..(b + 1) * d].copy_from_slice(&d_syn_h[o + d_in..o + d_in + d]);
         }
 
-        // 6. MHA backward (B-loop) → d_q_in, accumulate d_kv.
-        let mut d_q_in_all = vec![0.0f32; batch * d_in];
+        // 6. Batched single-token MHA backward → accumulate d_kv.
+        // d_q_in is exactly zero for n_tokens=1, so the q path stays zero.
         let mut d_kv_h = d_kv.to_vec()?;
-        for b in 0..batch {
-            let d_attn_t = Tensor::<D>::from_slice(&d_attn[b * d_in..(b + 1) * d_in])?;
-            let (d_q_in, d_kv_tokens) = multihead_attention_backward_typed::<D>(
-                &d_attn_t, &tc.mha[b], 1, d_in, cfg.heads,
-                &w.mha_in_proj, &w.mha_out_proj,
-                &mut grads.mha_in_w, &mut grads.mha_in_b, &mut grads.mha_out_w, &mut grads.mha_out_b)?;
-            d_q_in_all[b * d_in..(b + 1) * d_in].copy_from_slice(&d_q_in);
-            for i in 0..d_in { d_kv_h[b * d_in + i] += d_kv_tokens[0][i]; }
-        }
+        let d_kv_batched = mha_single_token_backward_batched::<D>(
+            &d_attn, &tc.mha, batch, d_in, &w.mha_in_proj, &w.mha_out_proj,
+            &mut grads.mha_in_w, &mut grads.mha_in_b, &mut grads.mha_out_w, &mut grads.mha_out_b)?;
+        for i in 0..batch * d_in { d_kv_h[i] += d_kv_batched[i]; }
         d_kv = Tensor::<D>::from_slice(&d_kv_h)?;
 
         // 7. q_proj backward → d_sync_action; sync reverse (action) → carry.
+        let d_q_in_all = vec![0.0f32; batch * d_in];
         let d_q_t = Tensor::<D>::from_slice(&d_q_in_all)?;
         let sa_t = Tensor::<D>::from_slice(&tc.sync_action)?;
         let mut d_sync_action = Tensor::<D>::zeros(batch * cfg.n_synch_action)?;
@@ -1686,21 +1750,17 @@ pub fn ctm_backward_from_d_activated_batched<D: TensorDevice>(
             d_activated_carry[b * d..(b + 1) * d].copy_from_slice(&d_syn_h[o + d_in..o + d_in + d]);
         }
 
-        // 6. MHA backward (B-loop) → d_q_in, accumulate d_kv.
-        let mut d_q_in_all = vec![0.0f32; batch * d_in];
+        // 6. Batched single-token MHA backward → accumulate d_kv.
+        // d_q_in is exactly zero for n_tokens=1, so the q path stays zero.
         let mut d_kv_h = d_kv.to_vec()?;
-        for b in 0..batch {
-            let d_attn_t = Tensor::<D>::from_slice(&d_attn[b * d_in..(b + 1) * d_in])?;
-            let (d_q_in, d_kv_tokens) = multihead_attention_backward_typed::<D>(
-                &d_attn_t, &tc.mha[b], 1, d_in, cfg.heads,
-                &w.mha_in_proj, &w.mha_out_proj,
-                &mut grads.mha_in_w, &mut grads.mha_in_b, &mut grads.mha_out_w, &mut grads.mha_out_b)?;
-            d_q_in_all[b * d_in..(b + 1) * d_in].copy_from_slice(&d_q_in);
-            for i in 0..d_in { d_kv_h[b * d_in + i] += d_kv_tokens[0][i]; }
-        }
+        let d_kv_batched = mha_single_token_backward_batched::<D>(
+            &d_attn, &tc.mha, batch, d_in, &w.mha_in_proj, &w.mha_out_proj,
+            &mut grads.mha_in_w, &mut grads.mha_in_b, &mut grads.mha_out_w, &mut grads.mha_out_b)?;
+        for i in 0..batch * d_in { d_kv_h[i] += d_kv_batched[i]; }
         d_kv = Tensor::<D>::from_slice(&d_kv_h)?;
 
         // 7. q_proj backward → d_sync_action; sync reverse (action) → carry.
+        let d_q_in_all = vec![0.0f32; batch * d_in];
         let d_q_t = Tensor::<D>::from_slice(&d_q_in_all)?;
         let sa_t = Tensor::<D>::from_slice(&tc.sync_action)?;
         let mut d_sync_action = Tensor::<D>::zeros(batch * cfg.n_synch_action)?;
