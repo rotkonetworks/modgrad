@@ -2483,10 +2483,114 @@ fn multihead_attention_typed_helper<D: TensorDevice>(
     out_t.to_vec()
 }
 
+/// Resident trace-rotate via a shift-matrix GEMM (M1 rung-4 primitive).
+///
+/// The per-tick trace shift — rotate each neuron's `m`-slot memory window left
+/// by one and write the new pre-activation into the last slot — is the one
+/// per-tick op (besides sync) that kept the CTM state on the host. Expressed as
+///   `trace_new = trace @ S + new_val ⊗ e_last`
+/// where `S[i][j] = 1 iff i == j+1` (drops slot 0, shifts left; last col 0) and
+/// `e_last = [0,…,0,1]`, it becomes one rocBLAS GEMM plus one outer-product
+/// accumulate — fully on-device, NO host round-trip and NO custom kernel (so it
+/// dodges the adamw-style fatbin-registration risk). `trace` is
+/// `[batch·d_model × m]` row-major per (example,neuron); `new_val` is
+/// `[batch·d_model]`. Returns the rotated trace as a fresh device tensor.
+///
+/// This is the verifiable foundation for the resident tick loop (rung 4); the
+/// companion sync gather (`activated @ selection-matrix`) follows the same
+/// GEMM-reformulation. Wiring these into `ctm_forward_typed_batched_with_cache`
+/// so `activated`/`trace` never leave the device is the remaining work.
+pub fn trace_rotate_resident<D: TensorDevice>(
+    trace: &Tensor<D>, new_val: &Tensor<D>,
+    batch: usize, d_model: usize, m: usize,
+) -> Result<Tensor<D>, BackendError> {
+    let rows = batch * d_model;
+    let mut s = vec![0.0f32; m * m];
+    for j in 0..m.saturating_sub(1) { s[(j + 1) * m + j] = 1.0; }
+    let s_t = Tensor::<D>::from_slice(&s)?;
+    let mut e_last = vec![0.0f32; m];
+    if m > 0 { e_last[m - 1] = 1.0; }
+    let e_t = Tensor::<D>::from_slice(&e_last)?;
+    let mut shifted = Tensor::<D>::zeros(rows * m)?;
+    tensor_typed::matmul_nn::<D>(trace, &s_t, &mut shifted, rows, m, m)?;
+    tensor_typed::outer_product_acc::<D>(new_val, &e_t, &mut shifted, rows, m)?;
+    Ok(shifted)
+}
+
+/// Resident sync gather via a selection-matrix GEMM (M1 rung-4 primitive).
+///
+/// The sync accumulators read specific neuron pairs out of `activated`
+/// (`gathered[b][i] = activated[b][indices[i]]`) — an index gather that forced
+/// `activated` to the host each tick. Expressed as `activated @ Sel` with a
+/// one-hot selection matrix `Sel[d][i] = 1 iff indices[i] == d`, the gather
+/// becomes one rocBLAS GEMM producing `[batch × n]` on-device. Only these small
+/// gathered values (n = n_pairs ≪ d_model) need leave the device for the tiny
+/// host `α = r·α + L·R`, `sync = α/√β` step (√/÷ aren't resident ops); the big
+/// `activated` state stays resident. `activated` is `[batch × d_model]`.
+pub fn sync_gather_resident<D: TensorDevice>(
+    activated: &Tensor<D>, indices: &[usize], batch: usize, d_model: usize,
+) -> Result<Tensor<D>, BackendError> {
+    let n = indices.len();
+    let mut sel = vec![0.0f32; d_model * n];
+    for (i, &idx) in indices.iter().enumerate() {
+        if idx < d_model { sel[idx * n + i] = 1.0; }
+    }
+    let sel_t = Tensor::<D>::from_slice(&sel)?;
+    let mut out = Tensor::<D>::zeros(batch * n)?;
+    tensor_typed::matmul_nn::<D>(activated, &sel_t, &mut out, batch, d_model, n)?;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod typed_forward_tests {
     use super::*;
     use modgrad_device::backend::tensor::Cpu;
+
+    /// Rung-4 primitive: the shift-matrix GEMM trace-rotate must match the
+    /// host `copy_within` shift used in the tick loop.
+    #[test]
+    fn cpu_trace_rotate_resident_matches_host() {
+        let (batch, d_model, m) = (3usize, 4usize, 5usize);
+        let rows = batch * d_model;
+        let trace: Vec<f32> = (0..rows * m).map(|i| (i as f32) * 0.1 - 2.0).collect();
+        let new_val: Vec<f32> = (0..rows).map(|i| (i as f32) + 100.0).collect();
+        // host reference: out[k]=in[k+1] for k<m-1, out[m-1]=new_val.
+        let mut host = trace.clone();
+        for r in 0..rows {
+            let base = r * m;
+            for k in 0..m - 1 { host[base + k] = trace[base + k + 1]; }
+            host[base + m - 1] = new_val[r];
+        }
+        let tt = Tensor::<Cpu>::from_slice(&trace).unwrap();
+        let nv = Tensor::<Cpu>::from_slice(&new_val).unwrap();
+        let got = trace_rotate_resident::<Cpu>(&tt, &nv, batch, d_model, m).unwrap().to_vec().unwrap();
+        for i in 0..rows * m {
+            assert!((got[i] - host[i]).abs() < 1e-5,
+                "trace_rotate[{i}]: resident {} vs host {}", got[i], host[i]);
+        }
+    }
+
+    /// Rung-4 primitive: the selection-matrix GEMM gather must match a plain
+    /// host index gather of neuron pairs out of `activated`.
+    #[test]
+    fn cpu_sync_gather_resident_matches_host() {
+        let (batch, d_model) = (3usize, 8usize);
+        let indices = [0usize, 3, 7, 2, 5]; // n_pairs = 5
+        let n = indices.len();
+        let activated: Vec<f32> = (0..batch * d_model).map(|i| (i as f32) * 0.25 - 1.0).collect();
+        let mut host = vec![0.0f32; batch * n];
+        for b in 0..batch {
+            for (i, &idx) in indices.iter().enumerate() {
+                host[b * n + i] = activated[b * d_model + idx];
+            }
+        }
+        let at = Tensor::<Cpu>::from_slice(&activated).unwrap();
+        let got = sync_gather_resident::<Cpu>(&at, &indices, batch, d_model).unwrap().to_vec().unwrap();
+        for i in 0..batch * n {
+            assert!((got[i] - host[i]).abs() < 1e-5,
+                "sync_gather[{i}]: resident {} vs host {}", got[i], host[i]);
+        }
+    }
     #[cfg(feature = "rocm")]
     use modgrad_device::backend::tensor::Rocm;
     use crate::config::CtmConfig;
