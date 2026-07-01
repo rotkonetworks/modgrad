@@ -653,6 +653,21 @@ impl RegionalConfig {
     /// d_input per region is proportional to d_model, not raw observation dim.
     /// Connection synapses handle the dimension reduction between regions.
     pub fn eight_region_small(obs_dim: usize, out_dims: usize, ticks: usize) -> Self {
+        // The deployed maze brain is this preset at cortical d_model 32,
+        // subcortical 8. `eight_region_small_scaled` parameterizes the width
+        // for the frontend size-selector; this stays bit-identical.
+        Self::eight_region_small_scaled(obs_dim, out_dims, ticks, 32, 8)
+    }
+
+    /// Width-scaled `eight_region_small` (frontend size-selector). Same
+    /// topology, connections, exit gates, and n_global_sync rule; only the
+    /// cortical (`cortical_d`) and subcortical (`sub_d`) widths vary. Cortical
+    /// `d_input = cortical_d/2` (must stay ≥ 8 → `cortical_d ≥ 16`); the
+    /// grid-based VIN planner folds in unchanged at any width.
+    pub fn eight_region_small_scaled(
+        obs_dim: usize, out_dims: usize, ticks: usize,
+        cortical_d: usize, sub_d: usize,
+    ) -> Self {
         const INPUT: usize = 0;
         const ATTENTION: usize = 1;
         const OUTPUT: usize = 2;
@@ -662,23 +677,26 @@ impl RegionalConfig {
         const INSULA: usize = 6;
         const HIPPOCAMPUS: usize = 7;
 
+        let cd = cortical_d;
+        let ci = (cortical_d / 2).max(8); // cortical d_input, heads need ≥8
+        let sd = sub_d;
         // d_input per region: half of d_model (connection synapses project to this)
         let regions = vec![
-            CtmConfig::region("input", 32, 16, 8, false, ticks,
+            CtmConfig::region("input", cd, ci, 8, false, ticks,
                 crate::config::ExitStrategy::AdaptiveGate { beta: 0.05, threshold: 0.99 }),
-            CtmConfig::region("attention", 32, 16, 8, true, ticks,
+            CtmConfig::region("attention", cd, ci, 8, true, ticks,
                 crate::config::ExitStrategy::AdaptiveGate { beta: 0.1, threshold: 0.99 }),
-            CtmConfig::region("output", 32, 16, 8, true, ticks,
+            CtmConfig::region("output", cd, ci, 8, true, ticks,
                 crate::config::ExitStrategy::AdaptiveGate { beta: 0.1, threshold: 0.99 }),
-            CtmConfig::region("motor", 32, 16, 8, false, ticks,
+            CtmConfig::region("motor", cd, ci, 8, false, ticks,
                 crate::config::ExitStrategy::AdaptiveGate { beta: 0.05, threshold: 0.99 }),
-            CtmConfig::region("cerebellum", 8, 8, 4, false, ticks,
+            CtmConfig::region("cerebellum", sd, sd, 4, false, ticks,
                 crate::config::ExitStrategy::AdaptiveGate { beta: 0.05, threshold: 0.99 }),
-            CtmConfig::region("basal_ganglia", 8, 8, 4, false, ticks,
+            CtmConfig::region("basal_ganglia", sd, sd, 4, false, ticks,
                 crate::config::ExitStrategy::AdaptiveGate { beta: 0.1, threshold: 0.99 }),
-            CtmConfig::region("insula", 8, 8, 4, false, ticks,
+            CtmConfig::region("insula", sd, sd, 4, false, ticks,
                 crate::config::ExitStrategy::AdaptiveGate { beta: 0.05, threshold: 0.99 }),
-            CtmConfig::region("hippocampus", 8, 8, 8, true, ticks,
+            CtmConfig::region("hippocampus", sd, sd, 8, true, ticks,
                 crate::config::ExitStrategy::AdaptiveGate { beta: 0.15, threshold: 0.99 }),
         ];
 

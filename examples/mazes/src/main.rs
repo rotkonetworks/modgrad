@@ -1152,6 +1152,21 @@ fn run_brain(
     };
     let token_dim = encoder.token_dim();
     let mut cfg = expressed_cfg;
+    // Frontend size-selector: CORTICAL_D (+ optional SUB_D) rebuilds the
+    // regional config at a chosen width while keeping the retina cortex. The
+    // grid-based VIN planner folds in unchanged at any width, so each exported
+    // variant is a self-contained {cortex, regional} brain of a different size.
+    if let Ok(cd) = std::env::var("CORTICAL_D") {
+        if let Ok(cortical_d) = cd.parse::<usize>() {
+            let sub_d = std::env::var("SUB_D").ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or_else(|| (cortical_d / 4).max(8));
+            cfg = modgrad_ctm::graph::RegionalConfig::eight_region_small_scaled(
+                cfg.raw_obs_dim, cfg.out_dims, ticks, cortical_d, sub_d,
+            );
+            eprintln!("[size-selector] regional width: cortical={cortical_d} sub={sub_d}");
+        }
+    }
     if multiscale {
         eprintln!("[multiscale] obs_scale_dims = {:?} (V4, V2, V1)", cfg.obs_scale_dims);
     }
