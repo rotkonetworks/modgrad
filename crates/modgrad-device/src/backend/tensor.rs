@@ -1219,15 +1219,42 @@ mod rocm_impl {
             lr: f32, beta1: f32, beta2: f32, eps: f32,
             weight_decay: f32, bc1_inv: f32, bc2_inv: f32,
         ) -> Result<(), BackendError> {
-            unsafe {
-                super::super::ops::adamw_resident(
-                    w.device_ptr() as *mut f32,
-                    g.device_ptr() as *const f32,
-                    m.device_ptr() as *mut f32,
-                    v.device_ptr() as *mut f32,
-                    n, lr, beta1, beta2, eps, weight_decay, bc1_inv, bc2_inv,
-                )
+            // ⚠ HOST-FALLBACK: the custom `adamw.hip` kernel is present in
+            // `libmodgrad_kernels.a`, but archiving many separately-compiled
+            // hipcc objects merges their per-TU HIP fatbin registration
+            // constructors, so on some link layouts one object's kernels win
+            // registration and adamw_kernel's is dropped — the HIP runtime
+            // then aborts at launch with
+            //   hip_code_object.cpp: getStatFunc: Assertion `err == hipSuccess'
+            // (observed under ROCm 7.2.4 on gfx1102, while `per_neuron_glu`
+            // from the SAME archive registers fine). Rather than gamble on
+            // link order or restructure the kernel build into one fatbin,
+            // run the step on the host: download w/g/m/v, apply the exact
+            // `cpu.rs::adamw` formula, upload w/m/v. Three DtoH + three HtoD
+            // per call. AdamW is memory-bound and elementwise — the GPU wins
+            // nothing here; the heavy GEMMs in forward/backward stay resident.
+            // Same idiom as `host_layer_norm_bwd` above. Correctness-first;
+            // if the kernel build is ever unified into a single fatbin this
+            // can go back to `ops::adamw_resident`.
+            let mut w_h = vec![0.0f32; n];
+            let mut g_h = vec![0.0f32; n];
+            let mut m_h = vec![0.0f32; n];
+            let mut v_h = vec![0.0f32; n];
+            w.copy_to_host(&mut w_h)?;
+            g.copy_to_host(&mut g_h)?;
+            m.copy_to_host(&mut m_h)?;
+            v.copy_to_host(&mut v_h)?;
+            for i in 0..n {
+                m_h[i] = beta1 * m_h[i] + (1.0 - beta1) * g_h[i];
+                v_h[i] = beta2 * v_h[i] + (1.0 - beta2) * g_h[i] * g_h[i];
+                let m_hat = m_h[i] * bc1_inv;
+                let v_hat = v_h[i] * bc2_inv;
+                w_h[i] -= lr * (m_hat / (v_hat.sqrt() + eps) + weight_decay * w_h[i]);
             }
+            w.copy_from_host(&w_h)?;
+            m.copy_from_host(&m_h)?;
+            v.copy_from_host(&v_h)?;
+            Ok(())
         }
 
         fn layer_norm_bwd(
