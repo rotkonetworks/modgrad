@@ -1398,10 +1398,15 @@ fn run_brain(
         );
         eprintln!("Cerebellum: {cereb_size} neurons (no aux losses)");
     }
-    // Instance-keyed init (keyed by --seed): the default `new` seeds
-    // every layer from its dimensions, so the four identically-shaped
-    // cortical regions (and the chain connections) start byte-identical.
-    let mut w = RegionalWeights::new_seeded(cfg, seed);
+    // Legacy dimension-seeded init — deliberately. The instance-keyed
+    // `new_seeded` variant was A/B'd here (1000 steps, full-gradient
+    // recipe): held-out first-move DROPPED c16 94.0→65.5%, c32
+    // 98.0→83.5%. With full gradients flowing, the byte-identical
+    // cortical regions act as a helpful symmetric prior (they diverge
+    // through their distinct connections during training), so
+    // de-correlating the init hurts at this horizon. Keep `new_seeded`
+    // for seed-variation experiments only.
+    let mut w = RegionalWeights::new(cfg);
 
     // Frozen cerebellum: RandomExpansion as biological cerebellar model
     let mut frozen_model: Option<modgrad_ctm::cerebellum::RandomExpansion> = if frozen_cereb {
