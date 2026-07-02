@@ -202,6 +202,14 @@ impl BlockGrads {
         for (d, s) in self.d_beta.iter_mut().zip(&other.d_beta) { *d += *s; }
     }
 
+    /// Scale every gradient buffer in place (batch averaging).
+    fn scale(&mut self, f: f32) {
+        for v in self.d_weight.iter_mut() { *v *= f; }
+        for v in self.d_bias.iter_mut() { *v *= f; }
+        for v in self.d_gamma.iter_mut() { *v *= f; }
+        for v in self.d_beta.iter_mut() { *v *= f; }
+    }
+
     /// Append every gradient slice into `buf` in a stable order.
     /// Used by the public flatten path on RegionalGradients for
     /// data-attribution gradient extraction.
@@ -319,6 +327,15 @@ impl UNetGrads {
         for (g, s) in self.skip_d_beta.iter_mut().zip(&other.skip_d_beta) {
             for (a, b) in g.iter_mut().zip(s) { *a += *b; }
         }
+    }
+
+    /// Scale every gradient buffer in place (batch averaging).
+    pub fn scale(&mut self, f: f32) {
+        self.first.scale(f);
+        for d in &mut self.downs { d.scale(f); }
+        for u in &mut self.ups { u.scale(f); }
+        for g in &mut self.skip_d_gamma { for v in g.iter_mut() { *v *= f; } }
+        for g in &mut self.skip_d_beta { for v in g.iter_mut() { *v *= f; } }
     }
 
     /// Diagnostic: L2 norm across every weight/bias/gamma/beta
@@ -849,6 +866,70 @@ impl CtmGradients {
         self.out_proj_b.fill(0.0);
         if let Some(w) = &mut self.exit_gate_w { w.fill(0.0); }
         if let Some(b) = &mut self.exit_gate_b { b.fill(0.0); }
+    }
+
+    /// Element-wise accumulate `other`'s gradients into `self` —
+    /// EVERY field, including the synapse U-Net, NLM stage-2, start
+    /// states, kv-LN, decay params and exit gate. Training loops must
+    /// use this (not a hand-rolled subset) to batch-accumulate: the
+    /// historical hand-rolled `add` in the maze `run_brain` silently
+    /// dropped the U-Net/start-state/gate gradients, freezing most of
+    /// the brain at random init.
+    pub fn add_from(&mut self, other: &CtmGradients) {
+        fn add(d: &mut [f32], s: &[f32]) {
+            for (d, s) in d.iter_mut().zip(s) { *d += *s; }
+        }
+        self.unet.add_from(&other.unet);
+        add(&mut self.nlm_s1_w, &other.nlm_s1_w);
+        add(&mut self.nlm_s1_b, &other.nlm_s1_b);
+        if let (Some(d), Some(s)) = (&mut self.nlm_s2_w, &other.nlm_s2_w) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.nlm_s2_b, &other.nlm_s2_b) { add(d, s); }
+        add(&mut self.d_start_activated, &other.d_start_activated);
+        add(&mut self.d_start_trace, &other.d_start_trace);
+        add(&mut self.kv_proj_w, &other.kv_proj_w);
+        add(&mut self.kv_proj_b, &other.kv_proj_b);
+        add(&mut self.kv_ln_d_gamma, &other.kv_ln_d_gamma);
+        add(&mut self.kv_ln_d_beta, &other.kv_ln_d_beta);
+        add(&mut self.q_proj_w, &other.q_proj_w);
+        add(&mut self.q_proj_b, &other.q_proj_b);
+        add(&mut self.mha_in_w, &other.mha_in_w);
+        add(&mut self.mha_in_b, &other.mha_in_b);
+        add(&mut self.mha_out_w, &other.mha_out_w);
+        add(&mut self.mha_out_b, &other.mha_out_b);
+        add(&mut self.d_decay_out, &other.d_decay_out);
+        add(&mut self.d_decay_action, &other.d_decay_action);
+        add(&mut self.out_proj_w, &other.out_proj_w);
+        add(&mut self.out_proj_b, &other.out_proj_b);
+        if let (Some(d), Some(s)) = (&mut self.exit_gate_w, &other.exit_gate_w) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.exit_gate_b, &other.exit_gate_b) { add(d, s); }
+    }
+
+    /// Scale every gradient buffer in place (batch averaging).
+    pub fn scale(&mut self, f: f32) {
+        fn sc(v: &mut [f32], f: f32) { for x in v.iter_mut() { *x *= f; } }
+        self.unet.scale(f);
+        sc(&mut self.nlm_s1_w, f);
+        sc(&mut self.nlm_s1_b, f);
+        if let Some(v) = &mut self.nlm_s2_w { sc(v, f); }
+        if let Some(v) = &mut self.nlm_s2_b { sc(v, f); }
+        sc(&mut self.d_start_activated, f);
+        sc(&mut self.d_start_trace, f);
+        sc(&mut self.kv_proj_w, f);
+        sc(&mut self.kv_proj_b, f);
+        sc(&mut self.kv_ln_d_gamma, f);
+        sc(&mut self.kv_ln_d_beta, f);
+        sc(&mut self.q_proj_w, f);
+        sc(&mut self.q_proj_b, f);
+        sc(&mut self.mha_in_w, f);
+        sc(&mut self.mha_in_b, f);
+        sc(&mut self.mha_out_w, f);
+        sc(&mut self.mha_out_b, f);
+        sc(&mut self.d_decay_out, f);
+        sc(&mut self.d_decay_action, f);
+        sc(&mut self.out_proj_w, f);
+        sc(&mut self.out_proj_b, f);
+        if let Some(v) = &mut self.exit_gate_w { sc(v, f); }
+        if let Some(v) = &mut self.exit_gate_b { sc(v, f); }
     }
 
     /// Append every gradient in this region's CtmGradients into `buf`

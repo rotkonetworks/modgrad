@@ -63,9 +63,20 @@ pub struct Linear {
 }
 
 impl Linear {
+    /// Legacy constructor: seeds the init RNG from the layer DIMENSIONS
+    /// only, so any two layers with equal (in, out) — e.g. the four
+    /// identical cortical regions of the maze brain — start with
+    /// byte-identical weights. Kept for byte-compat; new call sites
+    /// should prefer `new_seeded` with an instance-keyed seed.
     pub fn new(in_dim: usize, out_dim: usize) -> Self {
+        Self::new_seeded(in_dim, out_dim, in_dim as u64 ^ out_dim as u64)
+    }
+
+    /// He-init with an explicit RNG seed, so distinct instances of the
+    /// same shape get distinct weights.
+    pub fn new_seeded(in_dim: usize, out_dim: usize, seed: u64) -> Self {
         let scale = (2.0 / in_dim as f32).sqrt();
-        let mut rng = SimpleRng::new(in_dim as u64 ^ out_dim as u64);
+        let mut rng = SimpleRng::new(seed);
         let weight: Vec<f32> = (0..out_dim * in_dim)
             .map(|_| rng.next_normal() * scale)
             .collect();
@@ -1366,6 +1377,17 @@ impl SimpleRng {
     }
 }
 
+/// Derive a well-mixed child seed from a base seed and a tag
+/// (splitmix64 finalizer). Used to key per-instance weight init —
+/// e.g. (region index, tensor role) — so identically-shaped layers
+/// don't start byte-identical.
+pub fn mix_seed(seed: u64, tag: u64) -> u64 {
+    let mut z = seed ^ tag.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 // ─── SuperLinear (per-neuron MLP) ───────────────────────────
 
 /// Per-neuron parallel MLP: each neuron has its own weight matrix.
@@ -1381,9 +1403,16 @@ pub struct SuperLinear {
 }
 
 impl SuperLinear {
+    /// Legacy constructor — dimension-derived seed (see `Linear::new`
+    /// caveat: identically-shaped instances start byte-identical).
     pub fn new(n_neurons: usize, in_per: usize, out_per: usize) -> Self {
+        Self::new_seeded(n_neurons, in_per, out_per, (n_neurons * in_per * out_per) as u64)
+    }
+
+    /// He-init with an explicit RNG seed.
+    pub fn new_seeded(n_neurons: usize, in_per: usize, out_per: usize, seed: u64) -> Self {
         let scale = (2.0 / in_per as f32).sqrt();
-        let mut rng = SimpleRng::new((n_neurons * in_per * out_per) as u64);
+        let mut rng = SimpleRng::new(seed);
         let weights: Vec<f32> = (0..n_neurons * out_per * in_per)
             .map(|_| rng.next_normal() * scale)
             .collect();

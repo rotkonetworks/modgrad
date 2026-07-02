@@ -497,6 +497,34 @@ impl RouterGradients {
         buf.extend_from_slice(&self.route_proj_dw);
         buf.extend_from_slice(&self.route_proj_db);
     }
+
+    /// Element-wise accumulate `other`'s accumulator gradients into
+    /// `self` (scratch buffers excluded — transient per-call state).
+    pub fn add_from(&mut self, other: &RouterGradients) {
+        fn add2(d: &mut [Vec<f32>], s: &[Vec<f32>]) {
+            for (dv, sv) in d.iter_mut().zip(s) {
+                for (a, b) in dv.iter_mut().zip(sv) { *a += *b; }
+            }
+        }
+        add2(&mut self.to_route_dw, &other.to_route_dw);
+        add2(&mut self.to_route_db, &other.to_route_db);
+        add2(&mut self.from_route_dw, &other.from_route_dw);
+        add2(&mut self.from_route_db, &other.from_route_db);
+        for (a, b) in self.tick_embed_grad.iter_mut().zip(&other.tick_embed_grad) { *a += *b; }
+        for (a, b) in self.route_proj_dw.iter_mut().zip(&other.route_proj_dw) { *a += *b; }
+        for (a, b) in self.route_proj_db.iter_mut().zip(&other.route_proj_db) { *a += *b; }
+    }
+
+    /// Scale every accumulator gradient in place (batch averaging).
+    pub fn scale(&mut self, f: f32) {
+        for v in &mut self.to_route_dw { for x in v.iter_mut() { *x *= f; } }
+        for v in &mut self.to_route_db { for x in v.iter_mut() { *x *= f; } }
+        for v in &mut self.from_route_dw { for x in v.iter_mut() { *x *= f; } }
+        for v in &mut self.from_route_db { for x in v.iter_mut() { *x *= f; } }
+        for x in self.tick_embed_grad.iter_mut() { *x *= f; }
+        for x in self.route_proj_dw.iter_mut() { *x *= f; }
+        for x in self.route_proj_db.iter_mut() { *x *= f; }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, SchemaRead, SchemaWrite)]
@@ -1665,7 +1693,24 @@ pub struct RegionalWeights {
 }
 
 impl RegionalWeights {
+    /// Legacy constructor — kept byte-identical to the historical init:
+    /// every layer seeds from its dimensions, so identically-configured
+    /// regions/connections start with the SAME bytes (the four cortical
+    /// regions of the maze brain are clones at init). Training loops
+    /// should prefer `new_seeded`, which de-correlates instances.
     pub fn new(config: RegionalConfig) -> Self {
+        Self::new_impl(config, None)
+    }
+
+    /// Like `new`, but every region / connection synapse init RNG is
+    /// keyed by (base seed, instance index), so identically-shaped
+    /// instances start with distinct weights and distinct random sync
+    /// topology. Opt-in: default `new` stays byte-compatible.
+    pub fn new_seeded(config: RegionalConfig, base: u64) -> Self {
+        Self::new_impl(config, Some(base))
+    }
+
+    fn new_impl(config: RegionalConfig, seed: Option<u64>) -> Self {
         let mut rng = SimpleRng::new(42);
 
         // Build embedding table: vocab_size × raw_obs_dim
@@ -1697,13 +1742,27 @@ impl RegionalWeights {
         // sized `raw_dim → d_input` (it attends over per-token raw features),
         // so build it with raw_input_dim = raw_dim; flat regions keep the
         // legacy raw_input_dim = d_input.
-        let regions: Vec<CtmWeights> = config.regions.iter()
-            .map(|cfg| {
+        //
+        // Seed each region by its INDEX: `CtmWeights::new` derives every
+        // init RNG from tensor dimensions alone, so regions with an
+        // identical config (e.g. the four cortical regions of the maze
+        // brain) came out byte-identical — same weights, same random
+        // sync topology, same U-Net. Instance-keyed seeds break that.
+        // When seeded, key each region by its INDEX so identically-
+        // configured regions (e.g. the four cortical regions of the maze
+        // brain) don't come out byte-identical — same weights, same
+        // random sync topology, same U-Net.
+        let regions: Vec<CtmWeights> = config.regions.iter().enumerate()
+            .map(|(r, cfg)| {
                 let raw_input_dim = match cfg.spatial {
                     Some((_n, rd)) => rd,
                     None => cfg.d_input,
                 };
-                CtmWeights::new(cfg.clone(), raw_input_dim)
+                match seed {
+                    Some(base) => CtmWeights::new_seeded(cfg.clone(), raw_input_dim,
+                        modgrad_compute::neuron::mix_seed(base, 100 + r as u64)),
+                    None => CtmWeights::new(cfg.clone(), raw_input_dim),
+                }
             })
             .collect();
 
@@ -1711,17 +1770,24 @@ impl RegionalWeights {
         // observation scale (default 0); the synapse's input dim
         // includes only that scale's length, not the full
         // concatenated multi-scale buffer.
-        let connection_synapses: Vec<Linear> = config.connections.iter().map(|conn| {
-            let mut src_dim: usize = conn.from.iter()
-                .map(|&r| regions[r].config.d_model)
-                .sum();
-            if conn.receives_observation {
-                let (_start, len) = config.obs_scale_slice(conn.observation_scale);
-                src_dim += len;
-            }
-            let tgt_dim = regions[conn.to].config.d_input;
-            Linear::new(src_dim, tgt_dim)
-        }).collect();
+        let connection_synapses: Vec<Linear> = config.connections.iter().enumerate()
+            .map(|(ci, conn)| {
+                let mut src_dim: usize = conn.from.iter()
+                    .map(|&r| regions[r].config.d_model)
+                    .sum();
+                if conn.receives_observation {
+                    let (_start, len) = config.obs_scale_slice(conn.observation_scale);
+                    src_dim += len;
+                }
+                let tgt_dim = regions[conn.to].config.d_input;
+                match seed {
+                    // Index-keyed: same-shaped connections (e.g. the three
+                    // cortical-chain links) must not start byte-identical.
+                    Some(base) => Linear::new_seeded(src_dim, tgt_dim,
+                        modgrad_compute::neuron::mix_seed(base, 200 + ci as u64)),
+                    None => Linear::new(src_dim, tgt_dim),
+                }
+            }).collect();
 
         // Observation projection
         let obs_proj = Linear::new(config.raw_obs_dim, config.regions[0].d_input);
@@ -2773,6 +2839,70 @@ impl RegionalGradients {
         if let Some(w) = &mut self.cereb_proj_out_dw { w.fill(0.0); }
         if let Some(b) = &mut self.cereb_proj_out_db { b.fill(0.0); }
         if let Some(s) = &mut self.cereb_blend_scale_grad { *s = 0.0; }
+    }
+
+    /// Element-wise accumulate `other`'s gradients into `self` — EVERY
+    /// field. Training loops batch-accumulating per-sample gradients
+    /// must use this instead of a hand-rolled per-field add: the maze
+    /// `run_brain` historically copied only the major projections and
+    /// silently dropped the synapse U-Net / NLM stage-2 / start-state /
+    /// decay / exit-gate / obs_proj / global-decay gradients, leaving
+    /// most of the brain frozen at random init.
+    pub fn add_from(&mut self, other: &RegionalGradients) {
+        fn add(d: &mut [f32], s: &[f32]) {
+            for (d, s) in d.iter_mut().zip(s) { *d += *s; }
+        }
+        add(&mut self.embed_grad, &other.embed_grad);
+        for (rg, sg) in self.region_grads.iter_mut().zip(&other.region_grads) {
+            rg.add_from(sg);
+        }
+        for (dw, sw) in self.connection_dw.iter_mut().zip(&other.connection_dw) { add(dw, sw); }
+        for (db, sb) in self.connection_db.iter_mut().zip(&other.connection_db) { add(db, sb); }
+        add(&mut self.obs_proj_dw, &other.obs_proj_dw);
+        add(&mut self.obs_proj_db, &other.obs_proj_db);
+        add(&mut self.global_decay_grad, &other.global_decay_grad);
+        add(&mut self.output_proj_dw, &other.output_proj_dw);
+        add(&mut self.output_proj_db, &other.output_proj_db);
+        if let (Some(d), Some(s)) = (&mut self.output_local_head_dw, &other.output_local_head_dw) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.output_local_head_db, &other.output_local_head_db) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.outer_exit_gate_dw, &other.outer_exit_gate_dw) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.outer_exit_gate_db, &other.outer_exit_gate_db) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.router_grads, &other.router_grads) { d.add_from(s); }
+        if let (Some(d), Some(s)) = (&mut self.cereb_predict_dw, &other.cereb_predict_dw) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.cereb_predict_db, &other.cereb_predict_db) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.bg_value_dw, &other.bg_value_dw) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.bg_value_db, &other.bg_value_db) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.cereb_proj_out_dw, &other.cereb_proj_out_dw) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.cereb_proj_out_db, &other.cereb_proj_out_db) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.cereb_blend_scale_grad, &other.cereb_blend_scale_grad) { *d += *s; }
+    }
+
+    /// Scale every gradient buffer in place — used to average the
+    /// batch-accumulated gradients by the number of valid samples
+    /// before the optimizer step.
+    pub fn scale(&mut self, f: f32) {
+        fn sc(v: &mut [f32], f: f32) { for x in v.iter_mut() { *x *= f; } }
+        sc(&mut self.embed_grad, f);
+        for rg in &mut self.region_grads { rg.scale(f); }
+        for dw in &mut self.connection_dw { sc(dw, f); }
+        for db in &mut self.connection_db { sc(db, f); }
+        sc(&mut self.obs_proj_dw, f);
+        sc(&mut self.obs_proj_db, f);
+        sc(&mut self.global_decay_grad, f);
+        sc(&mut self.output_proj_dw, f);
+        sc(&mut self.output_proj_db, f);
+        if let Some(v) = &mut self.output_local_head_dw { sc(v, f); }
+        if let Some(v) = &mut self.output_local_head_db { sc(v, f); }
+        if let Some(v) = &mut self.outer_exit_gate_dw { sc(v, f); }
+        if let Some(v) = &mut self.outer_exit_gate_db { sc(v, f); }
+        if let Some(rg) = &mut self.router_grads { rg.scale(f); }
+        if let Some(v) = &mut self.cereb_predict_dw { sc(v, f); }
+        if let Some(v) = &mut self.cereb_predict_db { sc(v, f); }
+        if let Some(v) = &mut self.bg_value_dw { sc(v, f); }
+        if let Some(v) = &mut self.bg_value_db { sc(v, f); }
+        if let Some(v) = &mut self.cereb_proj_out_dw { sc(v, f); }
+        if let Some(v) = &mut self.cereb_proj_out_db { sc(v, f); }
+        if let Some(s) = &mut self.cereb_blend_scale_grad { *s *= f; }
     }
 
     /// Append every parameter gradient owned by this struct into `buf`
@@ -4628,22 +4758,35 @@ impl RegionalAdamW {
         let bc1 = 1.0 - b1.powi(self.step as i32);
         let bc2 = 1.0 - b2.powi(self.step as i32);
 
-        // Gradient clipping (global norm — GPU-accelerated with CPU fallback)
-        let mut slices: Vec<&[f32]> = vec![
-            &grads.embed_grad, &grads.output_proj_dw, &grads.output_proj_db,
-            &grads.obs_proj_dw, &grads.obs_proj_db,
-        ];
-        if let Some(dw) = &grads.output_local_head_dw { slices.push(dw); }
-        if let Some(db) = &grads.output_local_head_db { slices.push(db); }
-        for dw in &grads.connection_dw { slices.push(dw); }
-        for db in &grads.connection_db { slices.push(db); }
-        for rg in &grads.region_grads {
-            slices.push(&rg.nlm_s1_w);
-            slices.push(&rg.out_proj_w);
-            slices.push(&rg.q_proj_w);
-            slices.push(&rg.kv_proj_w);
+        // Gradient clipping — global norm over EVERY trained tensor.
+        // Historically this measured only a subset (embed, projections,
+        // connections, four per-region majors), so the raw-SGD minor
+        // tensors — above all the synapse U-Net — were updated with a
+        // folded lr whose clip never saw their magnitude: an unbounded
+        // relative update and a demonstrated wide-width divergence
+        // mechanism. Now the norm covers all of it.
+        let mut sumsq: f64 = 0.0;
+        {
+            let mut acc = |s: &[f32]| {
+                for &x in s { sumsq += (x as f64) * (x as f64); }
+            };
+            acc(&grads.embed_grad);
+            acc(&grads.output_proj_dw); acc(&grads.output_proj_db);
+            acc(&grads.obs_proj_dw); acc(&grads.obs_proj_db);
+            acc(&grads.global_decay_grad);
+            if let Some(dw) = &grads.output_local_head_dw { acc(dw); }
+            if let Some(db) = &grads.output_local_head_db { acc(db); }
+            if let Some(dw) = &grads.outer_exit_gate_dw { acc(dw); }
+            if let Some(db) = &grads.outer_exit_gate_db { acc(db); }
+            for dw in &grads.connection_dw { acc(dw); }
+            for db in &grads.connection_db { acc(db); }
         }
-        let norm = crate::grad_norm(&slices);
+        for rg in &grads.region_grads {
+            let n = rg.l2_norm() as f64;      // all CTM tensors except the U-Net
+            let u = rg.unet.l2_norm() as f64; // the U-Net (largest minor)
+            sumsq += n * n + u * u;
+        }
+        let norm = (sumsq as f32).sqrt();
         let scale = if norm > self.grad_clip { self.grad_clip / norm } else { 1.0 };
         let lr = self.lr * scale;
 
@@ -4926,6 +5069,12 @@ impl<D: TensorDeviceG> RegionalAdamWTyped<D> {
     /// (one to_vec per tensor). Acceptable cost: gradient clipping fires
     /// once per training step on small tensors.
     fn grad_norm(&self, grads: &RegionalGradientsTyped<D>) -> Result<f32, BackendErrorG> {
+        // Global norm over EVERY trained tensor. Historically this
+        // measured only a subset (projections + four per-region majors),
+        // so `apply_minor_typed`'s raw-SGD tensors — above all the
+        // synapse U-Nets — were stepped with a folded lr whose clip never
+        // saw their magnitude. On wide brains (depth-3 U-Nets everywhere)
+        // that unbounded relative update diverged training.
         let mut sumsq = 0.0f64;
         let mut sum_sq_tensor = |t: &TensorG<D>| -> Result<(), BackendErrorG> {
             let h: Vec<f32> = t.to_vec()?;
@@ -4936,15 +5085,57 @@ impl<D: TensorDeviceG> RegionalAdamWTyped<D> {
         sum_sq_tensor(&grads.output_proj.d_b)?;
         sum_sq_tensor(&grads.obs_proj.d_w)?;
         sum_sq_tensor(&grads.obs_proj.d_b)?;
+        sum_sq_tensor(&grads.global_decay)?;
         for cg in &grads.connection_synapses {
             sum_sq_tensor(&cg.d_w)?;
             sum_sq_tensor(&cg.d_b)?;
         }
+        if let Some(g) = &grads.outer_exit_gate {
+            sum_sq_tensor(&g.d_w)?;
+            sum_sq_tensor(&g.d_b)?;
+        }
         for rg in &grads.regions {
             sum_sq_tensor(&rg.nlm_s1_w)?;
-            sum_sq_tensor(&rg.out_proj_w)?;
-            sum_sq_tensor(&rg.q_proj_w)?;
+            sum_sq_tensor(&rg.nlm_s1_b)?;
+            if let Some(t) = &rg.nlm_s2_w { sum_sq_tensor(t)?; }
+            if let Some(t) = &rg.nlm_s2_b { sum_sq_tensor(t)?; }
+            sum_sq_tensor(&rg.d_start_activated)?;
+            sum_sq_tensor(&rg.d_start_trace)?;
             sum_sq_tensor(&rg.kv_proj_w)?;
+            sum_sq_tensor(&rg.kv_proj_b)?;
+            sum_sq_tensor(&rg.kv_ln_d_gamma)?;
+            sum_sq_tensor(&rg.kv_ln_d_beta)?;
+            sum_sq_tensor(&rg.q_proj_w)?;
+            sum_sq_tensor(&rg.q_proj_b)?;
+            sum_sq_tensor(&rg.mha_in_w)?;
+            sum_sq_tensor(&rg.mha_in_b)?;
+            sum_sq_tensor(&rg.mha_out_w)?;
+            sum_sq_tensor(&rg.mha_out_b)?;
+            sum_sq_tensor(&rg.d_decay_out)?;
+            sum_sq_tensor(&rg.d_decay_action)?;
+            sum_sq_tensor(&rg.out_proj_w)?;
+            sum_sq_tensor(&rg.out_proj_b)?;
+            if let Some(t) = &rg.exit_gate_w { sum_sq_tensor(t)?; }
+            if let Some(t) = &rg.exit_gate_b { sum_sq_tensor(t)?; }
+        }
+        fn block_sumsq<D2: TensorDeviceG>(
+            b: &crate::synapse::SynapseBlockGradsTyped<D2>,
+        ) -> Result<f64, BackendErrorG> {
+            let mut local = 0.0f64;
+            for t in [&b.d_w, &b.d_b, &b.d_gamma, &b.d_beta] {
+                let h: Vec<f32> = t.to_vec()?;
+                for &x in &h { local += (x as f64) * (x as f64); }
+            }
+            Ok(local)
+        }
+        for ug in &grads.region_unets {
+            sumsq += block_sumsq(&ug.first)?;
+            for d in &ug.downs { sumsq += block_sumsq(d)?; }
+            for u in &ug.ups { sumsq += block_sumsq(u)?; }
+            for t in ug.skip_d_gamma.iter().chain(&ug.skip_d_beta) {
+                let h: Vec<f32> = t.to_vec()?;
+                for &x in &h { sumsq += (x as f64) * (x as f64); }
+            }
         }
         Ok((sumsq.sqrt()) as f32)
     }
@@ -5004,19 +5195,29 @@ impl<D: TensorDeviceG> RegionalAdamWTyped<D> {
         self.output_proj_b.weight_decay = 0.0;
         self.output_proj_b.step(&mut w.output_proj.bias, &grads.output_proj.d_b)?;
 
-        // Outer exit gate — AdamW (optional).
+        // Outer exit gate — AdamW (optional). Skipped when the gate has
+        // no gradient signal: `regional_backward_typed_batched` computes
+        // no outer-gate grads, and stepping AdamW against exact zeros
+        // still applies decoupled weight decay — silently shrinking the
+        // gate toward λ≡σ(0) and drifting the supervised-tick signal.
+        // The untyped optimizer never steps the gate at all; match it.
         if let (Some(gate), Some(opt_w), Some(opt_b), Some(g)) = (
             w.outer_exit_gate.as_mut(),
             self.outer_exit_gate_w.as_mut(),
             self.outer_exit_gate_b.as_mut(),
             grads.outer_exit_gate.as_ref(),
         ) {
-            opt_w.lr = lr;
-            opt_w.weight_decay = wd;
-            opt_w.step(&mut gate.weight, &g.d_w)?;
-            opt_b.lr = lr;
-            opt_b.weight_decay = 0.0;
-            opt_b.step(&mut gate.bias, &g.d_b)?;
+            let gw: Vec<f32> = g.d_w.to_vec()?;
+            let gb: Vec<f32> = g.d_b.to_vec()?;
+            let has_signal = gw.iter().chain(&gb).any(|&x| x != 0.0);
+            if has_signal {
+                opt_w.lr = lr;
+                opt_w.weight_decay = wd;
+                opt_w.step(&mut gate.weight, &g.d_w)?;
+                opt_b.lr = lr;
+                opt_b.weight_decay = 0.0;
+                opt_b.step(&mut gate.bias, &g.d_b)?;
+            }
         }
 
         Ok(())
@@ -6734,6 +6935,134 @@ mod regional_weights_typed_tests {
     fn small_regional_cfg() -> RegionalConfig {
         // Smallest sensible 8-region brain.
         RegionalConfig::eight_region_small(16, 32, 2)
+    }
+
+    // Wide-width config matching the size-selector sweep that broke the batched
+    // path (cortical d_model 128, sub 32 — head_dim 8, d_input 64). The small
+    // cfg above has head_dim 2 and never exercised whatever fails at width.
+    fn wide_regional_cfg() -> RegionalConfig {
+        RegionalConfig::eight_region_small_scaled(16, 32, 2, 128, 32)
+    }
+
+    #[test]
+    fn cpu_regional_forward_typed_batched_matches_scalar_wide() {
+        let cfg = wide_regional_cfg();
+        let w = RegionalWeights::new(cfg);
+        let typed = RegionalWeightsTyped::<Cpu>::from_untyped(&w).unwrap();
+        let obs_dim = typed.config.raw_obs_dim;
+        let n_sync = typed.config.n_global_sync;
+        let od = typed.config.out_dims;
+        let batch = 3usize;
+        let obs: Vec<f32> = (0..batch * obs_dim)
+            .map(|i| ((i + 1) as f32 * 0.137).sin() * 0.5).collect();
+        let mut ra: Vec<Vec<f32>> = w.regions.iter()
+            .map(|r| (0..batch).flat_map(|_| r.start_activated.clone()).collect()).collect();
+        let mut rt: Vec<Vec<f32>> = w.regions.iter()
+            .map(|r| (0..batch).flat_map(|_| r.start_trace.clone()).collect()).collect();
+        let mut ga = vec![0.0f32; batch * n_sync];
+        let mut gb = vec![1.0f32; batch * n_sync];
+        let (preds_b, _cache) = typed.regional_forward_typed_batched_with_cache(
+            &obs, &mut ra, &mut rt, &mut ga, &mut gb, batch,
+        ).unwrap();
+        for b in 0..batch {
+            let ob = &obs[b * obs_dim..(b + 1) * obs_dim];
+            let mut a1: Vec<Vec<f32>> = w.regions.iter().map(|r| r.start_activated.clone()).collect();
+            let mut t1: Vec<Vec<f32>> = w.regions.iter().map(|r| r.start_trace.clone()).collect();
+            let mut ga1 = vec![0.0f32; n_sync];
+            let mut gb1 = vec![1.0f32; n_sync];
+            let out = typed.regional_forward_typed(ob, &mut a1, &mut t1, &mut ga1, &mut gb1).unwrap();
+            for tick in 0..out.predictions.len() {
+                for j in 0..od {
+                    let got = preds_b[tick][b * od + j];
+                    let exp = out.predictions[tick][j];
+                    assert!((got - exp).abs() < 1e-4,
+                        "pred[t{tick}][b{b}][{j}]: batched {got} vs scalar {exp}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cpu_regional_backward_typed_batched_matches_scalar_wide() {
+        let cfg = wide_regional_cfg();
+        let w = RegionalWeights::new(cfg);
+        let typed = RegionalWeightsTyped::<Cpu>::from_untyped(&w).unwrap();
+        let obs_dim = typed.config.raw_obs_dim;
+        let n_sync = typed.config.n_global_sync;
+        let od = typed.config.out_dims;
+        let batch = 3usize;
+        let obs: Vec<f32> = (0..batch * obs_dim)
+            .map(|i| ((i + 1) as f32 * 0.137).sin() * 0.5).collect();
+        let mut ra: Vec<Vec<f32>> = w.regions.iter()
+            .map(|r| (0..batch).flat_map(|_| r.start_activated.clone()).collect()).collect();
+        let mut rt: Vec<Vec<f32>> = w.regions.iter()
+            .map(|r| (0..batch).flat_map(|_| r.start_trace.clone()).collect()).collect();
+        let mut ga = vec![0.0f32; batch * n_sync];
+        let mut gb = vec![1.0f32; batch * n_sync];
+        let (preds_b, cache_b) = typed.regional_forward_typed_batched_with_cache(
+            &obs, &mut ra, &mut rt, &mut ga, &mut gb, batch,
+        ).unwrap();
+        let n_outer = preds_b.len();
+        let dval = |tick: usize, b: usize, j: usize| -> f32 {
+            (((tick * 7 + b * 3 + j) % 11) as f32 - 5.0) * 0.1
+        };
+        let d_preds_b: Vec<Vec<f32>> = (0..n_outer)
+            .map(|tick| {
+                let mut v = vec![0.0f32; batch * od];
+                for b in 0..batch { for j in 0..od { v[b * od + j] = dval(tick, b, j); } }
+                v
+            }).collect();
+        let mut g_b = RegionalGradientsTyped::<Cpu>::zeros(&typed).unwrap();
+        let mut dobs_b = TensorG::<Cpu>::zeros(batch * obs_dim).unwrap();
+        typed.regional_backward_typed_batched(&cache_b, &d_preds_b, &mut g_b, &mut dobs_b).unwrap();
+
+        let mut g_s = RegionalGradientsTyped::<Cpu>::zeros(&typed).unwrap();
+        let mut dobs_s = vec![0.0f32; batch * obs_dim];
+        for b in 0..batch {
+            let ob = &obs[b * obs_dim..(b + 1) * obs_dim];
+            let mut a1: Vec<Vec<f32>> = w.regions.iter().map(|r| r.start_activated.clone()).collect();
+            let mut t1: Vec<Vec<f32>> = w.regions.iter().map(|r| r.start_trace.clone()).collect();
+            let mut ga1 = vec![0.0f32; n_sync];
+            let mut gb1 = vec![1.0f32; n_sync];
+            let (out, cache) = typed.regional_forward_typed_with_cache(
+                ob, &mut a1, &mut t1, &mut ga1, &mut gb1,
+            ).unwrap();
+            let d_preds: Vec<Vec<f32>> = (0..out.predictions.len())
+                .map(|tick| (0..od).map(|j| dval(tick, b, j)).collect())
+                .collect();
+            let mut dob = TensorG::<Cpu>::zeros(obs_dim).unwrap();
+            typed.regional_backward_typed_with_d_obs(&cache, &d_preds, &mut g_s, &mut dob).unwrap();
+            dobs_s[b * obs_dim..(b + 1) * obs_dim].copy_from_slice(&dob.to_vec().unwrap());
+        }
+
+        // Full tensor-by-tensor comparison at wide width (matches the small-D
+        // test). A batch-index contamination bug that only bites at large D
+        // shows up here as a specific tensor blowing the tolerance.
+        let cmp = |name: &str, a: &TensorG<Cpu>, b: &TensorG<Cpu>| {
+            let (av, bv) = (a.to_vec().unwrap(), b.to_vec().unwrap());
+            assert_eq!(av.len(), bv.len(), "{name}: len mismatch");
+            let mut md = 0.0f32;
+            for i in 0..av.len() { md = md.max((av[i] - bv[i]).abs()); }
+            assert!(md < 2e-4, "{name}: batched vs scalar max|Δ| = {md}");
+        };
+        cmp("output_proj.d_w", &g_b.output_proj.d_w, &g_s.output_proj.d_w);
+        cmp("output_proj.d_b", &g_b.output_proj.d_b, &g_s.output_proj.d_b);
+        cmp("global_decay", &g_b.global_decay, &g_s.global_decay);
+        cmp("obs_proj.d_w", &g_b.obs_proj.d_w, &g_s.obs_proj.d_w);
+        cmp("obs_proj.d_b", &g_b.obs_proj.d_b, &g_s.obs_proj.d_b);
+        for r in 0..typed.regions.len() {
+            cmp(&format!("region{r}.nlm_s1_w"), &g_b.regions[r].nlm_s1_w, &g_s.regions[r].nlm_s1_w);
+            cmp(&format!("region{r}.kv_proj_w"), &g_b.regions[r].kv_proj_w, &g_s.regions[r].kv_proj_w);
+            cmp(&format!("region{r}.q_proj_w"), &g_b.regions[r].q_proj_w, &g_s.regions[r].q_proj_w);
+            cmp(&format!("region{r}.mha_out_w"), &g_b.regions[r].mha_out_w, &g_s.regions[r].mha_out_w);
+        }
+        for ci in 0..typed.connection_synapses.len() {
+            cmp(&format!("conn{ci}.d_w"), &g_b.connection_synapses[ci].d_w, &g_s.connection_synapses[ci].d_w);
+        }
+        let db = dobs_b.to_vec().unwrap();
+        let mut md = 0.0f32;
+        for i in 0..db.len() { md = md.max((db[i] - dobs_s[i]).abs()); }
+        assert!(md < 2e-4, "d_obs: batched vs scalar max|Δ| = {md}");
     }
 
     /// The fold (M1): a `VinReadout` folded into the hippocampus slot must make

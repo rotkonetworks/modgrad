@@ -61,6 +61,16 @@ impl SynapseBlock {
         }
     }
 
+    /// Like `new`, but with an instance-keyed init seed (see
+    /// `Linear::new_seeded`).
+    pub fn new_seeded(in_dim: usize, out_dim: usize, seed: u64) -> Self {
+        Self {
+            linear: Linear::new_seeded(in_dim, out_dim, seed),
+            ln_gamma: vec![1.0; out_dim],
+            ln_beta: vec![0.0; out_dim],
+        }
+    }
+
     /// Forward: Linear → LayerNorm → SiLU.
     ///
     /// Both the matmul (`linear.forward` → `ops::matvec`) and the
@@ -130,6 +140,36 @@ impl SynapseUNet {
         for i in 0..n_blocks {
             down_blocks.push(SynapseBlock::new(widths[i], widths[i + 1]));
             up_blocks.push(SynapseBlock::new(widths[i + 1], widths[i]));
+            skip_ln_gamma.push(vec![1.0; widths[i]]);
+            skip_ln_beta.push(vec![0.0; widths[i]]);
+        }
+
+        Self { widths, first_projection, down_blocks, up_blocks, skip_ln_gamma, skip_ln_beta }
+    }
+
+    /// Like `new`, but every block's init RNG is keyed off `seed` (and
+    /// the block's position), so two U-Nets of the same shape — e.g.
+    /// the four cortical regions' synapses — start with distinct
+    /// weights. The dimension-seeded `new` makes them byte-identical,
+    /// and mirrored shapes (`Linear(a,b)` vs `Linear(b,a)`) even share
+    /// the same random stream.
+    pub fn new_seeded(in_dims: usize, out_dims: usize, depth: usize, min_width: usize, seed: u64) -> Self {
+        use modgrad_compute::neuron::mix_seed;
+        let widths = compute_widths(out_dims, min_width, depth);
+        let n_blocks = widths.len().saturating_sub(1);
+
+        let first_projection = SynapseBlock::new_seeded(in_dims, widths[0], mix_seed(seed, 0));
+
+        let mut down_blocks = Vec::with_capacity(n_blocks);
+        let mut up_blocks = Vec::with_capacity(n_blocks);
+        let mut skip_ln_gamma = Vec::with_capacity(n_blocks);
+        let mut skip_ln_beta = Vec::with_capacity(n_blocks);
+
+        for i in 0..n_blocks {
+            down_blocks.push(SynapseBlock::new_seeded(
+                widths[i], widths[i + 1], mix_seed(seed, 1 + 2 * i as u64)));
+            up_blocks.push(SynapseBlock::new_seeded(
+                widths[i + 1], widths[i], mix_seed(seed, 2 + 2 * i as u64)));
             skip_ln_gamma.push(vec![1.0; widths[i]]);
             skip_ln_beta.push(vec![0.0; widths[i]]);
         }

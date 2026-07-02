@@ -1254,6 +1254,14 @@ fn train_brain_batched(
         let n_outer = preds_b.len();
 
         // 4. per-sample route loss → d_preds_b [tick][b × od].
+        //
+        // Tick-selection certainties are ENTROPY-based, matching the
+        // per-sample path exactly: run_brain's `forward_cached` (the trait
+        // impl, graph.rs) computes `compute_certainty` over each tick's
+        // prediction vector. (An earlier revision substituted the outer
+        // exit-gate λ here, citing `Brain::forward` — a different entry
+        // point run_brain never calls. That made the two paths supervise
+        // different ticks.)
         let mut d_preds_b: Vec<Vec<f32>> = (0..n_outer).map(|_| vec![0.0f32; b * od]).collect();
         let mut batch_loss = 0.0f32;
         let mut first_hits = 0usize;
@@ -1262,13 +1270,24 @@ fn train_brain_batched(
             let certs: Vec<[f32; 2]> = preds_ex.iter().map(|p| compute_certainty_pub(p)).collect();
             let (loss, d_ex) = loss_fn.compute(&preds_ex, &certs, &routes[i]);
             batch_loss += loss;
-            if let Some(last) = preds_ex.last() {
-                let fp = last[0..N_DIRECTIONS.min(last.len())].iter().enumerate()
-                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).map(|(k, _)| k).unwrap_or(0);
-                if fp == routes[i][0] { first_hits += 1; }
-            }
+            // First-move readout at the committed tick (max certainty) —
+            // the tick StepwiseCE supervises — not the last tick, which is
+            // unsupervised once StepwiseCE commits earlier.
+            let commit_t = (0..n_outer)
+                .max_by(|&a, &c| certs[a][1].partial_cmp(&certs[c][1]).unwrap())
+                .unwrap_or(n_outer - 1);
+            let cp = &preds_ex[commit_t];
+            let fp = cp[0..N_DIRECTIONS.min(cp.len())].iter().enumerate()
+                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).map(|(k, _)| k).unwrap_or(0);
+            if fp == routes[i][0] { first_hits += 1; }
+            // Scatter, averaged by batch (the backward is linear in the
+            // upstream grads, so scaling d_preds ≡ averaging the grads —
+            // matches run_brain's `grads.scale(1/batch_valid)`).
+            let inv_b = 1.0 / b as f32;
             for t in 0..n_outer.min(d_ex.len()) {
-                d_preds_b[t][i*od..(i+1)*od].copy_from_slice(&d_ex[t]);
+                for (dst, src) in d_preds_b[t][i*od..(i+1)*od].iter_mut().zip(&d_ex[t]) {
+                    *dst = *src * inv_b;
+                }
             }
         }
 
@@ -1379,7 +1398,10 @@ fn run_brain(
         );
         eprintln!("Cerebellum: {cereb_size} neurons (no aux losses)");
     }
-    let mut w = RegionalWeights::new(cfg);
+    // Instance-keyed init (keyed by --seed): the default `new` seeds
+    // every layer from its dimensions, so the four identically-shaped
+    // cortical regions (and the chain connections) start byte-identical.
+    let mut w = RegionalWeights::new_seeded(cfg, seed);
 
     // Frozen cerebellum: RandomExpansion as biological cerebellar model
     let mut frozen_model: Option<modgrad_ctm::cerebellum::RandomExpansion> = if frozen_cereb {
@@ -1620,30 +1642,12 @@ fn run_brain(
                 RegionalBrain::backward(&w, cache, &d_preds)
             };
 
-            // Accumulate gradients
-            let add = |d: &mut [f32], s: &[f32]| {
-                for (d, s) in d.iter_mut().zip(s) { *d += s; }
-            };
-            for r in 0..grads.region_grads.len() {
-                add(&mut grads.region_grads[r].nlm_s1_w, &sample_grads.region_grads[r].nlm_s1_w);
-                add(&mut grads.region_grads[r].nlm_s1_b, &sample_grads.region_grads[r].nlm_s1_b);
-                add(&mut grads.region_grads[r].kv_proj_w, &sample_grads.region_grads[r].kv_proj_w);
-                add(&mut grads.region_grads[r].kv_proj_b, &sample_grads.region_grads[r].kv_proj_b);
-                add(&mut grads.region_grads[r].q_proj_w, &sample_grads.region_grads[r].q_proj_w);
-                add(&mut grads.region_grads[r].q_proj_b, &sample_grads.region_grads[r].q_proj_b);
-                add(&mut grads.region_grads[r].mha_in_w, &sample_grads.region_grads[r].mha_in_w);
-                add(&mut grads.region_grads[r].mha_in_b, &sample_grads.region_grads[r].mha_in_b);
-                add(&mut grads.region_grads[r].mha_out_w, &sample_grads.region_grads[r].mha_out_w);
-                add(&mut grads.region_grads[r].mha_out_b, &sample_grads.region_grads[r].mha_out_b);
-                add(&mut grads.region_grads[r].out_proj_w, &sample_grads.region_grads[r].out_proj_w);
-                add(&mut grads.region_grads[r].out_proj_b, &sample_grads.region_grads[r].out_proj_b);
-            }
-            add(&mut grads.output_proj_dw, &sample_grads.output_proj_dw);
-            add(&mut grads.output_proj_db, &sample_grads.output_proj_db);
-            for ci in 0..grads.connection_dw.len() {
-                add(&mut grads.connection_dw[ci], &sample_grads.connection_dw[ci]);
-                add(&mut grads.connection_db[ci], &sample_grads.connection_db[ci]);
-            }
+            // Accumulate gradients — the FULL set. The old hand-rolled
+            // per-field add here silently dropped the synapse U-Net, NLM
+            // stage-2, start-state, decay, kv-LN and exit-gate gradients,
+            // so those tensors stayed frozen at random init in every
+            // model this loop ever trained.
+            grads.add_from(&sample_grads);
 
             batch_loss += loss;
             batch_valid += 1;
@@ -1757,6 +1761,11 @@ fn run_brain(
                 }
             }
 
+            // Average the summed batch gradients before stepping — the
+            // grads are accumulated over `batch_valid` samples, and the
+            // clip norm (and the raw-SGD minor tensors) are NOT invariant
+            // to a 16× gradient scale the way Adam's moments are.
+            grads.scale(1.0 / batch_valid as f32);
             opt.step(&mut w, &mut grads);
             loss_history.push(avg_loss);
             acc_history.push(avg_acc);

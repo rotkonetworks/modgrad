@@ -56,21 +56,46 @@ pub struct CtmWeights {
 }
 
 impl CtmWeights {
+    /// Legacy constructor: every internal layer seeds its init RNG
+    /// from its DIMENSIONS (and the start-state RNG is a fixed 42), so
+    /// two regions built from an identical `CtmConfig` come out
+    /// byte-identical — weights, sync topology, U-Net, everything.
+    /// Multi-region brains should use `new_seeded` with a per-region
+    /// seed; this stays for byte-compat with single-CTM paths.
     pub fn new(config: CtmConfig, raw_input_dim: usize) -> Self {
+        Self::new_impl(config, raw_input_dim, None)
+    }
+
+    /// Like `new`, but every internal init RNG is keyed off `seed`
+    /// (mixed per tensor role), so identically-configured instances
+    /// start with distinct weights AND distinct random sync pairings.
+    pub fn new_seeded(config: CtmConfig, raw_input_dim: usize, seed: u64) -> Self {
+        Self::new_impl(config, raw_input_dim, Some(seed))
+    }
+
+    fn new_impl(config: CtmConfig, raw_input_dim: usize, seed: Option<u64>) -> Self {
+        use modgrad_compute::neuron::mix_seed;
         let d = config.d_model;
         let m = config.memory_length;
         let h = config.memory_hidden_dims;
+        // Per-tensor seed: legacy dimension-derived when unseeded,
+        // mixed-from-instance-seed otherwise.
+        let tensor_seed = |tag: u64, legacy: u64| -> u64 {
+            match seed { Some(s) => mix_seed(s, tag), None => legacy }
+        };
 
         // NLM stages
         let (nlm1_out, nlm_stage2) = if config.deep_nlms {
-            (2 * h, Some(SuperLinear::new(d, h, 2)))
+            (2 * h, Some(SuperLinear::new_seeded(d, h, 2,
+                tensor_seed(1, (d * h * 2) as u64))))
         } else {
             (2, None)
         };
-        let nlm_stage1 = SuperLinear::new(d, m, nlm1_out);
+        let nlm_stage1 = SuperLinear::new_seeded(d, m, nlm1_out,
+            tensor_seed(2, (d * m * nlm1_out) as u64));
 
         // Start states: uniform init matching PyTorch default
-        let mut rng = SimpleRng::new(42);
+        let mut rng = SimpleRng::new(tensor_seed(3, 42));
         let bound1 = 1.0 / (d as f32).sqrt();
         let start_activated: Vec<f32> = (0..d)
             .map(|_| (rng.next_f32() * 2.0 - 1.0) * bound1).collect();
@@ -96,30 +121,39 @@ impl CtmWeights {
         let decay_params_out = vec![1.0; config.n_synch_out];
         let decay_params_action = vec![1.0; config.n_synch_action];
 
-        Self {
-            synapse: SynapseUNet::new(
+        // Legacy Linear seeds are `in ^ out` (see `Linear::new`).
+        let lin = |ind: usize, outd: usize, tag: u64| -> Linear {
+            Linear::new_seeded(ind, outd, tensor_seed(tag, ind as u64 ^ outd as u64))
+        };
+        let synapse = match seed {
+            Some(s) => SynapseUNet::new_seeded(
                 config.synapse_in_dim(), config.d_model,
-                config.synapse_depth, config.min_width,
-            ),
+                config.synapse_depth, config.min_width, mix_seed(s, 4)),
+            None => SynapseUNet::new(
+                config.synapse_in_dim(), config.d_model,
+                config.synapse_depth, config.min_width),
+        };
+        Self {
+            synapse,
             nlm_stage1,
             nlm_stage2,
             start_activated,
             start_trace,
-            kv_proj: Linear::new(raw_input_dim, config.d_input),
+            kv_proj: lin(raw_input_dim, config.d_input, 5),
             kv_ln_gamma: vec![1.0; config.d_input],
             kv_ln_beta: vec![0.0; config.d_input],
-            q_proj: Linear::new(config.synch_size_action(), config.d_input),
-            mha_in_proj: Linear::new(config.d_input, 3 * config.d_input),
-            mha_out_proj: Linear::new(config.d_input, config.d_input),
+            q_proj: lin(config.synch_size_action(), config.d_input, 6),
+            mha_in_proj: lin(config.d_input, 3 * config.d_input, 7),
+            mha_out_proj: lin(config.d_input, config.d_input, 8),
             sync_out_left,
             sync_out_right,
             sync_action_left,
             sync_action_right,
             decay_params_out,
             decay_params_action,
-            output_proj: Linear::new(config.synch_size_out(), config.out_dims),
+            output_proj: lin(config.synch_size_out(), config.out_dims, 9),
             exit_gate: if config.exit_strategy.has_gate() {
-                Some(Linear::new(config.synch_size_out(), 1))
+                Some(lin(config.synch_size_out(), 1, 10))
             } else {
                 None
             },
