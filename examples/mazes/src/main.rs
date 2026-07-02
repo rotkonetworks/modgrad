@@ -1106,6 +1106,188 @@ fn run_rl(
 // 8-REGION BRAIN MODE
 // ═══════════════════════════════════════════════════════════════
 
+// ─── Batched-GEMM brain training (typed tensor cascade) ─────────────────────
+//
+// The per-sample `run_brain` loop is a matrix×VECTOR pattern: each weight is
+// loaded once and used once, so wide brains are memory-bandwidth bound. This
+// path (task #36) converts the weights to the typed tensor cascade once and runs
+// ONE batched forward+backward per step — the matvecs become weight-reusing
+// GEMMs (matrix×matrix), which is compute-bound and far faster on wide brains.
+// Bit-exact with the scalar path (see modgrad-ctm batched-vs-scalar tests).
+
+/// Copy a trained typed brain back into untyped `RegionalWeights` for export.
+/// Mirrors `RegionalWeightsTyped::from_untyped` in reverse. Ported from
+/// `penumbra_arena::checkpoint::typed_to_untyped` (CPU-concrete).
+fn typed_to_untyped_cpu(
+    typed: &modgrad_ctm::graph::RegionalWeightsTyped<modgrad_device::backend::tensor::Cpu>,
+) -> RegionalWeights {
+    let v = |t: &modgrad_device::backend::tensor::Tensor<modgrad_device::backend::tensor::Cpu>|
+        t.to_vec().expect("Cpu tensor to_vec");
+    let mut out = RegionalWeights::new(typed.config.clone());
+    out.embeddings = v(&typed.embeddings);
+    let n_conn = typed.connection_synapses.len().min(out.connection_synapses.len());
+    for i in 0..n_conn {
+        out.connection_synapses[i].weight = v(&typed.connection_synapses[i].weight);
+        out.connection_synapses[i].bias = v(&typed.connection_synapses[i].bias);
+    }
+    out.obs_proj.weight = v(&typed.obs_proj.weight);
+    out.obs_proj.bias = v(&typed.obs_proj.bias);
+    out.output_proj.weight = v(&typed.output_proj.weight);
+    out.output_proj.bias = v(&typed.output_proj.bias);
+    out.global_decay = v(&typed.global_decay);
+    if let (Some(t), Some(u)) = (typed.outer_exit_gate.as_ref(), out.outer_exit_gate.as_mut()) {
+        u.weight = v(&t.weight);
+        u.bias = v(&t.bias);
+    }
+    let n_regions = typed.regions.len().min(out.regions.len());
+    for r in 0..n_regions {
+        copy_ctm_typed_into_untyped_cpu(&typed.regions[r], &mut out.regions[r]);
+    }
+    out
+}
+
+fn copy_ctm_typed_into_untyped_cpu(
+    t: &modgrad_ctm::weights::CtmWeightsTyped<modgrad_device::backend::tensor::Cpu>,
+    u: &mut modgrad_ctm::weights::CtmWeights,
+) {
+    let v = |x: &modgrad_device::backend::tensor::Tensor<modgrad_device::backend::tensor::Cpu>|
+        x.to_vec().expect("Cpu tensor to_vec");
+    u.kv_proj.weight = v(&t.kv_proj.weight);      u.kv_proj.bias = v(&t.kv_proj.bias);
+    u.q_proj.weight = v(&t.q_proj.weight);        u.q_proj.bias = v(&t.q_proj.bias);
+    u.mha_in_proj.weight = v(&t.mha_in_proj.weight); u.mha_in_proj.bias = v(&t.mha_in_proj.bias);
+    u.mha_out_proj.weight = v(&t.mha_out_proj.weight); u.mha_out_proj.bias = v(&t.mha_out_proj.bias);
+    u.output_proj.weight = v(&t.output_proj.weight); u.output_proj.bias = v(&t.output_proj.bias);
+    if let (Some(tg), Some(ug)) = (t.exit_gate.as_ref(), u.exit_gate.as_mut()) {
+        ug.weight = v(&tg.weight); ug.bias = v(&tg.bias);
+    }
+    u.nlm_stage1.weights = v(&t.nlm_stage1.weights); u.nlm_stage1.biases = v(&t.nlm_stage1.biases);
+    if let (Some(ts), Some(us)) = (t.nlm_stage2.as_ref(), u.nlm_stage2.as_mut()) {
+        us.weights = v(&ts.weights); us.biases = v(&ts.biases);
+    }
+    u.start_activated = v(&t.start_activated);
+    u.start_trace = v(&t.start_trace);
+    u.kv_ln_gamma = v(&t.kv_ln_gamma);   u.kv_ln_beta = v(&t.kv_ln_beta);
+    u.decay_params_out = v(&t.decay_params_out);
+    u.decay_params_action = v(&t.decay_params_action);
+    let cp = |tb: &modgrad_ctm::synapse::SynapseBlockTyped<modgrad_device::backend::tensor::Cpu>,
+              ub: &mut modgrad_ctm::synapse::SynapseBlock| {
+        let v = |x: &modgrad_device::backend::tensor::Tensor<modgrad_device::backend::tensor::Cpu>|
+            x.to_vec().expect("Cpu tensor to_vec");
+        ub.linear.weight = v(&tb.linear.weight); ub.linear.bias = v(&tb.linear.bias);
+        ub.ln_gamma = v(&tb.ln_gamma); ub.ln_beta = v(&tb.ln_beta);
+    };
+    cp(&t.synapse.first_projection, &mut u.synapse.first_projection);
+    let n_down = t.synapse.down_blocks.len().min(u.synapse.down_blocks.len());
+    for i in 0..n_down { cp(&t.synapse.down_blocks[i], &mut u.synapse.down_blocks[i]); }
+    let n_up = t.synapse.up_blocks.len().min(u.synapse.up_blocks.len());
+    for i in 0..n_up { cp(&t.synapse.up_blocks[i], &mut u.synapse.up_blocks[i]); }
+    let n_skip = t.synapse.skip_ln_gamma.len().min(u.synapse.skip_ln_gamma.len())
+        .min(t.synapse.skip_ln_beta.len()).min(u.synapse.skip_ln_beta.len());
+    for i in 0..n_skip {
+        u.synapse.skip_ln_gamma[i] = v(&t.synapse.skip_ln_gamma[i]);
+        u.synapse.skip_ln_beta[i] = v(&t.synapse.skip_ln_beta[i]);
+    }
+}
+
+/// Batched training loop. Trains `w` in place (weights written back for export).
+#[allow(clippy::too_many_arguments)]
+fn train_brain_batched(
+    w: &mut RegionalWeights,
+    encoder: &VisualCortex,
+    loss_fn: &dyn LossFn<Target = [usize]>,
+    steps: usize, batch_size: usize, route_len: usize, maze_size: usize,
+    lr: f32, seed: u64, budget: Option<std::time::Duration>,
+) {
+    use modgrad_ctm::graph::{RegionalWeightsTyped, RegionalAdamWTyped, RegionalGradientsTyped};
+    use modgrad_device::backend::tensor::{Cpu, Tensor as TensorG};
+    use modgrad_ctm::forward::compute_certainty_pub;
+
+    let mut typed = match RegionalWeightsTyped::<Cpu>::from_untyped(w) {
+        Ok(t) => t,
+        Err(e) => { eprintln!("[batched] from_untyped failed: {e:?}"); std::process::exit(1); }
+    };
+    let mut opt = RegionalAdamWTyped::<Cpu>::new(&typed)
+        .expect("RegionalAdamWTyped::new").with_lr(lr).with_clip(5.0);
+    let n_sync = typed.config.n_global_sync;
+    let raw_obs_dim = typed.config.raw_obs_dim;
+    let od = typed.config.out_dims;
+    let mut rng = MazeRng::new(seed);
+    let t_start = std::time::Instant::now();
+    eprintln!("[batched] typed GEMM training: batch={batch_size} raw_obs={raw_obs_dim} out_dims={od}");
+
+    for step in 1..=steps {
+        if let Some(d) = budget {
+            if t_start.elapsed() >= d { eprintln!("(--budget {}s exhausted at step {step})", d.as_secs()); break; }
+        }
+        // 1. sample the batch → flat observations + route targets.
+        let mut obs_flat: Vec<f32> = Vec::with_capacity(batch_size * raw_obs_dim);
+        let mut routes: Vec<Vec<usize>> = Vec::with_capacity(batch_size);
+        while routes.len() < batch_size {
+            let maze = generate_maze(maze_size, &mut rng);
+            if maze.path_length < 3 { continue; }
+            let input = encoder.encode(&render_input(&maze));
+            // The flat regional brain consumes obs via `obs_proj` (in_dim =
+            // raw_obs_dim), i.e. only `observation[..raw_obs_dim]` — exactly what
+            // the per-sample `regional_forward` reads. Feed the same prefix so
+            // the batched path is numerically identical to the scalar one.
+            assert!(input.tokens.len() >= raw_obs_dim,
+                "obs len {} < raw_obs_dim {}", input.tokens.len(), raw_obs_dim);
+            obs_flat.extend_from_slice(&input.tokens[..raw_obs_dim]);
+            let mut route = maze.route.clone();
+            route.truncate(route_len);
+            while route.len() < route_len { route.push(DIR_WAIT); }
+            routes.push(route);
+        }
+        let b = routes.len();
+
+        // 2. batched initial states = b copies of each region's start.
+        let mut ra: Vec<Vec<f32>> = typed.regions.iter()
+            .map(|r| { let sa = r.start_activated.to_vec().unwrap(); (0..b).flat_map(|_| sa.clone()).collect() }).collect();
+        let mut rt: Vec<Vec<f32>> = typed.regions.iter()
+            .map(|r| { let st = r.start_trace.to_vec().unwrap(); (0..b).flat_map(|_| st.clone()).collect() }).collect();
+        let mut ga = vec![0.0f32; b * n_sync];
+        let mut gb = vec![1.0f32; b * n_sync];
+
+        // 3. batched forward.
+        let (preds_b, cache) = typed.regional_forward_typed_batched_with_cache(
+            &obs_flat, &mut ra, &mut rt, &mut ga, &mut gb, b).expect("batched forward");
+        let n_outer = preds_b.len();
+
+        // 4. per-sample route loss → d_preds_b [tick][b × od].
+        let mut d_preds_b: Vec<Vec<f32>> = (0..n_outer).map(|_| vec![0.0f32; b * od]).collect();
+        let mut batch_loss = 0.0f32;
+        let mut first_hits = 0usize;
+        for i in 0..b {
+            let preds_ex: Vec<Vec<f32>> = (0..n_outer).map(|t| preds_b[t][i*od..(i+1)*od].to_vec()).collect();
+            let certs: Vec<[f32; 2]> = preds_ex.iter().map(|p| compute_certainty_pub(p)).collect();
+            let (loss, d_ex) = loss_fn.compute(&preds_ex, &certs, &routes[i]);
+            batch_loss += loss;
+            if let Some(last) = preds_ex.last() {
+                let fp = last[0..N_DIRECTIONS.min(last.len())].iter().enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).map(|(k, _)| k).unwrap_or(0);
+                if fp == routes[i][0] { first_hits += 1; }
+            }
+            for t in 0..n_outer.min(d_ex.len()) {
+                d_preds_b[t][i*od..(i+1)*od].copy_from_slice(&d_ex[t]);
+            }
+        }
+
+        // 5. batched backward + optimiser step.
+        let mut grads = RegionalGradientsTyped::<Cpu>::zeros(&typed).expect("grads zeros");
+        let mut throwaway = TensorG::<Cpu>::zeros(b * raw_obs_dim).expect("throwaway");
+        typed.regional_backward_typed_batched(&cache, &d_preds_b, &mut grads, &mut throwaway)
+            .expect("batched backward");
+        opt.step(&mut typed, &mut grads).expect("opt.step");
+
+        if step % 100 == 0 || step == steps {
+            eprintln!("step {step:5}: loss={:.3} first={:.1}%",
+                batch_loss / b as f32, first_hits as f32 / b as f32 * 100.0);
+        }
+    }
+
+    *w = typed_to_untyped_cpu(&typed);
+}
+
 fn run_brain(
     maze_size: usize, ticks: usize, steps: usize, route_len: usize,
     lr: f32, seed: u64, batch_size: usize, imagination: bool, pain_mode: bool,
@@ -1299,6 +1481,18 @@ fn run_brain(
     let mut first_step_total = 0usize;
     let mut steps_completed = 0usize;
 
+    // Batched-GEMM fast path for the common size-selector case (flat brain, no
+    // top-down / GHL-retina / frozen / multiscale / pain / fixed-bank features).
+    // Bit-exact with the per-sample loop but far faster on wide brains. Escape
+    // hatch: BRAIN_NOBATCH=1 forces the scalar per-sample path below.
+    let use_batched = std::env::var("BRAIN_BATCHED").is_ok()
+        && !topdown && !ghl_retina && frozen_model.is_none()
+        && !multiscale && !pain_mode && train_bank.is_none();
+    if use_batched {
+        train_brain_batched(&mut w, &encoder, loss_fn, steps, batch_size,
+            route_len, maze_size, lr, seed, budget);
+        steps_completed = steps;
+    } else {
     for step in 1..=steps {
         if let Some(d) = budget {
             if t_train_start.elapsed() >= d {
@@ -1589,6 +1783,7 @@ fn run_brain(
             }
         }
     }
+    } // end !use_batched per-sample loop
 
     // Evaluation
     eprintln!("\n--- Evaluation (200 mazes) ---");
