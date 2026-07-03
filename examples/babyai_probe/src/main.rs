@@ -475,7 +475,7 @@ fn study_brain(
     let obs_dim = obs_dim_of(&cortex);
     let mut w = build_brain(obs_dim);
     let mut opt = RegionalAdamW::new(&w).with_lr(lr).with_clip(5.0);
-    let loss_fn = StepwiseCE { n_classes: N_ACTIONS, lookahead: 1 };
+    let loss_fn = StepwiseCE { n_classes: N_ACTIONS, lookahead: 1, supervise_last: false };
     let mut idx: Vec<usize> = (0..train.len()).collect();
     let mut rng: u64 = 0xBABE_FACE_BABE_FACE;
 
@@ -573,7 +573,7 @@ fn study_brain_typed_cpu(
     let mut opt = RegionalAdamWTyped::<Cpu>::new(&typed)
         .expect("RegionalAdamWTyped::new")
         .with_lr(lr).with_clip(5.0);
-    let loss_fn = StepwiseCE { n_classes: N_ACTIONS, lookahead: 1 };
+    let loss_fn = StepwiseCE { n_classes: N_ACTIONS, lookahead: 1, supervise_last: false };
     let mut idx: Vec<usize> = (0..train.len()).collect();
     let mut rng: u64 = 0xBABE_FACE_BABE_FACE;
 

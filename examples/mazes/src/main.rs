@@ -34,7 +34,7 @@ const MAZE_N_CLASSES: usize = 5;
 const MAZE_LOOKAHEAD: usize = 5;
 
 fn maze_loss() -> StepwiseCE {
-    StepwiseCE { n_classes: MAZE_N_CLASSES, lookahead: MAZE_LOOKAHEAD }
+    StepwiseCE { n_classes: MAZE_N_CLASSES, lookahead: MAZE_LOOKAHEAD, supervise_last: true }
 }
 
 /// Construct a retina for maze-sized input. If `--pretrained-retina

@@ -284,7 +284,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     eprintln!("optimizer: {}", optimizer_kind);
 
-    let loss_fn = StepwiseCE { n_classes: N_CLASSES, lookahead: 1 };
+    let loss_fn = StepwiseCE { n_classes: N_CLASSES, lookahead: 1, supervise_last: false };
     let mut idx: Vec<usize> = (0..train.len()).collect();
     let mut rng: u64 = 0xCAFE_BABE;
 

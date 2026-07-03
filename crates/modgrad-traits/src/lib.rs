@@ -442,6 +442,14 @@ pub struct StepwiseCE {
     /// Curriculum lookahead: train positions `0 .. correct_prefix + lookahead`.
     /// Set to `>= seq_len` to disable the curriculum; avoid 0 (stalls).
     pub lookahead: usize,
+    /// Also supervise the FINAL tick. Deployment readouts (`--export`
+    /// held-out eval, the wasm demo) read `predictions.last()`, but the
+    /// baseline puts gradient only on the min-CE + max-certainty ticks —
+    /// on wide brains those drift away from the last tick, so deployed
+    /// accuracy falls while training metrics climb (observed: cortex-128
+    /// in-loop 89% vs last-tick held-out 59.5%). Opt-in so the baseline
+    /// recipe stays unchanged where it already works.
+    pub supervise_last: bool,
 }
 
 impl LossFn for StepwiseCE {
@@ -516,14 +524,21 @@ impl LossFn for StepwiseCE {
         let masked_loss = |t: usize| -> f32 {
             per_tick_pos_loss[t][..train_upto].iter().sum::<f32>() / train_upto.max(1) as f32
         };
-        let loss = (masked_loss(min_tick) + masked_loss(cert_tick)) / 2.0;
+        // Winner ticks: min-CE + max-certainty, plus (opt-in) the final
+        // tick so training matches the deployed `predictions.last()` readout.
+        let last_tick = k - 1;
+        let mut ticks: Vec<usize> = vec![min_tick, cert_tick];
+        if self.supervise_last && !ticks.contains(&last_tick) {
+            ticks.push(last_tick);
+        }
+        let loss = ticks.iter().map(|&t| masked_loss(t)).sum::<f32>() / ticks.len() as f32;
 
-        // Gradients: 0.5/train_upto scaling so each winner tick contributes
-        // half the magnitude; positions past `train_upto` and all non-winner
-        // ticks stay zero.
+        // Gradients: 1/(n_ticks·train_upto) scaling so each winner tick
+        // contributes an equal share; positions past `train_upto` and all
+        // non-winner ticks stay zero.
         let mut d_preds = vec![vec![0.0f32; out_dim]; k];
-        for &tick in &[min_tick, cert_tick] {
-            let scale = 0.5 / train_upto.max(1) as f32;
+        let scale = 1.0 / (ticks.len() as f32 * train_upto.max(1) as f32);
+        for &tick in &ticks {
             for (pos, grad) in per_tick_pos_grad[tick][..train_upto].iter().enumerate() {
                 let offset = pos * nc;
                 for (c, &g) in grad.iter().enumerate() {
