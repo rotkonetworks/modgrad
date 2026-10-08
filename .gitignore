@@ -92,3 +92,8 @@ models/
 schema/
 schemas/
 cifar10_classes.txt
+
+# Large local datasets (regenerable; never commit)
+examples/bezier_fit/data/
+.sweep_*/
+benchmarks/**/*.pkl

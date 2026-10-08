@@ -8,6 +8,8 @@ members = [
     "crates/modgrad-persist",
     "crates/modgrad-compute",
     "crates/modgrad-ctm",
+    "crates/modgrad-sheaf",
+    "crates/modgrad-autograd",
     "crates/modgrad-wasm",
     "crates/modgrad-ffn",
     "crates/modgrad-memory",
@@ -61,6 +63,7 @@ members = [
     "examples/penumbra_arena",
     "debugger",
     "extra/remu",
+    "examples/bezier_fit",
 ]
 
 [package]
