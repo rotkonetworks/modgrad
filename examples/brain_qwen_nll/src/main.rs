@@ -273,13 +273,20 @@ fn main() {
         },
         None => args.text.clone(),
     };
-    let token_ids: Vec<i64> = match tokenizer.encode(&text) {
+    let mut token_ids: Vec<i64> = match tokenizer.encode(&text) {
         Ok(ids) => ids.into_iter().map(|id| id as i64).collect(),
         Err(e) => {
             eprintln!("brain_qwen_nll: encode failed: {e}");
             return;
         }
     };
+    // The RoPE table and KV cache hold `max_seq` positions; a longer text
+    // used to index past them and panic in `RotaryEmbedding::apply`.
+    if token_ids.len() > args.max_seq {
+        eprintln!("brain_qwen_nll: truncating {} tokens to max_seq={}",
+            token_ids.len(), args.max_seq);
+        token_ids.truncate(args.max_seq);
+    }
     let n = token_ids.len();
     if n < 2 {
         eprintln!("brain_qwen_nll: need ≥2 tokens, got {n} — extend --text");
