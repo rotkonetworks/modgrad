@@ -7,6 +7,8 @@ pub mod snac_loader;
 pub mod fsq;
 pub mod ngram_hash;
 pub mod retina;
+pub mod mlp;
+pub mod boundary;
 pub mod cifar;
 pub mod librispeech;
 pub mod stl10;

@@ -27,10 +27,15 @@ parallel = [
 [dependencies]
 modgrad-ctm = { path = "../modgrad-ctm", default-features = false }
 modgrad-codec = { path = "../modgrad-codec", default-features = false }
+# Sheaf-ADMM generalizing maze solver + its native autodiff engine (BPTT), plus
+# the optimizer (default-features off → just `optim`, no native-only ctrlc/fs).
+modgrad-sheaf = { path = "../modgrad-sheaf" }
+modgrad-autograd = { path = "../modgrad-autograd" }
+modgrad-training = { path = "../modgrad-training", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde-wasm-bindgen = "0.6"
-wasm-bindgen = "0.2"
+wasm-bindgen = "0.2.126"
 
 # Multithreaded (`parallel` feature) only. `rayon` for the thread-pool API the
 # regional forward dispatches over; `wasm-bindgen-rayon` for the browser-side

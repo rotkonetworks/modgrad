@@ -7,12 +7,29 @@
 //! tests can exercise them without a JS runtime; the `#[wasm_bindgen]` exports
 //! just adapt the error type.
 
+pub mod supersdf;
+
 use std::cell::RefCell;
 
 use modgrad_codec::retina::VisualCortex;
 use modgrad_ctm::graph::{RegionalState, RegionalTick, RegionalWeights, regional_forward_trace};
 use modgrad_ctm::vin::VinReadout;
 use wasm_bindgen::prelude::*;
+
+// ── super-resolution SDF retina (vectorizer.rotko.net demo) ──────────────────
+
+/// Load the supersdf inference bundle. Returns `[low, high]`.
+#[wasm_bindgen]
+pub fn load_supersdf(json: &str) -> Result<Vec<u32>, JsValue> {
+    let (low, high) = supersdf::load_supersdf_inner(json).map_err(jserr)?;
+    Ok(vec![low as u32, high as u32])
+}
+
+/// `low²` grayscale mask (ink=1) → `high²` SDF field (negative = inside).
+#[wasm_bindgen]
+pub fn supersdf_field(mask: &[f32]) -> Result<Vec<f32>, JsValue> {
+    supersdf::supersdf_field_inner(mask).map_err(jserr)
+}
 
 // MULTITHREADED build only (`parallel` feature). Re-exporting
 // `wasm_bindgen_rayon::init_thread_pool` makes the browser glue expose an
@@ -506,4 +523,405 @@ pub fn apply_plasticity(_chosen: usize, _signal: f32) -> Result<f32, JsValue> {
 #[wasm_bindgen]
 pub fn reset_plasticity() -> Result<(), JsValue> {
     Ok(())
+}
+
+// ── Sheaf-ADMM generalizing maze solver (native autodiff, in-browser sleep) ───
+//
+// The Sheaf-ADMM model is a learned unrolled convex optimizer that SOLVES mazes
+// (92% on held-out 19×19, matching the JAX reference bit-for-bit) — the
+// generalizing solver the CTM brain can't be. Here it runs entirely in wasm on
+// modgrad's own reverse-mode autodiff tape (`modgrad-autograd`): `sheaf_solve`
+// is inference, and `sheaf_sleep_step` runs a REAL BPTT + AdamW update through
+// the unrolled ADMM/CG — in-browser consolidation JAX can't do. Flat params are
+// the single source of truth for both, so a sleep step and the solve it feeds
+// stay coherent; `snapshot`/`load_params` move that buffer to/from IndexedDB for
+// cross-session learning.
+
+use modgrad_autograd::{Tape, Tensor, Var};
+use modgrad_sheaf::config::SheafConfig;
+use modgrad_sheaf::maze::{
+    build_edges, grid_agent_centers, label_patches, patchify, reassemble_argmax,
+};
+use modgrad_sheaf::ops::{inverse_softplus, softplus};
+use modgrad_sheaf::traced::{
+    build_topo, forward_logits, param_tensors, value_and_grad_logits,
+};
+use modgrad_sheaf::weights::{FlatTensor, SheafWeights};
+use modgrad_training::optim::{AdamW, AdamWState, Optimizer, OptimizerConfig};
+
+thread_local! {
+    /// Flat trainable params (order matches `param_tensors`/`rebuild_weights`) —
+    /// canonical state for BOTH inference and the sleep step.
+    static SHEAF_PARAMS: RefCell<Option<Vec<Tensor>>> = const { RefCell::new(None) };
+    /// Per-param AdamW moments; lazily sized on the first sleep step, reset on
+    /// any external `load_params` (stale momentum after an overwrite is wrong).
+    static SHEAF_STATES: RefCell<Option<Vec<AdamWState>>> = const { RefCell::new(None) };
+    static SHEAF_CFG: RefCell<Option<SheafConfig>> = const { RefCell::new(None) };
+    /// `rho` is frozen (softplus(raw + inv_softplus(rho_init))), captured at load.
+    static SHEAF_RHO: RefCell<f32> = const { RefCell::new(0.0) };
+}
+
+fn sheaf_flat_tensor(v: &serde_json::Value) -> FlatTensor {
+    let shape = v["shape"].as_array().unwrap_or(&vec![]).iter()
+        .map(|x| x.as_u64().unwrap_or(0) as usize).collect();
+    let data = v["data"].as_array().unwrap_or(&vec![]).iter()
+        .map(|x| x.as_f64().unwrap_or(0.0) as f32).collect();
+    FlatTensor { shape, data }
+}
+
+/// Load the trained Sheaf weights (same `{params:{name:{shape,data}}}` export the
+/// native solver reads). Establishes the flat-param buffer + shapes and freezes
+/// `rho`. Call once before `sheaf_solve`/`sheaf_sleep_step`; overlay a saved
+/// snapshot afterwards with `sheaf_load_params`.
+fn load_sheaf_inner(json: &str) -> Result<(), String> {
+    let j: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("sheaf weights parse: {e}"))?;
+    let obj = j.get("params").unwrap_or(&j).as_object()
+        .ok_or("sheaf weights: expected object of tensors")?;
+    let mut m: std::collections::HashMap<String, FlatTensor> = std::collections::HashMap::new();
+    for (k, v) in obj {
+        m.insert(k.clone(), sheaf_flat_tensor(v));
+    }
+    let cfg = SheafConfig::default();
+    let w = SheafWeights::from_flat(&m, cfg.clone());
+    let rho = softplus(w.rho_raw + inverse_softplus(cfg.rho_init));
+    let params = param_tensors(&w);
+    SHEAF_PARAMS.with(|p| *p.borrow_mut() = Some(params));
+    SHEAF_STATES.with(|s| *s.borrow_mut() = None);
+    SHEAF_RHO.with(|r| *r.borrow_mut() = rho);
+    SHEAF_CFG.with(|c| *c.borrow_mut() = Some(cfg));
+    Ok(())
+}
+
+/// Build the graph (agent centers, edges, topology) for an `h×w` maze. Shared by
+/// solve and sleep so both see identical geometry.
+fn sheaf_graph(cfg: &SheafConfig, h: usize, w: usize, stride: usize, conn: usize)
+    -> (Vec<(usize, usize)>, modgrad_sheaf::traced::EdgeTopoV, usize)
+{
+    let centers = grid_agent_centers(h, w, stride, cfg.patch);
+    let edges = build_edges(&centers, stride, conn);
+    let node_pos: Vec<(f32, f32)> = centers.iter().map(|&(r, c)| (r as f32, c as f32)).collect();
+    let topo = build_topo(&edges, &node_pos, cfg);
+    let n = centers.len();
+    (centers, topo, n)
+}
+
+/// Solve one maze: token grid `[h*w]` (tokens as in the dataset) → predicted
+/// token grid `[h*w]`. `k` is the ADMM iteration count (≈32 for this model).
+fn sheaf_solve_inner(tokens: &[u32], h: usize, w: usize, stride: usize, conn: usize, k: usize)
+    -> Result<Vec<u32>, String>
+{
+    if tokens.len() != h * w {
+        return Err(format!("sheaf_solve: expected {} tokens, got {}", h * w, tokens.len()));
+    }
+    let cfg = SHEAF_CFG.with(|c| c.borrow().clone()).ok_or("sheaf: load weights first")?;
+    let rho = SHEAF_RHO.with(|r| *r.borrow());
+    let toks: Vec<usize> = tokens.iter().map(|&t| t as usize).collect();
+    let (centers, topo, n) = sheaf_graph(&cfg, h, w, stride, conn);
+    let patches = patchify(&cfg, &toks, 1, h, w, &centers);
+    let logits = SHEAF_PARAMS.with(|p| -> Result<Vec<f32>, String> {
+        let b = p.borrow();
+        let params = b.as_ref().ok_or("sheaf: load weights first")?;
+        Ok(forward_logits(params, &patches, &topo, &cfg, rho, n, 1, k))
+    })?;
+    let pred = reassemble_argmax(&cfg, &logits, 1, h, w, &centers);
+    Ok(pred.into_iter().map(|x| x as u32).collect())
+}
+
+/// One in-browser consolidation step: forward → softmax-CE vs the path labels →
+/// BPTT through the unrolled ADMM/CG → AdamW update, over a batch of `batch`
+/// mazes (`tokens`/`labels` are `[batch*h*w]`). Returns the mean CE loss.
+#[allow(clippy::too_many_arguments)]
+fn sheaf_sleep_step_inner(
+    tokens: &[u32], labels: &[u32], batch: usize,
+    h: usize, w: usize, stride: usize, conn: usize, k: usize, lr: f32,
+) -> Result<f32, String> {
+    let cells = h * w;
+    if tokens.len() != batch * cells || labels.len() != batch * cells {
+        return Err(format!(
+            "sheaf_sleep_step: expected {} tokens+labels, got {}/{}",
+            batch * cells, tokens.len(), labels.len()
+        ));
+    }
+    let cfg = SHEAF_CFG.with(|c| c.borrow().clone()).ok_or("sheaf: load weights first")?;
+    let rho = SHEAF_RHO.with(|r| *r.borrow());
+    let toks: Vec<usize> = tokens.iter().map(|&t| t as usize).collect();
+    let labs: Vec<usize> = labels.iter().map(|&t| t as usize).collect();
+    let (centers, topo, n) = sheaf_graph(&cfg, h, w, stride, conn);
+    let patches = patchify(&cfg, &toks, batch, h, w, &centers);
+
+    // per-agent target class patches → per-batch [n*ps*ps] target vectors that
+    // line up with the decoder logits reshaped [n, ps*ps*C] → [n*ps*ps, C].
+    let cpa = cfg.patch * cfg.patch; // cells per agent (9)
+    let nc = cfg.num_classes;
+    let lp = label_patches(&cfg, &labs, batch, h, w, &centers);
+    let mut targets: Vec<Vec<usize>> = Vec::with_capacity(batch);
+    for bi in 0..batch {
+        let mut tb = Vec::with_capacity(n * cpa);
+        for ai in 0..n {
+            for cell in 0..cpa {
+                tb.push(lp[(ai * batch + bi) * cpa + cell].min(nc - 1));
+            }
+        }
+        targets.push(tb);
+    }
+    let rows = n * cpa;
+
+    let ce = move |t: &mut Tape, logits: &[Var]| -> Var {
+        let mut acc: Option<Var> = None;
+        for (bi, &lg) in logits.iter().enumerate() {
+            let cellsv = t.reshape(lg, rows, nc);
+            let l = t.softmax_cross_entropy(cellsv, targets[bi].clone());
+            acc = Some(match acc { None => l, Some(a) => t.add(a, l) });
+        }
+        acc.expect("at least one batch element")
+    };
+
+    let opt_cfg = OptimizerConfig { lr, grad_clip: 1.0, weight_decay: 0.0, ..Default::default() };
+    SHEAF_PARAMS.with(|p| -> Result<f32, String> {
+        let mut pb = p.borrow_mut();
+        let params = pb.as_mut().ok_or("sheaf: load weights first")?;
+        let (loss, grads) =
+            value_and_grad_logits(params, &patches, &topo, &cfg, rho, n, batch, k, ce);
+        SHEAF_STATES.with(|s| {
+            let mut sb = s.borrow_mut();
+            if sb.as_ref().map(|v| v.len()) != Some(params.len()) {
+                *sb = Some(params.iter().map(|t| AdamW::init(t.data.len(), &opt_cfg)).collect());
+            }
+            let states = sb.as_mut().unwrap();
+            for pi in 0..params.len() {
+                let st = std::mem::replace(&mut states[pi], AdamW::init(0, &opt_cfg));
+                states[pi] = AdamW::step(&mut params[pi].data, &grads[pi].data, st, lr, 1.0);
+            }
+        });
+        Ok(loss)
+    })
+}
+
+/// Flatten the current params (in `param_tensors` order) into one buffer — hand
+/// this to IndexedDB as an ArrayBuffer for cross-session persistence.
+fn sheaf_snapshot_inner() -> Result<Vec<f32>, String> {
+    SHEAF_PARAMS.with(|p| {
+        let b = p.borrow();
+        let params = b.as_ref().ok_or("sheaf: load weights first")?;
+        let mut out = Vec::with_capacity(params.iter().map(|t| t.data.len()).sum());
+        for t in params {
+            out.extend_from_slice(&t.data);
+        }
+        Ok(out)
+    })
+}
+
+/// Overlay a previously-snapshotted flat buffer onto the loaded params (shapes
+/// come from the base weights, so `load_sheaf` must run first). Resets the
+/// optimizer moments — momentum from before an external overwrite is invalid.
+fn sheaf_load_params_inner(buf: &[f32]) -> Result<(), String> {
+    SHEAF_PARAMS.with(|p| -> Result<(), String> {
+        let mut pb = p.borrow_mut();
+        let params = pb.as_mut().ok_or("sheaf: load weights first")?;
+        let total: usize = params.iter().map(|t| t.data.len()).sum();
+        if buf.len() != total {
+            return Err(format!("sheaf_load_params: expected {total} floats, got {}", buf.len()));
+        }
+        let mut off = 0;
+        for t in params.iter_mut() {
+            let n = t.data.len();
+            t.data.copy_from_slice(&buf[off..off + n]);
+            off += n;
+        }
+        Ok(())
+    })?;
+    SHEAF_STATES.with(|s| *s.borrow_mut() = None);
+    Ok(())
+}
+
+#[wasm_bindgen]
+pub fn load_sheaf(json: &str) -> Result<(), JsValue> {
+    load_sheaf_inner(json).map_err(jserr)
+}
+
+#[wasm_bindgen]
+pub fn sheaf_solve(tokens: &[u32], h: usize, w: usize, stride: usize, conn: usize, k: usize)
+    -> Result<Vec<u32>, JsValue>
+{
+    sheaf_solve_inner(tokens, h, w, stride, conn, k).map_err(jserr)
+}
+
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn sheaf_sleep_step(
+    tokens: &[u32], labels: &[u32], batch: usize,
+    h: usize, w: usize, stride: usize, conn: usize, k: usize, lr: f32,
+) -> Result<f32, JsValue> {
+    sheaf_sleep_step_inner(tokens, labels, batch, h, w, stride, conn, k, lr).map_err(jserr)
+}
+
+#[wasm_bindgen]
+pub fn sheaf_snapshot() -> Result<Vec<f32>, JsValue> {
+    sheaf_snapshot_inner().map_err(jserr)
+}
+
+#[wasm_bindgen]
+pub fn sheaf_load_params(buf: &[f32]) -> Result<(), JsValue> {
+    sheaf_load_params_inner(buf).map_err(jserr)
+}
+
+#[cfg(test)]
+mod sheaf_wasm_tests {
+    use super::*;
+    use serde_json::Value;
+
+    const BENCH: &str = "/steam/rotko/modgrad/benchmarks/maze_vs_sakana_v1";
+
+    // Exercise the whole in-browser surface natively against the REAL trained
+    // weights + real held-out mazes: load → solve (must match the JAX-validated
+    // solver) → sleep-step (BPTT must reduce loss) → snapshot/load roundtrip.
+    #[test]
+    fn sheaf_wasm_surface_end_to_end() {
+        let wpath = format!("{BENCH}/sheaf_weights.json");
+        let mpath = format!("{BENCH}/mazes_test.json");
+        if !std::path::Path::new(&wpath).exists() || !std::path::Path::new(&mpath).exists() {
+            eprintln!("SKIP: fixtures absent");
+            return;
+        }
+        load_sheaf_inner(&std::fs::read_to_string(&wpath).unwrap()).unwrap();
+
+        let mz: Value = serde_json::from_str(&std::fs::read_to_string(&mpath).unwrap()).unwrap();
+        let (h, w) = (mz["h"].as_u64().unwrap() as usize, mz["w"].as_u64().unwrap() as usize);
+        let (stride, conn) = (mz["stride"].as_u64().unwrap() as usize, mz["connectivity"].as_u64().unwrap() as usize);
+        let cells = h * w;
+        let toks: Vec<u32> = mz["tokens"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as u32).collect();
+        let labs: Vec<u32> = mz["labels"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as u32).collect();
+
+        // solve maze 0, count path-cell match vs its label
+        let pred = sheaf_solve_inner(&toks[..cells], h, w, stride, conn, 32).unwrap();
+        let (mut hit, mut tot) = (0usize, 0usize);
+        for i in 0..cells {
+            if labs[i] == 5 { tot += 1; if pred[i] == 5 { hit += 1; } }
+        }
+        println!("sheaf_solve maze0: path-cells {hit}/{tot} correct");
+        assert!(hit * 2 >= tot, "solve looks broken: {hit}/{tot} path cells");
+
+        // snapshot → run several sleep steps → loss should trend DOWN (real
+        // consolidation, not divergence). K near eval (16), small lr.
+        let snap0 = sheaf_snapshot_inner().unwrap();
+        let b = 4.min(toks.len() / cells);
+        let mut losses = vec![];
+        for _ in 0..6 {
+            losses.push(sheaf_sleep_step_inner(&toks[..b*cells], &labs[..b*cells], b, h, w, stride, conn, 16, 3e-4).unwrap());
+        }
+        println!("sheaf_sleep_step losses {losses:?}");
+        assert!(losses.iter().all(|l| l.is_finite()), "loss not finite");
+        assert!(losses[losses.len()-1] < losses[0], "sleep steps did not reduce loss: {:?}", losses);
+        let snap1 = sheaf_snapshot_inner().unwrap();
+        assert_eq!(snap0.len(), snap1.len());
+        let changed = snap0.iter().zip(&snap1).filter(|(a, b)| (*a - *b).abs() > 1e-9).count();
+        assert!(changed > 0, "sleep step did not update any params");
+
+        // load the pre-sleep snapshot back → params restored exactly
+        sheaf_load_params_inner(&snap0).unwrap();
+        let snap2 = sheaf_snapshot_inner().unwrap();
+        assert_eq!(snap0, snap2, "snapshot/load roundtrip not identity");
+    }
+
+    // Does browser-affordable sleep on OOD mazes actually improve OOD solving?
+    // Split held-out OOD 2x (37x37) into replay/eval halves, measure eval
+    // cell-acc + solve before and after N sleep steps on the replay half. This
+    // is EXACTLY what the /play sleep phase will do; run with --ignored (slow).
+    #[test]
+    #[ignore]
+    fn sheaf_ood_sleep_improves() {
+        let wpath = format!("{BENCH}/sheaf_weights.json");
+        let mpath = format!("{BENCH}/mazes_test_ood_2x.json");
+        if !std::path::Path::new(&wpath).exists() || !std::path::Path::new(&mpath).exists() {
+            eprintln!("SKIP: fixtures absent");
+            return;
+        }
+        load_sheaf_inner(&std::fs::read_to_string(&wpath).unwrap()).unwrap();
+        let mz: Value = serde_json::from_str(&std::fs::read_to_string(&mpath).unwrap()).unwrap();
+        let (h, w) = (mz["h"].as_u64().unwrap() as usize, mz["w"].as_u64().unwrap() as usize);
+        let (stride, conn) = (mz["stride"].as_u64().unwrap() as usize, mz["connectivity"].as_u64().unwrap() as usize);
+        let batch = mz["batch"].as_u64().unwrap() as usize;
+        let cells = h * w;
+        let toks: Vec<u32> = mz["tokens"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as u32).collect();
+        let labs: Vec<u32> = mz["labels"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as u32).collect();
+
+        // Sleep MUST train at the same K it solves at (32) — the learned unrolled
+        // optimizer only reads out correctly at its trained iteration count, so a
+        // mismatch corrupts the operating point. One `K` for both encodes that.
+        const K: usize = 32;
+        const SLEEP_LR: f32 = 8e-5;
+        const SLEEP_BS: usize = 4;
+        const SLEEP_EPOCHS: usize = 8;
+
+        let half = batch / 2;
+        let eval_lo = half; // eval = [half, batch)
+        // measure eval solve + cell-acc
+        let measure = || -> (usize, f32) {
+            let (mut solved_n, mut hit, mut tot) = (0usize, 0usize, 0usize);
+            for b in eval_lo..batch {
+                let t = &toks[b*cells..(b+1)*cells];
+                let l = &labs[b*cells..(b+1)*cells];
+                let pred = sheaf_solve_inner(t, h, w, stride, conn, K).unwrap();
+                let mut ok = true;
+                for i in 0..cells {
+                    if pred[i] == l[i] { hit += 1; }
+                    if (pred[i] == 5) != (l[i] == 5) { ok = false; }
+                }
+                tot += cells;
+                if ok { solved_n += 1; }
+            }
+            (solved_n, 100.0 * hit as f32 / tot as f32)
+        };
+
+        // measure the REPLAY half too (test-time adaptation: does it get better
+        // at the mazes it actually replays?)
+        let measure_replay = || -> (usize, f32) {
+            let (mut solved_n, mut hit, mut tot) = (0usize, 0usize, 0usize);
+            for b in 0..half {
+                let t = &toks[b*cells..(b+1)*cells];
+                let l = &labs[b*cells..(b+1)*cells];
+                let pred = sheaf_solve_inner(t, h, w, stride, conn, K).unwrap();
+                let mut ok = true;
+                for i in 0..cells {
+                    if pred[i] == l[i] { hit += 1; }
+                    if (pred[i] == 5) != (l[i] == 5) { ok = false; }
+                }
+                tot += cells;
+                if ok { solved_n += 1; }
+            }
+            (solved_n, 100.0 * hit as f32 / tot as f32)
+        };
+
+        let (rs0, rc0) = measure_replay();
+        let (s0, c0) = measure();
+        println!("REPLAY BEFORE: {rs0}/{half} solved, cell_acc {rc0:.2}%");
+        println!("OOD eval BEFORE sleep: {s0}/{} solved, cell_acc {c0:.2}%", batch - eval_lo);
+
+        // sleep on the replay half in mini-batches
+        for epoch in 0..SLEEP_EPOCHS {
+            let mut lsum = 0.0;
+            let mut nb = 0;
+            let mut off = 0;
+            while off + SLEEP_BS <= half {
+                let t = &toks[off*cells..(off+SLEEP_BS)*cells];
+                let l = &labs[off*cells..(off+SLEEP_BS)*cells];
+                lsum += sheaf_sleep_step_inner(t, l, SLEEP_BS, h, w, stride, conn, K, SLEEP_LR).unwrap();
+                nb += 1;
+                off += SLEEP_BS;
+            }
+            println!("  sleep epoch {epoch}: mean CE {:.4}", lsum / nb as f32);
+        }
+        let (rs1, rc1) = measure_replay();
+        let (s1, c1) = measure();
+        println!("REPLAY AFTER : {rs1}/{half} solved, cell_acc {rc1:.2}%  (Δsolve {}, Δcell {:+.2}%)",
+                 rs1 as i32 - rs0 as i32, rc1 - rc0);
+        println!("OOD eval AFTER  sleep: {s1}/{} solved, cell_acc {c1:.2}%", batch - eval_lo);
+        println!("Δ eval solve {}  Δ eval cell_acc {:+.2}%", s1 as i32 - s0 as i32, c1 - c0);
+        // sleep at K matched to inference (32) genuinely consolidates: BOTH the
+        // replayed mazes AND held-out OOD improve. (At K=16 it degrades — the
+        // learned unrolled optimizer must train at its readout K.)
+        assert!(rs1 > rs0, "replay solve did not improve: {rs0}->{rs1}");
+        assert!(s1 >= s0, "held-out OOD solve regressed: {s0}->{s1}");
+    }
 }

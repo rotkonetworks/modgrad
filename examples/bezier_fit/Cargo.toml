@@ -1,0 +1,61 @@
+[package]
+name = "bezier_fit"
+version = "0.1.0"
+edition = "2024"
+description = "Proof-of-life ML boundary-curve fitter: regress cubic-Bezier control points of a shape's boundary from its raster mask, trained on synthetic data. Pure Rust, CPU."
+
+[[bin]]
+name = "bezier_fit"
+path = "src/main.rs"
+
+# Real-glyph data-prep tool (svg-fonts parquet → mask/anchor training pairs).
+# Dev-only; not part of the shipped SDK or the wasm artifact.
+[[bin]]
+name = "prep_data"
+path = "src/prep.rs"
+
+# Baseline viz: real input → VisualCortex encode → adjoint decode. Shows the
+# "pointy eyesight" the V4 curve-bottleneck is meant to fix.
+[[bin]]
+name = "retina_recon"
+path = "src/retina_recon.rs"
+
+# Train the BoundaryHead on the frozen real retina over real glyph data.
+[[bin]]
+name = "train_boundary"
+path = "src/train_boundary.rs"
+
+# Does training a learned decoder de-jaggy the retina reconstruction?
+[[bin]]
+name = "train_recon"
+path = "src/train_recon.rs"
+
+# Geometric autoencoder: V4 → SDF field, encoder trained end-to-end.
+[[bin]]
+name = "train_sdf"
+path = "src/train_sdf.rs"
+
+# DLSS super-resolution: low-res input → frozen retina → implicit field decoder
+# → HIGH-res SDF. Trained on real-image layer crops (embroidery-raster sdf_pairs).
+[[bin]]
+name = "train_supersdf"
+path = "src/train_supersdf.rs"
+
+[dependencies]
+modgrad-codec = { path = "../../crates/modgrad-codec" }
+modgrad-compute = { path = "../../crates/modgrad-compute" }
+modgrad-training = { path = "../../crates/modgrad-training" }
+modgrad-traits = { path = "../../crates/modgrad-traits" }
+modgrad-ctm = { path = "../../crates/modgrad-ctm" }
+serde_json = "1"
+
+# Parquet reader for the HF svg-fonts shards. default-features=false keeps it
+# pure Rust — only the Snappy codec (pure-Rust `snap`), no C zstd/lz4/brotli.
+[dependencies.parquet]
+version = "53"
+default-features = false
+features = ["snap"]
+
+[[bin]]
+name = "prep_supersdf"
+path = "src/prep_supersdf.rs"
