@@ -322,6 +322,8 @@ pub struct RegretReport {
     pub mistake_rate: f64,
     /// Fraction of policy moves equal to the engine's best.
     pub best_move_rate: f64,
+    /// Mean regret of the i-th policy move of the rollouts (later moves saturate once a side is lost).
+    pub mean_regret_by_move_index: Vec<f64>,
 }
 
 /// From each root the policy plays up to `n_moves` of its own moves; the
@@ -334,18 +336,19 @@ pub fn rollout_regret(
     roots: &[Chess],
     n_moves: usize,
 ) -> Result<RegretReport, EngineError> {
-    let per: Vec<Result<(usize, f64, usize, usize), EngineError>> = roots
+    let per: Vec<Result<(usize, f64, usize, usize, Vec<f64>), EngineError>> = roots
         .par_iter()
         .map(|root| {
             let mut p = policy.checkout();
             p.new_game();
-            let r = pool.with(|ev| -> Result<(usize, f64, usize, usize), EngineError> {
+            let r = pool.with(|ev| -> Result<(usize, f64, usize, usize, Vec<f64>), EngineError> {
                 let mut pos = root.clone();
-                let (mut moves, mut regret, mut mistakes, mut best) = (0, 0.0, 0, 0);
+                let (mut moves, mut regret, mut mistakes, mut best, mut drops) = (0, 0.0, 0, 0, vec![]);
                 while moves < n_moves && !pos.is_game_over() {
                     let m = p.choose(&pos);
                     let a = judge.audit(ev, &pos, m)?;
                     regret += a.drop;
+                    drops.push(a.drop);
                     mistakes += a.is_mistake as usize;
                     best += (a.played == a.best) as usize;
                     moves += 1;
@@ -356,7 +359,7 @@ pub fn rollout_regret(
                     let reply = judge.suggestions(ev, &pos, 1)?;
                     pos.play_unchecked(reply[0].mv);
                 }
-                Ok((moves, regret, mistakes, best))
+                Ok((moves, regret, mistakes, best, drops))
             });
             policy.checkin(p);
             r?
@@ -371,10 +374,19 @@ pub fn rollout_regret(
         mean_regret_per_position: 0.0,
         mistake_rate: 0.0,
         best_move_rate: 0.0,
+        mean_regret_by_move_index: vec![],
     };
     let (mut mist, mut best) = (0, 0);
+    let mut by_idx: Vec<(f64, usize)> = vec![];
     for r in per {
-        let (m, g, mi, b) = r?;
+        let (m, g, mi, b, d) = r?;
+        for (i, x) in d.into_iter().enumerate() {
+            if by_idx.len() <= i {
+                by_idx.resize(i + 1, (0.0, 0));
+            }
+            by_idx[i].0 += x;
+            by_idx[i].1 += 1;
+        }
         rep.policy_moves += m;
         rep.total_regret += g;
         mist += mi;
@@ -385,7 +397,28 @@ pub fn rollout_regret(
     rep.mean_regret_per_position = rep.total_regret / roots.len().max(1) as f64;
     rep.mistake_rate = mist as f64 / n;
     rep.best_move_rate = best as f64 / n;
+    rep.mean_regret_by_move_index = by_idx.iter().map(|(s, c)| s / *c as f64).collect();
     Ok(rep)
+}
+
+/// Keep positions whose engine win probability (side to move) lies in [lo, hi].
+/// Regret saturates in decided positions (every move keeps wp near 0 or 1), so
+/// held-out regret sets should be restricted to roughly balanced positions.
+pub fn filter_balanced(pool: &EvalPool, judge: &Judge, positions: &[Chess], lo: f64, hi: f64) -> Result<Vec<Chess>, EngineError> {
+    let keep = pool.par_map(positions, |ev, p| -> Result<bool, EngineError> {
+        if p.is_game_over() {
+            return Ok(false);
+        }
+        let s = judge.suggestions(ev, p, 1)?;
+        Ok(s.first().is_some_and(|s| s.wp >= lo && s.wp <= hi))
+    })?;
+    let mut out = vec![];
+    for (p, k) in positions.iter().zip(keep) {
+        if k? {
+            out.push(p.clone());
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

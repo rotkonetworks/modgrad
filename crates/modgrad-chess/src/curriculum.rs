@@ -368,6 +368,8 @@ pub struct PositionPool {
     mates: Vec<Chess>,
     near_mate_checks: Vec<Chess>,
     stalemates: Vec<Chess>,
+    /// Games that ended in checkmate.
+    mated_games: Vec<usize>,
     cache: Vec<Vec<Chess>>,
 }
 
@@ -411,7 +413,8 @@ impl PositionPool {
             near.extend(n);
             stale.extend(s);
         }
-        PositionPool { games, all, checks, mates, near_mate_checks: near, stalemates: stale, cache }
+        let mated_games = (0..games.len()).filter(|&g| cache[g].last().unwrap().is_checkmate()).collect();
+        PositionPool { games, all, checks, mates, near_mate_checks: near, stalemates: stale, mated_games, cache }
     }
 
     pub fn stats(&self) -> Value {
@@ -465,8 +468,8 @@ impl PositionPool {
         for _ in 0..50 {
             let (g, end) = if task == "is_checkmate" && rng.random_bool(0.5) {
                 // Game-ending mates when available.
-                let mated: Vec<usize> = (0..self.games.len()).filter(|&g| self.cache[g].last().unwrap().is_checkmate()).collect();
-                match mated.choose(rng) {
+
+                match self.mated_games.choose(rng) {
                     Some(&g) => (g, self.cache[g].len() - 1),
                     None => *targets.choose(rng)?,
                 }

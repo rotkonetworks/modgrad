@@ -28,6 +28,8 @@ pub mod eval;
 pub mod faithfulness;
 pub mod judge;
 pub mod policy;
+#[cfg(feature = "syzygy")]
+pub mod tablebase;
 pub mod vocab;
 
 pub use shakmaty;
