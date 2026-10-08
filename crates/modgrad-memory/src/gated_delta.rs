@@ -5,11 +5,17 @@
 //!
 //! ```text
 //! k_t = W_k x_t   q_t = W_q x_t   v_t = W_v x_t
-//! err_t = v_t − S_{t-1} k_t                        # surprise = ∇ of ½‖S k − v‖²
 //! β_t = σ(w_β·x_t)   α_t = σ(w_α·x_t)   g_t = σ(w_g·x_t)
+//! err_t = v_t − α_t·S_{t-1} k_t                    # surprise = −∇ of ½‖S̃ k − v‖², S̃ = α_t S_{t-1}
 //! S_t = α_t·S_{t-1} + β_t·(err_t k_tᵀ)             # gated delta write
+//!     = α_t·S_{t-1}(I − β_t k_t k_tᵀ) + β_t v_t k_tᵀ   (Gated DeltaNet form)
 //! o_t = g_t·(S_t q_t)                              # read, primed by g_t
 //! ```
+//!
+//! Decay first, then a delta-rule step on the decayed state. Along `k`
+//! (`κ = k_tᵀk_t`) the residual after the write is `(1 − β_t κ)·err_t`, so the
+//! write never overshoots while `β_t κ ≤ 1`, whatever `α_t` is (always, for
+//! unit-norm keys, since `β_t < 1`).
 //!
 //! `β_t` is the write strength (step size on the recall-loss gradient), `α_t`
 //! is learned forgetting (weight decay), `g_t` is the priming gate (the
@@ -53,7 +59,7 @@ pub struct GatedDeltaMemory {
 pub struct Recorded {
     /// `o_t = g_t·(S_t q_t)`, one `[d,1]` per tick.
     pub outs: Vec<Var>,
-    /// `err_t = v_t − S_{t-1} k_t`, one `[d,1]` per tick (the surprise signal).
+    /// `err_t = v_t − α_t·S_{t-1} k_t`, one `[d,1]` per tick (the surprise signal).
     pub errs: Vec<Var>,
     pub wk: Var,
     pub wq: Var,
@@ -120,11 +126,13 @@ impl GatedDeltaMemory {
                 tape.sigmoid(z)
             };
 
-            // Surprise: err = v − S_{t-1} k.
+            // Surprise on the decayed state: err = v − α·S_{t-1} k.
             let sk = tape.matmul(s, k); // [d,1]
-            let err = tape.sub(v, sk); // [d,1]
+            let ask = tape.broadcast_scalar_mul(sk, alpha);
+            let err = tape.sub(v, ask); // [d,1]
 
-            // Gated-delta write: S_t = α·S_{t-1} + β·(err kᵀ).
+            // Gated-delta write: S_t = α·S_{t-1} + β·(err kᵀ)
+            //                        = α·S_{t-1}(I − β k kᵀ) + β v kᵀ.
             let kt = tape.transpose(k); // [1,d]
             let outer = tape.matmul(err, kt); // [d,d]
             let write = tape.broadcast_scalar_mul(outer, beta);
@@ -223,9 +231,10 @@ mod tests {
     /// The property the whole layer exists for: within a sequence, the write
     /// **reduces recall loss**. Feed the same observation every tick; the
     /// surprise `‖err_t‖²` must fall monotonically as the association is
-    /// written into `S`. Identity projections (q=k=v=x) + high α (slow forget)
-    /// keep the write below the no-overshoot bound `βκ ≤ α`, so the decrease is
-    /// clean and large — a direct check that "surprise = gradient, write =
+    /// written into `S`. Identity projections (q=k=v=x) give `βκ ≈ 0.74`, under
+    /// the no-overshoot bound `βκ ≤ 1`; high α (slow forget) keeps the floor
+    /// low (`err_∞ = (1−α)/(1−α+αβκ)·v`, ≈ 4% of `v` here), so the decrease
+    /// is clean and large — a direct check that "surprise = gradient, write =
     /// step" actually descends the recall loss.
     #[test]
     fn recall_improves_within_sequence() {
@@ -241,7 +250,7 @@ mod tests {
             wq: ident.clone(),
             wv: ident.clone(),
             wb: vec![1.0; dim],  // β ≈ 0.86 at this x
-            wa: vec![2.0; dim],  // α ≈ 0.97 → slow forget, no overshoot
+            wa: vec![2.0; dim],  // α ≈ 0.97 → slow forget, low error floor
             wg: vec![0.0; dim],  // g = 0.5 (irrelevant to err)
         };
 
