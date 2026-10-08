@@ -523,6 +523,11 @@ pub struct TrainConfig {
     pub gradient_checkpointing: bool,
     /// Max gradient norm for clipping.
     pub max_grad_norm: f32,
+    /// L1 coefficient on the ReLU² MLP activations — the non-gated
+    /// variant of the activation-sparsity recipe (Cetin et al., arXiv
+    /// 2603.23198): adds `act_l1 · (1/L) Σ_l (1/(T·H)) Σ |act_l|` to the
+    /// objective. 0 = off.
+    pub act_l1: f32,
 }
 
 impl Default for TrainConfig {
@@ -533,6 +538,7 @@ impl Default for TrainConfig {
             grad_accum_steps: 1,
             gradient_checkpointing: true,
             max_grad_norm: 1.0,
+            act_l1: 0.0,
         }
     }
 }
@@ -626,6 +632,8 @@ pub struct Trainer {
     pub running_loss: f32,
     /// Total steps completed.
     pub step_count: u64,
+    /// Per-layer MLP activation stats from the last step (L0 / L1).
+    pub last_mlp_stats: Vec<MlpActStats>,
 }
 
 impl Trainer {
@@ -640,6 +648,7 @@ impl Trainer {
             config: train_config,
             running_loss: 0.0,
             step_count: 0,
+            last_mlp_stats: Vec::new(),
         }
     }
 
@@ -675,10 +684,11 @@ impl Trainer {
 
         // Full backward pass
         self.grads.zero();
-        backward_train(
+        backward_train_with(
             &d_logits, token_ids, &saved, offloader, &mut self.grads,
-            config, rope, norm_scale, backend,
+            config, rope, norm_scale, backend, self.config.act_l1,
         );
+        self.last_mlp_stats = saved.mlp_act_stats();
 
         // Clip and step
         let _norm = clip_grad_norm(&mut self.grads, self.config.max_grad_norm);
@@ -723,8 +733,46 @@ pub struct LayerSaved {
     mlp_act: Vec<f32>,
 }
 
+/// Per-layer statistics of the ReLU² MLP activations for one sequence.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MlpActStats {
+    /// Mean over positions of the number of non-zero activations (L0).
+    pub l0_mean: f32,
+    /// Max over positions of the per-position L0.
+    pub l0_max: usize,
+    /// `(1/(T·H)) Σ |act|` — this layer's unweighted L1 term.
+    pub l1: f32,
+}
+
+impl ForwardSaved {
+    /// L0 / L1 of each layer's MLP activations (`relu(fc·x)²`).
+    pub fn mlp_act_stats(&self) -> Vec<MlpActStats> {
+        let n = self.n_positions.max(1);
+        self.layers.iter().map(|ls| {
+            let h = ls.mlp_act.len() / n;
+            let row_l0: Vec<usize> = ls.mlp_act.chunks(h.max(1))
+                .map(|r| r.iter().filter(|&&v| v != 0.0).count()).collect();
+            let l1: f64 = ls.mlp_act.iter().map(|&v| v.abs() as f64).sum();
+            MlpActStats {
+                l0_mean: row_l0.iter().sum::<usize>() as f32 / n as f32,
+                l0_max: row_l0.iter().copied().max().unwrap_or(0),
+                l1: (l1 / ls.mlp_act.len().max(1) as f64) as f32,
+            }
+        }).collect()
+    }
+
+    /// Unweighted penalty `(1/L) Σ_l (1/(T·H)) Σ |act_l|`.
+    pub fn mlp_act_l1(&self) -> f32 {
+        let st = self.mlp_act_stats();
+        if st.is_empty() { return 0.0; }
+        st.iter().map(|s| s.l1).sum::<f32>() / st.len() as f32
+    }
+}
+
 /// All saved state from forward pass.
 pub struct ForwardSaved {
+    /// Sequence length T.
+    n_positions: usize,
     layers: Vec<LayerSaved>,
     /// Post-embed hidden [seq_len * md].
     #[allow(dead_code)] // reserved for embed backward; currently unused
@@ -942,6 +990,7 @@ pub fn forward_train(
     }
 
     let saved = ForwardSaved {
+        n_positions: seq_len,
         layers: layers_saved,
         post_embed,
         final_hidden: normed,
@@ -964,6 +1013,28 @@ pub fn backward_train(
     rope: &RotaryEmbedding,
     norm_scale: &[f32],
     backend: &dyn TransformerOps,
+) {
+    backward_train_with(d_logits, token_ids, saved, offloader, grads,
+        config, rope, norm_scale, backend, 0.0);
+}
+
+/// [`backward_train`] plus the gradient of the MLP activation-L1 penalty
+/// `act_l1 · (1/L) Σ_l (1/(T·H)) Σ |act_l|` ([`TrainConfig::act_l1`]).
+/// `d_logits` from `loss::cross_entropy` are already mean-scaled, so the
+/// injected term is `act_l1 · sign(act) / (T·H·L)` on `d_act`, ahead of
+/// the ReLU² backward (act = relu(u)² ≥ 0, so it lands only where u > 0).
+/// `act_l1 == 0.0` skips it.
+pub fn backward_train_with(
+    d_logits: &[f32],           // [seq_len * vocab]
+    token_ids: &[i64],          // [seq_len] for embedding grad
+    saved: &ForwardSaved,
+    offloader: &WeightOffloader,
+    grads: &mut ModelGradients,
+    config: &super::config::GptConfig,
+    rope: &RotaryEmbedding,
+    norm_scale: &[f32],
+    backend: &dyn TransformerOps,
+    act_l1: f32,
 ) {
     let md = config.model_dim.get();
     let kv_dim = config.num_kv_heads.get() * config.head_dim.get();
@@ -1025,6 +1096,14 @@ pub fn backward_train(
                 lg.mlp_proj_mut(),
                 md, mlp_dim,
             );
+        }
+
+        // ── Activation-L1 gradient ──────────────────────────
+        if act_l1 != 0.0 {
+            let scale = act_l1 / (seq_len * mlp_dim * config.num_layers.get()) as f32;
+            for (d, &a) in d_mlp_act.iter_mut().zip(&ls.mlp_act) {
+                if a > 0.0 { *d += scale; }
+            }
         }
 
         // ── MLP backward: relu² ─────────────────────────────
@@ -1248,4 +1327,119 @@ pub fn clip_grad_norm(grads: &mut ModelGradients, max_norm: f32) -> f32 {
         grads.scale(max_norm / norm);
     }
     norm
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::*;
+    use crate::dims::*;
+    use crate::weights::{BlockWeights, GptWeights};
+    use modgrad_compute::backend::CpuBackend;
+    use modgrad_compute::neuron::SimpleRng;
+
+    fn tiny() -> (GptConfig, WeightOffloader, RotaryEmbedding, Vec<f32>) {
+        let (hd, nh) = (4usize, 2usize);
+        let md = hd * nh;
+        let config = GptConfig {
+            model_dim: ModelDim::new(md),
+            num_heads: NumHeads::new(nh),
+            num_kv_heads: NumKvHeads::new(nh),
+            head_dim: HeadDim::new(hd),
+            num_layers: NumLayers::new(2),
+            vocab_size: VocabSize::new(6),
+            mlp_dim: MlpDim::new(md * 2),
+            max_seq_len: SeqLen::new(8),
+            rope_base: 10000.0,
+            qk_norm_scale: 1.0,
+            use_qk_norm: false,
+            window_pattern: WindowPattern::Full,
+            mlp_activation: MlpActivation::ReluSquared,
+            layer_overrides: Vec::new(),
+            tie_embeddings: false,
+            logit_cap: 0.0,
+            recurrent_steps: 1,
+            has_exit_gate: false,
+            value_embed: ValueEmbedConfig::default(),
+            residual: ResidualConfig {
+                resid_start: 1.0, resid_end: 1.0,
+                x0_start: 0.0, x0_end: 0.0,
+                backout_lambda: 0.0,
+            },
+            smear: SmearConfig::default(),
+            precision: Precision::F32,
+            norm_eps: 1e-5,
+        };
+        let (vocab, mlp) = (6usize, md * 2);
+        let mut rng = SimpleRng::new(11);
+        let mut randn = |n: usize| -> Vec<f32> { (0..n).map(|_| rng.next_normal() * 0.5).collect() };
+        let blocks = (0..2).map(|_| BlockWeights {
+            wq: randn(md * md), wk: randn(md * md), wv: randn(md * md), wo: randn(md * md),
+            mlp_fc: randn(mlp * md), mlp_proj: randn(md * mlp),
+            ve_table: None, ve_gate: None,
+        }).collect();
+        let weights = GptWeights {
+            token_embed: randn(vocab * md),
+            lm_head: randn(vocab * md),
+            final_norm_scale: vec![1.0; md],
+            smear_gate: Vec::new(),
+            blocks,
+        };
+        let off = WeightOffloader::from_weights(weights, &config, 0);
+        let rope = RotaryEmbedding::new(config.head_dim, config.max_seq_len, config.rope_base);
+        (config, off, rope, vec![1.0; md])
+    }
+
+    /// The L1 term's gradient, isolated as `grad(c) − grad(0)`, matches a
+    /// central difference of `c · saved.mlp_act_l1()` on `mlp_fc`.
+    #[test]
+    fn mlp_act_l1_gradient_matches_finite_difference() {
+        let (config, mut off, rope, ns) = tiny();
+        let be = CpuBackend::new();
+        let toks: Vec<i64> = vec![1, 4, 2, 5, 0];
+        let coef = 0.7f32;
+        let vocab = config.vocab_size.get();
+
+        let (logits, saved) = forward_train(&toks, &off, &config, &rope, &ns, &be);
+        let (_l, dl) = crate::loss::cross_entropy(&logits, &toks, vocab);
+        let mut g0 = ModelGradients::new(&config);
+        let mut g1 = ModelGradients::new(&config);
+        backward_train_with(&dl, &toks, &saved, &off, &mut g0, &config, &rope, &ns, &be, 0.0);
+        backward_train_with(&dl, &toks, &saved, &off, &mut g1, &config, &rope, &ns, &be, coef);
+
+        let o = off.offsets;
+        let eps = 1e-3f32;
+        let mut checked = 0;
+        for layer in 0..2 {
+            for k in (o.mlp_fc..o.mlp_proj).step_by(3) {
+                let base = off.layers[layer].data[k];
+                off.layers[layer].data[k] = base + eps;
+                let (_, sp) = forward_train(&toks, &off, &config, &rope, &ns, &be);
+                off.layers[layer].data[k] = base - eps;
+                let (_, sm) = forward_train(&toks, &off, &config, &rope, &ns, &be);
+                off.layers[layer].data[k] = base;
+                let num = coef as f64 * (sp.mlp_act_l1() as f64 - sm.mlp_act_l1() as f64) / (2.0 * eps as f64);
+                let ana = (g1.layers[layer].data[k] - g0.layers[layer].data[k]) as f64;
+                let err = (num - ana).abs() / (1e-3 + 2e-2 * num.abs().max(ana.abs()));
+                assert!(err < 1.0, "layer {layer} fc[{}]: analytic {ana:.6} vs numeric {num:.6}", k - o.mlp_fc);
+                checked += 1;
+            }
+        }
+        assert!(checked > 20);
+    }
+
+    #[test]
+    fn mlp_act_stats_counts_relu_squared_zeros() {
+        let (config, off, rope, ns) = tiny();
+        let be = CpuBackend::new();
+        let toks: Vec<i64> = vec![1, 4, 2, 5, 0];
+        let (_, saved) = forward_train(&toks, &off, &config, &rope, &ns, &be);
+        let st = saved.mlp_act_stats();
+        assert_eq!(st.len(), 2);
+        for s in &st {
+            assert!(s.l0_mean > 0.0 && s.l0_mean < 16.0, "relu² should be partly zero: {s:?}");
+            assert!(s.l0_max <= 16);
+            assert!(s.l1 > 0.0);
+        }
+    }
 }

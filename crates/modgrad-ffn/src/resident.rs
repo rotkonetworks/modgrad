@@ -23,6 +23,15 @@
 //! `normed`), and SiLU+Mul stay device-resident through the MIOpen
 //! activation/op-tensor chain.
 //!
+//! # SiLU gate only
+//!
+//! This path implements `GateAct::Silu` only and has no activation-L1
+//! term. `FfnBlock` does not carry the gate activation (it lives on
+//! `FfnConfig`), so `from_block` cannot detect a `GateAct::Relu` model —
+//! callers holding one must stay on the host path. A ReLU gate would be a
+//! mode switch in step 4, but the L1 gradient needs an elementwise
+//! `sign(h)·c` add in the backward, which has no resident op today.
+//!
 //! # Why a parallel struct, not a feature flag inside `FfnBlock`?
 //!
 //! The host `FfnBlock` is `Serialize + SchemaRead + SchemaWrite`. Adding

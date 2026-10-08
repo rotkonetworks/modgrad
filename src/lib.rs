@@ -136,7 +136,9 @@ pub mod prelude {
     // ─── Architectures ───
     pub use modgrad_ffn::{FfnConfig, FfnWeights, FfnBlock, FfnAdamW,
                           FfnGradients, FfnCache, ffn_train_step,
-                          ffn_forward, ffn_backward, ffn_loss};
+                          ffn_forward, ffn_backward, ffn_loss,
+                          GateAct, FfnTrainOpts, DeadReinit, ActStats,
+                          SparsityWindow, ffn_train_step_with};
     pub use modgrad_ctm::{CtmConfig, CtmWeights, Ctm,
                           CtmCache, CtmGradients, train_step, ctm_forward};
     pub use modgrad_ctm::{RegionalBrain, RegionalCache};

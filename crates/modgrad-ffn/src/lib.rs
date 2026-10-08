@@ -7,6 +7,11 @@
 //! Architecture: embed → [SwiGLU block] × N → unembed.
 //! Each block: x + down(silu(gate(norm(x))) * up(norm(x)))
 //!
+//! Opt-in activation sparsity (Cetin et al., arXiv 2603.23198): a ReLU
+//! gate (`FfnConfig::gate_act`), an L1 penalty on the hidden activations
+//! and dead-gate reinit (`FfnTrainOpts`), with L0 / dead-unit telemetry
+//! (`ActStats`, `SparsityWindow`). Defaults leave the SwiGLU path unchanged.
+//!
 //! Unlike the CTM, this has no recurrence, no attention, no ticks.
 //! Pure feedforward. Trains fast on GPU. Serves as pre-trained language
 //! prior that the CTM cortex routes through.
@@ -28,7 +33,25 @@ pub mod resident;
 #[cfg(feature = "rocm")]
 pub use resident::{FfnBlockResident, FfnBlockScratch};
 
+/// Gate nonlinearity σ in `hidden = σ(gate(x)) * up(x)`.
+///
+/// `Silu` is the original SwiGLU block. `Relu` is the opt-in variant from
+/// Cetin et al., "Sparser, Faster, Lighter Transformer Language Models"
+/// (arXiv 2603.23198): a ReLU gate makes `hidden` exactly zero wherever
+/// the gate pre-activation is ≤ 0, and an L1 penalty on `hidden`
+/// ([`FfnTrainOpts::act_l1`]) pushes more of it there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, SchemaRead, SchemaWrite)]
+pub enum GateAct {
+    #[default]
+    Silu,
+    Relu,
+}
+
 /// FFN cerebellum config.
+///
+/// Wire-format note: `gate_act` is a positional field in the wincode
+/// encoding, so `.bin` checkpoints written before it existed do not load.
+/// JSON checkpoints default it to `Silu`.
 #[derive(Debug, Clone, Serialize, Deserialize, SchemaRead, SchemaWrite)]
 pub struct FfnConfig {
     pub vocab: usize,
@@ -36,29 +59,35 @@ pub struct FfnConfig {
     pub hidden: usize,    // inner FFN dim (typically 4 × d_model)
     pub n_layers: usize,
     pub context: usize,   // max context length (for position embedding)
+    /// Gate nonlinearity. Inference depends on it, so it lives with the
+    /// weights rather than in [`FfnTrainOpts`].
+    #[serde(default)]
+    pub gate_act: GateAct,
 }
 
 impl FfnConfig {
     /// Small: ~5M params for sanity check.
     pub fn small(vocab: usize) -> Self {
-        Self { vocab, d_model: 128, hidden: 512, n_layers: 4, context: 64 }
+        Self { vocab, d_model: 128, hidden: 512, n_layers: 4, context: 64, gate_act: GateAct::Silu }
     }
 
     /// Medium: ~50M params.
     pub fn medium(vocab: usize) -> Self {
-        Self { vocab, d_model: 384, hidden: 1536, n_layers: 8, context: 128 }
+        Self { vocab, d_model: 384, hidden: 1536, n_layers: 8, context: 128, gate_act: GateAct::Silu }
     }
 
     /// Large: ~200M params — real language learning starts here.
     /// Fits comfortably in 8GB VRAM with AdamW (weights 800MB + moments 1.6GB + acts ~1GB = ~4GB).
     pub fn large(vocab: usize) -> Self {
-        Self { vocab, d_model: 1024, hidden: 5120, n_layers: 12, context: 256 }
+        Self { vocab, d_model: 1024, hidden: 5120, n_layers: 12, context: 256, gate_act: GateAct::Silu }
     }
 
     /// XL: ~500M params — pushes 8GB VRAM limits with AdamW (weights 2GB + moments 4GB).
     pub fn xl(vocab: usize) -> Self {
-        Self { vocab, d_model: 1536, hidden: 6144, n_layers: 16, context: 512 }
+        Self { vocab, d_model: 1536, hidden: 6144, n_layers: 16, context: 512, gate_act: GateAct::Silu }
     }
+
+    pub fn with_gate_act(mut self, act: GateAct) -> Self { self.gate_act = act; self }
 }
 
 /// One SwiGLU block with residual + pre-norm.
@@ -183,7 +212,7 @@ pub struct LayerCache {
     pub normed: Vec<f32>,     // after pre-norm:                [N × d_model]
     pub gate_out: Vec<f32>,   // gate(normed):                  [N × hidden]
     pub up_out: Vec<f32>,     // up(normed):                    [N × hidden]
-    pub hidden: Vec<f32>,     // silu(gate) * up:               [N × hidden]
+    pub hidden: Vec<f32>,     // σ(gate) * up:                  [N × hidden]
     pub means: Vec<f32>,      // per-row LN mean:               [N]
     pub inv_stds: Vec<f32>,   // per-row LN 1/sqrt(var+eps):    [N]
 }
@@ -220,13 +249,19 @@ pub fn ffn_forward(w: &FfnWeights, tokens: &[usize]) -> (Vec<Vec<f32>>, FfnCache
         let mut up_out = vec![0.0f32; n * h];
         matmul_rayon(&normed, &block.up.weight, &block.up.bias, &mut up_out, n, d, h);
 
-        // hidden = silu(gate_out) * up_out                  shape [N × h]
+        // hidden = σ(gate_out) * up_out                     shape [N × h]
         let mut hidden = vec![0.0f32; n * h];
-        hidden.par_iter_mut().enumerate().for_each(|(i, hv)| {
-            let g = gate_out[i];
-            let s = 1.0 / (1.0 + (-g).exp());
-            *hv = g * s * up_out[i];
-        });
+        match w.config.gate_act {
+            GateAct::Silu => hidden.par_iter_mut().enumerate().for_each(|(i, hv)| {
+                let g = gate_out[i];
+                let s = 1.0 / (1.0 + (-g).exp());
+                *hv = g * s * up_out[i];
+            }),
+            GateAct::Relu => hidden.par_iter_mut().enumerate().for_each(|(i, hv)| {
+                let g = gate_out[i];
+                *hv = if g > 0.0 { g * up_out[i] } else { 0.0 };
+            }),
+        }
 
         // down_out = hidden @ down.W^T + down.b             shape [N × d]
         let mut down_out = vec![0.0f32; n * d];
@@ -459,6 +494,29 @@ pub fn ffn_backward(
     d_logits: &[Vec<f32>],
     grads: &mut FfnGradients,
 ) {
+    ffn_backward_with(w, cache, d_logits, grads, 0.0);
+}
+
+/// [`ffn_backward`] plus the gradient of the activation-L1 penalty
+/// `act_l1 · (1/L) Σ_l (1/(N·H)) Σ |hidden_l|` (see [`ffn_act_l1`]).
+///
+/// Scale convention: `d_logits` from [`ffn_loss`] are per-position
+/// cross-entropy gradients, not divided by N, so the CE part of the
+/// backward is the gradient of `N · mean_CE`. To keep the CE : L1 ratio
+/// equal to the paper's `mean_CE + act_l1 · L1`, the penalty is injected
+/// on the same scale: `N · act_l1 · sign(h) / (N·H·L) = act_l1 · sign(h) / (H·L)`.
+/// The whole backward is therefore `N · ∇(mean_CE + act_l1 · L1)`.
+///
+/// Injection is into `d_hidden` before the gate/up split, with
+/// `sign(0) = 0` — under a ReLU gate it only reaches positions where the
+/// gate is open. `act_l1 == 0.0` skips it entirely (bit-identical to before).
+pub fn ffn_backward_with(
+    w: &FfnWeights,
+    cache: &FfnCache,
+    d_logits: &[Vec<f32>],
+    grads: &mut FfnGradients,
+    act_l1: f32,
+) {
     let d = w.config.d_model;
     let h = w.config.hidden;
     let vocab = w.config.vocab;
@@ -505,18 +563,36 @@ pub fn ffn_backward(
         let mut d_hidden = vec![0.0f32; n * h];
         matmul_t_rayon(&d_down_out, &block.down.weight, &mut d_hidden, n, h, d);
 
-        // ─── SwiGLU backward: hidden = silu(gate) * up ───
+        // ─── Activation-L1 gradient: + N · coef·sign(h)/(N·H·L) ───
+        if act_l1 != 0.0 {
+            let scale = act_l1 / (h * w.blocks.len()) as f32;
+            d_hidden.par_iter_mut().zip(lc.hidden.par_iter()).for_each(|(dh, &hv)| {
+                if hv > 0.0 { *dh += scale; } else if hv < 0.0 { *dh -= scale; }
+            });
+        }
+
+        // ─── Gated backward: hidden = σ(gate) * up ───
         let mut d_gate_out = vec![0.0f32; n * h];
         let mut d_up_out = vec![0.0f32; n * h];
-        d_gate_out.par_iter_mut().zip(d_up_out.par_iter_mut()).enumerate()
-            .for_each(|(i, (dg, du))| {
-                let g = lc.gate_out[i];
-                let s = 1.0 / (1.0 + (-g).exp());
-                let silu = g * s;
-                let d_silu_dg = s + g * s * (1.0 - s);
-                *dg = d_hidden[i] * lc.up_out[i] * d_silu_dg;
-                *du = d_hidden[i] * silu;
-            });
+        match w.config.gate_act {
+            GateAct::Silu => d_gate_out.par_iter_mut().zip(d_up_out.par_iter_mut()).enumerate()
+                .for_each(|(i, (dg, du))| {
+                    let g = lc.gate_out[i];
+                    let s = 1.0 / (1.0 + (-g).exp());
+                    let silu = g * s;
+                    let d_silu_dg = s + g * s * (1.0 - s);
+                    *dg = d_hidden[i] * lc.up_out[i] * d_silu_dg;
+                    *du = d_hidden[i] * silu;
+                }),
+            GateAct::Relu => d_gate_out.par_iter_mut().zip(d_up_out.par_iter_mut()).enumerate()
+                .for_each(|(i, (dg, du))| {
+                    let g = lc.gate_out[i];
+                    if g > 0.0 {
+                        *dg = d_hidden[i] * lc.up_out[i];
+                        *du = d_hidden[i] * g;
+                    }
+                }),
+        }
 
         // ─── up backward ───
         for row in 0..n {
@@ -994,6 +1070,208 @@ fn adamw_apply(
 }
 
 // ═══════════════════════════════════════════════════════════════
+// ACTIVATION SPARSITY — L1 penalty, telemetry, dead-neuron reinit.
+// Recipe from Cetin et al. (arXiv 2603.23198); all of it is off by
+// default and only engages through `FfnTrainOpts` / `GateAct::Relu`.
+// ═══════════════════════════════════════════════════════════════
+
+/// Training-time sparsity knobs. Not serialized — these are
+/// hyperparameters of a run, not of the model. `Default` = all off,
+/// which reproduces `ffn_train_step` exactly.
+#[derive(Debug, Clone, Default)]
+pub struct FfnTrainOpts {
+    /// Coefficient on `(1/L) Σ_l (1/(N·H)) Σ |hidden_l|`. The paper uses
+    /// 2e-5 at LLM scale. Works with either gate, but only a ReLU gate
+    /// turns the pressure into exact zeros.
+    pub act_l1: f32,
+    /// Dead-neuron mitigation (paper App. C.3). `None` = off.
+    pub dead_reinit: Option<DeadReinit>,
+}
+
+/// After each optimizer step, every gate unit `j` whose pre-activation
+/// was ≤ 0 on every token of the step gets
+/// `W_g[j,:] ← (1−λ)·W_g[j,:] + λ·N(0, σ²)`. (`gate.weight` is
+/// `[hidden × d_model]` row-major, so the paper's column `W_g[:,j]` is
+/// row `j` here.) Bias and AdamW moments are left alone.
+#[derive(Debug, Clone, Copy)]
+pub struct DeadReinit {
+    /// Mixing weight λ. Paper: 0.1.
+    pub lambda: f32,
+    /// Noise std σ. `None` = the `Linear::new` He-init std, `sqrt(2/d_model)`.
+    pub sigma: Option<f32>,
+    /// Base seed; the per-step stream is derived from it and the optimizer step.
+    pub seed: u64,
+}
+
+impl Default for DeadReinit {
+    fn default() -> Self { Self { lambda: 0.1, sigma: None, seed: 0x5eed_d3ad } }
+}
+
+/// Per-layer activation statistics for one forward pass.
+#[derive(Debug, Clone, Default)]
+pub struct LayerActStats {
+    /// Mean over tokens of the number of non-zero `hidden` entries (L0).
+    pub l0_mean: f32,
+    /// Max over tokens of the per-token L0.
+    pub l0_max: usize,
+    /// `(1/(N·H)) Σ |hidden|` — this layer's unweighted L1 term.
+    pub l1: f32,
+    /// `gate_active[j]` = gate pre-activation > 0 on at least one token.
+    pub gate_active: Vec<bool>,
+}
+
+/// Activation statistics for one forward pass, one entry per block.
+#[derive(Debug, Clone, Default)]
+pub struct ActStats {
+    pub layers: Vec<LayerActStats>,
+}
+
+impl ActStats {
+    /// Mean per-token L0 averaged over layers.
+    pub fn l0_mean(&self) -> f32 {
+        if self.layers.is_empty() { return 0.0; }
+        self.layers.iter().map(|l| l.l0_mean).sum::<f32>() / self.layers.len() as f32
+    }
+    /// Max per-token L0 over all layers.
+    pub fn l0_max(&self) -> usize {
+        self.layers.iter().map(|l| l.l0_max).max().unwrap_or(0)
+    }
+    /// Unweighted penalty `(1/L) Σ_l (1/(N·H)) Σ |hidden_l|`.
+    pub fn l1(&self) -> f32 {
+        if self.layers.is_empty() { return 0.0; }
+        self.layers.iter().map(|l| l.l1).sum::<f32>() / self.layers.len() as f32
+    }
+}
+
+/// Compute [`ActStats`] from a forward cache. Read-only; O(N·H) per layer.
+pub fn ffn_act_stats(w: &FfnWeights, cache: &FfnCache) -> ActStats {
+    let h = w.config.hidden;
+    let n = cache.n;
+    let layers = cache.per_layer.iter().map(|lc| {
+        let row_l0: Vec<usize> = lc.hidden.par_chunks(h)
+            .map(|row| row.iter().filter(|&&v| v != 0.0).count())
+            .collect();
+        let l1_sum: f64 = lc.hidden.iter().map(|&v| v.abs() as f64).sum();
+        let mut gate_active = vec![false; h];
+        for row in lc.gate_out.chunks(h) {
+            for (a, &g) in gate_active.iter_mut().zip(row) { *a |= g > 0.0; }
+        }
+        LayerActStats {
+            l0_mean: row_l0.iter().sum::<usize>() as f32 / n.max(1) as f32,
+            l0_max: row_l0.iter().copied().max().unwrap_or(0),
+            l1: (l1_sum / (n * h).max(1) as f64) as f32,
+            gate_active,
+        }
+    }).collect();
+    ActStats { layers }
+}
+
+/// The activation-L1 penalty value `act_l1 · stats.l1()` — the scalar
+/// whose gradient [`ffn_backward_with`] injects.
+pub fn ffn_act_l1(stats: &ActStats, act_l1: f32) -> f32 { act_l1 * stats.l1() }
+
+/// Rolling sparsity telemetry over a window of steps: mean / max L0 and
+/// the fraction of gate units that never fired anywhere in the window.
+/// Feed it every step's [`ActStats`]; read; `reset` at window boundaries.
+#[derive(Debug, Clone)]
+pub struct SparsityWindow {
+    steps: usize,
+    l0_sum: Vec<f64>,
+    l0_max: Vec<usize>,
+    ever_active: Vec<Vec<bool>>,
+}
+
+impl SparsityWindow {
+    pub fn new(n_layers: usize, hidden: usize) -> Self {
+        Self {
+            steps: 0,
+            l0_sum: vec![0.0; n_layers],
+            l0_max: vec![0; n_layers],
+            ever_active: vec![vec![false; hidden]; n_layers],
+        }
+    }
+
+    pub fn observe(&mut self, stats: &ActStats) {
+        self.steps += 1;
+        for (li, ls) in stats.layers.iter().enumerate() {
+            self.l0_sum[li] += ls.l0_mean as f64;
+            self.l0_max[li] = self.l0_max[li].max(ls.l0_max);
+            for (e, &a) in self.ever_active[li].iter_mut().zip(&ls.gate_active) { *e |= a; }
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.steps = 0;
+        for x in &mut self.l0_sum { *x = 0.0; }
+        for x in &mut self.l0_max { *x = 0; }
+        for v in &mut self.ever_active { for e in v.iter_mut() { *e = false; } }
+    }
+
+    pub fn steps(&self) -> usize { self.steps }
+    pub fn n_layers(&self) -> usize { self.l0_sum.len() }
+
+    /// Mean per-token L0 of layer `li` over the window.
+    pub fn layer_l0_mean(&self, li: usize) -> f32 {
+        (self.l0_sum[li] / self.steps.max(1) as f64) as f32
+    }
+    /// Max per-token L0 of layer `li` over the window.
+    pub fn layer_l0_max(&self, li: usize) -> usize { self.l0_max[li] }
+    /// Fraction of layer `li`'s gate units with no positive pre-activation in the window.
+    pub fn layer_dead_frac(&self, li: usize) -> f32 {
+        let v = &self.ever_active[li];
+        v.iter().filter(|&&a| !a).count() as f32 / v.len().max(1) as f32
+    }
+
+    pub fn l0_mean(&self) -> f32 {
+        let l = self.n_layers().max(1) as f32;
+        (0..self.n_layers()).map(|i| self.layer_l0_mean(i)).sum::<f32>() / l
+    }
+    pub fn l0_max(&self) -> usize { self.l0_max.iter().copied().max().unwrap_or(0) }
+    pub fn dead_frac(&self) -> f32 {
+        let l = self.n_layers().max(1) as f32;
+        (0..self.n_layers()).map(|i| self.layer_dead_frac(i)).sum::<f32>() / l
+    }
+}
+
+/// Apply [`DeadReinit`] using this step's gate activity. Returns the number
+/// of rows touched across all layers.
+fn dead_reinit_apply(w: &mut FfnWeights, stats: &ActStats, cfg: &DeadReinit, step: usize) -> usize {
+    let d = w.config.d_model;
+    let sigma = cfg.sigma.unwrap_or_else(|| (2.0 / d as f32).sqrt());
+    let lam = cfg.lambda;
+    let mut touched = 0usize;
+    for (li, (block, ls)) in w.blocks.iter_mut().zip(&stats.layers).enumerate() {
+        let seed = cfg.seed
+            ^ (step as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ (li as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
+        let mut rng = modgrad_compute::neuron::SimpleRng::new(seed);
+        for (j, &active) in ls.gate_active.iter().enumerate() {
+            if active { continue; }
+            touched += 1;
+            for wv in &mut block.gate.weight[j * d..(j + 1) * d] {
+                *wv = (1.0 - lam) * *wv + lam * sigma * rng.next_normal();
+            }
+        }
+    }
+    touched
+}
+
+/// Everything [`ffn_train_step_with`] measured on the step.
+#[derive(Debug, Clone, Default)]
+pub struct FfnStepOut {
+    /// Cross-entropy loss (excludes the L1 penalty, so it stays comparable
+    /// to val_bpb and to runs without the penalty).
+    pub loss: f32,
+    pub acc: f32,
+    /// `act_l1 · L1` actually added to the objective this step.
+    pub l1_penalty: f32,
+    /// Activation statistics of this step's forward pass.
+    pub stats: ActStats,
+    /// Gate rows re-initialised by [`DeadReinit`] this step.
+    pub reinit_rows: usize,
+}
+
+// ═══════════════════════════════════════════════════════════════
 // TRAINING STEP
 // ═══════════════════════════════════════════════════════════════
 
@@ -1005,8 +1283,33 @@ pub fn ffn_train_step(
     grads: &mut FfnGradients,
     tokens: &[usize],
 ) -> (f32, f32) {
+    let out = ffn_train_step_inner(w, opt, grads, tokens, &FfnTrainOpts::default(), false);
+    (out.loss, out.acc)
+}
+
+/// [`ffn_train_step`] with sparsity options and telemetry. With
+/// `FfnTrainOpts::default()` the weight update is identical to
+/// `ffn_train_step`; the only extra work is computing `stats`.
+pub fn ffn_train_step_with(
+    w: &mut FfnWeights,
+    opt: &mut FfnAdamW,
+    grads: &mut FfnGradients,
+    tokens: &[usize],
+    opts: &FfnTrainOpts,
+) -> FfnStepOut {
+    ffn_train_step_inner(w, opt, grads, tokens, opts, true)
+}
+
+fn ffn_train_step_inner(
+    w: &mut FfnWeights,
+    opt: &mut FfnAdamW,
+    grads: &mut FfnGradients,
+    tokens: &[usize],
+    opts: &FfnTrainOpts,
+    want_stats: bool,
+) -> FfnStepOut {
     grads.zero();
-    if tokens.len() < 2 { return (0.0, 0.0); }
+    if tokens.len() < 2 { return FfnStepOut::default(); }
 
     // Split `tokens` into aligned input/target views so the forward pass
     // gets exactly `context_len` rows (a multiple of 32 for the standard
@@ -1032,15 +1335,35 @@ pub fn ffn_train_step(
     }
     let acc = correct as f32 / n.max(1) as f32;
 
-    ffn_backward(w, &cache, &d_logits, grads);
+    let need_stats = want_stats || opts.dead_reinit.is_some();
+    let stats = if need_stats { ffn_act_stats(w, &cache) } else { ActStats::default() };
+
+    ffn_backward_with(w, &cache, &d_logits, grads, opts.act_l1);
     opt.step_update(w, grads);
+
+    let reinit_rows = match &opts.dead_reinit {
+        Some(cfg) => {
+            let rows = dead_reinit_apply(w, &stats, cfg, opt.step);
+            // Keep a VRAM-resident optimizer mirror in sync with the edit.
+            if rows > 0 {
+                if let Some(mirror) = opt.vram.as_mut() {
+                    for (li, block) in w.blocks.iter().enumerate() {
+                        mirror.upload_param(idx_block(li, BLOCK_GATE_W), &block.gate.weight);
+                    }
+                }
+            }
+            rows
+        }
+        None => 0,
+    };
 
     // Weights were updated in place — the GPU's VRAM-cached copies are now
     // stale. Drop them so the next forward re-uploads the current values.
     // No-op for backends that don't maintain weight caches.
     modgrad_device::backend::registry().invalidate_caches();
 
-    (loss, acc)
+    let l1_penalty = if need_stats { ffn_act_l1(&stats, opts.act_l1) } else { 0.0 };
+    FfnStepOut { loss, acc, l1_penalty, stats, reinit_rows }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -1126,7 +1449,7 @@ mod tests {
 
     #[test]
     fn param_iter_visits_every_tensor_exactly_once() {
-        let cfg = FfnConfig { vocab: 4, d_model: 8, hidden: 16, n_layers: 3, context: 16 };
+        let cfg = FfnConfig { vocab: 4, d_model: 8, hidden: 16, n_layers: 3, context: 16, gate_act: GateAct::Silu };
         let w = FfnWeights::new(cfg);
         let mut names = Vec::new();
         let mut total_via_walk = 0usize;
@@ -1147,7 +1470,7 @@ mod tests {
         // Invariant: walks of FfnWeights and FfnGradients produce the same
         // tensor name sequence. Any optimizer that zips the two lists
         // depends on this.
-        let cfg = FfnConfig { vocab: 4, d_model: 8, hidden: 16, n_layers: 2, context: 16 };
+        let cfg = FfnConfig { vocab: 4, d_model: 8, hidden: 16, n_layers: 2, context: 16, gate_act: GateAct::Silu };
         let w = FfnWeights::new(cfg);
         let g = FfnGradients::zeros(&w);
         let mut w_names = Vec::new();
@@ -1160,7 +1483,7 @@ mod tests {
 
     #[test]
     fn param_iter_mut_can_zero_all_weights() {
-        let cfg = FfnConfig { vocab: 4, d_model: 8, hidden: 16, n_layers: 1, context: 16 };
+        let cfg = FfnConfig { vocab: 4, d_model: 8, hidden: 16, n_layers: 1, context: 16, gate_act: GateAct::Silu };
         let mut w = FfnWeights::new(cfg);
         w.walk_params_mut(&mut |_, data| {
             for x in data.iter_mut() { *x = 0.0; }
@@ -1174,7 +1497,7 @@ mod tests {
 
     #[test]
     fn ffn_forward_shape() {
-        let cfg = FfnConfig { vocab: 10, d_model: 8, hidden: 16, n_layers: 2, context: 16 };
+        let cfg = FfnConfig { vocab: 10, d_model: 8, hidden: 16, n_layers: 2, context: 16, gate_act: GateAct::Silu };
         let w = FfnWeights::new(cfg);
         let tokens = vec![1, 2, 3, 4];
         let (logits, _cache) = ffn_forward(&w, &tokens);
@@ -1185,7 +1508,7 @@ mod tests {
     #[test]
     fn ffn_trains() {
         // Memorize a simple pattern: 0→1, 1→2, 2→3, 3→0
-        let cfg = FfnConfig { vocab: 4, d_model: 16, hidden: 32, n_layers: 2, context: 16 };
+        let cfg = FfnConfig { vocab: 4, d_model: 16, hidden: 32, n_layers: 2, context: 16, gate_act: GateAct::Silu };
         let mut w = FfnWeights::new(cfg);
         let mut opt = FfnAdamW::new(&w).with_lr(1e-2);
         let mut grads = FfnGradients::zeros(&w);
