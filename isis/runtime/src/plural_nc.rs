@@ -5,7 +5,8 @@
 //!
 //! For inference, the organism runs per-token:
 //!   1. begin_step() → plural switching check
-//!   2. before_sample(hidden) → episodic retrieval + valence
+//!   2. before_sample(hidden) → episodic retrieval + valence; on a match,
+//!      prime region 0's output with the recalled final state
 //!   3. NC forward pass
 //!   4. after_position(0, ...) → pain signal from prediction entropy
 //!   5. after_sample_episode(entropy, ...) → store the last forward's
@@ -29,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 use modgrad_ctm::graph::NeuralComputer;
 use modgrad_ctm::memory::episodic::EpisodicConfig;
+use modgrad_ctm::bio::dream;
 use modgrad_ctm::bio::pain::PainConfig;
 use modgrad_ctm::organism::{MemoryState, Organism, OrganismConfig};
 use modgrad_ctm::monarch::{self, MonarchState};
@@ -57,6 +59,11 @@ pub struct OrganismNC {
     steps_since_tick: usize,
     /// How many tokens to batch before an organism tick.
     pub tick_interval: usize,
+    /// Retrieval priming strength. On a match, region 0's output is blended
+    /// toward the recalled final region-0 state with weight
+    /// `best_similarity * prime_strength` (clamped to [0, 1]) before the next
+    /// forward reads it. 0 disables priming.
+    pub prime_strength: f32,
     /// Running entropy accumulator for organism feedback.
     entropy_acc: f32,
     entropy_count: usize,
@@ -78,6 +85,7 @@ impl OrganismNC {
             monarch: None,
             steps_since_tick: 0,
             tick_interval: 8,
+            prime_strength: 0.3,
             entropy_acc: 0.0,
             entropy_count: 0,
             last_states: Vec::new(),
@@ -271,7 +279,13 @@ impl OrganismNC {
             .cloned()
             .unwrap_or_default();
         let before = self.organism.before_sample(&query);
-        let _ = before; // retrieval priming would need state injection — future work
+        // Priming: episodes store region 0's per-tick states, so the recalled
+        // final state lives in the same space as region 0's output, which the
+        // next forward reads as its inter-region source.
+        if let Some(ref r) = before.retrieval {
+            let blend = (r.best_similarity * self.prime_strength).clamp(0.0, 1.0);
+            dream::prime_state(&mut self.nc.state.region_outputs, r, blend, 0);
+        }
 
         // Feed back prediction quality
         let correct = pred_error < 0.5;
@@ -445,7 +459,7 @@ mod episode_tests {
     use super::*;
     use modgrad_ctm::graph::{RegionalConfig, RegionalWeights};
 
-    fn small_onc(interval: usize) -> OrganismNC {
+    fn small_onc(interval: usize, retrieval_threshold: f32) -> OrganismNC {
         let w = RegionalWeights::new(RegionalConfig::eight_region(16, 256, 3));
         let d = w.config.regions[0].d_model;
         let ticks = w.config.outer_ticks;
@@ -457,6 +471,7 @@ mod episode_tests {
             episodic: EpisodicConfig {
                 d_model: d, max_ticks: ticks,
                 min_ticks_for_storage: 1, min_surprise: 0.0,
+                retrieval_threshold,
                 ..Default::default()
             },
             warmup_steps: 0,
@@ -472,12 +487,50 @@ mod episode_tests {
         onc
     }
 
+    /// A recalled episode primes region 0: its output is blended toward the
+    /// recalled final state by best_similarity * prime_strength.
+    #[test]
+    fn recall_primes_region_zero() {
+        use modgrad_ctm::memory::episodic;
+        for strength in [0.3f32, 0.0] {
+            // Threshold -1: any stored episode matches. Interval 1000: the
+            // organism ticks only when called below.
+            let mut onc = small_onc(1000, -1.0);
+            onc.prime_strength = strength;
+            for tok in [5usize, 17, 200] { onc.step(tok); }
+            let stored = onc.nc.state.region_outputs[0].clone();
+            onc.organism_tick(); // stores an episode keyed by `stored` (memory was empty: no prime)
+
+            // A nearby, different current state: recall finds the episode
+            // and should pull region 0 toward its final state (`stored`).
+            let mut x = stored.clone();
+            for (i, v) in x.iter_mut().enumerate() { if i % 3 == 0 { *v += 0.5; } }
+            onc.nc.state.region_outputs[0] = x.clone();
+
+            let MemoryState::Single(mem) = onc.organism.memory_state() else { panic!() };
+            let r = episodic::retrieve(&mem, &x);
+            assert!(r.n_matches > 0 && r.best_similarity > 0.5, "fixture must recall (sim={})", r.best_similarity);
+            assert_eq!(r.blended_final_state, stored);
+
+            onc.organism_tick();
+            let got = &onc.nc.state.region_outputs[0];
+            let b = (r.best_similarity * strength).clamp(0.0, 1.0);
+            for i in 0..x.len() {
+                let want = (1.0 - b) * x[i] + b * r.blended_final_state[i];
+                assert!((got[i] - want).abs() < 1e-5, "strength {strength}, [{i}]: got {} want {want}", got[i]);
+            }
+            if strength > 0.0 {
+                assert!(got.iter().zip(&x).any(|(a, b)| (a - b).abs() > 1e-6), "priming must move the state");
+            }
+        }
+    }
+
     /// Episodes hold the CTM's per-tick region-0 states, not the query
     /// zero-padded to max_ticks. The final stored tick is the state that
     /// was queried, so key and value describe the same moment.
     #[test]
     fn episodes_store_per_tick_states() {
-        let mut onc = small_onc(2);
+        let mut onc = small_onc(2, 0.7);
         let d = onc.organism.config.d_model;
         let ticks = onc.organism.config.max_ticks;
         assert!(ticks > 1, "fixture must have several outer ticks");
