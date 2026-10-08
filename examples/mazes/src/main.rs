@@ -56,11 +56,18 @@ fn pack_replay(pixels: &[f32], route: &[usize], n_scored: usize) -> Vec<f32> {
     rec
 }
 
-/// Inverse of [`pack_replay`]. `None` if `value` is too short for its header
-/// (e.g. an episode stored by something else).
-fn unpack_replay(value: &[f32]) -> Option<(Vec<f32>, Vec<usize>, usize)> {
+/// Inverse of [`pack_replay`]. `None` unless the header names exactly
+/// `n_pixels` pixels and `route_len` route entries: episodic consolidation
+/// can rewrite a value (semantic collapse zeroes all but its last "tick",
+/// merging averages two records), and such a record must not be replayed.
+fn unpack_replay(value: &[f32], n_pixels: usize, route_len: usize)
+    -> Option<(Vec<f32>, Vec<usize>, usize)>
+{
     let head = value.get(..REPLAY_HEADER)?;
     let (n_px, n_route, n_scored) = (head[0] as usize, head[1] as usize, head[2] as usize);
+    if head[0] != n_pixels as f32 || head[1] != route_len as f32 || n_scored > route_len {
+        return None;
+    }
     let body = value.get(REPLAY_HEADER..REPLAY_HEADER + n_px + n_route)?;
     let route = body[n_px..].iter().map(|&r| r.round() as usize).collect();
     Some((body[..n_px].to_vec(), route, n_scored))
@@ -1926,7 +1933,7 @@ fn run_brain(
                 // forward can't be reproduced from a `Fn` closure, so dreams
                 // are skipped rather than scored against a different model.
                 let dream_fn = |_idx: usize, value: &[f32]| -> (f32, bool) {
-                    let Some((px, route, n_scored)) = unpack_replay(value) else {
+                    let Some((px, route, n_scored)) = unpack_replay(value, n_pixels, route_len) else {
                         return (avg_loss, false);
                     };
                     let input = if multiscale {
@@ -2673,10 +2680,24 @@ mod replay_record_tests {
         assert_eq!(value.len(), replay_record_len(pixels.len(), route.len()));
         value.resize(value.len() + 13, 0.0); // episodic zero-padding
 
-        let (px, r, n) = unpack_replay(&value).expect("record");
+        let (px, r, n) = unpack_replay(&value, 27, 5).expect("record");
         assert_eq!(px, pixels);
         assert_eq!(r, route);
         assert_eq!(n, 3);
-        assert!(unpack_replay(&[5.0, 0.0]).is_none(), "short value is rejected");
+        assert!(unpack_replay(&[5.0, 0.0], 27, 5).is_none(), "short value is rejected");
+    }
+
+    /// Semantic collapse zeroes everything but the last tick of a value,
+    /// which used to unpack as an empty sample and crash the dream forward.
+    #[test]
+    fn collapsed_replay_record_is_rejected() {
+        let pixels = vec![0.5f32; 27];
+        let route = vec![1usize, 2, 3, 4, 0];
+        let mut value = pack_replay(&pixels, &route, 5);
+        let keep = value.len() - 8;
+        value[..keep].iter_mut().for_each(|v| *v = 0.0);
+        assert!(unpack_replay(&value, 27, 5).is_none());
+        // A header from a different run's shape is rejected too.
+        assert!(unpack_replay(&pack_replay(&pixels, &route, 5), 30, 5).is_none());
     }
 }
