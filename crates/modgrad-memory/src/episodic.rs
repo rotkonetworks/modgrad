@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 /// Configuration for the episodic memory system.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EpisodicConfig {
-    /// Maximum number of episodes in the ring buffer.
+    /// Maximum number of episodes held at once.
     pub capacity: usize,
     /// Maximum ticks per trajectory.
     pub max_ticks: usize,
@@ -132,6 +132,9 @@ pub struct ConsolidationResult {
 
 /// Episodic memory state. Passed into and returned from all operations.
 ///
+/// Fixed capacity. When full, a new episode replaces the weakest one, not
+/// the oldest (see `choose_slot`).
+///
 /// All operations are free functions: `store(mem, ...) -> mem`,
 /// `retrieve(&mem, ...) -> result`, `consolidate(mem) -> (mem, stats)`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,7 +143,9 @@ pub struct EpisodicMemory {
     keys: Vec<f32>,
     trajectories: Vec<f32>,
     meta: Vec<EpisodeMeta>,
-    write_ptr: usize,
+    /// Slots in use so far (high-water mark, never shrinks). Slots below
+    /// `count` may be dead (`alive == false`) after eviction or merging;
+    /// [`store`] reuses those first.
     pub count: usize,
     next_store_id: u64,
 }
@@ -162,7 +167,6 @@ impl EpisodicMemory {
                 valence: 0.0, loss_at_storage: 0.0,
                 prediction_confidence: 0.0, was_correct: false,
             }).collect(),
-            write_ptr: 0,
             count: 0,
             next_store_id: 0,
             config,
@@ -315,14 +319,13 @@ fn store_inner(
     };
     let norm = vec_norm(key_src);
     if key.is_some() && norm <= 1e-8 { return (mem, false); }
+    let new_key: Vec<f32> = key_src.iter().map(|x| x / norm).collect();
 
-    let slot = mem.write_ptr;
+    let slot = choose_slot(&mem, &new_key);
 
     // Normalized key
     let k_start = slot * d;
-    for i in 0..d {
-        mem.keys[k_start + i] = key_src[i] / norm;
-    }
+    mem.keys[k_start..k_start + d].copy_from_slice(&new_key);
 
     // Trajectory (zero-pad unused ticks)
     let t_start = slot * mt * d;
@@ -365,12 +368,45 @@ fn store_inner(
     };
 
     mem.next_store_id += 1;
-    mem.write_ptr = (mem.write_ptr + 1) % mem.config.capacity;
-    if mem.count < mem.config.capacity {
+    if slot == mem.count {
         mem.count += 1;
     }
 
     (mem, true)
+}
+
+/// Where the next episode goes. Deterministic:
+/// 1. the lowest dead slot (freed by eviction or merging);
+/// 2. else the next unused slot, while below capacity;
+/// 3. else evict an alive episode: lowest `strength`; on an exact strength
+///    tie, the least novel one (highest cosine to the incoming key, since it
+///    is the most redundant with what is being stored); then the oldest
+///    (lowest `store_id`).
+///
+/// Strong memories (recalled, merged) therefore survive any number of new
+/// stores, which all enter at strength 1.0.
+fn choose_slot(mem: &EpisodicMemory, new_key: &[f32]) -> usize {
+    if let Some(dead) = (0..mem.count).find(|&i| !mem.meta[i].alive) {
+        return dead;
+    }
+    if mem.count < mem.config.capacity {
+        return mem.count;
+    }
+    let d = mem.config.d_model;
+    let redundancy = |i: usize| -> f32 {
+        mem.keys[i * d..(i + 1) * d].iter().zip(new_key).map(|(a, b)| a * b).sum()
+    };
+    let mut victim = 0usize;
+    for i in 1..mem.count {
+        let (a, b) = (&mem.meta[i], &mem.meta[victim]);
+        let weaker = a.strength < b.strength
+            || (a.strength == b.strength && {
+                let (ra, rb) = (redundancy(i), redundancy(victim));
+                ra > rb || (ra == rb && a.store_id < b.store_id)
+            });
+        if weaker { victim = i; }
+    }
+    victim
 }
 
 /// Pure retrieval — no side effects on memory state.
@@ -939,6 +975,70 @@ mod tests {
 
         assert_eq!(mem.len(), 16);
         assert_eq!(mem.next_store_id, 20);
+    }
+
+    fn unit_key(d: usize, i: usize) -> Vec<f32> {
+        // Distinct, non-degenerate keys.
+        (0..d).map(|j| ((i * 7 + j * 3) as f32 * 0.37).sin() + 0.1 * j as f32).collect()
+    }
+
+    /// Recalled (strengthened) episodes must survive a flood of new, weak
+    /// stores. The old ring buffer overwrote by age, so they were gone after
+    /// one wrap.
+    #[test]
+    fn strong_memories_survive_flood() {
+        let (d, ticks) = (4, 2);
+        let cfg = make_config(d, ticks); // capacity 16
+        let cap = cfg.capacity;
+        let traj = fake_trajectory(d, ticks, 0.0);
+        let cert = fake_certainties(ticks);
+        let mut mem = EpisodicMemory::new(cfg);
+        for i in 0..cap {
+            mem = store_keyed(mem, &unit_key(d, i), &traj, &cert, &[], ticks, 1.0, None).0;
+        }
+        let strong = [2usize, 7, 11];
+        for _ in 0..3 { mem = mark_retrieved(mem, &strong); }
+
+        for i in cap..cap * 11 {
+            let (m, stored) = store_keyed(mem, &unit_key(d, i), &traj, &cert, &[], ticks, 1.0, None);
+            assert!(stored);
+            mem = m;
+        }
+        assert_eq!(mem.len(), cap);
+        for &s in &strong {
+            assert!(mem.meta(s).unwrap().alive, "strong slot {s} was evicted");
+            assert_eq!(mem.meta(s).unwrap().retrieval_count, 3);
+            let best = retrieve_best(&mem, &unit_key(d, s)).expect("still retrievable");
+            assert_eq!(best.0, s);
+        }
+    }
+
+    /// Slots freed by eviction or merging are reused before anything alive
+    /// is overwritten.
+    #[test]
+    fn dead_slots_are_reused_first() {
+        let (d, ticks) = (4, 2);
+        let mut cfg = make_config(d, ticks);
+        cfg.capacity = 4;
+        let traj = fake_trajectory(d, ticks, 0.0);
+        let cert = fake_certainties(ticks);
+        let mut mem = EpisodicMemory::new(cfg);
+        for i in 0..4 {
+            mem = store_keyed(mem, &unit_key(d, i), &traj, &cert, &[], ticks, 1.0, None).0;
+        }
+        // Kill slot 2 (as eviction/merge would) and make slot 0 the weakest.
+        mem.meta[2].alive = false;
+        mem.meta[0].strength = 0.5;
+
+        let (mem, _) = store_keyed(mem, &unit_key(d, 99), &traj, &cert, &[], ticks, 1.0, None);
+        assert!(mem.meta(2).unwrap().alive, "dead slot must be reused");
+        assert_eq!(mem.meta(2).unwrap().store_id, 4);
+        assert_eq!(mem.meta(0).unwrap().store_id, 0, "alive episode kept while a dead slot existed");
+
+        // Full and nothing dead: the weakest (slot 0) goes, not the oldest.
+        let (mem, _) = store_keyed(mem, &unit_key(d, 100), &traj, &cert, &[], ticks, 1.0, None);
+        assert_eq!(mem.meta(0).unwrap().store_id, 5);
+        assert_eq!(mem.meta(1).unwrap().store_id, 1);
     }
 
     #[test]

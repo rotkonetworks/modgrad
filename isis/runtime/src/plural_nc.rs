@@ -34,7 +34,7 @@ use modgrad_ctm::monarch::{self, MonarchState};
 use serde::{Deserialize, Serialize};
 
 /// Bump when [`MemoryFile`] or the episodic layout changes incompatibly.
-const MEMORY_FORMAT_VERSION: u32 = 1;
+const MEMORY_FORMAT_VERSION: u32 = 2;
 
 /// On-disk episodic memory, with enough header to refuse a mismatched file.
 #[derive(Serialize, Deserialize)]
