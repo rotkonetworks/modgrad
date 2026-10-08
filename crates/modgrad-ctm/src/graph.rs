@@ -8889,8 +8889,22 @@ impl NeuralComputer {
 
     /// F_θ: process one input token, update state, return output logits.
     pub fn step(&mut self, token: usize) -> Vec<f32> {
+        self.step_inner(token, None)
+    }
+
+    /// [`NeuralComputer::step`] that also returns the per-outer-tick trace
+    /// (see [`regional_forward_trace`]): identical numerics and state
+    /// updates, plus each tick's region activations. The last tick's
+    /// `region_activations` equal `self.state.region_outputs` afterwards.
+    pub fn step_traced(&mut self, token: usize) -> (Vec<f32>, Vec<RegionalTick>) {
+        let mut trace = Vec::with_capacity(self.weights.config.outer_ticks);
+        let logits = self.step_inner(token, Some(&mut trace));
+        (logits, trace)
+    }
+
+    fn step_inner(&mut self, token: usize, trace: Option<&mut Vec<RegionalTick>>) -> Vec<f32> {
         let obs = self.weights.embed(token).to_vec();
-        let output = regional_forward(&self.weights, &mut self.state, &obs);
+        let output = regional_forward_inner(&self.weights, &mut self.state, &obs, trace);
         self.history.push(token);
         if self.history.len() > self.max_history {
             self.history.drain(..self.history.len() - self.max_history);
@@ -9140,6 +9154,23 @@ mod tests {
         for (i, &v) in d_obs.iter().enumerate() {
             assert!(v.is_finite(), "d_obs[{i}] = {v} must be finite");
         }
+    }
+
+    /// step_traced must be step plus a read-out: same logits, same state,
+    /// and its last tick's activations are the state's region outputs.
+    #[test]
+    fn step_traced_matches_step() {
+        let w = RegionalWeights::new(RegionalConfig::eight_region(16, 256, 3));
+        let mut a = NeuralComputer::new(w.clone());
+        let mut b = NeuralComputer::new(w);
+        for &tok in &[5usize, 17, 200, 3] {
+            let la = a.step(tok);
+            let (lb, trace) = b.step_traced(tok);
+            assert_eq!(la, lb);
+            assert_eq!(trace.len(), b.last_ticks_used);
+            assert_eq!(trace.last().unwrap().region_activations, b.state.region_outputs);
+        }
+        assert_eq!(a.state.region_outputs, b.state.region_outputs);
     }
 
     #[test]

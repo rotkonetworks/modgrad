@@ -8,7 +8,8 @@
 //!   2. before_sample(hidden) → episodic retrieval + valence
 //!   3. NC forward pass
 //!   4. after_position(0, ...) → pain signal from prediction entropy
-//!   5. after_sample(entropy, ...) → store to episodic memory
+//!   5. after_sample_episode(entropy, ...) → store the last forward's
+//!      per-tick region-0 states, keyed by the region-0 output queried in 2
 //!   6. after_batch(entropy) → LR scale (unused at inference), sleep/dream
 //!   7. Optionally apply monarch conditioning (red-team mode)
 //!
@@ -59,6 +60,10 @@ pub struct OrganismNC {
     /// Running entropy accumulator for organism feedback.
     entropy_acc: f32,
     entropy_count: usize,
+    /// Region-0 activations of each outer tick of the most recent forward
+    /// (`[ticks * d_model]`), the value stored for the next episode.
+    last_states: Vec<f32>,
+    last_states_ticks: usize,
     /// Where episodic memory persists. `None` = in-memory only.
     memory_path: Option<PathBuf>,
 }
@@ -75,6 +80,8 @@ impl OrganismNC {
             tick_interval: 8,
             entropy_acc: 0.0,
             entropy_count: 0,
+            last_states: Vec::new(),
+            last_states_ticks: 0,
             memory_path: None,
         }
     }
@@ -153,8 +160,16 @@ impl OrganismNC {
             self.organism_tick();
         }
 
-        // Forward pass through NC
-        let mut logits = self.nc.step(token);
+        // Forward pass through NC, keeping region 0's per-tick states for
+        // the next episode.
+        let (mut logits, trace) = self.nc.step_traced(token);
+        self.last_states.clear();
+        for tick in &trace {
+            if let Some(r0) = tick.region_activations.first() {
+                self.last_states.extend_from_slice(r0);
+            }
+        }
+        self.last_states_ticks = trace.len();
 
         // Track prediction entropy for organism feedback
         let entropy = logit_entropy(&logits);
@@ -261,7 +276,15 @@ impl OrganismNC {
         // Feed back prediction quality
         let correct = pred_error < 0.5;
         self.organism.after_position(0, correct, 1.0 - pred_error, 0.0);
-        self.organism.after_sample(pred_error, if correct { 1 } else { 0 }, 1, &query);
+        // Episode: key = the region-0 output just queried (the final tick of
+        // the last forward), value = that forward's per-tick region-0 states.
+        // Nothing is stored before the first forward.
+        if self.last_states_ticks > 0 {
+            self.organism.after_sample_episode(
+                pred_error, if correct { 1 } else { 0 }, 1,
+                &self.last_states, self.last_states_ticks,
+            );
+        }
         let _batch = self.organism.after_batch(pred_error, None);
 
         self.steps_since_tick = 0;
@@ -414,5 +437,65 @@ mod memory_file_tests {
         restore_memory(&mut org, &tmp_path("missing"));
         let MemoryState::Single(m) = org.memory_state() else { panic!() };
         assert_eq!(m.len(), 0);
+    }
+}
+
+#[cfg(test)]
+mod episode_tests {
+    use super::*;
+    use modgrad_ctm::graph::{RegionalConfig, RegionalWeights};
+
+    fn small_onc(interval: usize) -> OrganismNC {
+        let w = RegionalWeights::new(RegionalConfig::eight_region(16, 256, 3));
+        let d = w.config.regions[0].d_model;
+        let ticks = w.config.outer_ticks;
+        let organism = Organism::new(OrganismConfig {
+            n_regions: w.config.regions.len(),
+            d_model: d,
+            max_ticks: ticks,
+            pain: PainConfig::default(),
+            episodic: EpisodicConfig {
+                d_model: d, max_ticks: ticks,
+                min_ticks_for_storage: 1, min_surprise: 0.0,
+                ..Default::default()
+            },
+            warmup_steps: 0,
+            n_positions: 1,
+            plural: false,
+            max_personalities: 4,
+            red_threshold_for_split: 50,
+            pain_focus_decay: 0.95,
+            overcoming_threshold: -0.2,
+        });
+        let mut onc = OrganismNC::new(NeuralComputer::new(w), organism);
+        onc.tick_interval = interval;
+        onc
+    }
+
+    /// Episodes hold the CTM's per-tick region-0 states, not the query
+    /// zero-padded to max_ticks. The final stored tick is the state that
+    /// was queried, so key and value describe the same moment.
+    #[test]
+    fn episodes_store_per_tick_states() {
+        let mut onc = small_onc(2);
+        let d = onc.organism.config.d_model;
+        let ticks = onc.organism.config.max_ticks;
+        assert!(ticks > 1, "fixture must have several outer ticks");
+
+        for tok in [5usize, 17, 200, 3] { onc.step(tok); } // ticks before steps 2 and 4
+
+        let MemoryState::Single(mem) = onc.organism.memory_state() else { panic!("single") };
+        assert!(mem.len() >= 1, "an episode was stored");
+        let m = mem.meta(0).unwrap();
+        assert_eq!(m.ticks_used, ticks);
+        let traj = mem.trajectory(0);
+        let early: f32 = traj[..(ticks - 1) * d].iter().map(|x| x.abs()).sum();
+        assert!(early > 0.0, "earlier ticks hold states, not zero padding");
+
+        // Final tick is parallel to the stored key (the queried output).
+        let last = &traj[(ticks - 1) * d..ticks * d];
+        let norm = last.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let cos: f32 = last.iter().zip(mem.key(0)).map(|(a, b)| a * b).sum::<f32>() / norm;
+        assert!(cos > 0.999, "final tick vs key cos={cos}");
     }
 }

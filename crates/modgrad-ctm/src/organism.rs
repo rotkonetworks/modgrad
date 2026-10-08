@@ -287,12 +287,33 @@ impl Organism {
     /// `loss_at_storage`; dream replay and reappraisal compare it against
     /// losses the caller's `dream_fn` returns, so that closure must use the
     /// same unit. `n_correct / n_total` only sets confidence/correctness.
+    ///
+    /// `observation` becomes the episode's stored value, zero-padded to
+    /// `d_model * max_ticks` and recorded as `max_ticks` ticks long. To store
+    /// real per-tick CTM states, use [`Organism::after_sample_episode`].
     pub fn after_sample(
         &mut self,
         loss: f32,
         n_correct: usize,
         n_total: usize,
         observation: &[f32],
+    ) -> AfterSample {
+        let max_ticks = self.config.max_ticks;
+        self.after_sample_episode(loss, n_correct, n_total, observation, max_ticks)
+    }
+
+    /// Like [`Organism::after_sample`], but `value` is `ticks_used` ticks of
+    /// `d_model`-wide state (`[ticks_used * d_model]`, tick-major), e.g. the
+    /// CTM's per-tick activations for this sample. The episode is keyed by
+    /// the query `before_sample` saw, and retrieval's `blended_final_state`
+    /// is then the recalled final tick, not padding.
+    pub fn after_sample_episode(
+        &mut self,
+        loss: f32,
+        n_correct: usize,
+        n_total: usize,
+        value: &[f32],
+        ticks_used: usize,
     ) -> AfterSample {
         if !self.is_active() {
             self.baseline.update(loss / self.config.n_positions.max(1) as f32);
@@ -307,10 +328,11 @@ impl Organism {
         let max_ticks = self.config.max_ticks;
         let ecfg = self.config.episodic.clone();
 
+        let ticks_used = ticks_used.clamp(1, max_ticks);
         let traj_len = d_model * max_ticks;
         let mut traj = vec![0.0f32; traj_len];
-        let copy_len = traj_len.min(observation.len());
-        traj[..copy_len].copy_from_slice(&observation[..copy_len]);
+        let copy_len = (d_model * ticks_used).min(value.len());
+        traj[..copy_len].copy_from_slice(&value[..copy_len]);
 
         let cert = vec![[1.0 - acc, acc]; max_ticks];
         let receipt = ValenceReceipt {
@@ -328,11 +350,11 @@ impl Organism {
         let (m, _) = match key {
             // Key the episode by the query `before_sample` retrieved with.
             Some(k) if k.len() >= d_model => episodic::store_keyed(
-                taken, &k, &traj, &cert, &[], max_ticks, loss, Some(receipt),
+                taken, &k, &traj, &cert, &[], ticks_used, loss, Some(receipt),
             ),
             // No usable query (empty or shorter than d_model): legacy
             // final-tick key.
-            _ => episodic::store_with_valence(taken, &traj, &cert, &[], max_ticks, loss, Some(receipt)),
+            _ => episodic::store_with_valence(taken, &traj, &cert, &[], ticks_used, loss, Some(receipt)),
         };
         let (_, _, mem) = active_state_of(
             &mut self.plural, &mut self.homeostasis, &mut self.neuromod, &mut self.memory,
@@ -640,6 +662,26 @@ mod tests {
         assert_eq!(m.surprise, 2.0);
         assert_eq!(m.loss_at_storage, 2.0);
         assert_eq!(m.prediction_confidence, 0.25);
+    }
+
+    /// Storing real per-tick states: recall returns the recalled episode's
+    /// final tick (not padding), keyed by the query before_sample saw.
+    #[test]
+    fn episode_states_are_recalled_by_query() {
+        let mut org = Organism::new(test_config()); // d_model 8, max_ticks 4
+        for _ in 0..3 { org.begin_step(); }
+        let q: Vec<f32> = (0..8).map(|i| (i as f32 * 0.6).cos() + 0.2).collect();
+        // Two ticks of state, different from the query.
+        let states: Vec<f32> = (0..16).map(|i| i as f32 * 0.1 - 0.5).collect();
+
+        org.before_sample(&q);
+        org.after_sample_episode(1.0, 1, 1, &states, 2);
+
+        let r = org.before_sample(&q).retrieval.expect("retrieval ran");
+        assert_eq!(r.n_matches, 1);
+        assert_eq!(r.expected_depth, 2.0);
+        assert_eq!(r.blended_final_state, states[8..16].to_vec(), "final recalled tick");
+        assert_eq!(&r.blended_trajectory[..16], &states[..]);
     }
 
     #[test]
