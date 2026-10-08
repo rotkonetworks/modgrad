@@ -13,12 +13,38 @@
 //!   7. Optionally apply monarch conditioning (red-team mode)
 //!
 //! The underlying NeuralComputer is unchanged — this wraps it.
+//!
+//! ## Episodic memory persistence
+//!
+//! [`OrganismNC::load`] keeps the organism's episodic memory (per alter when
+//! plural) in `<checkpoint>.memory.bin`, next to the checkpoint. It is
+//! restored on load and written by [`OrganismNC::save_memory`] and,
+//! best-effort, on drop. A file that can't be read or doesn't match the
+//! checkpoint's shape is moved to `<checkpoint>.memory.bin.rejected` and the
+//! organism starts with empty memory, so a bad file is never silently
+//! overwritten.
+
+use std::path::{Path, PathBuf};
 
 use modgrad_ctm::graph::NeuralComputer;
 use modgrad_ctm::memory::episodic::EpisodicConfig;
 use modgrad_ctm::bio::pain::PainConfig;
-use modgrad_ctm::organism::{Organism, OrganismConfig};
+use modgrad_ctm::organism::{MemoryState, Organism, OrganismConfig};
 use modgrad_ctm::monarch::{self, MonarchState};
+use serde::{Deserialize, Serialize};
+
+/// Bump when [`MemoryFile`] or the episodic layout changes incompatibly.
+const MEMORY_FORMAT_VERSION: u32 = 1;
+
+/// On-disk episodic memory, with enough header to refuse a mismatched file.
+#[derive(Serialize, Deserialize)]
+struct MemoryFile {
+    version: u32,
+    d_model: usize,
+    max_ticks: usize,
+    plural: bool,
+    state: MemoryState,
+}
 
 /// A NeuralComputer with full organism support (pain, memory, dream, plural).
 pub struct OrganismNC {
@@ -33,10 +59,13 @@ pub struct OrganismNC {
     /// Running entropy accumulator for organism feedback.
     entropy_acc: f32,
     entropy_count: usize,
+    /// Where episodic memory persists. `None` = in-memory only.
+    memory_path: Option<PathBuf>,
 }
 
 impl OrganismNC {
-    /// Wrap an existing NeuralComputer with an organism.
+    /// Wrap an existing NeuralComputer with an organism. Memory is not
+    /// persisted; use [`OrganismNC::with_memory_path`] or [`OrganismNC::load`].
     pub fn new(nc: NeuralComputer, organism: Organism) -> Self {
         Self {
             nc,
@@ -46,10 +75,43 @@ impl OrganismNC {
             tick_interval: 8,
             entropy_acc: 0.0,
             entropy_count: 0,
+            memory_path: None,
         }
     }
 
+    /// Persist episodic memory at `path`: restore it now if present, and
+    /// save it there on [`OrganismNC::save_memory`] / drop.
+    pub fn with_memory_path(mut self, path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        restore_memory(&mut self.organism, &path);
+        self.memory_path = Some(path);
+        self
+    }
+
+    /// The memory file path, if persistence is on.
+    pub fn memory_path(&self) -> Option<&Path> { self.memory_path.as_deref() }
+
+    /// Write episodic memory to the memory file (atomic: temp file + rename).
+    /// No-op when persistence is off.
+    pub fn save_memory(&self) -> std::io::Result<()> {
+        let Some(ref path) = self.memory_path else { return Ok(()) };
+        let cfg = &self.organism.config;
+        let file = MemoryFile {
+            version: MEMORY_FORMAT_VERSION,
+            d_model: cfg.episodic.d_model,
+            max_ticks: cfg.episodic.max_ticks,
+            plural: self.organism.plural_system().is_some(),
+            state: self.organism.memory_state(),
+        };
+        let bytes = bincode::serialize(&file)
+            .map_err(|e| std::io::Error::other(format!("serialize memory: {e}")))?;
+        let tmp = path.with_extension("bin.tmp");
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(&tmp, path)
+    }
+
     /// Create from a checkpoint path with default organism config.
+    /// Episodic memory persists in `<path>.memory.bin` (see module docs).
     pub fn load(path: &str, plural: bool) -> std::io::Result<Self> {
         let nc = NeuralComputer::load(path)?;
         let n_regions = nc.weights.config.regions.len();
@@ -73,7 +135,7 @@ impl OrganismNC {
             pain_focus_decay: 0.95,
             overcoming_threshold: -0.2,
         });
-        Ok(Self::new(nc, organism))
+        Ok(Self::new(nc, organism).with_memory_path(format!("{path}.memory.bin")))
     }
 
     /// Enable monarch mode (red-team conditioning).
@@ -208,6 +270,58 @@ impl OrganismNC {
     }
 }
 
+impl Drop for OrganismNC {
+    /// Best-effort save so memory outlives the process even if the caller
+    /// never calls `save_memory`. Not reached on SIGKILL or abort.
+    fn drop(&mut self) {
+        if let Err(e) = self.save_memory() {
+            eprintln!("isis: failed to save episodic memory: {e}");
+        }
+    }
+}
+
+/// Restore memory from `path` into `organism`. A missing file means a fresh
+/// start; an unreadable or mismatched file is moved aside, never loaded.
+fn restore_memory(organism: &mut Organism, path: &Path) {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            eprintln!("isis: can't read episodic memory {}: {e}; starting fresh", path.display());
+            return;
+        }
+    };
+    let (want_d, want_ticks) = (organism.config.episodic.d_model, organism.config.episodic.max_ticks);
+    let want_plural = organism.plural_system().is_some();
+    let result = bincode::deserialize::<MemoryFile>(&bytes)
+        .map_err(|e| format!("corrupt or old format ({e})"))
+        .and_then(|f| {
+            if f.version != MEMORY_FORMAT_VERSION {
+                return Err(format!("format version {} != {}", f.version, MEMORY_FORMAT_VERSION));
+            }
+            if f.d_model != want_d || f.max_ticks != want_ticks {
+                return Err(format!(
+                    "saved d_model={} max_ticks={} but checkpoint has d_model={want_d} max_ticks={want_ticks}",
+                    f.d_model, f.max_ticks,
+                ));
+            }
+            if f.plural != want_plural {
+                return Err(format!("saved plural={} but organism plural={want_plural}", f.plural));
+            }
+            organism.restore_memory_state(f.state)
+        });
+    if let Err(why) = result {
+        let aside = path.with_extension("bin.rejected");
+        eprintln!(
+            "isis: not loading episodic memory {}: {why}; moved to {} and starting fresh",
+            path.display(), aside.display(),
+        );
+        if let Err(e) = std::fs::rename(path, &aside) {
+            eprintln!("isis: couldn't move it aside: {e}");
+        }
+    }
+}
+
 fn logit_entropy(logits: &[f32]) -> f32 {
     if logits.is_empty() { return 0.0; }
     let max_l = logits.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
@@ -221,4 +335,84 @@ fn logit_entropy(logits: &[f32]) -> f32 {
         }
     }
     entropy
+}
+
+#[cfg(test)]
+mod memory_file_tests {
+    use super::*;
+
+    fn cfg(d: usize, ticks: usize) -> OrganismConfig {
+        OrganismConfig {
+            n_regions: 4,
+            d_model: d,
+            max_ticks: ticks,
+            pain: PainConfig::default(),
+            episodic: EpisodicConfig {
+                d_model: d, max_ticks: ticks,
+                min_ticks_for_storage: 1, min_surprise: 0.0,
+                ..Default::default()
+            },
+            warmup_steps: 0,
+            n_positions: 1,
+            plural: false,
+            max_personalities: 4,
+            red_threshold_for_split: 50,
+            pain_focus_decay: 0.95,
+            overcoming_threshold: -0.2,
+        }
+    }
+
+    fn tmp_path(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("isis-mem-{tag}-{}-{nanos}.memory.bin", std::process::id()))
+    }
+
+    fn write(path: &Path, org: &Organism, d: usize, ticks: usize) {
+        let f = MemoryFile {
+            version: MEMORY_FORMAT_VERSION, d_model: d, max_ticks: ticks,
+            plural: false, state: org.memory_state(),
+        };
+        std::fs::write(path, bincode::serialize(&f).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn restores_matching_file() {
+        let q: Vec<f32> = (0..8).map(|i| i as f32 + 0.5).collect();
+        let mut src = Organism::new(cfg(8, 4));
+        src.begin_step();
+        src.before_sample(&q);
+        src.after_sample(1.0, 1, 1, &q);
+        let path = tmp_path("ok");
+        write(&path, &src, 8, 4);
+
+        let mut org = Organism::new(cfg(8, 4));
+        restore_memory(&mut org, &path);
+        org.begin_step();
+        let r = org.before_sample(&q).retrieval.expect("retrieval ran");
+        assert!(r.n_matches > 0, "restored memory must be recalled");
+        assert!(path.exists(), "a good file stays in place");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn mismatched_file_is_moved_aside() {
+        let path = tmp_path("bad");
+        write(&path, &Organism::new(cfg(16, 4)), 16, 4);
+
+        let mut org = Organism::new(cfg(8, 4));
+        restore_memory(&mut org, &path);
+        let aside = path.with_extension("bin.rejected");
+        assert!(!path.exists(), "mismatched file must not stay where it would be overwritten");
+        assert!(aside.exists());
+        let _ = std::fs::remove_file(&aside);
+    }
+
+    #[test]
+    fn missing_file_is_a_fresh_start() {
+        let mut org = Organism::new(cfg(8, 4));
+        restore_memory(&mut org, &tmp_path("missing"));
+        let MemoryState::Single(m) = org.memory_state() else { panic!() };
+        assert_eq!(m.len(), 0);
+    }
 }
