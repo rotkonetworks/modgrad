@@ -8,6 +8,13 @@ license = "MIT"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 bincode = "1"
+# Reverse-mode tape (wasm-safe: only compute+device runtime deps). Backs the
+# differentiable Family-B memory (`gated_delta`); the non-differentiable bio
+# stores (episodic/hippocampus/replay/sleep) don't touch it.
+modgrad-autograd = { path = "../modgrad-autograd" }
+# Typed device substrate for the `Tensor<D>` port of the Family-B memory
+# (`gated_delta_device`), so it shares a substrate with the CTM tick loop.
+modgrad-device = { path = "../modgrad-device" }
 
 # rayon has no threads on wasm32-unknown-unknown; the rayon_shim module
 # provides a serial fallback there, so rayon is native-only.

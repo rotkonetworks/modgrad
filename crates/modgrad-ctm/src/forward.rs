@@ -669,6 +669,7 @@ fn affine_ln(x: &mut [f32], gamma: &[f32], beta: &[f32]) {
 
 use modgrad_device::backend::tensor as tensor_typed;
 use modgrad_device::backend::tensor::{Device as TensorDevice, Tensor};
+use modgrad_memory::gated_delta_device::{GatedDeltaMemory, Step as GDStep};
 use modgrad_device::backend::BackendError;
 use crate::weights::CtmWeightsTyped;
 
@@ -833,19 +834,43 @@ pub struct CtmCacheTyped<D: TensorDevice> {
     pub d_model: usize,
     pub raw_input_dim: usize,
     pub memory_length: usize,
+    /// Per-tick gated-delta test-time-memory steps (empty unless memory is on).
+    /// Device-agnostic (host scalars/vectors), so it carries no `D`.
+    pub mem_steps: Vec<GDStep>,
 }
 
 /// Forward pass with full cache for backward. Same algorithm as
-/// `ctm_forward_typed` but captures every intermediate.
-#[allow(clippy::too_many_arguments)]
+/// `ctm_forward_typed` but captures every intermediate. No test-time memory.
 pub fn ctm_forward_typed_with_cache<D: TensorDevice>(
     w: &CtmWeightsTyped<D>,
     activated: &mut Vec<f32>,
     trace: &mut Vec<f32>,
     obs: &[f32],
 ) -> Result<(CtmOutput, CtmCacheTyped<D>), BackendError> {
+    ctm_forward_typed_with_cache_mem(w, activated, trace, obs, None)
+}
+
+/// As `ctm_forward_typed_with_cache`, plus an optional gated-delta test-time
+/// memory (Family B). When `Some`, each tick reads the fresh activated state,
+/// writes it into the memory's fast weight `S` (reset per call = per event),
+/// and folds the primed recollection back before `sync_out` reads it. `S` and
+/// the per-tick `Step`s live on the stack / in the returned cache, so gradients
+/// flow through the CTM's own manual backward (`ctm_backward_typed_mem`).
+#[allow(clippy::too_many_arguments)]
+pub fn ctm_forward_typed_with_cache_mem<D: TensorDevice>(
+    w: &CtmWeightsTyped<D>,
+    activated: &mut Vec<f32>,
+    trace: &mut Vec<f32>,
+    obs: &[f32],
+    mem: Option<&GatedDeltaMemory<D>>,
+) -> Result<(CtmOutput, CtmCacheTyped<D>), BackendError> {
     let cfg = &w.config;
     let d = cfg.d_model;
+    if let Some(m) = mem {
+        // Folding the read-out into `activated` requires matching dims.
+        assert_eq!(m.d_model(), d, "memory d_model must equal CTM d_model");
+        assert_eq!(m.dim(), d, "memory dim must equal CTM d_model (square fold)");
+    }
     let d_in = cfg.d_input;
     let k = cfg.iterations;
     let m = cfg.memory_length;
@@ -879,6 +904,10 @@ pub fn ctm_forward_typed_with_cache<D: TensorDevice>(
     let mut predictions = Vec::with_capacity(k);
     let mut certainties = Vec::with_capacity(k);
     let mut tick_caches: Vec<TickCacheTyped<D>> = Vec::with_capacity(k);
+
+    // Test-time memory running state (reset per call = per event) + step cache.
+    let mut mem_s: Vec<f32> = mem.map(|m| m.new_state()).unwrap_or_default();
+    let mut mem_steps: Vec<GDStep> = Vec::new();
 
     for _tick in 0..k {
         let activated_pre_tick = activated.clone();
@@ -931,6 +960,17 @@ pub fn ctm_forward_typed_with_cache<D: TensorDevice>(
             &trace_t, &w.nlm_stage1, w.nlm_stage2.as_ref(), d,
         )?;
         *activated = activated_new_host;
+
+        // Test-time memory: read the fresh activated state, write it into S, and
+        // fold the primed recollection back BEFORE sync_out/activated_post — so
+        // the memory steers this tick's readout and the next tick's input.
+        if let Some(m) = mem {
+            let (o, step) = m.step_forward(&mut mem_s, activated)?;
+            for i in 0..d {
+                activated[i] += o[i];
+            }
+            mem_steps.push(step);
+        }
         let activated_post = activated.clone();
 
         // sync_out update.
@@ -987,6 +1027,7 @@ pub fn ctm_forward_typed_with_cache<D: TensorDevice>(
         d_model: d,
         raw_input_dim: obs.len(),
         memory_length: m,
+        mem_steps,
     };
     Ok((output, cache))
 }
@@ -1420,7 +1461,6 @@ pub fn ctm_forward_typed_batched<D: TensorDevice>(
 /// into the raw observation) for upstream connection-synapse backward.
 ///
 /// **Output convention:** all weight grads ACCUMULATE; `d_obs` OVERWRITTEN.
-#[allow(clippy::too_many_arguments)]
 pub fn ctm_backward_typed<D: TensorDevice>(
     w: &CtmWeightsTyped<D>,
     cache: &CtmCacheTyped<D>,
@@ -1428,6 +1468,26 @@ pub fn ctm_backward_typed<D: TensorDevice>(
     grads: &mut crate::weights::CtmGradientsTyped<D>,
     unet_grads: &mut crate::synapse::UNetGradsTyped<D>,
     d_obs: &mut Tensor<D>,
+) -> Result<(), BackendError> {
+    ctm_backward_typed_mem(w, cache, d_predictions, grads, unet_grads, d_obs, None)
+}
+
+/// As `ctm_backward_typed`, plus the optional gated-delta memory's backward.
+/// When `Some`, at each reverse tick the cotangent on the folded `activated_post`
+/// is routed into the memory read (`d_o`); the memory's input-gradient is added
+/// back into `d_activated` before the NLM backward, and its `dS` cotangent is
+/// threaded across ticks by `mem_carry`. Memory param grads accumulate into the
+/// memory's own `g_*` (caller zeros between minibatches). Requires `cache` to
+/// have come from `ctm_forward_typed_with_cache_mem` with the same memory.
+#[allow(clippy::too_many_arguments)]
+pub fn ctm_backward_typed_mem<D: TensorDevice>(
+    w: &CtmWeightsTyped<D>,
+    cache: &CtmCacheTyped<D>,
+    d_predictions: &[Vec<f32>],
+    grads: &mut crate::weights::CtmGradientsTyped<D>,
+    unet_grads: &mut crate::synapse::UNetGradsTyped<D>,
+    d_obs: &mut Tensor<D>,
+    mut mem: Option<&mut GatedDeltaMemory<D>>,
 ) -> Result<(), BackendError> {
     let cfg = &w.config;
     let d = cfg.d_model;
@@ -1455,6 +1515,8 @@ pub fn ctm_backward_typed<D: TensorDevice>(
         .iter().map(|&p| (-p.clamp(0.0, 15.0)).exp()).collect();
     let mut d_alpha_out_carry: Vec<f32> = vec![0.0f32; cfg.n_synch_out];
     let mut d_alpha_action_carry: Vec<f32> = vec![0.0f32; cfg.n_synch_action];
+    // Test-time memory dS cotangent, threaded across the reverse-tick walk.
+    let mut mem_carry: Vec<f32> = vec![0.0f32; d * d];
 
     // Walk ticks in reverse.
     let n_ticks = d_predictions.len().min(cache.ticks.len());
@@ -1484,6 +1546,17 @@ pub fn ctm_backward_typed<D: TensorDevice>(
             &mut d_alpha_out_carry,
         );
         for i in 0..d { d_activated[i] += d_activated_carry[i]; }
+
+        // Test-time memory backward: d_activated is the cotangent on the folded
+        // activated_post. Route it into the memory read (d_o), then add the
+        // memory's input-gradient back so it flows into this tick's NLM backward.
+        // step_backward also threads the dS cotangent via mem_carry (reverse BPTT
+        // over the fast weight) and accumulates the memory's own param grads.
+        if let Some(m) = mem.as_deref_mut() {
+            let d_o = d_activated.clone();
+            let d_x = m.step_backward(&cache.mem_steps[tick_idx], &d_o, &mut mem_carry)?;
+            for i in 0..d { d_activated[i] += d_x[i]; }
+        }
 
         // Step 3: NLM backward → d_trace.
         let d_activated_t = Tensor::<D>::from_slice(&d_activated)?;

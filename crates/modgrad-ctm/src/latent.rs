@@ -12,7 +12,8 @@ use modgrad_device::backend::tensor::{Device, Linear, Tensor};
 use modgrad_device::backend::BackendError;
 use modgrad_traits::{LatentThinker, SurpriseModel};
 
-use crate::forward::{ctm_backward_typed, ctm_forward_typed_with_cache, CtmCacheTyped};
+use crate::forward::{ctm_backward_typed_mem, ctm_forward_typed_with_cache_mem, CtmCacheTyped};
+use modgrad_memory::gated_delta_device::GatedDeltaMemory;
 use crate::synapse::UNetGradsTyped;
 use crate::weights::{CtmGradientsTyped, CtmWeights, CtmWeightsTyped};
 
@@ -87,6 +88,10 @@ pub struct CtmLatent<D: Device> {
     pub grads: CtmGradientsTyped<D>,
     pub unet_grads: UNetGradsTyped<D>,
     patch_dim: usize,
+    /// Optional gated-delta test-time memory (Family B), off by default. When
+    /// present, each patch runs it in the tick loop (per-patch `S` reset =
+    /// within-event working memory; cross-event memory is the hippocampus's job).
+    mem: Option<GatedDeltaMemory<D>>,
 }
 
 impl<D: Device> CtmLatent<D> {
@@ -103,7 +108,20 @@ impl<D: Device> CtmLatent<D> {
             grads,
             unet_grads,
             patch_dim,
+            mem: None,
         })
+    }
+
+    /// Attach a gated-delta test-time memory. Its `d_model` and `dim` must equal
+    /// the CTM's `d_model` (the memory reads/folds the activated state).
+    pub fn with_memory(mut self, mem: GatedDeltaMemory<D>) -> Self {
+        self.mem = Some(mem);
+        self
+    }
+
+    /// Mutable access to the attached memory (for zeroing/optimizing its grads).
+    pub fn memory_mut(&mut self) -> Option<&mut GatedDeltaMemory<D>> {
+        self.mem.as_mut()
     }
 }
 
@@ -127,8 +145,9 @@ impl<D: Device> LatentThinker for CtmLatent<D> {
         for p in 0..n_patches {
             let mut act = self.start_activated.clone();
             let mut tr = self.start_trace.clone();
-            let (out, cache) = ctm_forward_typed_with_cache::<D>(
+            let (out, cache) = ctm_forward_typed_with_cache_mem::<D>(
                 &self.typed, &mut act, &mut tr, &patches[p * pd..(p + 1) * pd],
+                self.mem.as_ref(),
             )?;
             let last = out.predictions.last().expect("at least one tick");
             thought[p * pd..(p + 1) * pd].copy_from_slice(last);
@@ -151,9 +170,10 @@ impl<D: Device> LatentThinker for CtmLatent<D> {
             let mut d_preds: Vec<Vec<f32>> = vec![vec![0.0f32; pd]; k];
             d_preds[k - 1].copy_from_slice(&d_thought[p * pd..(p + 1) * pd]);
             let mut d_obs = Tensor::<D>::zeros(pd)?;
-            ctm_backward_typed::<D>(
+            ctm_backward_typed_mem::<D>(
                 &self.typed, &cache[p], &d_preds,
                 &mut self.grads, &mut self.unet_grads, &mut d_obs,
+                self.mem.as_mut(),
             )?;
             d_patches[p * pd..(p + 1) * pd].copy_from_slice(&d_obs.to_vec()?);
         }
@@ -296,6 +316,85 @@ mod tests {
             let rel = abs_diff / fd.abs().max(a.abs()).max(1e-4);
             assert!(rel < 2e-2 || abs_diff < 3e-4,
                 "out_proj_w[{idx}]: analytic={a} fd={fd} rel={rel} abs={abs_diff}");
+        }
+    }
+
+    /// Phase 2b: the gated-delta test-time memory wired into the CTM tick loop
+    /// must gradcheck END TO END. With memory ON, FD must match analytic for
+    /// BOTH a CTM weight (output_proj — proves the fold doesn't corrupt the
+    /// CTM's own gradient) AND a memory weight (W_v — proves the memory's param
+    /// grads flow back through the CTM's task loss and the reverse-tick carry).
+    #[test]
+    fn ctm_latent_with_memory_fd_gradcheck() {
+        use modgrad_memory::gated_delta::GatedDeltaMemory as TapeMem;
+        use modgrad_memory::gated_delta_device::GatedDeltaMemory as DevMem;
+
+        let pd = 4usize;
+        let cfg = CtmConfig {
+            iterations: 3, d_model: 4, d_input: 8, heads: 2,
+            n_synch_out: 4, n_synch_action: 4, synapse_depth: 2,
+            memory_length: 4, deep_nlms: false, memory_hidden_dims: 0,
+            out_dims: pd, n_random_pairing_self: 0, min_width: 2,
+            exit_strategy: ExitStrategy::None, collect_trajectories: false, spatial: None,
+        };
+        let w = CtmWeights::new(cfg.clone(), pd); // raw_input_dim = pd
+        let n_patches = 2usize;
+        let patches: Vec<f32> = (0..n_patches * pd).map(|i| ((i * 3 % 7) as f32 - 3.0) * 0.2).collect();
+
+        // Memory dims must equal the CTM d_model (= pd) to fold into `activated`.
+        let mp0 = TapeMem::new_seeded(pd, pd);
+        let build = |wp: &CtmWeights, mp: &TapeMem| -> CtmLatent<Cpu> {
+            let mem = DevMem::<Cpu>::from_host(
+                pd, pd, &mp.wk, &mp.wq, &mp.wv, &mp.wb, &mp.wa, &mp.wg,
+            )
+            .unwrap();
+            CtmLatent::<Cpu>::from_weights(wp, pd).unwrap().with_memory(mem)
+        };
+        let loss_of = |wp: &CtmWeights, mp: &TapeMem| -> f32 {
+            let mut l = build(wp, mp);
+            l.think_forward(&patches, n_patches).unwrap().0.iter().sum()
+        };
+
+        // Analytic grads at base point (loss = Σ thought ⇒ d_thought = ones).
+        let mut lat = build(&w, &mp0);
+        let (_th, cache) = lat.think_forward(&patches, n_patches).unwrap();
+        let d_thought = vec![1.0f32; n_patches * pd];
+        lat.think_backward(&d_thought, &cache, n_patches).unwrap();
+        let dw_ctm = lat.grads.out_proj_w.to_vec().unwrap();
+        let dw_mem = lat.memory_mut().unwrap().g_wv.clone();
+
+        const EPS: f32 = 1e-3;
+        // (a) CTM output_proj weight, memory held fixed.
+        let n_ctm = dw_ctm.len();
+        for idx in [0usize, n_ctm / 2, n_ctm - 1] {
+            let mut wp = w.clone();
+            let orig = wp.output_proj.weight[idx];
+            wp.output_proj.weight[idx] = orig + EPS;
+            let lp = loss_of(&wp, &mp0);
+            wp.output_proj.weight[idx] = orig - EPS;
+            let lm = loss_of(&wp, &mp0);
+            let fd = (lp - lm) / (2.0 * EPS);
+            let a = dw_ctm[idx];
+            let abs = (fd - a).abs();
+            let rel = abs / fd.abs().max(a.abs()).max(1e-4);
+            assert!(rel < 3e-2 || abs < 1e-3,
+                "out_proj_w[{idx}] (mem on): analytic={a} fd={fd} rel={rel} abs={abs}");
+        }
+        // (b) Memory W_v, CTM weights held fixed.
+        let n_mem = dw_mem.len();
+        for idx in [0usize, n_mem / 2, n_mem - 1] {
+            let mut mp = mp0.clone();
+            let orig = mp.wv[idx];
+            mp.wv[idx] = orig + EPS;
+            let lp = loss_of(&w, &mp);
+            mp.wv[idx] = orig - EPS;
+            let lm = loss_of(&w, &mp);
+            let fd = (lp - lm) / (2.0 * EPS);
+            let a = dw_mem[idx];
+            let abs = (fd - a).abs();
+            let rel = abs / fd.abs().max(a.abs()).max(1e-4);
+            assert!(rel < 3e-2 || abs < 1e-3,
+                "mem W_v[{idx}]: analytic={a} fd={fd} rel={rel} abs={abs}");
         }
     }
 
