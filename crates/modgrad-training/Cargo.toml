@@ -5,18 +5,37 @@ edition = "2024"
 description = "Training infrastructure for the modgrad ML SDK: optimizer, scheduler, checkpointing"
 license = "MIT"
 
+# The pure-math `optim` module (Sgd/AdamW/scheduler) depends ONLY on serde, so it
+# compiles anywhere — including wasm32. Everything else (Trainer loop with its
+# ctrlc SIGINT handler, fs/bincode checkpointing, dream/replay/inference) lives
+# behind the default `full` feature, which pulls the native-only crates. wasm
+# clients depend on this crate with `default-features = false` to get just the
+# optimizer without dragging in ctrlc (won't build for wasm) or filesystem I/O.
+[features]
+default = ["full"]
+full = [
+    "dep:modgrad-traits",
+    "dep:modgrad-compute",
+    "dep:modgrad-data",
+    "dep:modgrad-persist",
+    "dep:wincode",
+    "dep:wincode-derive",
+    "dep:bincode",
+    "dep:ctrlc",
+]
+
 [dependencies]
-modgrad-traits = { path = "../modgrad-traits" }
-modgrad-compute = { path = "../modgrad-compute" }
-modgrad-data = { path = "../modgrad-data" }
-modgrad-persist = { path = "../modgrad-persist" }
 serde = { version = "1", features = ["derive"] }
-wincode = "0.5"
-wincode-derive = "0.4"
 serde_json = "1"
+modgrad-traits = { path = "../modgrad-traits", optional = true }
+modgrad-compute = { path = "../modgrad-compute", optional = true }
+modgrad-data = { path = "../modgrad-data", optional = true }
+modgrad-persist = { path = "../modgrad-persist", optional = true }
+wincode = { version = "0.5", optional = true }
+wincode-derive = { version = "0.4", optional = true }
 # bincode 1.x for the on-disk format of CheckpointBundle. Same codec the
 # rest of the SDK already uses (FfnWeights::save, modgrad-persist, etc.).
-bincode = "1"
+bincode = { version = "1", optional = true }
 # Ctrl+C handling for graceful-save on SIGINT. One install per runtime,
-# shared across the Trainer family.
-ctrlc = "3"
+# shared across the Trainer family. Native-only (no wasm signal handling).
+ctrlc = { version = "3", optional = true }
