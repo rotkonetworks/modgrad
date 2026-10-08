@@ -1103,6 +1103,96 @@ pub enum Op<'a> {
         n_rows: usize,
         n_cols: usize,
     },
+
+    // ─── graph ops (sheaf Laplacian on a fixed edge topology) ────
+    //
+    // The three primitives the Sheaf-ADMM tape needs beyond dense
+    // linear algebra. Each has a host-slice form (CPU reference, the
+    // semantics of `modgrad-autograd`'s `GatherRows` / `ScatterRows` /
+    // `BmvMm` nodes) and a device-resident form (ROCm, custom kernels
+    // in `kernels/sheaf.hip`). Gather and scatter-add are each other's
+    // adjoint, so the pair covers both directions of both ops.
+
+    /// `out[k, :] = x[idx[k], :]`. `x` is `[n, d]`, `out` is `[e, d]`.
+    GatherRows {
+        x: &'a [f32],
+        idx: &'a [u32],
+        out: &'a mut [f32],
+        e: usize,
+        d: usize,
+    },
+    /// **Accumulating** scatter-add: `out[idx[k], :] += src[k, :]`.
+    /// `src` is `[e, d]`, `out` is `[n, d]` (caller zeroes it for a
+    /// pure scatter).
+    ScatterAddRows {
+        src: &'a [f32],
+        idx: &'a [u32],
+        out: &'a mut [f32],
+        e: usize,
+        d: usize,
+    },
+    /// Batched mat-vec: `out[b, i] = Σ_j x[b, j] · w[b, i, j]`, with
+    /// `x` `[e, k]`, `w` `[e, m, k]` (flat), `out` `[e, m]`.
+    BmvMm {
+        x: &'a [f32],
+        w: &'a [f32],
+        out: &'a mut [f32],
+        e: usize,
+        m: usize,
+        k: usize,
+    },
+    /// Backward of [`Op::BmvMm`] given output cotangent `g` `[e, m]`,
+    /// **accumulating**: `dx[b, j] += Σ_i g[b, i] w[b, i, j]`,
+    /// `dw[b, i, j] += g[b, i] x[b, j]`.
+    BmvMmBackward {
+        x: &'a [f32],
+        w: &'a [f32],
+        g: &'a [f32],
+        dx: &'a mut [f32],
+        dw: &'a mut [f32],
+        e: usize,
+        m: usize,
+        k: usize,
+    },
+    /// **Device-resident** [`Op::GatherRows`]. `idx_dev` is a `u32`
+    /// device buffer (upload the constant topology once).
+    GatherRowsResident {
+        x_dev: *const f32,
+        idx_dev: *const u32,
+        out_dev: *mut f32,
+        e: usize,
+        d: usize,
+    },
+    /// **Device-resident** [`Op::ScatterAddRows`] (accumulating; float
+    /// atomics, so summation order is nondeterministic — compare with
+    /// a relative tolerance, not bitwise).
+    ScatterAddRowsResident {
+        src_dev: *const f32,
+        idx_dev: *const u32,
+        out_dev: *mut f32,
+        e: usize,
+        d: usize,
+    },
+    /// **Device-resident** [`Op::BmvMm`].
+    BmvMmResident {
+        x_dev: *const f32,
+        w_dev: *const f32,
+        out_dev: *mut f32,
+        e: usize,
+        m: usize,
+        k: usize,
+    },
+    /// **Device-resident** [`Op::BmvMmBackward`] (accumulating).
+    BmvMmBackwardResident {
+        x_dev: *const f32,
+        w_dev: *const f32,
+        g_dev: *const f32,
+        dx_dev: *mut f32,
+        dw_dev: *mut f32,
+        e: usize,
+        m: usize,
+        k: usize,
+    },
 }
 
 impl<'a> Op<'a> {
@@ -1165,6 +1255,14 @@ impl<'a> Op<'a> {
             Op::TraceRotateInplace { .. } => "trace_rotate_inplace",
             Op::SynapseForward { .. } => "synapse_forward",
             Op::LayerNormInplace { .. } => "layer_norm_inplace",
+            Op::GatherRows { .. } => "gather_rows",
+            Op::ScatterAddRows { .. } => "scatter_add_rows",
+            Op::BmvMm { .. } => "bmv_mm",
+            Op::BmvMmBackward { .. } => "bmv_mm_backward",
+            Op::GatherRowsResident { .. } => "gather_rows_resident",
+            Op::ScatterAddRowsResident { .. } => "scatter_add_rows_resident",
+            Op::BmvMmResident { .. } => "bmv_mm_resident",
+            Op::BmvMmBackwardResident { .. } => "bmv_mm_backward_resident",
         }
     }
 }

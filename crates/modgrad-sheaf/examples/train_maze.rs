@@ -19,6 +19,10 @@
 //!   MG_WINDOW  loss window          (default 4)
 //!   MG_VAL_EVERY validate every N epochs (default 5)
 //!   MG_EVAL_N  cap val mazes (0 = all)
+//!   MG_MAX_STEPS stop after N optimizer steps (0 = all epochs)
+//!   MG_DEVICE  cpu | gpu             (default cpu = the validated tape;
+//!              gpu needs `--features rocm`: whole step on ROCm, same loss
+//!              and gradients up to f32 reassociation — tests/gpu_grad_equiv.rs)
 //!
 //! Full paper run:
 //!   cargo run --release -p modgrad-sheaf --example train_maze
@@ -72,6 +76,7 @@ fn main() {
         seed: env_or("MG_SEED", 42),
         val_every: env_or("MG_VAL_EVERY", 5),
         eval_n: env_or("MG_EVAL_N", 0),
+        max_steps: env_or("MG_MAX_STEPS", 0),
     };
 
     let init = std::env::var("MG_INIT").unwrap_or_else(|_| "scratch".into());
@@ -98,7 +103,27 @@ fn main() {
         return;
     }
 
-    let report = fit(&mut params, rho_raw, &train_split, &val_split, &cfg, &tc, &out_dir);
+    let device = std::env::var("MG_DEVICE").unwrap_or_else(|_| "cpu".into());
+    let report = match device.as_str() {
+        "cpu" => fit(&mut params, rho_raw, &train_split, &val_split, &cfg, &tc, &out_dir),
+        #[cfg(feature = "rocm")]
+        "gpu" => {
+            use modgrad_sheaf::fused::FusedTopo;
+            use modgrad_sheaf::train::{MazeGraph, batch_inputs, fit_with};
+            let graph = MazeGraph::build(&cfg, train_split.h, train_split.w, train_split.stride, train_split.connectivity);
+            let topo = FusedTopo::build(&graph.edges, &graph.node_pos, graph.n_agents, &cfg);
+            let mut tr = modgrad_sheaf::gpu::GpuTrainer::new(&topo, &cfg, &params).expect("GPU trainer");
+            let rho = modgrad_sheaf::ops::softplus(rho_raw + modgrad_sheaf::ops::inverse_softplus(cfg.rho_init));
+            println!("device: ROCm (fused ADMM core + resident encoder/decoder)");
+            let (ts, window) = (&train_split, tc.loss_window);
+            let mut step = |p: &[modgrad_autograd::Tensor], idx: &[usize], k: usize| {
+                let (patches, targets) = batch_inputs(ts, &graph, &cfg, idx);
+                tr.step(p, &patches, &targets, rho, idx.len(), k, window).expect("GPU step")
+            };
+            fit_with(&mut params, rho_raw, &train_split, &val_split, &cfg, &tc, &out_dir, &mut step)
+        }
+        other => panic!("MG_DEVICE={other}: expected cpu{}", if cfg!(feature = "rocm") { " | gpu" } else { " (build with --features rocm for gpu)" }),
+    };
 
     println!("\n=== curve ===");
     for (e, l) in report.epoch_losses.iter().enumerate() {
