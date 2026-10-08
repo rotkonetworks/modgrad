@@ -10,6 +10,16 @@
 //!   goal (s-2,s-2) — sizes 9 (VIN train size), 11, 13, 19; 1000 mazes each,
 //!   seeds 9_700_000 + 10_000·size + i (the first 200 are vin_finetune's
 //!   eval_block mazes, so the 9×9 row anchors to its reported solve rate).
+//!   CONTAMINATION: that generator (fixed corners, DFS from (1,1)) has only a
+//!   few hundred distinct 9×9 mazes and the VIN trained on seeds 1..32000, so
+//!   these rows are largely IN the VIN's training set. The harness measures
+//!   the overlap (share of eval mazes identical — grid + start + goal — to a
+//!   training maze from seeds 1..=32000 at sizes 9/11/13) and prints it.
+//! - Held-out VIN-lattice sets (`vinR*`): same lattice generator, but start and
+//!   goal drawn uniformly from open cells (own RNG), any maze identical to a
+//!   training instance dropped — sizes 9, 11, 13, 15, 21 (21 is /play's max;
+//!   15/21 put shortest paths beyond the VIN's fixed 20 iterations). The 9×9
+//!   GRIDS are still ones the VIN has seen (only the endpoints are new).
 //!
 //! Encodings (exact conversions — both generators carve the same odd-lattice
 //! perfect maze; only the start/goal placement differs):
@@ -172,6 +182,39 @@ impl EMaze {
         }
         assert_eq!(m.path.len(), mz.path_length + 1, "BFS path length mismatch vs generator");
         m
+    }
+
+    /// Same lattice generator, random start/goal over open cells.
+    fn from_vin_gen_random(size: usize, seed: u64) -> EMaze {
+        let mut rng = MazeRng::new(seed);
+        let mz = generate_maze(size, &mut rng);
+        let s = mz.grid_size;
+        let open_cells: Vec<usize> = (0..s * s).filter(|&i| !mz.grid[i]).collect();
+        let mut x = seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) as usize
+        };
+        let a = open_cells[next() % open_cells.len()];
+        let mut b = open_cells[next() % open_cells.len()];
+        while b == a {
+            b = open_cells[next() % open_cells.len()];
+        }
+        let mut t: Vec<u8> = mz.grid.iter().map(|&w| if w { WALL } else { EMPTY }).collect();
+        t[a] = START;
+        t[b] = GOAL;
+        let mut m = EMaze::finish(s, t.clone(), t);
+        for &(r, c) in &m.path[1..m.path.len() - 1] {
+            m.labels[r * s + c] = PATH;
+        }
+        m
+    }
+
+    /// Identity key (tokens incl. start/goal) for training-overlap checks.
+    fn key(&self) -> Vec<u8> {
+        self.tokens.clone()
     }
 
     fn vin_tokens(&self) -> Vec<f32> {
@@ -420,6 +463,13 @@ fn main() {
         }
     }
 
+    // ── the VIN's training instances (vin_train seeds 1..=32000; corner→corner) ──
+    let train_keys: std::collections::HashSet<Vec<u8>> = [9usize, 11, 13]
+        .par_iter()
+        .flat_map(|&size| (1..=32000u64).into_par_iter().map(move |sd| EMaze::from_vin_gen(size, sd).key()))
+        .collect();
+    println!("VIN training instances (sizes 9/11/13, seeds 1..=32000): {} distinct", train_keys.len());
+
     // ── eval sets ──
     let mut sets: Vec<(String, Vec<EMaze>)> = Vec::new();
     let want = |name: &str| sets_arg == "all" || sets_arg.split(',').any(|x| x == name);
@@ -434,7 +484,29 @@ fn main() {
         let name = format!("vin{size}");
         if want(&name) {
             let base = 9_700_000 + size as u64 * 10_000;
-            sets.push((format!("{name} (VIN-gen {size}x{size}, corner→corner)"), (0..n_max as u64).map(|i| EMaze::from_vin_gen(size, base + i)).collect()));
+            let ms: Vec<EMaze> = (0..n_max as u64).map(|i| EMaze::from_vin_gen(size, base + i)).collect();
+            let seen = ms.iter().filter(|m| train_keys.contains(&m.key())).count();
+            let tag = if seen * 2 > ms.len() { "IN-TRAIN" } else if seen > 0 { "partly in-train" } else { "held-out" };
+            sets.push((format!("{name} corner {tag} {seen}/{}", ms.len()), ms));
+        }
+    }
+    for size in [9usize, 11, 13, 15, 21] {
+        let name = format!("vinR{size}");
+        if want(&name) {
+            let base = 8_100_000 + size as u64 * 100_000;
+            let mut ms = Vec::new();
+            let mut i = 0u64;
+            let mut dropped = 0;
+            while ms.len() < n_max {
+                let m = EMaze::from_vin_gen_random(size, base + i);
+                i += 1;
+                if train_keys.contains(&m.key()) {
+                    dropped += 1;
+                    continue;
+                }
+                ms.push(m);
+            }
+            sets.push((format!("{name} rand-ends held-out (-{dropped})"), ms));
         }
     }
 
