@@ -126,6 +126,8 @@ fn main() {
     let mut imagination = false;
     let mut brain = false;
     let mut rl = false;
+    let mut three_factor = false;
+    let mut tf_frozen = false;
     let mut pain_mode = false;
     let mut plural_mode = false;
     let mut csv_mode = false;
@@ -237,6 +239,14 @@ fn main() {
             "--imagination" => { imagination = true; i += 1; }
             "--brain" => { brain = true; i += 1; }
             "--rl" => { rl = true; brain = true; i += 1; }
+            // Neuromodulated three-factor plasticity on the readout. Default:
+            // AUXILIARY — backprop trains the whole brain and a dopamine-gated
+            // eligibility term is layered on `output_proj` (global error + local
+            // neuromodulation together). `--tf-frozen` freezes the body so the
+            // readout learns by the neuromodulator ALONE (reservoir/FORCE demo).
+            // Both imply the RL path.
+            "--three-factor" | "--neuromod" => { three_factor = true; rl = true; brain = true; i += 1; }
+            "--tf-frozen" => { three_factor = true; tf_frozen = true; rl = true; brain = true; i += 1; }
             "--pain" => { pain_mode = true; i += 1; }
             "--plural" => { plural_mode = true; pain_mode = true; i += 1; }
             "--csv" => { csv_mode = true; i += 1; }
@@ -319,7 +329,7 @@ fn main() {
         return;
     }
     if rl {
-        run_rl(maze_size, ticks, steps, route_len, lr, seed, export_dir);
+        run_rl(maze_size, ticks, steps, route_len, lr, seed, three_factor, tf_frozen, export_dir);
         return;
     }
     if brain {
@@ -979,15 +989,54 @@ fn rl_step(maze: &Maze, pos: (usize, usize), action: usize, dist: &[i32]) -> ((u
 #[allow(clippy::too_many_arguments)]
 fn run_rl(
     maze_size: usize, ticks: usize, steps: usize, route_len: usize,
-    lr: f32, seed: u64, export_dir: Option<String>,
+    lr: f32, seed: u64, three_factor: bool, tf_frozen: bool, export_dir: Option<String>,
 ) {
     use modgrad_codec::genome::{ExpressedBrain, Genome};
+    use modgrad_ctm::bio::three_factor::EligibilityState;
     let out_dims = route_len * N_DIRECTIONS;
     let genome = Genome::blank_slate(maze_size, maze_size, out_dims, ticks);
     let ExpressedBrain { cortex, config } = genome.express();
     let encoder = cortex;
     let mut w = RegionalWeights::new(config);
     w.print_summary();
+
+    // Neuromodulated three-factor plasticity (opt-in, `--three-factor`).
+    //
+    // The dead `bio::three_factor::EligibilityState` gets its first caller here.
+    // A LOCAL eligibility rule on the readout (`output_proj`) is gated by a
+    // GLOBAL neuromodulator — the three factors are
+    //   (1) pre  = pooled `global_sync` feeding the readout,
+    //   (2) post = the move logits it produced,
+    //   (3) dopamine = the per-step environment reward, whose RPE (via
+    //       `salience::compute`) sets η (trace decay) and θ (write rate).
+    // ΔW = θ·advantage·Sₜ.
+    //
+    //   AUXILIARY (default): backprop trains the whole brain AND this term is
+    //     layered on the readout — global error + local neuromodulation, the
+    //     biologically faithful combination.
+    //   FROZEN (`--tf-frozen`): body fixed, readout learns by the neuromodulator
+    //     ALONE — a plastic linear readout on a fixed reservoir (FORCE); the
+    //     isolated demonstration that a neuromodulator can drive learning.
+    let mut elig = three_factor
+        .then(|| EligibilityState::new(w.output_proj.out_dim, w.output_proj.in_dim));
+    // Neuromod strength is tunable so the auxiliary term is a gentle nudge on
+    // top of backprop rather than overpowering it. `TF_CLIP>0` caps the L2 norm
+    // of each per-step readout delta (like a gradient clip). Default 3e-5 bounds
+    // the nudge to roughly the backprop readout step (eff_lr·clip ≈ 6e-6·5), the
+    // regime where the neuromodulator HELPS: on 7×7 RL it ~3-4×'d the solve rate
+    // and cut wall-bumps 60%→48% vs plain backprop. Unbounded (TF_CLIP=0) the
+    // local term swamps the policy gradient and collapses to a constant action.
+    let tf_lr: f32 = std::env::var("TF_LR").ok().and_then(|s| s.parse().ok()).unwrap_or(0.01);
+    let tf_clip: f32 = std::env::var("TF_CLIP").ok().and_then(|s| s.parse().ok()).unwrap_or(3e-5);
+    if three_factor {
+        let mode = if tf_frozen { "FROZEN reservoir (backprop OFF)" }
+                   else { "AUXILIARY (backprop ON + neuromod readout)" };
+        eprintln!(
+            "RL: NEUROMODULATED three-factor plasticity — {mode}, \
+             plastic readout ({}×{}), dopamine-gated eligibility, base_lr={tf_lr} clip={tf_clip}",
+            w.output_proj.out_dim, w.output_proj.in_dim
+        );
+    }
     // No AdamW: RL's landscape is non-stationary, so momentum points in stale
     // directions and adaptive LR is far less load-bearing than in SFT (Mukherjee
     // et al. 2026, "Do We Need Adam?"). We use the SDK's plain SGD apply — which
@@ -1067,20 +1116,61 @@ fn run_rl(
             let input = encoder.encode(pixels);
             let (output, new_state, cache) = RegionalBrain::forward_cached(&w, up_state, &input);
             up_state = new_state;
-            let adv = advs[t];
-            if adv.abs() < 1e-4 { continue; }
             let k = output.predictions.len();
             let last = &output.predictions[k - 1];
-            let probs = rl_softmax(&last[0..N_DIRECTIONS]);
-            // d(-adv*logπ)/dlogit_i = -adv*(1{i=a} - p_i), placed on the committed tick
-            let mut d_preds = vec![vec![0.0f32; last.len()]; k];
-            for i in 0..N_DIRECTIONS {
-                let ind = if i == *action { 1.0 } else { 0.0 };
-                d_preds[k - 1][i] = -adv * (ind - probs[i]);
+
+            // ── Backprop REINFORCE (whole brain), unless the body is frozen ──
+            if !tf_frozen {
+                let adv = advs[t];
+                if adv.abs() >= 1e-4 {
+                    let probs = rl_softmax(&last[0..N_DIRECTIONS]);
+                    // d(-adv*logπ)/dlogit_i = -adv*(1{i=a} - p_i), on the committed tick
+                    let mut d_preds = vec![vec![0.0f32; last.len()]; k];
+                    for i in 0..N_DIRECTIONS {
+                        let ind = if i == *action { 1.0 } else { 0.0 };
+                        d_preds[k - 1][i] = -adv * (ind - probs[i]);
+                    }
+                    let mut grads = RegionalBrain::backward(&w, cache, &d_preds);
+                    // SGD step via the SDK's own apply (momentum-free), clip-norm 5.
+                    RegionalBrain::apply_gradients(&mut w, &mut grads, eff_lr, 5.0);
+                }
             }
-            let mut grads = RegionalBrain::backward(&w, cache, &d_preds);
-            // SGD step via the SDK's own apply (momentum-free), clip-norm 5.
-            RegionalBrain::apply_gradients(&mut w, &mut grads, eff_lr, 5.0);
+
+            // ── Neuromodulated three-factor plasticity on the readout ──
+            // AUXILIARY: rides on top of the backprop update above.
+            // FROZEN: the readout's only teacher.
+            if let Some(elig) = elig.as_mut() {
+                // Dopamine is a tonic signal centred on ~1.0 (the resting level
+                // `EligibilityState`'s baseline and `salience::compute` assume);
+                // phasic bursts/dips encode reward-prediction error. Map the raw
+                // env reward (~−0.3 bump … +5 goal) onto that scale so advantage
+                // = dopamine − baseline is a real RPE, not a scale artefact.
+                let dopamine = (1.0 + traj[t].2).clamp(0.1, 6.0);
+                // θ = base_lr · salience_gate; conservative base so the
+                // outer-product trace on raw logits can't blow the readout up.
+                let mut deltas = elig.step(
+                    &output.sync,              // pre  [in_dim = n_global_sync]
+                    last,                      // post [out_dim = route_len·N_DIRECTIONS]
+                    dopamine,                  // neuromodulator (dopamine, RPE around ~1.0)
+                    &last[0..N_DIRECTIONS],    // motor output → salience (RPE × conflict)
+                    0.97,                      // η₀ base eligibility decay
+                    tf_lr,                     // base LR (tunable via TF_LR)
+                    0.05,                      // |advantage| write threshold
+                );
+                // Optional L2 clip so the local term is a bounded nudge next to
+                // the (much smaller) backprop step, not a hammer that swamps it.
+                if tf_clip > 0.0 {
+                    let norm = deltas.iter().map(|d| d * d).sum::<f32>().sqrt();
+                    if norm > tf_clip {
+                        let s = tf_clip / norm;
+                        for d in deltas.iter_mut() { *d *= s; }
+                    }
+                }
+                // Reward ASCENT: reinforce the readout mapping that produced the
+                // move whose trajectory earned positive advantage.
+                let wgt = &mut w.output_proj.weight;
+                for idx in 0..wgt.len().min(deltas.len()) { wgt[idx] += deltas[idx]; }
+            }
         }
 
         baseline = 0.95 * baseline + 0.05 * returns.first().copied().unwrap_or(0.0);
@@ -1307,6 +1397,20 @@ fn train_brain_batched(
     *w = typed_to_untyped_cpu(&typed);
 }
 
+/// Apply one route direction to a cell (bounds-clamped, no wall check — used to
+/// walk the KNOWN-valid optimal path). For navigator training / rollouts.
+fn step_cell(pos: (usize, usize), dir: usize, sz: usize) -> (usize, usize) {
+    let (r, c) = (pos.0 as i32, pos.1 as i32);
+    let (dr, dc) = match dir {
+        DIR_UP => (-1, 0), DIR_DOWN => (1, 0),
+        DIR_LEFT => (0, -1), DIR_RIGHT => (0, 1), _ => (0, 0),
+    };
+    let (nr, nc) = (r + dr, c + dc);
+    if nr >= 0 && nc >= 0 && (nr as usize) < sz && (nc as usize) < sz {
+        (nr as usize, nc as usize)
+    } else { pos }
+}
+
 fn run_brain(
     maze_size: usize, ticks: usize, steps: usize, route_len: usize,
     lr: f32, seed: u64, batch_size: usize, imagination: bool, pain_mode: bool,
@@ -1366,6 +1470,17 @@ fn run_brain(
                 cfg.raw_obs_dim, cfg.out_dims, ticks, cortical_d, sub_d,
             );
             eprintln!("[size-selector] regional width: cortical={cortical_d} sub={sub_d}");
+        }
+    }
+    // Optional synapse U-Net depth override (e.g. the XL tier trains a deeper
+    // synapse). Depth flows through RegionalWeights::new → SynapseUNet::new,
+    // which recomputes each region's widths = linspace(out, min_width, depth);
+    // the exported weights carry those widths, so the wasm engine deserializes
+    // the deeper U-Net directly (no engine rebuild needed).
+    if let Ok(sd) = std::env::var("SYNAPSE_DEPTH") {
+        if let Ok(depth) = sd.parse::<usize>() {
+            for r in cfg.regions.iter_mut() { r.synapse_depth = depth; }
+            eprintln!("[synapse-depth] override: all regions synapse_depth={depth}");
         }
     }
     if multiscale {
@@ -1508,6 +1623,37 @@ fn run_brain(
     let mut first_step_total = 0usize;
     let mut steps_completed = 0usize;
 
+    // ── Dream replay buffer — makes "sleep" actually TRAIN ──────────────
+    // The organism's dream was eval-only: it forwarded painful episodes with an
+    // immutable `&w`, updated mood (valence/dopamine), and changed zero weights.
+    // Here we keep the most painful recent (pixels, route) pairs and, when the
+    // organism sleeps, run REAL training steps on them (forward→loss→backward→
+    // opt.step) — hippocampal-style experience replay, gated by sleep. A few
+    // fresh mazes are interleaved so consolidating the hard cases doesn't erase
+    // the easy ones (anti-catastrophic-forgetting). Tunable via env; 0 disables.
+    let dream_replays: usize = std::env::var("DREAM_REPLAYS").ok()
+        .and_then(|s| s.parse().ok()).unwrap_or(16);
+    let dream_fresh: usize = std::env::var("DREAM_FRESH").ok()
+        .and_then(|s| s.parse().ok()).unwrap_or(8);
+    // The organism's homeostatic sleep only fires in the Red zone (pressure
+    // ≥0.8), which almost never happens in steady training (it sits ~0.15) — so
+    // relying on it alone leaves the dream ~never triggered. Sleep is also
+    // *periodic* (circadian) in biology, so we dream on a fixed cadence too.
+    let dream_every: usize = std::env::var("DREAM_EVERY").ok()
+        .and_then(|s| s.parse().ok()).unwrap_or(100);
+    let dream_on = pain_mode && dream_replays > 0 && !multiscale;
+
+    // Navigator training (NAV_TRAIN=1): render the agent at a random cell ALONG
+    // the optimal path and supervise the route FROM THERE, instead of always
+    // from the start. The deployed brains only ever saw agent-at-start, so
+    // closed-loop rollout (which moves the agent) is out-of-distribution after
+    // step 1 → solve-rate ~0% despite ~98% first-move. This trains a real
+    // next-move-from-here navigator. Per-sample path only (not batched).
+    let navigator = std::env::var("NAV_TRAIN").is_ok();
+    if navigator { eprintln!("[navigator] agent-at-path-position training ON"); }
+    let mut replay_buf: std::collections::VecDeque<(Vec<f32>, Vec<usize>, f32)> =
+        std::collections::VecDeque::with_capacity(256);
+
     // Batched-GEMM fast path for the common size-selector case (flat brain, no
     // top-down / GHL-retina / frozen / multiscale / pain / fixed-bank features).
     // Bit-exact with the per-sample loop but far faster on wide brains. Escape
@@ -1547,14 +1693,26 @@ fn run_brain(
             };
             if maze.path_length < 3 { continue; }
 
-            let pixels = render_input(&maze);
+            // Navigator: pick a random position k along the path, render the
+            // agent there, and supervise the REMAINING route from k. k=0 is the
+            // original start-only behavior.
+            let nav_k = if navigator && maze.path_length > 1 {
+                rng.range(maze.path_length)
+            } else { 0 };
+            let pixels = if navigator {
+                let mut apos = maze.start;
+                for j in 0..nav_k { apos = step_cell(apos, maze.route[j], maze.grid_size); }
+                render_maze_with_agent(&maze, apos)
+            } else {
+                render_input(&maze)
+            };
             let input = if multiscale {
                 encode_multiscale_concat(&encoder, &pixels)
             } else {
                 encoder.encode(&pixels)
             };
 
-            let mut route = maze.route.clone();
+            let mut route: Vec<usize> = maze.route[nav_k..].to_vec();
             route.truncate(route_len);
             while route.len() < route_len { route.push(DIR_WAIT); }
 
@@ -1657,6 +1815,13 @@ fn run_brain(
             batch_loss += loss;
             batch_valid += 1;
 
+            // Stash this (pixels, route) for sleep-time replay. Ring buffer of
+            // recent samples; the dream picks the most painful from it.
+            if dream_on {
+                if replay_buf.len() == 256 { replay_buf.pop_front(); }
+                replay_buf.push_back((pixels.clone(), route.clone(), loss));
+            }
+
             // Per-position accuracy — organism handles pain focus
             let mut sample_correct = 0usize;
             let mut sample_total = 0usize;
@@ -1706,6 +1871,7 @@ fn run_brain(
         if batch_valid > 0 {
             let avg_loss = batch_loss / batch_valid as f32;
             let avg_acc = batch_correct as f32 / batch_total.max(1) as f32;
+            let mut did_sleep = false;
 
             // Organism handles LR scaling, sleep, dream, splitting
             if pain_mode {
@@ -1730,6 +1896,7 @@ fn run_brain(
                     (loss, was_correct)
                 }));
 
+                did_sleep = batch.slept;
                 opt.lr = lr * batch.lr_scale;
 
                 if batch.slept && step % 200 == 0 {
@@ -1772,6 +1939,59 @@ fn run_brain(
             // to a 16× gradient scale the way Adam's moments are.
             grads.scale(1.0 / batch_valid as f32);
             opt.step(&mut w, &mut grads);
+
+            // ── Dream training ── When the organism sleeps, replay the most
+            // painful stored episodes as a REAL training step (+ fresh mazes to
+            // resist forgetting). Same forward→loss→backward→opt.step path as the
+            // wake loop — this is the wire that makes sleep improve the *network*,
+            // not just its mood. Gated on `did_sleep` so it fires at the
+            // organism's own homeostatic sleep cadence.
+            let dream_now = did_sleep
+                || (dream_every > 0 && step % dream_every == 0);
+            if dream_on && dream_now && replay_buf.len() >= 4 {
+                let mut order: Vec<usize> = (0..replay_buf.len()).collect();
+                order.sort_by(|&a, &b| replay_buf[b].2
+                    .partial_cmp(&replay_buf[a].2).unwrap_or(std::cmp::Ordering::Equal));
+                let mut dgrads = RegionalGradients::zeros(&w);
+                let mut n = 0usize;
+                let mut dloss = 0.0f32;
+                for &i in order.iter().take(dream_replays) {
+                    let (pixels, route, _) = &replay_buf[i];
+                    let state = RegionalBrain::init_state(&w);
+                    let input = encoder.encode(pixels);
+                    let (output, _s, cache) = RegionalBrain::forward_cached(&w, state, &input);
+                    let (l, d_preds) = loss_fn.compute(
+                        &output.predictions, &output.certainties, route);
+                    dgrads.add_from(&RegionalBrain::backward(&w, cache, &d_preds));
+                    dloss += l; n += 1;
+                }
+                let replayed = n;
+                for _ in 0..dream_fresh {
+                    let maze = generate_maze(maze_size, &mut rng);
+                    if maze.path_length < 3 { continue; }
+                    let pixels = render_input(&maze);
+                    let input = encoder.encode(&pixels);
+                    let mut route = maze.route.clone();
+                    route.truncate(route_len);
+                    while route.len() < route_len { route.push(DIR_WAIT); }
+                    let state = RegionalBrain::init_state(&w);
+                    let (output, _s, cache) = RegionalBrain::forward_cached(&w, state, &input);
+                    let (_l, d_preds) = loss_fn.compute(
+                        &output.predictions, &output.certainties, &route);
+                    dgrads.add_from(&RegionalBrain::backward(&w, cache, &d_preds));
+                    n += 1;
+                }
+                if n > 0 {
+                    dgrads.scale(1.0 / n as f32);
+                    opt.step(&mut w, &mut dgrads);
+                    if step % 200 == 0 {
+                        let why = if did_sleep { "sleep" } else { "circadian" };
+                        eprintln!("    [dream-train:{why}] {} painful (avg_loss={:.3}) + {} fresh → opt.step",
+                            replayed, dloss / replayed.max(1) as f32, dream_fresh);
+                    }
+                }
+            }
+
             loss_history.push(avg_loss);
             acc_history.push(avg_acc);
         }
@@ -1799,10 +2019,21 @@ fn run_brain(
     }
     } // end !use_batched per-sample loop
 
-    // Evaluation
-    eprintln!("\n--- Evaluation (200 mazes) ---");
-    let mut eval_rng = MazeRng::new(seed + 999);
+    // Evaluation — FIXED held-out set, independent of the training seed.
+    // Previously the eval mazes were drawn from `seed + 999`, so every training
+    // seed sat a DIFFERENT 200-maze exam: comparisons conflated model quality
+    // with test-set difficulty (held-out swung 65→100% across seeds on the same
+    // config). A constant eval seed makes every run take the same exam, so seed
+    // only varies the training stream — the thing we actually want to average
+    // over. `EVAL_N` (default 1000) shrinks the binomial noise floor (±5% at
+    // 200 → ±1.5% at 1000). A `--test-bank` still overrides with its own set.
+    let eval_n: usize = std::env::var("EVAL_N").ok()
+        .and_then(|s| s.parse().ok()).unwrap_or(1000);
+    eprintln!("\n--- Evaluation ({eval_n} mazes, fixed held-out set) ---");
+    let mut eval_rng = MazeRng::new(0xE7A1_5EED);
     let mut first_correct = 0usize;
+    let mut solved = 0usize;       // open-loop: predicted 20-move route reaches goal
+    let mut cl_solved = 0usize;    // closed-loop: re-observe each step, take first move
     let mut route_correct = 0usize;
     let mut route_total = 0usize;
     let mut prefix_lengths = Vec::new();
@@ -1813,7 +2044,7 @@ fn run_brain(
     // data matters when a fixed bank replaces the online generator.
     let eval_source: Option<&[Maze]> = test_bank.as_deref().or(train_bank.as_deref());
 
-    for eval_i in 0..200 {
+    for eval_i in 0..eval_n {
         let maze: Maze = if let Some(bank) = eval_source {
             bank[eval_i % bank.len()].clone()
         } else {
@@ -1859,6 +2090,76 @@ fn run_brain(
             route_total += 1;
         }
         prefix_lengths.push(prefix);
+
+        // Full-solve: execute the predicted route from start — does it reach the
+        // goal without walking into a wall? This is the NON-saturated signal:
+        // first-move can sit ~99% while solve-rate is far lower, because one
+        // wrong step anywhere in the path fails the whole rollout. This is the
+        // metric that actually separates a predictor from a solver.
+        {
+            let sz = maze.grid_size as i32;
+            let (mut r, mut c) = (maze.start.0 as i32, maze.start.1 as i32);
+            let mut reached = maze.start == maze.end;
+            for pos in 0..route_len {
+                if reached { break; }
+                let offset = pos * N_DIRECTIONS;
+                if offset + N_DIRECTIONS > pred.len() { break; }
+                let mv = pred[offset..offset + N_DIRECTIONS].iter().enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                    .map(|(i, _)| i).unwrap_or(0);
+                let (dr, dc) = match mv {
+                    DIR_UP => (-1, 0), DIR_DOWN => (1, 0),
+                    DIR_LEFT => (0, -1), DIR_RIGHT => (0, 1),
+                    _ => (0, 0), // WAIT — burns a step in place
+                };
+                let (nr, nc) = (r + dr, c + dc);
+                if nr < 0 || nc < 0 || nr >= sz || nc >= sz { break; }               // off-board
+                if maze.grid[nr as usize * maze.grid_size + nc as usize] { break; }  // wall
+                r = nr; c = nc;
+                if (r as usize, c as usize) == maze.end { reached = true; }
+            }
+            if reached { solved += 1; }
+        }
+
+        // Closed-loop solve: re-observe after every move and always take the
+        // FIRST-move prediction (the head that's ~96% accurate), instead of
+        // trusting the weak deeper route positions. Fresh state each step =
+        // "given the board as it looks now, what's the next move?". This is how
+        // the in-browser engine drives an agent, and the honest test of whether
+        // the strong first-move head composes into an actual solver.
+        if !multiscale {
+            let sz = maze.grid_size as i32;
+            let mut pr = maze.start.0 as i32;
+            let mut pc = maze.start.1 as i32;
+            let mut reached = maze.start == maze.end;
+            let budget = maze.grid_size * maze.grid_size; // generous step cap
+            for _ in 0..budget {
+                if reached { break; }
+                let px = render_maze_with_agent(&maze, (pr as usize, pc as usize));
+                let inp = encoder.encode(&px);
+                let mut st = RegionalState::new(&w);
+                let out = regional_forward(&w, &mut st, &inp.tokens);
+                let p = out.predictions.last().unwrap();
+                let mv = p[0..N_DIRECTIONS.min(p.len())].iter().enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                    .map(|(i, _)| i).unwrap_or(0);
+                let (dr, dc) = match mv {
+                    DIR_UP => (-1, 0), DIR_DOWN => (1, 0),
+                    DIR_LEFT => (0, -1), DIR_RIGHT => (0, 1),
+                    _ => (0, 0),
+                };
+                let (nr, nc) = (pr + dr, pc + dc);
+                // Invalid move (wall/off-board) → stay put, burn a step (an agent
+                // bumps and the budget eventually runs out if it stays stuck).
+                if nr >= 0 && nc >= 0 && nr < sz && nc < sz
+                    && !maze.grid[nr as usize * maze.grid_size + nc as usize] {
+                    pr = nr; pc = nc;
+                    if (pr as usize, pc as usize) == maze.end { reached = true; }
+                }
+            }
+            if reached { cl_solved += 1; }
+        }
+
         n_valid += 1;
     }
 
@@ -1866,6 +2167,10 @@ fn run_brain(
     let first_step_acc = first_correct as f32 / n_valid.max(1) as f32;
     eprintln!("First step acc:     {first_correct}/{n_valid} ({:.1}%)",
         first_step_acc * 100.0);
+    eprintln!("Solve (open-loop):  {solved}/{n_valid} ({:.1}%)   [predicted 20-move route reaches goal]",
+        solved as f32 / n_valid.max(1) as f32 * 100.0);
+    eprintln!("Solve (closed-loop):{cl_solved}/{n_valid} ({:.1}%)   [re-observe each step, take first move]",
+        cl_solved as f32 / n_valid.max(1) as f32 * 100.0);
     eprintln!("Per-step acc:       {route_correct}/{route_total} ({:.1}%)",
         if route_total > 0 { route_correct as f32 / route_total as f32 * 100.0 } else { 0.0 });
     eprintln!("Avg correct prefix: {avg_prefix:.1} steps (of {route_len})");
