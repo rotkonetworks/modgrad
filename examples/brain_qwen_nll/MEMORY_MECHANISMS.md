@@ -190,3 +190,33 @@ The session's primitives are correct and ready for a bigger Qwen.
 The held-out NLL improvements at 500M param size are measurement
 artifacts of a working pipeline on a weak baseline, not a claim
 that brain makes Qwen-0.5B competent.
+
+## Correction (2026-10-09): the "weak baseline" was a runtime bug
+
+The calibration above is wrong about the cause. Qwen2.5-0.5B (base)
+is coherent; the modgrad resident runtime was not:
+
+- With `use_qk_norm: false`, `AttentionResident` applied no
+  `1/sqrt(head_dim)` scale, so attention logits were 8x too sharp.
+  Position 0 was exact (single-key softmax), every later position
+  wrong. Fixed in `modgrad-transformer` (query scaled post-RoPE,
+  matching factor in the backward).
+- Separately, on ROCm 7.2 (Arch) `hipcc` could not find
+  `hip/hip_runtime.h`, so `build.rs` silently skipped every custom
+  kernel and resident ops returned `Unsupported`. Fixed by passing
+  `--rocm-path`.
+
+Measured against HF transformers (fp32, same tokens):
+
+| text | HF reference | before | after |
+|---|---|---|---|
+| recall.txt (137 tok) | 1.1575 | 2.5677 | 1.1573 |
+| computing_history.txt (256 tok) | 1.7649 | crash | 1.7648 |
+
+Greedy `qwen_chat` on "Once upon a time" now reproduces the HF output
+token for token ("...there was a little girl named Lily...").
+
+Consequence: every Qwen-alone vs Qwen+brain NLL delta recorded above
+was measured on a broken baseline and must be re-run before it means
+anything. The architectural conclusions (random-init brain QK limits
+recall; stateful joint training is the blocker) are unaffected.

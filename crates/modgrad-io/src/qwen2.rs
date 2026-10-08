@@ -13,17 +13,15 @@
 //!
 //! ## Architectural discrepancies vs Qwen2 (documented for future-us)
 //!
-//! - **QK norm.** Qwen2 has *no* QK normalisation: `q = wq @ x + bq`,
-//!   then RoPE, then dot product. Our [`AttentionResident`] always
-//!   applies RMSNorm to Q/K (with weight buffer = `qk_scale`). With
-//!   `qk_norm_scale = 1.0` and `norm_eps = 1e-6` the resident path
-//!   computes `q_normed = q / rms(q_head)` — Q is rescaled per-head to
-//!   unit RMS. Empirically this preserves the ranking of attention
-//!   patterns (softmax is rank-equivariant under per-head positive
-//!   rescaling) but distorts the logit magnitudes. For the smoke test
-//!   (non-NaN, plausible spread) this is acceptable; matching upstream
-//!   Qwen2 generation will need a config flag to skip QK norm
-//!   end-to-end. **Tracked as a follow-up.**
+//! - **QK norm and attention scale.** Qwen2 has *no* QK normalisation:
+//!   `q = wq @ x + bq`, then RoPE, then `softmax(q·k / sqrt(head_dim))`.
+//!   The config sets `use_qk_norm: false`, and with QK norm off
+//!   [`AttentionResident`] scales the post-RoPE query by
+//!   `1/sqrt(head_dim)`. Before that scale existed, attention scores
+//!   were `sqrt(head_dim)` = 8x too large: position 0 was still exact,
+//!   but every later position diverged (mean NLL 2.57 vs 1.16 for the
+//!   HF reference on `brain_qwen_nll/corpora/recall.txt`). It now
+//!   matches the HF transformers reference to ~1e-4 nats/token.
 //!
 //! - **Smear.** Qwen2 has no previous-token smear. The resident
 //!   `forward` path skips smear by design (matches the test scaffold).

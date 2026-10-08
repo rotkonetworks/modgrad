@@ -145,6 +145,13 @@ pub struct AttentionResident {
     /// and K go to RoPE/scoring raw — used for Llama / Qwen2 / Mistral
     /// architectures whose canonical attention does not normalize Q/K.
     use_qk_norm: bool,
+    /// Multiplier applied to the post-RoPE query before scoring.
+    /// `1/sqrt(head_dim)` when `use_qk_norm` is false (standard scaled
+    /// dot-product attention, as in Llama / Qwen2 / Mistral); `1.0`
+    /// when QK norm is on, because `qk_scale` already sets the logit
+    /// scale on that path. Without it, a QK-norm-free model scores
+    /// attention `sqrt(head_dim)` times too sharp.
+    q_scale: f32,
 }
 
 impl AttentionResident {
@@ -196,6 +203,7 @@ impl AttentionResident {
             qk_scale,
             norm_eps: config.norm_eps,
             use_qk_norm: config.use_qk_norm,
+            q_scale: if config.use_qk_norm { 1.0 } else { 1.0 / (head_dim as f32).sqrt() },
         })
     }
 
@@ -297,6 +305,11 @@ impl AttentionResident {
                 &mut scratch.k_normed_host[h * self.head_dim..(h + 1) * self.head_dim],
                 position,
             );
+        }
+        if self.q_scale != 1.0 {
+            for v in &mut scratch.q_normed_host[..self.num_heads * self.head_dim] {
+                *v *= self.q_scale;
+            }
         }
         scratch.q_normed.copy_from(&scratch.q_normed_host);
         scratch.k_normed.copy_from(&scratch.k_normed_host);
@@ -983,7 +996,10 @@ impl AttentionResident {
             // k_normed slots before RoPE, so backward's identity-
             // passthrough is the exact inverse. q_proj_host / k_proj_host
             // and self.qk_scale are unused on this branch.
-            d_q_proj_host.copy_from_slice(&d_q_normed_host);
+            // Forward scaled the post-RoPE query by `q_scale`.
+            for (d, &g) in d_q_proj_host.iter_mut().zip(&d_q_normed_host) {
+                *d = g * self.q_scale;
+            }
             d_k_proj_host.copy_from_slice(&d_k_current_post_rope);
         }
 
@@ -1449,7 +1465,10 @@ impl AttentionResident {
                 num_heads, head_dim, self.qk_scale, self.norm_eps,
             );
         } else {
-            d_q_proj_host.copy_from_slice(&d_q_normed_host);
+            // Forward scaled the post-RoPE query by `q_scale`.
+            for (d, &g) in d_q_proj_host.iter_mut().zip(&d_q_normed_host) {
+                *d = g * self.q_scale;
+            }
         }
 
         // ── Stage 7: q_proj.backward (per-step dW_q + dx_from_q). ──
@@ -4700,6 +4719,142 @@ mod tests {
         // magnitude bugs, not 1e-5 numerical agreement.
         assert!(max_rel < 0.10,
             "sink gradient FD vs analytical disagrees: max rel {max_rel}");
+    }
+
+    /// `use_qk_norm = false` (Llama / Qwen2 path) scales the post-RoPE
+    /// query by `1/sqrt(head_dim)`. Check (a) the scale is on, by
+    /// comparing against a host reference of standard scaled
+    /// dot-product attention, and (b) the backward carries the same
+    /// factor into `dweight_q`, by finite differences on `wq`.
+    #[test]
+    fn attention_no_qk_norm_scaled_forward_and_wq_gradcheck() {
+        let _guard = modgrad_device::test_lock::hip_test_lock();
+        if !runtime_available() {
+            eprintln!("hip runtime unavailable, skipping");
+            return;
+        }
+        let mut config = tiny_config();
+        config.use_qk_norm = false;
+        let md = config.model_dim.get();
+        let hd = config.head_dim.get();
+        let n_heads = config.num_heads.get();
+        let kv_dim = config.num_kv_heads.get() * hd;
+        let max_seq = config.max_seq_len.get();
+        let position = 3usize;
+
+        let mut rng = modgrad_compute::neuron::SimpleRng::new(0x5CA1E);
+        let randn = |rng: &mut modgrad_compute::neuron::SimpleRng, n: usize, sd: f32| -> Vec<f32> {
+            (0..n).map(|_| rng.next_normal() * sd).collect()
+        };
+        // Larger Q/K weights so attention is far from uniform and an
+        // unscaled score would visibly differ from a scaled one.
+        let wq0 = randn(&mut rng, md * md, 0.3);
+        let wk = randn(&mut rng, kv_dim * md, 0.3);
+        let wv = randn(&mut rng, kv_dim * md, 0.1);
+        let wo = randn(&mut rng, md * md, 0.1);
+        let inputs: Vec<Vec<f32>> = (0..=position).map(|_| randn(&mut rng, md, 1.0)).collect();
+        let rope = RotaryEmbedding::new(config.head_dim, config.max_seq_len, config.rope_base);
+
+        let build = |wq: &[f32]| -> AttentionResident {
+            let attn = CausalSelfAttention::new(AttentionWeights {
+                wq: Tensor2::new(wq.to_vec(), md, md).unwrap(),
+                wk: Tensor2::new(wk.clone(), kv_dim, md).unwrap(),
+                wv: Tensor2::new(wv.clone(), kv_dim, md).unwrap(),
+                wo: Tensor2::new(wo.clone(), md, md).unwrap(),
+            }, &config);
+            AttentionResident::from_attention(&attn, &config).expect("upload")
+        };
+        let matvec = |w: &[f32], rows: usize, x: &[f32]| -> Vec<f32> {
+            (0..rows).map(|r| (0..md).map(|c| w[r * md + c] * x[c]).sum()).collect()
+        };
+
+        // Host reference: standard attention, scores = q·k / sqrt(hd).
+        let host_out = {
+            let mut ks = Vec::new();
+            let mut vs = Vec::new();
+            let mut q_last = Vec::new();
+            for (p, x) in inputs.iter().enumerate() {
+                let mut q = matvec(&wq0, md, x);
+                let mut k = matvec(&wk, kv_dim, x);
+                for h in 0..n_heads { rope.apply(&mut q[h * hd..(h + 1) * hd], p); }
+                for h in 0..kv_dim / hd { rope.apply(&mut k[h * hd..(h + 1) * hd], p); }
+                ks.push(k);
+                vs.push(matvec(&wv, kv_dim, x));
+                q_last = q;
+            }
+            let mut heads = vec![0.0f32; md];
+            for h in 0..n_heads {
+                let qh = &q_last[h * hd..(h + 1) * hd];
+                let sc: Vec<f32> = ks.iter().map(|k| {
+                    qh.iter().zip(&k[h * hd..(h + 1) * hd]).map(|(a, b)| a * b).sum::<f32>()
+                        / (hd as f32).sqrt()
+                }).collect();
+                let m = sc.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                let e: Vec<f32> = sc.iter().map(|s| (s - m).exp()).collect();
+                let z: f32 = e.iter().sum();
+                for (j, v) in vs.iter().enumerate() {
+                    for i in 0..hd { heads[h * hd + i] += e[j] / z * v[h * hd + i]; }
+                }
+            }
+            matvec(&wo, md, &heads)
+        };
+
+        let run = |resident: &AttentionResident| -> (Vec<f32>, KvCacheResident, AttentionScratch, GpuVec) {
+            let mut kv = KvCacheResident::new(1, config.num_kv_heads.get(), hd, max_seq, md).expect("kv");
+            let mut x_dev = GpuVec::try_hip(md).expect("x");
+            let mut out_dev = GpuVec::try_hip(md).expect("out");
+            let mut scratch = AttentionScratch::new(n_heads, hd, kv_dim, max_seq).expect("scratch");
+            let batch = HipBatch::new();
+            for p in 0..=position {
+                x_dev.copy_from(&inputs[p]);
+                resident.forward(&batch, &x_dev, &mut kv, 0, p, None, &rope,
+                    &mut scratch, &mut out_dev).expect("fwd");
+            }
+            batch.flush().expect("flush");
+            let mut out = vec![0.0f32; md];
+            out_dev.copy_to_host(&mut out);
+            (out, kv, scratch, x_dev)
+        };
+
+        // (a) forward matches scaled host reference.
+        let resident = build(&wq0);
+        let (out, kv, scratch, x_dev) = run(&resident);
+        let max_abs = out.iter().zip(&host_out).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        let ref_mag = host_out.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+        eprintln!("no-qk-norm forward: max |resident - host| = {max_abs:.3e} (ref max {ref_mag:.3e})");
+        assert!(max_abs < 1e-3 * ref_mag.max(1.0),
+            "resident attention without QK norm must match scaled host reference");
+
+        // (b) analytic dweight_q vs finite difference, loss = 0.5|out|^2.
+        let batch = HipBatch::new();
+        let mut dy_dev = GpuVec::try_hip(md).expect("dy");
+        dy_dev.copy_from(&out);
+        let mut bwd = AttentionBackwardScratch::new(n_heads, hd, kv_dim, max_seq).expect("bwd");
+        let mut grads = AttentionResidentGrads::new(md, kv_dim).expect("grads");
+        let mut dx = GpuVec::try_hip(md).expect("dx");
+        resident.backward(&batch, &x_dev, &dy_dev, &kv, 0, position, None, &rope,
+            &scratch, &mut bwd, &mut grads, &mut dx).expect("backward");
+        batch.flush().expect("flush");
+        let mut dwq = vec![0.0f32; md * md];
+        grads.dweight_q.copy_to_host(&mut dwq);
+
+        let loss = |o: &[f32]| 0.5 * o.iter().map(|v| v * v).sum::<f32>();
+        let eps = 1e-2f32;
+        let mut checked = 0;
+        let mut max_rel = 0.0f32;
+        for &idx in &[3usize, md + 17, 5 * md + 40, (md / 2) * md + 7, md * md - 9] {
+            let mut wp = wq0.clone(); wp[idx] += eps;
+            let mut wm = wq0.clone(); wm[idx] -= eps;
+            let fd = (loss(&run(&build(&wp)).0) - loss(&run(&build(&wm)).0)) / (2.0 * eps);
+            let an = dwq[idx];
+            if fd.abs().max(an.abs()) < 1e-4 { continue; }
+            let rel = (an - fd).abs() / an.abs().max(fd.abs());
+            eprintln!("dwq[{idx}]: analytic={an:+.5e} fd={fd:+.5e} rel={rel:.3e}");
+            max_rel = max_rel.max(rel);
+            checked += 1;
+        }
+        assert!(checked >= 3, "too few non-negligible gradient entries checked ({checked})");
+        assert!(max_rel < 0.05, "dweight_q disagrees with finite difference: max rel {max_rel}");
     }
 
     /// Attention sink validation: install a non-trivial per-head sink bias
