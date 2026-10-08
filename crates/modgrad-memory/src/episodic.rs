@@ -375,74 +375,51 @@ fn store_inner(
 
 /// Pure retrieval — no side effects on memory state.
 /// Returns result with matched_indices for optional mark_retrieved.
+///
+/// Matching rule: an alive episode matches when its cosine similarity to
+/// `query` is `>= config.retrieval_threshold`. The threshold may be zero or
+/// negative; similarities are compared as-is, not clamped at 0.
+/// `best_similarity` / `best_idx` always describe the most similar alive
+/// episode, even when it is below threshold (`best_idx` is `None` only when
+/// nothing is alive or the query is unusable).
 pub fn retrieve(mem: &EpisodicMemory, query: &[f32]) -> EpisodicRetrievalResult {
     let d = mem.config.d_model;
     let mt = mem.config.max_ticks;
     let threshold = mem.config.retrieval_threshold;
 
-    let empty = || EpisodicRetrievalResult {
+    let no_match = |best: Option<(usize, f32)>| EpisodicRetrievalResult {
         blended_trajectory: vec![0.0; mt * d],
         blended_final_state: vec![0.0; d],
-        best_similarity: 0.0,
-        best_idx: None,
+        best_similarity: best.map_or(0.0, |(_, s)| s),
+        best_idx: best.map(|(i, _)| i),
         n_matches: 0,
         expected_depth: 0.0,
         matched_indices: Vec::new(),
         blended_valence: 0.0,
     };
 
-    if mem.count == 0 || query.len() < d { return empty(); }
+    let Some(sims) = similarities(mem, query) else { return no_match(None) };
+    let best = best_of(&sims);
+    let Some((_, best_sim)) = best else { return no_match(None) };
+    if best_sim < threshold { return no_match(best); }
 
-    let q_norm = vec_norm(query);
-    if q_norm < 1e-8 { return empty(); }
-
-    // Compute similarities
-    let mut best_sim = 0.0f32;
-    let mut best_idx = 0usize;
-    let mut sims = vec![0.0f32; mem.count];
-
-    for i in 0..mem.count {
-        if !mem.meta[i].alive { continue; }
-        let k_start = i * d;
-        let mut dot = 0.0f32;
-        for j in 0..d {
-            dot += mem.keys[k_start + j] * query[j];
-        }
-        let sim = dot / q_norm;
-        sims[i] = sim;
-        if sim > best_sim {
-            best_sim = sim;
-            best_idx = i;
-        }
-    }
-
-    if best_sim < threshold {
-        return EpisodicRetrievalResult {
-            blended_trajectory: vec![0.0; mt * d],
-            blended_final_state: vec![0.0; d],
-            best_similarity: best_sim,
-            best_idx: Some(best_idx),
-            n_matches: 0,
-            expected_depth: 0.0,
-            matched_indices: Vec::new(),
-            blended_valence: 0.0,
-        };
-    }
-
-    // Soft-attention over matching episodes
+    // Soft-attention over matching episodes. Weights are relative to the
+    // threshold, so they are positive for every match regardless of sign.
     let temperature = 0.1f32;
     let mut weights = vec![0.0f32; mem.count];
     let mut weight_sum = 0.0f32;
     let mut n_matches = 0usize;
     let mut matched_indices = Vec::new();
 
-    for i in 0..mem.count {
-        if sims[i] > threshold && mem.meta[i].alive {
-            let w = ((sims[i] - threshold) / temperature).exp() * mem.meta[i].strength;
-            weights[i] = w;
-            weight_sum += w;
-            n_matches += 1;
-            matched_indices.push(i);
+    for (i, sim) in sims.iter().enumerate() {
+        if let Some(sim) = *sim {
+            if sim >= threshold {
+                let w = ((sim - threshold) / temperature).exp() * mem.meta[i].strength;
+                weights[i] = w;
+                weight_sum += w;
+                n_matches += 1;
+                matched_indices.push(i);
+            }
         }
     }
 
@@ -472,7 +449,7 @@ pub fn retrieve(mem: &EpisodicMemory, query: &[f32]) -> EpisodicRetrievalResult 
         blended_trajectory: blended,
         blended_final_state,
         best_similarity: best_sim,
-        best_idx: Some(best_idx),
+        best_idx: best.map(|(i, _)| i),
         n_matches,
         expected_depth,
         matched_indices,
@@ -480,36 +457,41 @@ pub fn retrieve(mem: &EpisodicMemory, query: &[f32]) -> EpisodicRetrievalResult 
     }
 }
 
-/// Pure best-match retrieval. No side effects.
+/// Pure best-match retrieval. No side effects. Same matching rule as
+/// [`retrieve`]: the best alive episode, if its similarity is
+/// `>= retrieval_threshold`.
 pub fn retrieve_best(mem: &EpisodicMemory, query: &[f32]) -> Option<(usize, f32)> {
+    let best = best_of(&similarities(mem, query)?)?;
+    (best.1 >= mem.config.retrieval_threshold).then_some(best)
+}
+
+/// Cosine similarity of `query` to every slot's key (`None` for dead
+/// slots). `None` overall when the memory is empty or the query is
+/// shorter than `d_model` or all-zero.
+fn similarities(mem: &EpisodicMemory, query: &[f32]) -> Option<Vec<Option<f32>>> {
     let d = mem.config.d_model;
-    if mem.count == 0 || query.len() < d { return None; }
-
+    if mem.count == 0 || d == 0 || query.len() < d { return None; }
+    let query = &query[..d];
     let q_norm = vec_norm(query);
-    if q_norm < 1e-8 { return None; }
+    if q_norm <= 1e-8 { return None; }
 
-    let mut best_sim = 0.0f32;
-    let mut best_idx = 0usize;
+    Some((0..mem.count).map(|i| {
+        if !mem.meta[i].alive { return None; }
+        let key = &mem.keys[i * d..(i + 1) * d];
+        let dot: f32 = key.iter().zip(query).map(|(k, q)| k * q).sum();
+        Some(dot / q_norm)
+    }).collect())
+}
 
-    for i in 0..mem.count {
-        if !mem.meta[i].alive { continue; }
-        let k_start = i * d;
-        let mut dot = 0.0f32;
-        for j in 0..d {
-            dot += mem.keys[k_start + j] * query[j];
-        }
-        let sim = dot / q_norm;
-        if sim > best_sim {
-            best_sim = sim;
-            best_idx = i;
+/// Highest similarity among alive slots; ties keep the lowest index.
+fn best_of(sims: &[Option<f32>]) -> Option<(usize, f32)> {
+    let mut best: Option<(usize, f32)> = None;
+    for (i, s) in sims.iter().enumerate() {
+        if let Some(s) = *s {
+            if best.map_or(true, |(_, b)| s > b) { best = Some((i, s)); }
         }
     }
-
-    if best_sim >= mem.config.retrieval_threshold {
-        Some((best_idx, best_sim))
-    } else {
-        None
-    }
+    best
 }
 
 /// Explicit reconsolidation: boost strength of retrieved episodes.
@@ -971,6 +953,50 @@ mod tests {
         let unrelated: Vec<f32> = (0..8).map(|i| (i as f32 * 7.7).cos()).collect();
         assert!(retrieve_best(&mem, &unrelated).is_none() ||
             retrieve_best(&mem, &unrelated).unwrap().1 < 0.5);
+    }
+
+    /// Similarities at or below zero are real values, not "no match", and
+    /// the threshold is inclusive in both `retrieve` and `retrieve_best`.
+    #[test]
+    fn retrieve_threshold_is_explicit() {
+        let (d, ticks) = (4, 2);
+        let key = [1.0f32, 0.0, 0.0, 0.0];
+        let traj = fake_trajectory(d, ticks, 0.0);
+        let cert = fake_certainties(ticks);
+        let keyed = |threshold: f32| {
+            let mut cfg = make_config(d, ticks);
+            cfg.retrieval_threshold = threshold;
+            store_keyed(EpisodicMemory::new(cfg), &key, &traj, &cert, &[], ticks, 1.0, None).0
+        };
+        let anti = [-0.3f32, 0.9, 0.0, 0.0]; // cos ≈ -0.316
+
+        // Negative threshold: the anti-correlated episode matches and the
+        // reported best similarity is its real (negative) value.
+        let mem = keyed(-0.5);
+        let r = retrieve(&mem, &anti);
+        assert_eq!(r.n_matches, 1);
+        assert!(r.best_similarity < -0.3, "best_similarity={}", r.best_similarity);
+        assert_eq!(r.best_idx, Some(0));
+        assert!(retrieve_best(&mem, &anti).is_some());
+
+        // Positive threshold, below it: no match, but best_* still describe
+        // the closest episode instead of a fake 0.0 / slot 0.
+        let mem = keyed(0.5);
+        let r = retrieve(&mem, &anti);
+        assert_eq!(r.n_matches, 0);
+        assert!(r.best_similarity < -0.3, "best_similarity={}", r.best_similarity);
+        assert!(retrieve_best(&mem, &anti).is_none());
+
+        // Exactly at the threshold counts as a match in both functions.
+        let mut mem = keyed(0.5);
+        let q = [0.6f32, 0.8, 0.0, 0.0];
+        mem.config.retrieval_threshold = retrieve(&mem, &q).best_similarity;
+        assert_eq!(retrieve(&mem, &q).n_matches, 1);
+        assert!(retrieve_best(&mem, &q).is_some());
+
+        // Nothing alive: no best index.
+        let empty = EpisodicMemory::new(make_config(d, ticks));
+        assert_eq!(retrieve(&empty, &q).best_idx, None);
     }
 
     #[test]
