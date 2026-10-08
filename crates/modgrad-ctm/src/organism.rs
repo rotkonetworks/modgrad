@@ -280,6 +280,13 @@ impl Organism {
     }
 
     /// Called after all positions for one sample. Stores to episodic memory.
+    ///
+    /// `loss` is the sample's scalar loss in the caller's own unit (mazes:
+    /// the per-sample `StepwiseCE` value, already a mean over positions).
+    /// It is stored unchanged as both the episode's `surprise` and its
+    /// `loss_at_storage`; dream replay and reappraisal compare it against
+    /// losses the caller's `dream_fn` returns, so that closure must use the
+    /// same unit. `n_correct / n_total` only sets confidence/correctness.
     pub fn after_sample(
         &mut self,
         loss: f32,
@@ -308,7 +315,7 @@ impl Organism {
         let cert = vec![[1.0 - acc, acc]; max_ticks];
         let receipt = ValenceReceipt {
             valence: avg_valence,
-            loss: loss / n_total.max(1) as f32,
+            loss,
             confidence: acc,
             correct: acc > 0.5,
         };
@@ -610,6 +617,23 @@ mod tests {
         let r = again.retrieval.expect("retrieval ran");
         assert!(r.n_matches > 0, "stored episode must be recalled (best_sim={})", r.best_similarity);
         assert!(r.best_similarity > 0.99);
+    }
+
+    /// The episode's surprise and its reappraisal receipt must be in the
+    /// same unit (the caller's loss). It used to store loss for one and
+    /// loss / n_total for the other.
+    #[test]
+    fn surprise_and_receipt_loss_share_a_unit() {
+        let mut org = Organism::new(test_config());
+        for _ in 0..3 { org.begin_step(); }
+        let q = [1.0f32, -2.0, 3.0, 0.5, 1.0, 2.0, -1.0, 0.25];
+        org.before_sample(&q);
+        org.after_sample(2.0, 1, 4, &q);
+        let MemoryState::Single(mem) = org.memory_state() else { panic!("single organism") };
+        let m = mem.meta(0).unwrap();
+        assert_eq!(m.surprise, 2.0);
+        assert_eq!(m.loss_at_storage, 2.0);
+        assert_eq!(m.prediction_confidence, 0.25);
     }
 
     #[test]
