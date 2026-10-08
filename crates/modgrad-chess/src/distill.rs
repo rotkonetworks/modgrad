@@ -31,8 +31,10 @@
 //!
 //! Differences from the reference: the policy is any [`Policy`] (no LLM text
 //! parsing, so "malformed output" branches do not exist), no child retries,
-//! terminal roots are skipped instead of being emitted, and no LLM
-//! consolidation pass (the target is the structured line itself).
+//! terminal roots are skipped instead of being emitted, no LLM
+//! consolidation pass (the target is the structured line itself), and a
+//! divergence at the root reuses the candidate comparison's win-probabilities
+//! instead of a second restricted search (avoids contradictory verdicts).
 
 use crate::curriculum::{GameLine, self_play_games};
 use crate::elo::{Player, PolicyFactory};
@@ -253,7 +255,15 @@ pub fn mine_root(
             let mut verdict: Option<(bool, String)> = None;
             for i in 0..old_line.len().min(new_line.len()) {
                 if old_line[i] != new_line[i] {
-                    let w = judge.compare(ev, &p, &[old_line[i], new_line[i]])?;
+                    // At the root both moves were usually already scored by the
+                    // candidate comparison; reuse those numbers so the two
+                    // oracle calls cannot contradict each other (deviation from
+                    // Queen, which re-searches with a separate cache key).
+                    let w = if i == 0 && compared.contains(&old_line[0]) && compared.contains(&new_line[0]) {
+                        vec![wp_of(old_line[0]), wp_of(new_line[0])]
+                    } else {
+                        judge.compare(ev, &p, &[old_line[i], new_line[i]])?
+                    };
                     let ok = w[1] > w[0];
                     verdict = Some((ok, if ok { "new move is better at first divergence".into() } else { "new move is not better at first divergence".into() }));
                     break;

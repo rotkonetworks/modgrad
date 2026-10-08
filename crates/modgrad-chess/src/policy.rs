@@ -36,11 +36,19 @@ pub trait Policy: Send {
     fn value(&mut self, _pos: &Chess) -> f64 {
         0.5
     }
-    /// Candidates + PV (greedy rollout of `choose`) + value.
+    /// Candidates + PV + value. The PV starts with `candidates[0]` (so the PV
+    /// and the top candidate never disagree through tie-breaking) and then
+    /// rolls out `choose`.
     fn analyse(&mut self, pos: &Chess, k: usize, pv_len: usize) -> PolicyAnalysis {
         let candidates = if pos.is_game_over() { vec![] } else { self.candidates(pos, k) };
         let mut pv = vec![];
         let mut p = pos.clone();
+        if let Some(&first) = candidates.first() {
+            if pv_len > 0 {
+                p.play_unchecked(first);
+                pv.push(first);
+            }
+        }
         while pv.len() < pv_len && !p.is_game_over() {
             let m = self.choose(&p);
             p.play_unchecked(m);

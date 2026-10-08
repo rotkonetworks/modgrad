@@ -61,6 +61,10 @@ fn print_ratings(title: &str, r: &std::collections::BTreeMap<String, elo::Rating
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Shared machine: cap parallelism (and thus Stockfish processes per pool) unless set explicitly.
+    if std::env::var("RAYON_NUM_THREADS").is_err() {
+        rayon::ThreadPoolBuilder::new().num_threads(6).build_global()?;
+    }
     let n_games: usize = arg("--games", 40);
     let n_qa: usize = arg("--qa", 1000);
     let rounds: usize = arg("--rounds", 2);
@@ -157,12 +161,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if flag("--calibrate") {
         let t = Instant::now();
         let ladder: Vec<&Player> = vec![&p_random, &p_greedy, &sf[&1], &sf[&10], &sf[&100], &sf[&1000], &sf[&3000]];
-        let mut ms = vec![];
+        let mut ms = vec![pair(&sf[&1], &p_random), pair(&sf[&10], &p_greedy)];
         for w in ladder.windows(2) {
             ms.push(pair(w[1], w[0]));
+            w[0].release(); // last use of the lower rung: shut its engines down (as Queen's ladder does)
         }
-        ms.push(pair(&sf[&1], &p_random));
-        ms.push(pair(&sf[&10], &p_greedy));
         let r = elo::fit_elos(&ms, &HashMap::from([("random_legal".to_string(), 0.0)]));
         print_ratings(&format!("SF19 ladder re-fit (only random_legal anchored), {:.1}s:", t.elapsed().as_secs_f64()), &r);
         std::fs::write(out.join("ladder_sf19.json"), serde_json::to_string_pretty(&serde_json::json!({"matches": ms, "ratings": r}))?)?;
