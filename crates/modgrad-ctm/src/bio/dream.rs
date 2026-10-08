@@ -62,11 +62,16 @@ pub fn dream_replay(
     painful.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)); // most negative first
     painful.truncate(max_replays);
 
+    // Each replayed episode's own loss under the current weights, for
+    // reappraisal below.
+    let mut replay_losses: Vec<(usize, f32)> = Vec::with_capacity(painful.len());
+
     for &(idx, old_valence) in &painful {
         let key = memory.key(idx).to_vec();
 
         // Caller evaluates this episode with current weights
         let (current_loss, was_correct) = evaluate(idx, &key);
+        replay_losses.push((idx, current_loss));
 
         let meta = memory.meta(idx).unwrap();
         let old_loss = meta.loss_at_storage;
@@ -91,20 +96,12 @@ pub fn dream_replay(
         }
     }
 
-    // Reappraise all painful memories based on general improvement
-    let avg_current_loss = if !painful.is_empty() {
-        painful.iter().map(|&(idx, _)| {
-            let key = memory.key(idx).to_vec();
-            let (loss, _) = evaluate(idx, &key);
-            loss
-        }).sum::<f32>() / painful.len() as f32
-    } else {
-        0.0
-    };
-
+    // Reappraise each replayed episode against its own replay loss. Episodes
+    // that were not replayed this cycle have no new evidence and keep their
+    // valence (an average over other episodes says nothing about them).
     let (mem, _outcomes) = episodic::reappraise(
         memory,
-        &|_| Some(avg_current_loss),
+        &|i| replay_losses.iter().find(|&&(idx, _)| idx == i).map(|&(_, l)| l),
         0.5,
     );
     memory = mem;
@@ -248,6 +245,40 @@ mod tests {
             "failing position should have higher weight: {} vs {}",
             focus.weight(3), focus.weight(0));
         assert_eq!(focus.weakest_position(), 3);
+    }
+
+    /// Reappraisal must use each episode's own replay loss. With the old
+    /// batch average, one improved episode faded every painful memory,
+    /// including ones that did not improve and ones never replayed.
+    #[test]
+    fn dream_reappraises_each_episode_with_its_own_loss() {
+        use crate::memory::episodic::{store_keyed, EpisodicConfig, ValenceReceipt};
+        let (d, ticks) = (4usize, 2usize);
+        let mut mem = EpisodicMemory::new(EpisodicConfig {
+            capacity: 8, max_ticks: ticks, d_model: d,
+            min_ticks_for_storage: 1, min_surprise: 0.0,
+            ..Default::default()
+        });
+        let traj = vec![0.5f32; d * ticks];
+        let cert = vec![[0.5f32, 0.5]; ticks];
+        // A, B replayed (most painful first); C is not (max_replays = 2).
+        for (i, valence) in [-0.9f32, -0.8, -0.1].into_iter().enumerate() {
+            let mut key = vec![0.0f32; d];
+            key[i] = 1.0;
+            let receipt = ValenceReceipt { valence, loss: 1.0, confidence: 0.0, correct: false };
+            mem = store_keyed(mem, &key, &traj, &cert, &[], ticks, 1.0, Some(receipt)).0;
+        }
+
+        // A is now solved, B is exactly as bad as before.
+        let evaluate = |idx: usize, _input: &[f32]| if idx == 0 { (0.0, true) } else { (1.0, false) };
+        let (mut h, mut n) = (Homeostasis::default(), Neuromodulators::default());
+        let (mem, result) = dream_replay(mem, &mut h, &mut n, &evaluate, 2, &PainConfig::default());
+
+        assert_eq!(result.overcame, 1);
+        let v = |i: usize| mem.meta(i).unwrap().valence;
+        assert!(v(0) > -0.9, "improved episode must fade: {}", v(0));
+        assert_eq!(v(1), -0.8, "unimproved episode keeps its pain");
+        assert_eq!(v(2), -0.1, "unreplayed episode is not reappraised");
     }
 
     #[test]
