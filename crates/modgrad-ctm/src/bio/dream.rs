@@ -31,9 +31,13 @@ pub struct DreamResult {
 
 /// Run a dream replay cycle over the most painful stored episodes.
 ///
-/// `evaluate`: a closure that takes an episode index and returns
-/// (current_loss, was_correct) for that episode's input.
-/// The caller is responsible for running the forward pass.
+/// `evaluate`: a closure that takes an episode index and the episode's
+/// stored value ([`EpisodicMemory::trajectory`], `max_ticks * d_model`,
+/// zero-padded) and returns `(current_loss, was_correct)`. To replay, the
+/// caller must store what its forward pass needs in that value (e.g. the
+/// sample's input and target) and rebuild the input from it. The key is not
+/// passed: it is a normalized retrieval key, not an input. `current_loss`
+/// must be in the unit the episode was stored with (`loss_at_storage`).
 ///
 /// `max_replays`: how many episodes to replay (most painful first).
 pub fn dream_replay(
@@ -67,10 +71,8 @@ pub fn dream_replay(
     let mut replay_losses: Vec<(usize, f32)> = Vec::with_capacity(painful.len());
 
     for &(idx, old_valence) in &painful {
-        let key = memory.key(idx).to_vec();
-
-        // Caller evaluates this episode with current weights
-        let (current_loss, was_correct) = evaluate(idx, &key);
+        // Caller replays this episode's stored value with current weights.
+        let (current_loss, was_correct) = evaluate(idx, memory.trajectory(idx));
         replay_losses.push((idx, current_loss));
 
         let meta = memory.meta(idx).unwrap();
@@ -279,6 +281,34 @@ mod tests {
         assert!(v(0) > -0.9, "improved episode must fade: {}", v(0));
         assert_eq!(v(1), -0.8, "unimproved episode keeps its pain");
         assert_eq!(v(2), -0.1, "unreplayed episode is not reappraised");
+    }
+
+    /// The dream closure must get the episode's stored value (what the
+    /// caller saved to replay from), not its normalized retrieval key.
+    #[test]
+    fn dream_replays_the_stored_value() {
+        use crate::memory::episodic::{store_keyed, EpisodicConfig, ValenceReceipt};
+        use std::cell::RefCell;
+        let (d, ticks) = (4usize, 2usize);
+        let mem = EpisodicMemory::new(EpisodicConfig {
+            capacity: 4, max_ticks: ticks, d_model: d,
+            min_ticks_for_storage: 1, min_surprise: 0.0,
+            ..Default::default()
+        });
+        let key = [3.0f32, 0.0, 4.0, 0.0];
+        let value: Vec<f32> = (0..d * ticks).map(|i| i as f32 + 10.0).collect();
+        let receipt = ValenceReceipt { valence: -0.5, loss: 1.0, confidence: 0.0, correct: false };
+        let (mem, _) = store_keyed(mem, &key, &value, &[[0.5, 0.5]; 2], &[], ticks, 1.0, Some(receipt));
+
+        let seen = RefCell::new(Vec::new());
+        let evaluate = |_idx: usize, input: &[f32]| {
+            seen.borrow_mut().push(input.to_vec());
+            (1.0, false)
+        };
+        let (mut h, mut n) = (Homeostasis::default(), Neuromodulators::default());
+        dream_replay(mem, &mut h, &mut n, &evaluate, 4, &PainConfig::default());
+
+        assert_eq!(*seen.borrow(), vec![value], "closure must replay the stored value");
     }
 
     #[test]

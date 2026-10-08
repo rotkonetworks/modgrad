@@ -343,6 +343,12 @@ impl Organism {
     }
 
     /// Called after all samples in a batch. Returns lr scale, sleep/split status.
+    ///
+    /// `dream_fn(idx, value)` replays a stored episode when the organism
+    /// sleeps. `value` is what `after_sample` stored as the episode's
+    /// observation (zero-padded to `d_model * max_ticks`); the closure
+    /// rebuilds its forward input from it and returns `(loss, correct)` in
+    /// the same unit as `after_sample`'s `loss`. See `dream::dream_replay`.
     pub fn after_batch(
         &mut self,
         avg_loss: f32,

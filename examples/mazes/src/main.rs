@@ -37,6 +37,35 @@ fn maze_loss() -> StepwiseCE {
     StepwiseCE { n_classes: MAZE_N_CLASSES, lookahead: MAZE_LOOKAHEAD, supervise_last: true }
 }
 
+/// What a pain-mode episode stores as its value so dream replay can re-run
+/// the sample: the rendered pixels, the supervised route, and how many route
+/// positions were scored. Layout:
+/// `[n_pixels, n_route, n_scored, pixels.., route as f32..]`, zero-padded
+/// by the episodic store.
+const REPLAY_HEADER: usize = 3;
+
+fn replay_record_len(n_pixels: usize, route_len: usize) -> usize {
+    REPLAY_HEADER + n_pixels + route_len
+}
+
+fn pack_replay(pixels: &[f32], route: &[usize], n_scored: usize) -> Vec<f32> {
+    let mut rec = Vec::with_capacity(replay_record_len(pixels.len(), route.len()));
+    rec.extend([pixels.len() as f32, route.len() as f32, n_scored as f32]);
+    rec.extend_from_slice(pixels);
+    rec.extend(route.iter().map(|&r| r as f32));
+    rec
+}
+
+/// Inverse of [`pack_replay`]. `None` if `value` is too short for its header
+/// (e.g. an episode stored by something else).
+fn unpack_replay(value: &[f32]) -> Option<(Vec<f32>, Vec<usize>, usize)> {
+    let head = value.get(..REPLAY_HEADER)?;
+    let (n_px, n_route, n_scored) = (head[0] as usize, head[1] as usize, head[2] as usize);
+    let body = value.get(REPLAY_HEADER..REPLAY_HEADER + n_px + n_route)?;
+    let route = body[n_px..].iter().map(|&r| r.round() as usize).collect();
+    Some((body[..n_px].to_vec(), route, n_scored))
+}
+
 /// Construct a retina for maze-sized input. If `--pretrained-retina
 /// PATH` was passed, load weights from that path and reshape the
 /// `input_h`/`input_w` fields for this call site's dimensions (Conv2d
@@ -1582,15 +1611,30 @@ fn run_brain(
         );
     }
 
+    // Episode values hold a packed replay record (pixels + route, see
+    // `pack_replay`), not CTM states, so dream replay can re-run the sample.
+    // The episodic store sizes values as `max_ticks * d_model`; size it to
+    // fit the record. (Pixel count is the same for every maze in a run.)
+    let n_pixels = {
+        let m = generate_maze(maze_size, &mut MazeRng::new(0));
+        // Same switch as `navigator` below (NAV_TRAIN), which picks the renderer.
+        if std::env::var("NAV_TRAIN").is_ok() {
+            render_maze_with_agent(&m, m.start).len()
+        } else {
+            render_input(&m).len()
+        }
+    };
+    let value_ticks = replay_record_len(n_pixels, route_len).div_ceil(d_model);
+
     // Organism composes all pain/memory/dream/plural state
     let mut org = Organism::new(OrganismConfig {
         n_regions,
         d_model,
-        max_ticks: ticks,
+        max_ticks: value_ticks,
         pain: PainConfig::default(),
         episodic: EpisodicConfig {
             capacity: 512,
-            max_ticks: ticks,
+            max_ticks: value_ticks,
             d_model,
             min_ticks_for_storage: 1,
             min_surprise: 0.0,
@@ -1855,8 +1899,11 @@ fn run_brain(
             batch_total += sample_total;
 
             // Organism handles episodic storage with valence
+            // The value is the replay record (pixels + route), keyed by the
+            // query before_sample used, so a dream can re-run this sample.
             if pain_mode {
-                org.after_sample(loss, sample_correct, sample_total, &input.tokens);
+                org.after_sample(loss, sample_correct, sample_total,
+                    &pack_replay(&pixels, &route, sample_total));
             }
         }
 
@@ -1870,26 +1917,41 @@ fn run_brain(
 
             // Organism handles LR scaling, sleep, dream, splitting
             if pain_mode {
-                let batch = org.after_batch(avg_loss, Some(&|_idx, key| {
-                    let mut dream_state = RegionalState::new(&w);
-                    let obs = if key.len() >= w.config.raw_obs_dim {
-                        key[..w.config.raw_obs_dim].to_vec()
-                    } else {
-                        let mut o = key.to_vec();
-                        o.resize(w.config.raw_obs_dim, 0.0);
-                        o
+                // Dream replay: rebuild the sample from the episode's stored
+                // replay record, re-encode it with the current retina, run
+                // the current brain, and score it with the training loss
+                // against the stored route (the unit `after_sample` stored).
+                // Not replicated: the --topdown gain mask (replay sees the
+                // ungated encoding). With a frozen cerebellum the training
+                // forward can't be reproduced from a `Fn` closure, so dreams
+                // are skipped rather than scored against a different model.
+                let dream_fn = |_idx: usize, value: &[f32]| -> (f32, bool) {
+                    let Some((px, route, n_scored)) = unpack_replay(value) else {
+                        return (avg_loss, false);
                     };
-                    let output = regional_forward(&w, &mut dream_state, &obs);
-                    let loss = if let Some(pred) = output.predictions.last() {
-                        let max_l = pred.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
-                        let sum_exp: f32 = pred.iter().map(|l| (l - max_l).exp()).sum();
-                        (sum_exp.ln() + max_l).abs()
+                    let input = if multiscale {
+                        encode_multiscale_concat(&encoder, &px)
                     } else {
-                        avg_loss
+                        encoder.encode(&px)
                     };
-                    let was_correct = loss < avg_loss;
-                    (loss, was_correct)
-                }));
+                    let (output, _) = RegionalBrain::forward(&w, RegionalBrain::init_state(&w), &input);
+                    let (loss, _) = loss_fn.compute(&output.predictions, &output.certainties, &route);
+                    let n_correct = output.predictions.last().map_or(0, |pred| {
+                        (0..n_scored.min(route.len())).filter(|&pos| {
+                            let off = pos * N_DIRECTIONS;
+                            pred.get(off..off + N_DIRECTIONS).is_some_and(|l| {
+                                l.iter().enumerate()
+                                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                                    .map(|(i, _)| i) == Some(route[pos])
+                            })
+                        }).count()
+                    });
+                    // Same rule as after_sample's receipt: correct = acc > 0.5.
+                    (loss, n_scored > 0 && n_correct as f32 / n_scored as f32 > 0.5)
+                };
+                let dream_fn_ref: Option<&dyn Fn(usize, &[f32]) -> (f32, bool)> =
+                    if frozen_model.is_some() { None } else { Some(&dream_fn) };
+                let batch = org.after_batch(avg_loss, dream_fn_ref);
 
                 did_sleep = batch.slept;
                 opt.lr = lr * batch.lr_scale;
@@ -2596,3 +2658,25 @@ mod export_brain {
     }
 }
 
+
+#[cfg(test)]
+mod replay_record_tests {
+    use super::*;
+
+    /// A dream must be able to rebuild the exact sample from what the
+    /// organism stored, including after the store zero-pads the value.
+    #[test]
+    fn replay_record_round_trips_through_padding() {
+        let pixels: Vec<f32> = (0..27).map(|i| i as f32 * 0.1).collect();
+        let route = vec![0usize, 3, 1, 4, 4];
+        let mut value = pack_replay(&pixels, &route, 3);
+        assert_eq!(value.len(), replay_record_len(pixels.len(), route.len()));
+        value.resize(value.len() + 13, 0.0); // episodic zero-padding
+
+        let (px, r, n) = unpack_replay(&value).expect("record");
+        assert_eq!(px, pixels);
+        assert_eq!(r, route);
+        assert_eq!(n, 3);
+        assert!(unpack_replay(&[5.0, 0.0]).is_none(), "short value is rejected");
+    }
+}
