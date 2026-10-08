@@ -11,7 +11,7 @@ use super::attention::CausalSelfAttention;
 use super::config::GptConfig;
 use super::dims::*;
 use super::kv_cache::*;
-use super::mlp::Mlp;
+use super::mlp::{Mlp, SwigluMlp};
 use super::norm::RmsNorm;
 use super::ops::TransformerOps;
 use super::residual::{ForwardCtx, ResidualLambdas};
@@ -26,6 +26,14 @@ pub struct TransformerBlock {
     pub mlp_norm: RmsNorm,
     pub value_embed: Option<ValueEmbedding>,
     pub layer_idx: LayerIdx,
+    /// Learnable pre-attention RMSNorm scale (HF `input_layernorm`).
+    /// `None` = unscaled norm (original modgrad blocks).
+    pub attn_norm_scale: Option<Vec<f32>>,
+    /// Learnable pre-MLP RMSNorm scale (HF `post_attention_layernorm`).
+    pub mlp_norm_scale: Option<Vec<f32>>,
+    /// SwiGLU MLP (Llama-family). When `Some`, used instead of `mlp`.
+    pub swiglu: Option<SwigluMlp>,
+    norm_eps: f32,
     model_dim: usize,
     kv_dim: usize,
 }
@@ -38,15 +46,63 @@ impl TransformerBlock {
         layer_idx: LayerIdx,
         config: &GptConfig,
     ) -> Self {
+        let mut attn = attn;
+        attn.use_rope = config.layer_uses_rope(layer_idx.get());
         Self {
             attn,
             mlp,
+            attn_norm_scale: None,
+            mlp_norm_scale: None,
+            swiglu: None,
+            norm_eps: config.norm_eps,
             attn_norm: RmsNorm::new(config.norm_eps),
             mlp_norm: RmsNorm::new(config.norm_eps),
             value_embed,
             layer_idx,
             model_dim: config.model_dim.get(),
             kv_dim: config.num_kv_heads.get() * config.head_dim.get(),
+        }
+    }
+
+    /// Llama-family block: learnable norm scales + SwiGLU MLP.
+    pub fn with_llama_parts(
+        mut self,
+        attn_norm_scale: Vec<f32>,
+        mlp_norm_scale: Vec<f32>,
+        swiglu: SwigluMlp,
+    ) -> Self {
+        debug_assert_eq!(attn_norm_scale.len(), self.model_dim);
+        debug_assert_eq!(mlp_norm_scale.len(), self.model_dim);
+        self.attn_norm_scale = Some(attn_norm_scale);
+        self.mlp_norm_scale = Some(mlp_norm_scale);
+        self.swiglu = Some(swiglu);
+        self
+    }
+
+    /// RMS norm epsilon used by this block's norms.
+    pub fn norm_eps(&self) -> f32 { self.norm_eps }
+
+    #[inline]
+    fn norm_attn(&self, src: &[f32], dst: &mut [f32]) {
+        match &self.attn_norm_scale {
+            Some(g) => scaled_rms(src, g, dst, self.norm_eps),
+            None => self.attn_norm.forward(src, dst),
+        }
+    }
+
+    #[inline]
+    fn norm_mlp(&self, src: &[f32], dst: &mut [f32]) {
+        match &self.mlp_norm_scale {
+            Some(g) => scaled_rms(src, g, dst, self.norm_eps),
+            None => self.mlp_norm.forward(src, dst),
+        }
+    }
+
+    #[inline]
+    fn run_mlp(&self, x: &[f32], out: &mut [f32], backend: &dyn TransformerOps) {
+        match &self.swiglu {
+            Some(m) => m.forward(x, out, backend),
+            None => self.mlp.forward(x, out, backend),
         }
     }
 
@@ -83,7 +139,7 @@ impl TransformerBlock {
         // Norm all tokens
         let mut normed = vec![0.0f32; seq_len * md];
         for t in 0..seq_len {
-            self.attn_norm.forward(
+            self.norm_attn(
                 &hidden[t * md..(t + 1) * md],
                 &mut normed[t * md..(t + 1) * md],
             );
@@ -122,7 +178,7 @@ impl TransformerBlock {
 
         // ─── MLP sub-layer ──────────────────────────────────
         for t in 0..seq_len {
-            self.mlp_norm.forward(
+            self.norm_mlp(
                 &hidden[t * md..(t + 1) * md],
                 &mut normed[t * md..(t + 1) * md],
             );
@@ -130,7 +186,7 @@ impl TransformerBlock {
 
         let mut mlp_out = vec![0.0f32; md];
         for t in 0..seq_len {
-            self.mlp.forward(
+            self.run_mlp(
                 &normed[t * md..(t + 1) * md],
                 &mut mlp_out,
                 backend,
@@ -162,7 +218,7 @@ impl TransformerBlock {
 
         // ─── Attention sub-layer ────────────────────────────
         let mut normed = vec![0.0f32; md];
-        self.attn_norm.forward(hidden, &mut normed);
+        self.norm_attn(hidden, &mut normed);
 
         let mut attn_out = vec![0.0f32; md];
         let mut cur_k = vec![0.0f32; kv_dim];
@@ -195,12 +251,23 @@ impl TransformerBlock {
         lambdas.apply(hidden, &attn_out, &ctx.x0, self.layer_idx);
 
         // ─── MLP sub-layer ──────────────────────────────────
-        self.mlp_norm.forward(hidden, &mut normed);
+        self.norm_mlp(hidden, &mut normed);
 
         let mut mlp_out = vec![0.0f32; md];
-        self.mlp.forward(&normed, &mut mlp_out, backend);
+        self.run_mlp(&normed, &mut mlp_out, backend);
 
         // Residual connection (MLP)
         lambdas.apply(hidden, &mlp_out, &ctx.x0, self.layer_idx);
+    }
+}
+
+/// `dst = scale * src / sqrt(mean(src^2) + eps)` (HF LlamaRMSNorm, f32).
+#[inline]
+pub(crate) fn scaled_rms(src: &[f32], scale: &[f32], dst: &mut [f32], eps: f32) {
+    let n = src.len() as f32;
+    let ss: f32 = src.iter().map(|x| x * x).sum();
+    let inv_rms = 1.0 / (ss / n + eps).sqrt();
+    for i in 0..src.len() {
+        dst[i] = scale[i] * (src[i] * inv_rms);
     }
 }

@@ -39,6 +39,13 @@ pub struct CausalSelfAttention {
     /// instead. Composes additively with sliding-window attention.
     /// Default `None` (no sink — vanilla softmax).
     pub sink_bias: Option<Vec<f32>>,
+    /// Per-head RMSNorm on Q/K (Gemma-style). When false (Llama / Qwen2 /
+    /// SmolLM3), Q/K are used raw and Q is scaled by `1/sqrt(head_dim)`,
+    /// mirroring `AttentionResident` (fix 2573898).
+    use_qk_norm: bool,
+    /// Apply RoPE to Q/K. False on NoPE layers (`LayerOverride::no_rope`).
+    /// `TransformerBlock::new` sets this from the config's layer index.
+    pub use_rope: bool,
 }
 
 impl CausalSelfAttention {
@@ -52,8 +59,42 @@ impl CausalSelfAttention {
             head_dim: config.head_dim.get(),
             gqa_ratio: config.gqa_ratio(),
             sink_bias: None,
+            use_qk_norm: config.use_qk_norm,
+            use_rope: true,
         }
     }
+
+    /// Q head → scoring-ready query (pre-RoPE): QK-norm·scale, or the
+    /// standard `1/sqrt(head_dim)` scale when QK-norm is off.
+    #[inline]
+    fn prep_q(&self, src: &[f32], dst: &mut [f32]) {
+        if self.use_qk_norm {
+            self.qk_norm.forward(src, dst);
+            for v in dst.iter_mut() { *v *= self.qk_scale; }
+        } else {
+            let s = 1.0 / (self.head_dim as f32).sqrt();
+            for (d, x) in dst.iter_mut().zip(src) { *d = x * s; }
+        }
+    }
+
+    /// K head (post-RoPE, as cached) → scoring-ready key.
+    #[inline]
+    fn prep_k(&self, src: &[f32], dst: &mut [f32]) {
+        if self.use_qk_norm {
+            self.qk_norm.forward(src, dst);
+            for v in dst.iter_mut() { *v *= self.qk_scale; }
+        } else {
+            dst.copy_from_slice(src);
+        }
+    }
+
+    /// `(num_heads, num_kv_heads, head_dim)`.
+    pub fn head_dims(&self) -> (usize, usize, usize) {
+        (self.num_heads, self.num_kv_heads, self.head_dim)
+    }
+
+    /// Whether per-head QK RMSNorm is applied.
+    pub fn uses_qk_norm(&self) -> bool { self.use_qk_norm }
 
     /// Install a learnable per-head attention sink bias (length must equal
     /// `num_heads`). The bias enters the softmax as one extra "drain" slot
@@ -114,9 +155,11 @@ impl CausalSelfAttention {
         cur_k.copy_from_slice(&k_proj);
         cur_v.copy_from_slice(&v_proj);
 
-        // Apply RoPE to K
-        for h in 0..n_kv {
-            rope.apply(&mut cur_k[h * d..(h + 1) * d], position);
+        // Apply RoPE to K (skipped on NoPE layers)
+        if self.use_rope {
+            for h in 0..n_kv {
+                rope.apply(&mut cur_k[h * d..(h + 1) * d], position);
+            }
         }
 
         // Per-head attention
@@ -135,11 +178,10 @@ impl CausalSelfAttention {
 
             // Extract and normalize Q head
             let q_head = &q[h * d..(h + 1) * d];
-            self.qk_norm.forward(q_head, &mut q_normed);
-            for v in &mut q_normed { *v *= self.qk_scale; }
+            self.prep_q(q_head, &mut q_normed);
 
             // Apply RoPE to Q
-            rope.apply(&mut q_normed, position);
+            if self.use_rope { rope.apply(&mut q_normed, position); }
 
             // Compute attention scores. With a sink installed we tack one
             // extra slot onto the end of each head's score vector containing
@@ -159,9 +201,8 @@ impl CausalSelfAttention {
                     &kv_k[k_offset..k_offset + d]
                 };
 
-                // Normalize K
-                self.qk_norm.forward(k_t, &mut k_normed);
-                for v in &mut k_normed { *v *= self.qk_scale; }
+                // Normalize K (or pass through when QK-norm is off)
+                self.prep_k(k_t, &mut k_normed);
 
                 // Dot product
                 let mut dot = 0.0f32;
@@ -248,10 +289,12 @@ impl CausalSelfAttention {
                 &mut all_v[t * kv_dim..(t + 1) * kv_dim], kv_dim, model_dim);
         }
 
-        // Apply RoPE to K
-        for t in 0..seq_len {
-            for h in 0..n_kv {
-                rope.apply(&mut all_k[t * kv_dim + h * d..t * kv_dim + (h + 1) * d], start_pos + t);
+        // Apply RoPE to K (skipped on NoPE layers)
+        if self.use_rope {
+            for t in 0..seq_len {
+                for h in 0..n_kv {
+                    rope.apply(&mut all_k[t * kv_dim + h * d..t * kv_dim + (h + 1) * d], start_pos + t);
+                }
             }
         }
 
@@ -274,9 +317,8 @@ impl CausalSelfAttention {
 
                 // Normalize Q
                 let q_head = &all_q[t * model_dim + h * d..t * model_dim + (h + 1) * d];
-                self.qk_norm.forward(q_head, &mut q_normed);
-                for v in &mut q_normed { *v *= self.qk_scale; }
-                rope.apply(&mut q_normed, pos);
+                self.prep_q(q_head, &mut q_normed);
+                if self.use_rope { rope.apply(&mut q_normed, pos); }
 
                 // Attention scores
                 let start = match window {
@@ -289,8 +331,7 @@ impl CausalSelfAttention {
                 scores_buf[..end].fill(f32::NEG_INFINITY);
                 for s in start.min(end)..end {
                     let k_s = &all_k[s * kv_dim + kv_h * d..s * kv_dim + (kv_h + 1) * d];
-                    self.qk_norm.forward(k_s, &mut k_normed);
-                    for v in &mut k_normed { *v *= self.qk_scale; }
+                    self.prep_k(k_s, &mut k_normed);
 
                     let mut dot = 0.0f32;
                     for i in 0..d { dot += q_normed[i] * k_normed[i]; }

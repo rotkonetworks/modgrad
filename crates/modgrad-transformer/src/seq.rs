@@ -1,0 +1,724 @@
+//! Sequence-batched CPU f32 execution of the existing [`GptModel`] /
+//! [`TransformerBlock`] weights, with an input-gradient backward.
+//!
+//! The per-token host path (`forward_prefill` / `forward_one`) runs one
+//! matvec per token per weight — fine for decode, far too slow for a 3B
+//! model over a whole prompt, and it has no backward. This module runs the
+//! *same* blocks over `[tokens × dim]` row-major activations with blocked
+//! GEMMs (`matrixmultiply`, split across rayon), records the activations a
+//! backward needs, and back-propagates **input gradients only** through
+//! frozen blocks (no weight grads are formed or stored). That is what a
+//! frozen-LM bridge needs: gradients must reach adapter params that sit
+//! below frozen layers.
+//!
+//! Scope (asserted): Llama-family blocks — `use_qk_norm == false`, learnable
+//! norm scales + SwiGLU attached via [`TransformerBlock::with_llama_parts`],
+//! plain residual (`x0` lambda = 0, no smear/backout/value-embeds, no sinks,
+//! no sliding window). NoPE layers are honoured via `attn.use_rope`.
+//!
+//! Several independent sequences may be packed into one call ("segments");
+//! attention never crosses a segment and positions restart at 0 in each.
+
+use rayon::prelude::*;
+
+use super::block::{scaled_rms, TransformerBlock};
+use super::model::GptModel;
+use super::residual::ResidualLambdas;
+use super::rope::RotaryEmbedding;
+use super::train::{backward_rope, backward_scaled_rms_norm};
+
+// ─── GEMM helpers ───────────────────────────────────────────
+
+#[derive(Clone, Copy)]
+struct SendPtr(*mut f32);
+unsafe impl Send for SendPtr {}
+unsafe impl Sync for SendPtr {}
+
+fn col_chunk(n: usize) -> usize {
+    let threads = rayon::current_num_threads().max(1);
+    let c = n.div_ceil(threads * 4);
+    c.clamp(32, 1024)
+}
+
+/// `y[m×n] = x[m×k] @ w[n×k]^T` (row-major; `w` is a PyTorch-layout Linear weight).
+pub fn gemm_nt(x: &[f32], w: &[f32], y: &mut [f32], m: usize, k: usize, n: usize) {
+    assert!(x.len() >= m * k && w.len() >= n * k && y.len() >= m * n);
+    let chunk = col_chunk(n);
+    let yp = SendPtr(y.as_mut_ptr());
+    (0..n.div_ceil(chunk)).into_par_iter().for_each(|c| {
+        let j0 = c * chunk;
+        let nj = chunk.min(n - j0);
+        let yp = yp;
+        // B = w^T restricted to rows j0..j0+nj of w: B[p, j] = w[(j0+j)*k + p].
+        unsafe {
+            matrixmultiply::sgemm(
+                m, k, nj, 1.0,
+                x.as_ptr(), k as isize, 1,
+                w.as_ptr().add(j0 * k), 1, k as isize,
+                0.0,
+                yp.0.add(j0), n as isize, 1,
+            );
+        }
+    });
+}
+
+/// `dx[m×k] (+)= dy[m×n] @ w[n×k]` — the input gradient of `y = x @ w^T`.
+/// `accumulate = true` adds into `dx`.
+pub fn gemm_nn(dy: &[f32], w: &[f32], dx: &mut [f32], m: usize, n: usize, k: usize, accumulate: bool) {
+    assert!(dy.len() >= m * n && w.len() >= n * k && dx.len() >= m * k);
+    let chunk = col_chunk(k);
+    let xp = SendPtr(dx.as_mut_ptr());
+    let beta = if accumulate { 1.0 } else { 0.0 };
+    (0..k.div_ceil(chunk)).into_par_iter().for_each(|c| {
+        let p0 = c * chunk;
+        let np = chunk.min(k - p0);
+        let xp = xp;
+        unsafe {
+            matrixmultiply::sgemm(
+                m, n, np, 1.0,
+                dy.as_ptr(), n as isize, 1,
+                w.as_ptr().add(p0), k as isize, 1,
+                beta,
+                xp.0.add(p0), k as isize, 1,
+            );
+        }
+    });
+}
+
+// ─── Segments ───────────────────────────────────────────────
+
+/// A packed sequence: rows `[start, start+len)` of the activation matrix,
+/// positions `0..len`.
+#[derive(Debug, Clone, Copy)]
+pub struct Segment {
+    pub start: usize,
+    pub len: usize,
+}
+
+/// One segment covering all `n` rows.
+pub fn single_segment(n: usize) -> Vec<Segment> {
+    vec![Segment { start: 0, len: n }]
+}
+
+// ─── Saved activations ─────────────────────────────────────
+
+/// Activations of one block forward, kept for [`TransformerBlock::backward_seq_input`].
+#[derive(Default, Clone)]
+pub struct BlockSaved {
+    /// Block input `[T × D]`.
+    pub x: Vec<f32>,
+    /// Scaled (1/sqrt(hd)), RoPE'd queries `[T × Hq·hd]`.
+    pub q: Vec<f32>,
+    /// RoPE'd keys `[T × Hkv·hd]`.
+    pub k: Vec<f32>,
+    /// Values `[T × Hkv·hd]`.
+    pub v: Vec<f32>,
+    /// Softmax probabilities, per segment, per head, `[len × len]` lower-triangular.
+    pub probs: Vec<Vec<f32>>,
+    /// Hidden after the attention residual `[T × D]`.
+    pub h_mid: Vec<f32>,
+    /// MLP gate / up pre-activations `[T × F]`.
+    pub gate: Vec<f32>,
+    pub up: Vec<f32>,
+}
+
+fn check_llama_block(b: &TransformerBlock, lambdas: &ResidualLambdas) {
+    assert!(!b.attn.uses_qk_norm(), "seq path: QK-norm models not supported");
+    assert!(b.swiglu.is_some() && b.attn_norm_scale.is_some() && b.mlp_norm_scale.is_some(),
+        "seq path: block needs with_llama_parts()");
+    assert!(b.value_embed.is_none() && b.attn.sink_bias.is_none(),
+        "seq path: value embeds / sinks not supported");
+    assert_eq!(lambdas.x0[b.layer_idx.get()], 0.0, "seq path: x0 lambda must be 0");
+}
+
+impl TransformerBlock {
+    /// Forward this block over packed rows `h` (`[T × D]`, in place).
+    /// When `save` is `Some`, records what [`Self::backward_seq_input`] needs.
+    pub fn forward_seq(
+        &self,
+        h: &mut [f32],
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+        save: Option<&mut BlockSaved>,
+    ) {
+        check_llama_block(self, lambdas);
+        let li = self.layer_idx.get();
+        let r = lambdas.resid[li];
+        let (nh, nkv, hd) = self.attn.head_dims();
+        let d = self.attn.weights.wq.cols;
+        let t_rows = h.len() / d;
+        let qd = nh * hd;
+        let kvd = nkv * hd;
+        let eps = self.norm_eps();
+        let g1 = self.attn_norm_scale.as_ref().unwrap();
+        let g2 = self.mlp_norm_scale.as_ref().unwrap();
+        let mlp = self.swiglu.as_ref().unwrap();
+        let f = mlp.weights.gate.rows;
+        let w = &self.attn.weights;
+
+        // ── attention ──
+        let x_in = if save.is_some() { h.to_vec() } else { Vec::new() };
+        let mut n1 = vec![0.0f32; t_rows * d];
+        n1.par_chunks_mut(d).zip(h.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g1, o, eps));
+        let mut q = vec![0.0f32; t_rows * qd];
+        let mut k = vec![0.0f32; t_rows * kvd];
+        let mut v = vec![0.0f32; t_rows * kvd];
+        gemm_nt(&n1, w.wq.as_slice(), &mut q, t_rows, d, qd);
+        gemm_nt(&n1, w.wk.as_slice(), &mut k, t_rows, d, kvd);
+        gemm_nt(&n1, w.wv.as_slice(), &mut v, t_rows, d, kvd);
+        drop(n1);
+        let scale = 1.0 / (hd as f32).sqrt();
+        for v in q.iter_mut() { *v *= scale; }
+        if self.attn.use_rope {
+            for s in segs {
+                for t in 0..s.len {
+                    let row = s.start + t;
+                    for hh in 0..nh { rope.apply(&mut q[row * qd + hh * hd..row * qd + (hh + 1) * hd], t); }
+                    for hh in 0..nkv { rope.apply(&mut k[row * kvd + hh * hd..row * kvd + (hh + 1) * hd], t); }
+                }
+            }
+        }
+        let mut ctx = vec![0.0f32; t_rows * qd];
+        let probs = attn_forward(&q, &k, &v, &mut ctx, segs, nh, nkv, hd);
+        let mut attn_out = vec![0.0f32; t_rows * d];
+        gemm_nt(&ctx, w.wo.as_slice(), &mut attn_out, t_rows, qd, d);
+        drop(ctx);
+        for (hv, a) in h.iter_mut().zip(&attn_out) { *hv += r * a; }
+        drop(attn_out);
+
+        // ── MLP ──
+        let h_mid = if save.is_some() { h.to_vec() } else { Vec::new() };
+        let mut n2 = vec![0.0f32; t_rows * d];
+        n2.par_chunks_mut(d).zip(h.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g2, o, eps));
+        let mut gate = vec![0.0f32; t_rows * f];
+        let mut up = vec![0.0f32; t_rows * f];
+        gemm_nt(&n2, mlp.weights.gate.as_slice(), &mut gate, t_rows, d, f);
+        gemm_nt(&n2, mlp.weights.up.as_slice(), &mut up, t_rows, d, f);
+        drop(n2);
+        let mut act = vec![0.0f32; t_rows * f];
+        act.par_iter_mut().zip(gate.par_iter().zip(up.par_iter()))
+            .for_each(|(a, (&g, &u))| *a = (g / (1.0 + (-g).exp())) * u);
+        let mut mlp_out = vec![0.0f32; t_rows * d];
+        gemm_nt(&act, mlp.weights.down.as_slice(), &mut mlp_out, t_rows, f, d);
+        for (hv, m) in h.iter_mut().zip(&mlp_out) { *hv += r * m; }
+
+        if let Some(sv) = save {
+            *sv = BlockSaved { x: x_in, q, k, v, probs, h_mid, gate, up };
+        }
+    }
+
+    /// Back-propagate `dh` (gradient w.r.t. this block's output, `[T × D]`)
+    /// to the gradient w.r.t. its input, in place. Frozen weights: no weight
+    /// gradients are computed.
+    pub fn backward_seq_input(
+        &self,
+        dh: &mut [f32],
+        saved: &BlockSaved,
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+    ) {
+        check_llama_block(self, lambdas);
+        let li = self.layer_idx.get();
+        let r = lambdas.resid[li];
+        let (nh, nkv, hd) = self.attn.head_dims();
+        let d = self.attn.weights.wq.cols;
+        let t_rows = saved.x.len() / d;
+        let qd = nh * hd;
+        let kvd = nkv * hd;
+        let eps = self.norm_eps();
+        let g1 = self.attn_norm_scale.as_ref().unwrap();
+        let g2 = self.mlp_norm_scale.as_ref().unwrap();
+        let mlp = self.swiglu.as_ref().unwrap();
+        let f = mlp.weights.gate.rows;
+        let w = &self.attn.weights;
+
+        // ── MLP backward: h2 = h1 + r * down(silu(gate) * up) ──
+        let d_out: Vec<f32> = dh.iter().map(|v| r * v).collect();
+        let mut d_act = vec![0.0f32; t_rows * f];
+        gemm_nn(&d_out, mlp.weights.down.as_slice(), &mut d_act, t_rows, d, f, false);
+        drop(d_out);
+        let mut d_gate = vec![0.0f32; t_rows * f];
+        // d_act becomes d_up in place.
+        d_gate.par_iter_mut().zip(d_act.par_iter_mut())
+            .zip(saved.gate.par_iter().zip(saved.up.par_iter()))
+            .for_each(|((dg, da), (&g, &u))| {
+                let sg = 1.0 / (1.0 + (-g).exp());
+                let silu = g * sg;
+                *dg = *da * u * sg * (1.0 + g * (1.0 - sg));
+                *da *= silu;
+            });
+        let mut d_n2 = vec![0.0f32; t_rows * d];
+        gemm_nn(&d_gate, mlp.weights.gate.as_slice(), &mut d_n2, t_rows, f, d, false);
+        gemm_nn(&d_act, mlp.weights.up.as_slice(), &mut d_n2, t_rows, f, d, true);
+        drop(d_gate);
+        drop(d_act);
+        rms_backward_add(&d_n2, &saved.h_mid, g2, dh, d, eps);
+
+        // ── attention backward: h1 = x + r * o_proj(attn(rms(x))) ──
+        let d_attn_out: Vec<f32> = dh.iter().map(|v| r * v).collect();
+        let mut d_ctx = vec![0.0f32; t_rows * qd];
+        gemm_nn(&d_attn_out, w.wo.as_slice(), &mut d_ctx, t_rows, d, qd, false);
+        drop(d_attn_out);
+        let mut dq = vec![0.0f32; t_rows * qd];
+        let mut dk = vec![0.0f32; t_rows * kvd];
+        let mut dv = vec![0.0f32; t_rows * kvd];
+        attn_backward(&saved.q, &saved.k, &saved.v, &saved.probs, &d_ctx,
+            &mut dq, &mut dk, &mut dv, segs, nh, nkv, hd);
+        drop(d_ctx);
+        // Undo RoPE (orthogonal → transpose) and the 1/sqrt(hd) query scale.
+        if self.attn.use_rope {
+            let half = hd / 2;
+            let mut tmp = vec![0.0f32; hd];
+            for s in segs {
+                for t in 0..s.len {
+                    let row = s.start + t;
+                    let (cos, sin) = (rope.cos_at(t), rope.sin_at(t));
+                    for hh in 0..nh {
+                        let sl = &mut dq[row * qd + hh * hd..row * qd + (hh + 1) * hd];
+                        backward_rope(sl, cos, sin, &mut tmp, half);
+                        sl.copy_from_slice(&tmp);
+                    }
+                    for hh in 0..nkv {
+                        let sl = &mut dk[row * kvd + hh * hd..row * kvd + (hh + 1) * hd];
+                        backward_rope(sl, cos, sin, &mut tmp, half);
+                        sl.copy_from_slice(&tmp);
+                    }
+                }
+            }
+        }
+        let scale = 1.0 / (hd as f32).sqrt();
+        for v in dq.iter_mut() { *v *= scale; }
+        let mut d_n1 = vec![0.0f32; t_rows * d];
+        gemm_nn(&dq, w.wq.as_slice(), &mut d_n1, t_rows, qd, d, false);
+        gemm_nn(&dk, w.wk.as_slice(), &mut d_n1, t_rows, kvd, d, true);
+        gemm_nn(&dv, w.wv.as_slice(), &mut d_n1, t_rows, kvd, d, true);
+        rms_backward_add(&d_n1, &saved.x, g1, dh, d, eps);
+    }
+}
+
+/// `dx += rms_backward(d_n, x; g)` row by row (reuses `train::backward_scaled_rms_norm`).
+fn rms_backward_add(d_n: &[f32], x: &[f32], g: &[f32], dx: &mut [f32], d: usize, eps: f32) {
+    dx.par_chunks_mut(d).zip(d_n.par_chunks(d).zip(x.par_chunks(d))).for_each(|(dxr, (dnr, xr))| {
+        let mut tmp = vec![0.0f32; d];
+        let mut d_scale_sink = vec![0.0f32; d];
+        backward_scaled_rms_norm(dnr, xr, g, &mut tmp, &mut d_scale_sink, eps);
+        for (a, b) in dxr.iter_mut().zip(&tmp) { *a += b; }
+    });
+}
+
+/// Causal GQA attention over packed segments. `q` is pre-scaled.
+/// Returns softmax probs per (segment, head) as `[len × len]`.
+fn attn_forward(
+    q: &[f32], k: &[f32], v: &[f32], ctx: &mut [f32], segs: &[Segment],
+    nh: usize, nkv: usize, hd: usize,
+) -> Vec<Vec<f32>> {
+    let qd = nh * hd;
+    let kvd = nkv * hd;
+    let jobs: Vec<(usize, usize)> = (0..segs.len()).flat_map(|si| (0..nh).map(move |h| (si, h))).collect();
+    let results: Vec<(Vec<f32>, Vec<f32>)> = jobs.par_iter().map(|&(si, h)| {
+        let s = segs[si];
+        let kvh = h / (nh / nkv);
+        let n = s.len;
+        let mut p = vec![0.0f32; n * n];
+        let mut out = vec![0.0f32; n * hd];
+        for t in 0..n {
+            let qr = &q[(s.start + t) * qd + h * hd..][..hd];
+            let row = &mut p[t * n..t * n + n];
+            let mut mx = f32::NEG_INFINITY;
+            for u in 0..=t {
+                let kr = &k[(s.start + u) * kvd + kvh * hd..][..hd];
+                let mut dot = 0.0f32;
+                for i in 0..hd { dot += qr[i] * kr[i]; }
+                row[u] = dot;
+                if dot > mx { mx = dot; }
+            }
+            let mut sum = 0.0f32;
+            for u in 0..=t { row[u] = (row[u] - mx).exp(); sum += row[u]; }
+            let inv = 1.0 / sum;
+            for u in 0..=t { row[u] *= inv; }
+            let o = &mut out[t * hd..(t + 1) * hd];
+            for u in 0..=t {
+                let vr = &v[(s.start + u) * kvd + kvh * hd..][..hd];
+                let pw = row[u];
+                for i in 0..hd { o[i] += pw * vr[i]; }
+            }
+        }
+        (p, out)
+    }).collect();
+    let mut probs = Vec::with_capacity(jobs.len());
+    for (&(si, h), (p, out)) in jobs.iter().zip(results) {
+        let s = segs[si];
+        for t in 0..s.len {
+            ctx[(s.start + t) * qd + h * hd..][..hd].copy_from_slice(&out[t * hd..(t + 1) * hd]);
+        }
+        probs.push(p);
+    }
+    probs
+}
+
+/// Backward of [`attn_forward`] w.r.t. the (scaled, RoPE'd) q, k and v.
+#[allow(clippy::too_many_arguments)]
+fn attn_backward(
+    q: &[f32], k: &[f32], v: &[f32], probs: &[Vec<f32>], d_ctx: &[f32],
+    dq: &mut [f32], dk: &mut [f32], dv: &mut [f32], segs: &[Segment],
+    nh: usize, nkv: usize, hd: usize,
+) {
+    let qd = nh * hd;
+    let kvd = nkv * hd;
+    let rep = nh / nkv;
+    // Parallel over (segment, kv-head): each job owns its dk/dv slice and
+    // the dq slices of its `rep` query heads — no write conflicts.
+    let jobs: Vec<(usize, usize)> = (0..segs.len()).flat_map(|si| (0..nkv).map(move |g| (si, g))).collect();
+    let results: Vec<(Vec<f32>, Vec<f32>, Vec<f32>)> = jobs.par_iter().map(|&(si, g)| {
+        let s = segs[si];
+        let n = s.len;
+        let mut dq_l = vec![0.0f32; n * rep * hd];
+        let mut dk_l = vec![0.0f32; n * hd];
+        let mut dv_l = vec![0.0f32; n * hd];
+        let mut ds = vec![0.0f32; n];
+        for hr in 0..rep {
+            let h = g * rep + hr;
+            let p = &probs[si * nh + h];
+            for t in 0..n {
+                let dor = &d_ctx[(s.start + t) * qd + h * hd..][..hd];
+                let prow = &p[t * n..t * n + n];
+                // dP[t,u] = dO[t]·v[u];  dv[u] += P[t,u] dO[t]
+                let mut dot_pdp = 0.0f32;
+                for u in 0..=t {
+                    let vr = &v[(s.start + u) * kvd + g * hd..][..hd];
+                    let mut dp = 0.0f32;
+                    for i in 0..hd { dp += dor[i] * vr[i]; }
+                    ds[u] = dp;
+                    dot_pdp += prow[u] * dp;
+                    let dvr = &mut dv_l[u * hd..(u + 1) * hd];
+                    for i in 0..hd { dvr[i] += prow[u] * dor[i]; }
+                }
+                // dS = P ⊙ (dP − Σ P dP);  dq[t] = Σ dS k[u];  dk[u] += dS q[t]
+                let qr = &q[(s.start + t) * qd + h * hd..][..hd];
+                let dqr = &mut dq_l[(t * rep + hr) * hd..(t * rep + hr + 1) * hd];
+                for u in 0..=t {
+                    let dsu = prow[u] * (ds[u] - dot_pdp);
+                    let kr = &k[(s.start + u) * kvd + g * hd..][..hd];
+                    for i in 0..hd { dqr[i] += dsu * kr[i]; }
+                    let dkr = &mut dk_l[u * hd..(u + 1) * hd];
+                    for i in 0..hd { dkr[i] += dsu * qr[i]; }
+                }
+            }
+        }
+        (dq_l, dk_l, dv_l)
+    }).collect();
+    for (&(si, g), (dq_l, dk_l, dv_l)) in jobs.iter().zip(results) {
+        let s = segs[si];
+        for t in 0..s.len {
+            let row = s.start + t;
+            for hr in 0..rep {
+                let h = g * rep + hr;
+                dq[row * qd + h * hd..][..hd].copy_from_slice(&dq_l[(t * rep + hr) * hd..][..hd]);
+            }
+            dk[row * kvd + g * hd..][..hd].copy_from_slice(&dk_l[t * hd..(t + 1) * hd]);
+            dv[row * kvd + g * hd..][..hd].copy_from_slice(&dv_l[t * hd..(t + 1) * hd]);
+        }
+    }
+}
+
+// ─── Model-level helpers ────────────────────────────────────
+
+impl GptModel {
+    /// Embedding rows for `tokens` → `[T × D]`.
+    pub fn embed_seq(&self, tokens: &[u32]) -> Vec<f32> {
+        let d = self.config.model_dim.get();
+        let mut h = vec![0.0f32; tokens.len() * d];
+        for (t, &id) in tokens.iter().enumerate() {
+            h[t * d..(t + 1) * d].copy_from_slice(self.embed.row(id as usize));
+        }
+        h
+    }
+
+    /// Run blocks `range` over `h` in place (no activation saving).
+    pub fn forward_blocks_seq(&self, h: &mut [f32], segs: &[Segment], range: std::ops::Range<usize>) {
+        for li in range {
+            self.blocks[li].forward_seq(h, segs, &self.rope, &self.lambdas, None);
+        }
+    }
+
+    /// Final RMSNorm + LM head for the selected `rows` of `h` →
+    /// `[rows.len() × vocab]` logits. Also returns the normed rows.
+    pub fn logits_rows(&self, h: &[f32], rows: &[usize]) -> (Vec<f32>, Vec<f32>) {
+        let d = self.config.model_dim.get();
+        let vocab = self.config.vocab_size.get();
+        let mut normed = vec![0.0f32; rows.len() * d];
+        for (i, &r) in rows.iter().enumerate() {
+            self.final_norm.forward(&h[r * d..(r + 1) * d], &mut normed[i * d..(i + 1) * d]);
+        }
+        let mut logits = vec![0.0f32; rows.len() * vocab];
+        gemm_nt(&normed, self.lm_head.as_slice(), &mut logits, rows.len(), d, vocab);
+        if self.config.logit_cap > 0.0 {
+            let c = self.config.logit_cap;
+            for v in logits.iter_mut() { *v = c * (*v / c).tanh(); }
+        }
+        (logits, normed)
+    }
+
+    /// Full forward → logits for every row `[T × vocab]` (parity helper).
+    pub fn forward_seq_logits(&self, tokens: &[u32]) -> Vec<f32> {
+        let segs = single_segment(tokens.len());
+        let mut h = self.embed_seq(tokens);
+        self.forward_blocks_seq(&mut h, &segs, 0..self.blocks.len());
+        let rows: Vec<usize> = (0..tokens.len()).collect();
+        self.logits_rows(&h, &rows).0
+    }
+
+    /// Backward of [`Self::logits_rows`] (frozen head, no softcap): given
+    /// `d_logits` for `rows`, write the hidden-state gradient into `dh`
+    /// (`[T × D]`, accumulated at those rows).
+    pub fn backward_logits_rows(&self, h: &[f32], rows: &[usize], d_logits: &[f32], dh: &mut [f32]) {
+        assert!(self.config.logit_cap == 0.0, "softcap backward not implemented");
+        let d = self.config.model_dim.get();
+        let vocab = self.config.vocab_size.get();
+        let mut d_normed = vec![0.0f32; rows.len() * d];
+        gemm_nn(d_logits, self.lm_head.as_slice(), &mut d_normed, rows.len(), vocab, d, false);
+        let g = self.final_norm.scale.as_slice();
+        let eps = self.config.norm_eps;
+        let mut tmp = vec![0.0f32; d];
+        let mut sink = vec![0.0f32; d];
+        for (i, &r) in rows.iter().enumerate() {
+            backward_scaled_rms_norm(&d_normed[i * d..(i + 1) * d], &h[r * d..(r + 1) * d], g,
+                &mut tmp, &mut sink, eps);
+            for (a, b) in dh[r * d..(r + 1) * d].iter_mut().zip(&tmp) { *a += b; }
+        }
+    }
+}
+
+/// Mean cross-entropy over rows and its gradient w.r.t. the logits.
+pub fn cross_entropy_rows(logits: &[f32], targets: &[u32], vocab: usize) -> (f32, Vec<f32>) {
+    let n = targets.len();
+    let mut d = vec![0.0f32; logits.len()];
+    let mut loss = 0.0f64;
+    for (i, &tg) in targets.iter().enumerate() {
+        let row = &logits[i * vocab..(i + 1) * vocab];
+        let mx = row.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        let mut sum = 0.0f64;
+        for &v in row { sum += ((v - mx) as f64).exp(); }
+        let lse = mx as f64 + sum.ln();
+        loss += lse - row[tg as usize] as f64;
+        let dr = &mut d[i * vocab..(i + 1) * vocab];
+        for (j, &v) in row.iter().enumerate() {
+            dr[j] = (((v as f64) - lse).exp() / n as f64) as f32;
+        }
+        dr[tg as usize] -= 1.0 / n as f32;
+    }
+    ((loss / n as f64) as f32, d)
+}
+
+// ─── Llama-family GptModel assembly ─────────────────────────
+
+/// Raw weights of one Llama-family decoder layer (PyTorch `[out, in]` layout).
+pub struct LlamaLayerWeights {
+    pub wq: Vec<f32>, pub wk: Vec<f32>, pub wv: Vec<f32>, pub wo: Vec<f32>,
+    pub gate: Vec<f32>, pub up: Vec<f32>, pub down: Vec<f32>,
+    pub attn_norm: Vec<f32>, pub mlp_norm: Vec<f32>,
+}
+
+/// Build a host [`GptModel`] for a Llama-family checkpoint (Llama / Qwen2-
+/// without-bias / SmolLM3). `config` must have `use_qk_norm = false`, SwiGLU,
+/// identity residual lambdas (resid 1, x0 0, backout 0); smear is forced off
+/// (`lambda = 0`). `lm_head = None` ties it to the embedding.
+pub fn llama_family_model(
+    config: super::config::GptConfig,
+    embed: Vec<f32>,
+    final_norm: Vec<f32>,
+    lm_head: Option<Vec<f32>>,
+    layers: Vec<LlamaLayerWeights>,
+) -> Result<GptModel, String> {
+    use super::attention::{AttentionWeights, CausalSelfAttention};
+    use super::dims::LayerIdx;
+    use super::mlp::{Mlp, MlpWeights, SwigluMlp, SwigluWeights};
+    use super::norm::ScaledRmsNorm;
+    use super::position::fixed::FixedPositioning;
+    use super::smear::{Inference, Smear, SmearWeights, Training};
+    use super::tensor::Tensor2;
+
+    config.validate().map_err(|e| format!("config: {e:?}"))?;
+    if config.use_qk_norm { return Err("llama_family_model: use_qk_norm must be false".into()); }
+    let mut config = config;
+    config.smear.lambda = 0.0;
+    let d = config.model_dim.get();
+    let nl = config.num_layers.get();
+    let vocab = config.vocab_size.get();
+    let f = config.mlp_dim.get();
+    if layers.len() != nl { return Err(format!("{} layers given, config says {nl}", layers.len())); }
+    let mut blocks = Vec::with_capacity(nl);
+    for (li, lw) in layers.into_iter().enumerate() {
+        let qd = config.layer_q_dim(li);
+        let kvd = config.layer_kv_dim(li);
+        fn sh<R, C>(v: Vec<f32>, r: usize, c: usize, what: &str) -> Result<Tensor2<R, C>, String> {
+            Tensor2::new(v, r, c).ok_or_else(|| format!("{what}: bad shape"))
+        }
+        let attn = CausalSelfAttention::new(AttentionWeights {
+            wq: sh(lw.wq, qd, d, "wq")?, wk: sh(lw.wk, kvd, d, "wk")?,
+            wv: sh(lw.wv, kvd, d, "wv")?, wo: sh(lw.wo, d, qd, "wo")?,
+        }, &config);
+        let swiglu = SwigluMlp::new(SwigluWeights {
+            gate: sh(lw.gate, f, d, "gate")?, up: sh(lw.up, f, d, "up")?, down: sh(lw.down, d, f, "down")?,
+        }, config.model_dim, config.mlp_dim);
+        // Placeholder (never run: `swiglu` takes precedence). Zero-sized.
+        let placeholder = Mlp::new(MlpWeights { fc: Tensor2::zeros(0, 0), proj: Tensor2::zeros(0, 0) },
+            config.model_dim, config.mlp_dim);
+        let idx = LayerIdx::new(li, config.num_layers).ok_or("layer idx")?;
+        blocks.push(TransformerBlock::new(attn, placeholder, None, idx, &config)
+            .with_llama_parts(lw.attn_norm, lw.mlp_norm, swiglu));
+    }
+    let gate = vec![0.0f32; d * config.smear.gate_channels];
+    let lambdas = ResidualLambdas::from_config(&config.residual, config.num_layers);
+    let rope = RotaryEmbedding::new(config.head_dim, config.max_seq_len, config.rope_base);
+    let lm_head = lm_head.unwrap_or_else(|| embed.clone());
+    Ok(GptModel {
+        embed: Tensor2::new(embed, vocab, d).ok_or("embed shape")?,
+        lm_head: Tensor2::new(lm_head, vocab, d).ok_or("lm_head shape")?,
+        final_norm: ScaledRmsNorm::new(final_norm, config.norm_eps),
+        smear_inference: Smear::<Inference>::new(SmearWeights::new(gate.clone(), config.model_dim, &config.smear)),
+        smear_training: Smear::<Training>::new(SmearWeights::new(gate, config.model_dim, &config.smear)),
+        blocks,
+        lambdas,
+        rope,
+        position: Box::new(FixedPositioning),
+        config,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::config::*;
+    use crate::dims::*;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> f32 {
+            self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17;
+            ((self.0 >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0
+        }
+        fn vec(&mut self, n: usize, s: f32) -> Vec<f32> { (0..n).map(|_| self.next() * s).collect() }
+    }
+
+    /// Tiny Llama-family model: GQA 4/2, layer 2 NoPE, random weights.
+    pub(crate) fn tiny_model(seed: u64) -> GptModel {
+        let (d, nh, nkv, hd, f, vocab, nl) = (32, 4, 2, 8, 48, 50, 3);
+        let mut overrides = vec![LayerOverride::default(); nl];
+        overrides[2].no_rope = true;
+        let config = GptConfig {
+            model_dim: ModelDim::new(d), num_heads: NumHeads::new(nh), num_kv_heads: NumKvHeads::new(nkv),
+            head_dim: HeadDim::new(hd), num_layers: NumLayers::new(nl), vocab_size: VocabSize::new(vocab),
+            mlp_dim: MlpDim::new(f), max_seq_len: SeqLen::new(64), rope_base: 10_000.0,
+            qk_norm_scale: 1.0, use_qk_norm: false, window_pattern: WindowPattern::Full,
+            mlp_activation: MlpActivation::SwiGlu, layer_overrides: overrides, tie_embeddings: true,
+            logit_cap: 0.0, recurrent_steps: 1, has_exit_gate: false,
+            value_embed: ValueEmbedConfig::default(),
+            residual: ResidualConfig { resid_start: 1.0, resid_end: 1.0, x0_start: 0.0, x0_end: 0.0, backout_lambda: 0.0 },
+            smear: SmearConfig::default(), precision: Precision::F32, norm_eps: 1e-6,
+        };
+        let mut r = Rng(seed);
+        let layers = (0..nl).map(|_| LlamaLayerWeights {
+            wq: r.vec(d * d, 0.4), wk: r.vec(nkv * hd * d, 0.4), wv: r.vec(nkv * hd * d, 0.4),
+            wo: r.vec(d * d, 0.2), gate: r.vec(f * d, 0.3), up: r.vec(f * d, 0.3), down: r.vec(d * f, 0.2),
+            attn_norm: (0..d).map(|_| 1.0 + 0.3 * r.next()).collect(),
+            mlp_norm: (0..d).map(|_| 1.0 + 0.3 * r.next()).collect(),
+        }).collect();
+        let embed = r.vec(vocab * d, 1.0);
+        let fnorm = (0..d).map(|_| 1.0 + 0.3 * r.next()).collect();
+        llama_family_model(config, embed, fnorm, None, layers).unwrap()
+    }
+
+    /// The batched seq path and the existing per-token host decode path
+    /// (forward_one, now honouring use_qk_norm=false + NoPE + norm scales +
+    /// SwiGLU) must agree on every position.
+    #[test]
+    fn seq_forward_matches_host_decode_path() {
+        use crate::kv_cache::KvCache;
+        use crate::residual::ForwardCtx;
+        use modgrad_compute::backend::CpuBackend;
+        let m = tiny_model(7);
+        let toks: Vec<u32> = vec![3, 17, 42, 8, 8, 1, 49, 20, 11];
+        let seq = m.forward_seq_logits(&toks);
+        let c = &m.config;
+        let kv = KvCache::new(c.num_layers, c.num_kv_heads, c.head_dim, c.model_dim, c.max_seq_len);
+        let mut kv = kv.prefill(0).start_decode();
+        let mut ctx = ForwardCtx::new(c.model_dim.get());
+        let be = CpuBackend::new();
+        let vocab = c.vocab_size.get();
+        let mut maxd = 0.0f32;
+        for (t, &id) in toks.iter().enumerate() {
+            let lg = m.forward_one(id as usize, &mut kv, &mut ctx, &be);
+            for j in 0..vocab { maxd = maxd.max((lg[j] - seq[t * vocab + j]).abs()); }
+        }
+        assert!(maxd < 1e-4, "seq vs host decode max diff {maxd}");
+    }
+
+    /// FD gradcheck of the input-gradient backward: d CE / d embeddings
+    /// through 3 blocks (GQA, RoPE + NoPE) + final norm + tied head, with
+    /// two packed segments.
+    #[test]
+    fn seq_backward_input_grad_matches_fd() {
+        let m = tiny_model(11);
+        let toks: Vec<u32> = vec![3, 17, 42, 8, 8, 1, 49];
+        let segs = vec![Segment { start: 0, len: 4 }, Segment { start: 4, len: 3 }];
+        let rows = vec![1usize, 3, 5, 6];
+        let targets = vec![5u32, 9, 0, 33];
+        let vocab = m.config.vocab_size.get();
+        let d = m.config.model_dim.get();
+        let loss_of = |h0: &[f32]| -> f64 {
+            let mut h = h0.to_vec();
+            m.forward_blocks_seq(&mut h, &segs, 0..m.blocks.len());
+            let (lg, _) = m.logits_rows(&h, &rows);
+            cross_entropy_rows(&lg, &targets, vocab).0 as f64
+        };
+        let h0 = m.embed_seq(&toks);
+        // analytic
+        let mut h = h0.clone();
+        let mut saved: Vec<BlockSaved> = vec![BlockSaved::default(); m.blocks.len()];
+        for (li, b) in m.blocks.iter().enumerate() {
+            b.forward_seq(&mut h, &segs, &m.rope, &m.lambdas, Some(&mut saved[li]));
+        }
+        let (lg, _) = m.logits_rows(&h, &rows);
+        let (_, dl) = cross_entropy_rows(&lg, &targets, vocab);
+        let mut dh = vec![0.0f32; h.len()];
+        m.backward_logits_rows(&h, &rows, &dl, &mut dh);
+        for li in (0..m.blocks.len()).rev() {
+            m.blocks[li].backward_seq_input(&mut dh, &saved[li], &segs, &m.rope, &m.lambdas);
+        }
+        let mut worst = 0.0f64;
+        let eps = 1e-2f32;
+        for idx in (0..toks.len() * d).step_by(5) {
+            let mut hp = h0.clone(); hp[idx] += eps;
+            let mut hm = h0.clone(); hm[idx] -= eps;
+            let fd = (loss_of(&hp) - loss_of(&hm)) / (2.0 * eps as f64);
+            let a = dh[idx] as f64;
+            let rel = (fd - a).abs() / (fd.abs().max(a.abs()).max(1e-3));
+            worst = worst.max(rel);
+            assert!(rel < 3e-2, "idx {idx}: fd {fd:.6} vs analytic {a:.6} (rel {rel:.3})");
+        }
+        eprintln!("seq input-grad gradcheck: worst rel err {worst:.2e}");
+    }
+
+    #[test]
+    fn gemm_helpers_match_naive() {
+        let (m, k, n) = (5, 37, 70);
+        let x: Vec<f32> = (0..m * k).map(|i| ((i * 7 % 13) as f32 - 6.0) * 0.1).collect();
+        let w: Vec<f32> = (0..n * k).map(|i| ((i * 5 % 11) as f32 - 5.0) * 0.1).collect();
+        let mut y = vec![0.0f32; m * n];
+        gemm_nt(&x, &w, &mut y, m, k, n);
+        for i in 0..m { for j in 0..n {
+            let r: f32 = (0..k).map(|p| x[i * k + p] * w[j * k + p]).sum();
+            assert!((r - y[i * n + j]).abs() < 1e-4);
+        }}
+        let mut dx = vec![1.0f32; m * k];
+        gemm_nn(&y, &w, &mut dx, m, n, k, true);
+        for i in 0..m { for p in 0..k {
+            let r: f32 = 1.0 + (0..n).map(|j| y[i * n + j] * w[j * k + p]).sum::<f32>();
+            assert!((r - dx[i * k + p]).abs() < 1e-3 * (1.0 + r.abs()));
+        }}
+    }
+}
