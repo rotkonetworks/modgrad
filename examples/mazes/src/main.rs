@@ -1425,7 +1425,6 @@ fn run_brain(
     let t_train_start = std::time::Instant::now();
     let budget = budget_secs.map(std::time::Duration::from_secs);
     use std::io::Write;
-    use modgrad_ctm::bio::dream;
     use modgrad_ctm::memory::episodic::EpisodicConfig;
     use modgrad_ctm::graph::AuxLossConfig;
     use modgrad_ctm::organism::{Organism, OrganismConfig};
@@ -1724,17 +1723,13 @@ fn run_brain(
                 org.before_sample(&[])
             };
 
-            // Prime initial state from retrieval
-            let mut state = RegionalBrain::init_state(&w);
-            if let Some(ref retrieval) = before.retrieval {
-                if retrieval.n_matches > 0 {
-                    let hippo_idx = w.config.region_names.iter()
-                        .position(|n| n.contains("hippocampus"))
-                        .unwrap_or(7);
-                    let blend = retrieval.best_similarity * 0.3;
-                    dream::prime_state(&mut state.region_outputs, retrieval, blend, hippo_idx);
-                }
-            }
+            // No retrieval priming here. Episodes in this loop store the
+            // sample's input (what dream replay re-runs), not CTM states, so
+            // a retrieved "final state" is input data. Blending it into the
+            // hippocampus output slot fed input tokens in as region state.
+            // Priming needs states in the episode value first; until then
+            // retrieval only drives valence and exit bias.
+            let state = RegionalBrain::init_state(&w);
 
             // ── Optional top-down pass ─────────────────────────────
             // When --topdown is on, the `attention` region's output from
