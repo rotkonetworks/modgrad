@@ -1,0 +1,16 @@
+[package]
+name = "modgrad-autograd"
+version = "0.1.0"
+edition = "2024"
+description = "A small, native reverse-mode autodiff tape for modgrad — a thin orchestrator that composes existing modgrad kernels (no reimplementation)."
+
+[dependencies]
+# Reuse, don't reimplement: tensor storage, tuned/dispatched kernels.
+modgrad-compute = { path = "../modgrad-compute" }   # Tensor (2D slab), linear_backward
+modgrad-device = { path = "../modgrad-device" }     # backend::ops matmul/activations (CPU+GPU dispatch)
+
+[dev-dependencies]
+# Only the tests drive an optimizer; the tape itself has no training dep, which
+# keeps the autodiff engine (and its wasm clients) free of modgrad-training's
+# native-only surface (ctrlc/fs checkpointing).
+modgrad-training = { path = "../modgrad-training" }  # optim::{Sgd, AdamW}
