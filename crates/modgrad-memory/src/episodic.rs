@@ -240,8 +240,47 @@ pub fn store(
 }
 
 /// Store with explicit valence receipt.
+///
+/// The retrieval key is derived from the trajectory's final tick. Use
+/// [`store_keyed`] when the caller retrieves with a query that is not the
+/// final tick (e.g. the observation it queried with), otherwise stored
+/// keys and later queries live in different spaces and never match.
 pub fn store_with_valence(
+    mem: EpisodicMemory,
+    trajectory: &[f32],
+    certainties: &[[f32; 2]],
+    exit_lambdas: &[f32],
+    ticks_used: usize,
+    surprise: f32,
+    receipt: Option<ValenceReceipt>,
+) -> (EpisodicMemory, bool) {
+    store_inner(mem, None, trajectory, certainties, exit_lambdas, ticks_used, surprise, receipt)
+}
+
+/// Store under an explicit retrieval key.
+///
+/// `key` must be built the same way as the queries later passed to
+/// [`retrieve`] (its first `d_model` values are used; it is normalized
+/// here). Rejected if shorter than `d_model` or all-zero, since a zero
+/// key can never be retrieved.
+#[allow(clippy::too_many_arguments)]
+pub fn store_keyed(
+    mem: EpisodicMemory,
+    key: &[f32],
+    trajectory: &[f32],
+    certainties: &[[f32; 2]],
+    exit_lambdas: &[f32],
+    ticks_used: usize,
+    surprise: f32,
+    receipt: Option<ValenceReceipt>,
+) -> (EpisodicMemory, bool) {
+    store_inner(mem, Some(key), trajectory, certainties, exit_lambdas, ticks_used, surprise, receipt)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn store_inner(
     mut mem: EpisodicMemory,
+    key: Option<&[f32]>,
     trajectory: &[f32],
     certainties: &[[f32; 2]],
     exit_lambdas: &[f32],
@@ -263,15 +302,26 @@ pub fn store_with_valence(
     let expected_len = ticks * d;
     if trajectory.len() < expected_len || d == 0 { return (mem, false); }
 
+    // Explicit key, or the final-tick activated state (legacy behaviour).
+    let key_src: &[f32] = match key {
+        Some(k) => {
+            if k.len() < d { return (mem, false); }
+            &k[..d]
+        }
+        None => {
+            let final_tick_start = (ticks - 1) * d;
+            &trajectory[final_tick_start..final_tick_start + d]
+        }
+    };
+    let norm = vec_norm(key_src);
+    if key.is_some() && norm <= 1e-8 { return (mem, false); }
+
     let slot = mem.write_ptr;
 
-    // Normalized key from final-tick activated state
-    let final_tick_start = (ticks - 1) * d;
-    let final_tick = &trajectory[final_tick_start..final_tick_start + d];
-    let norm = vec_norm(final_tick);
+    // Normalized key
     let k_start = slot * d;
     for i in 0..d {
-        mem.keys[k_start + i] = final_tick[i] / norm;
+        mem.keys[k_start + i] = key_src[i] / norm;
     }
 
     // Trajectory (zero-pad unused ticks)
@@ -581,14 +631,11 @@ pub fn consolidate(mut mem: EpisodicMemory) -> (EpisodicMemory, ConsolidationRes
                         + w_kill * mem.trajectories[t_kill + e];
                 }
 
+                // Keep the stronger slot's key. Rebuilding it from the merged
+                // trajectory's final tick would silently move explicitly-keyed
+                // episodes (see `store_keyed`) out of their query space. The
+                // two keys are already within `consolidation_threshold`.
                 let ticks = mem.meta[keep].ticks_used.max(mem.meta[kill].ticks_used);
-                let final_tick = (ticks.min(mt) - 1).max(0);
-                let ft_start = t_keep + final_tick * d;
-                let norm = vec_norm(&mem.trajectories[ft_start..ft_start + d]);
-                let k_keep = keep * d;
-                for n in 0..d {
-                    mem.keys[k_keep + n] = mem.trajectories[ft_start + n] / norm;
-                }
 
                 mem.meta[keep].merge_count += mem.meta[kill].merge_count + 1;
                 mem.meta[keep].strength += mem.meta[kill].strength * 0.5;
@@ -743,6 +790,81 @@ mod tests {
         let result = retrieve(&mem, final_state);
         assert_eq!(result.n_matches, 1);
         assert!(result.best_similarity > 0.99, "sim={}", result.best_similarity);
+    }
+
+    /// A caller that queries with its observation (not the final tick) must
+    /// be able to find what it stored. With max_ticks > 1 and a short
+    /// observation, the legacy final-tick key is all zeros and never matches.
+    #[test]
+    fn keyed_store_retrieves_with_same_query() {
+        let (d, ticks) = (8, 4);
+        let obs: Vec<f32> = (0..d).map(|i| (i as f32 * 0.7).cos()).collect();
+        let mut padded = vec![0.0f32; d * ticks];
+        padded[..d].copy_from_slice(&obs);
+        let cert = fake_certainties(ticks);
+
+        // Legacy path: key from the zero final tick -> unreachable.
+        let (legacy, stored) = store(EpisodicMemory::new(make_config(d, ticks)), &padded, &cert, &[], ticks, 1.0);
+        assert!(stored);
+        assert_eq!(retrieve(&legacy, &obs).n_matches, 0, "legacy key should not match the observation");
+
+        // Keyed path: same query finds it.
+        let (mem, stored) = store_keyed(EpisodicMemory::new(make_config(d, ticks)), &obs, &padded, &cert, &[], ticks, 1.0, None);
+        assert!(stored);
+        let r = retrieve(&mem, &obs);
+        assert_eq!(r.n_matches, 1);
+        assert!(r.best_similarity > 0.99, "sim={}", r.best_similarity);
+    }
+
+    #[test]
+    fn keyed_store_rejects_unusable_keys() {
+        let (d, ticks) = (8, 4);
+        let traj = fake_trajectory(d, ticks, 0.0);
+        let cert = fake_certainties(ticks);
+        let (mem, stored) = store_keyed(EpisodicMemory::new(make_config(d, ticks)), &[0.0; 8], &traj, &cert, &[], ticks, 1.0, None);
+        assert!(!stored, "zero key must be rejected");
+        let (mem, stored) = store_keyed(mem, &[1.0; 4], &traj, &cert, &[], ticks, 1.0, None);
+        assert!(!stored, "short key must be rejected");
+        assert_eq!(mem.len(), 0);
+    }
+
+    #[test]
+    fn keyed_memory_survives_serde_round_trip() {
+        let (d, ticks) = (8, 4);
+        let key: Vec<f32> = (0..d).map(|i| i as f32 + 1.0).collect();
+        let traj = fake_trajectory(d, ticks, 0.3);
+        let cert = fake_certainties(ticks);
+        let (mem, _) = store_keyed(EpisodicMemory::new(make_config(d, ticks)), &key, &traj, &cert, &[], ticks, 1.0, None);
+
+        let bytes = bincode::serialize(&mem).unwrap();
+        let back: EpisodicMemory = bincode::deserialize(&bytes).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(retrieve(&back, &key).n_matches, 1);
+    }
+
+    /// Merging two keyed episodes must keep a key in the query space,
+    /// not rebuild it from the merged trajectory's final tick.
+    #[test]
+    fn consolidation_keeps_keyed_episodes_retrievable() {
+        let (d, ticks) = (8, 4);
+        let key: Vec<f32> = (0..d).map(|i| (i as f32 * 0.4).sin() + 1.0).collect();
+        let key2: Vec<f32> = key.iter().map(|x| x * 1.001).collect();
+        // Short observation-like trajectories: final tick is zero.
+        let mut t1 = vec![0.0f32; d * ticks];
+        t1[..d].copy_from_slice(&key);
+        let mut t2 = vec![0.0f32; d * ticks];
+        t2[..d].copy_from_slice(&key2);
+        let cert = fake_certainties(ticks);
+
+        let mem = EpisodicMemory::new(make_config(d, ticks));
+        let (mem, _) = store_keyed(mem, &key, &t1, &cert, &[], ticks, 1.0, None);
+        let (mem, _) = store_keyed(mem, &key2, &t2, &cert, &[], ticks, 1.0, None);
+        let (mem, stats) = consolidate(mem);
+        assert_eq!(stats.merges, 1);
+
+        let r = retrieve(&mem, &key);
+        assert_eq!(r.n_matches, 1, "merged episode must stay retrievable");
+        assert!(r.best_similarity > 0.99, "sim={}", r.best_similarity);
     }
 
     #[test]
