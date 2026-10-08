@@ -10,6 +10,23 @@
 //!
 //! The corpus is split 90/10 into train/val by byte offset. Steps are
 //! sequential `context`-byte windows (wrapping), as in `isis learn-ffn`.
+//!
+//! Result (2026-10-08, corpus = the repo's own *.md files, 124 KB,
+//! 4000 steps ≈ 2.3 epochs, ~0.85M params, one run per row, same init):
+//!
+//! | gate | act_l1 | train CE | val CE | val L0 / 512 | dead (last 100 steps) |
+//! |------|--------|----------|--------|--------------|-----------------------|
+//! | SiLU | 0      | 2.717    | 3.172  | 512.0        | 0.000                 |
+//! | ReLU | 0      | 2.718    | 3.174  | 141.3        | 0.000                 |
+//! | ReLU | 2e-5   | 2.718    | 3.174  | 141.2        | 0.000                 |
+//! | ReLU | 1e-4   | 2.718    | 3.175  | 140.4        | 0.000                 |
+//! | ReLU | 1e-3   | 2.717    | 3.174  | 131.4        | 0.000                 |
+//! | ReLU | 1e-2   | 2.716    | 3.177  | 88.4         | 0.000                 |
+//! | ReLU | 1e-1   | 2.710    | 3.171  | 29.7         | 0.049                 |
+//!
+//! At this scale and run length the paper's 2e-5 does nothing measurable;
+//! the ReLU gate alone gives ~28% density, and coef 1e-1 reaches ~6%
+//! with no CE change (val CE spread across rows ≈ 0.006, single seed).
 
 use modgrad_ffn::*;
 
