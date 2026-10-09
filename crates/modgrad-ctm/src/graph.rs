@@ -4289,6 +4289,58 @@ pub struct RegionalAdamW {
     /// clip-SGD). One entry per `weights.regions[r]`.
     #[serde(default)]
     region_inner_adams: Vec<RegionInnerAdamW>,
+    /// Outer exit gate — AdamW, lazily created on the first step that
+    /// carries a gate gradient (older optimiser states deserialise `None`).
+    #[serde(default)]
+    outer_exit_gate_w: Option<AdamWBuf>,
+    #[serde(default)]
+    outer_exit_gate_b: Option<AdamWBuf>,
+    /// Thalamic router — AdamW, lazily created (None when router is off).
+    #[serde(default)]
+    router: Option<RouterAdamW>,
+}
+
+/// AdamW state for every [`RegionalRouter`] tensor.
+#[derive(Debug, Clone, Serialize, Deserialize, SchemaRead, SchemaWrite)]
+pub struct RouterAdamW {
+    to_route_w: Vec<AdamWBuf>,
+    to_route_b: Vec<AdamWBuf>,
+    from_route_w: Vec<AdamWBuf>,
+    from_route_b: Vec<AdamWBuf>,
+    tick_embed: AdamWBuf,
+    route_proj_w: AdamWBuf,
+    route_proj_b: AdamWBuf,
+}
+
+impl RouterAdamW {
+    pub fn zeros(r: &RegionalRouter) -> Self {
+        Self {
+            to_route_w: r.to_route.iter().map(|l| AdamWBuf::zeros(l.weight.len())).collect(),
+            to_route_b: r.to_route.iter().map(|l| AdamWBuf::zeros(l.bias.len())).collect(),
+            from_route_w: r.from_route.iter().map(|l| AdamWBuf::zeros(l.weight.len())).collect(),
+            from_route_b: r.from_route.iter().map(|l| AdamWBuf::zeros(l.bias.len())).collect(),
+            tick_embed: AdamWBuf::zeros(r.tick_embed.len()),
+            route_proj_w: AdamWBuf::zeros(r.route_proj.weight.len()),
+            route_proj_b: AdamWBuf::zeros(r.route_proj.bias.len()),
+        }
+    }
+
+    /// AdamW on every router tensor; weight decay on weight matrices only.
+    #[allow(clippy::too_many_arguments)]
+    fn step(&mut self, r: &mut RegionalRouter, g: &mut RouterGradients,
+            lr: f32, wd: f32, b1: f32, b2: f32, eps: f32, bc1: f32, bc2: f32) {
+        for (i, l) in r.to_route.iter_mut().enumerate() {
+            self.to_route_w[i].step(&mut l.weight, &mut g.to_route_dw[i], lr, wd, b1, b2, eps, bc1, bc2);
+            self.to_route_b[i].step(&mut l.bias, &mut g.to_route_db[i], lr, 0.0, b1, b2, eps, bc1, bc2);
+        }
+        for (i, l) in r.from_route.iter_mut().enumerate() {
+            self.from_route_w[i].step(&mut l.weight, &mut g.from_route_dw[i], lr, wd, b1, b2, eps, bc1, bc2);
+            self.from_route_b[i].step(&mut l.bias, &mut g.from_route_db[i], lr, 0.0, b1, b2, eps, bc1, bc2);
+        }
+        self.tick_embed.step(&mut r.tick_embed, &mut g.tick_embed_grad, lr, 0.0, b1, b2, eps, bc1, bc2);
+        self.route_proj_w.step(&mut r.route_proj.weight, &mut g.route_proj_dw, lr, wd, b1, b2, eps, bc1, bc2);
+        self.route_proj_b.step(&mut r.route_proj.bias, &mut g.route_proj_db, lr, 0.0, b1, b2, eps, bc1, bc2);
+    }
 }
 
 impl RegionalAdamW {
@@ -4319,6 +4371,9 @@ impl RegionalAdamW {
             cereb_proj_out_b: w.cereb_projection.as_ref().map(|p| AdamWBuf::zeros(p.proj_out_b.len())),
             cereb_blend_logit: w.cereb_blend_logit.map(|_| AdamWBuf::zeros(1)),
             region_inner_adams: w.regions.iter().map(RegionInnerAdamW::zeros).collect(),
+            outer_exit_gate_w: w.outer_exit_gate.as_ref().map(|g| AdamWBuf::zeros(g.weight.len())),
+            outer_exit_gate_b: w.outer_exit_gate.as_ref().map(|g| AdamWBuf::zeros(g.bias.len())),
+            router: w.router.as_ref().map(RouterAdamW::zeros),
         }
     }
 
@@ -4359,7 +4414,7 @@ impl RegionalAdamW {
 
         // Per-region CTM weights:
         //   - Major tensors (NLM, kv/q/mha/out projections) — AdamW via region_inner_adams.
-        //   - U-Net synapse + start-state + LN + exit-gate — SGD via apply_minor
+        //   - U-Net synapse + start-state + LN + decay + exit-gate — SGD via apply_minor
         //     on the (already clipped) gradients.
         // Backfill region_inner_adams when missing (deserialised from older RegionalAdamW
         // checkpoints that pre-date Phase 4 — `#[serde(default)]` gives an empty Vec).
@@ -4430,6 +4485,31 @@ impl RegionalAdamW {
         ) {
             opt_w.step(&mut proj.proj_out_w, dw, lr, wd, b1, b2, eps, bc1, bc2);
             opt_b.step(&mut proj.proj_out_b, db, lr, 0.0, b1, b2, eps, bc1, bc2);
+        }
+
+        // Outer exit gate — AdamW, matching `RegionalAdamWTyped::step`
+        // (including its skip when the gate got no gradient this step:
+        // stepping AdamW on exact zeros would still apply decoupled weight
+        // decay and shrink the gate toward λ ≡ σ(0)).
+        if let (Some(gate), Some(dw), Some(db)) = (
+            w.outer_exit_gate.as_mut(),
+            grads.outer_exit_gate_dw.as_mut(), grads.outer_exit_gate_db.as_mut(),
+        ) {
+            if dw.iter().chain(db.iter()).any(|&x| x != 0.0) {
+                let ow = self.outer_exit_gate_w
+                    .get_or_insert_with(|| AdamWBuf::zeros(gate.weight.len()));
+                ow.step(&mut gate.weight, dw, lr, wd, b1, b2, eps, bc1, bc2);
+                let ob = self.outer_exit_gate_b
+                    .get_or_insert_with(|| AdamWBuf::zeros(gate.bias.len()));
+                ob.step(&mut gate.bias, db, lr, 0.0, b1, b2, eps, bc1, bc2);
+            }
+        }
+
+        // Router — AdamW on every routing tensor (the typed optimiser has
+        // no router; the typed weights do not carry one).
+        if let (Some(router), Some(rg)) = (w.router.as_mut(), grads.router_grads.as_mut()) {
+            let opt = self.router.get_or_insert_with(|| RouterAdamW::zeros(router));
+            opt.step(router, rg, lr, wd, b1, b2, eps, bc1, bc2);
         }
 
         // Cerebellum blend scale — AdamW on the logit
@@ -4699,7 +4779,7 @@ impl<D: TensorDeviceG> RegionalAdamWTyped<D> {
         // no outer-gate grads, and stepping AdamW against exact zeros
         // still applies decoupled weight decay — silently shrinking the
         // gate toward λ≡σ(0) and drifting the supervised-tick signal.
-        // The untyped optimizer never steps the gate at all; match it.
+        // The untyped optimizer applies the same skip.
         if let (Some(gate), Some(opt_w), Some(opt_b), Some(g)) = (
             w.outer_exit_gate.as_mut(),
             self.outer_exit_gate_w.as_mut(),
