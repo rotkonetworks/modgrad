@@ -13,6 +13,12 @@
 //! we compare the directional derivative along a fixed pseudo-random
 //! direction `v`: analytic `<g, v>` vs central FD `(L(w+εv) − L(w−εv))/2ε`.
 //!
+//! Every check runs under three variants (see `VARIANTS`): the new-config
+//! default (`SyncNorm::Linear` + attention sink), the shipped-checkpoint
+//! semantics (`LegacySqrt`, no sink), and `LegacySqrt` with a sink, so both
+//! sync normalisations and both attention forms are gradchecked across
+//! multiple outer ticks.
+//!
 //! Config: `eight_region_small_scaled(…, 32, 4)` with the outer exit gate
 //! removed (it adds a loss term the caller does not own), and the decay
 //! parameters moved strictly inside the clamp interval (0, 15) so they have
@@ -22,7 +28,14 @@ use modgrad_ctm::graph::{
     regional_train_step_generic, RegionalBrain, RegionalConfig, RegionalGradients,
     RegionalGradientsTyped, RegionalState, RegionalWeights, RegionalWeightsTyped,
 };
-use modgrad_ctm::CtmWeights;
+use modgrad_ctm::{AttnSink, CtmWeights, SyncNorm};
+
+type Variant = (SyncNorm, AttnSink);
+const VARIANTS: [Variant; 3] = [
+    (SyncNorm::Linear, AttnSink::LearnedKey),
+    (SyncNorm::LegacySqrt, AttnSink::Off),
+    (SyncNorm::LegacySqrt, AttnSink::LearnedKey),
+];
 use modgrad_device::backend::tensor::Cpu;
 use modgrad_traits::{Brain, TokenInput};
 
@@ -34,9 +47,13 @@ fn frac(i: usize, salt: f32) -> f32 {
     x - x.floor()
 }
 
-fn make_weights(ticks: usize) -> RegionalWeights {
-    let cfg = RegionalConfig::eight_region_small_scaled(OBS_DIM, OUT_DIMS, ticks, 32, 4);
+fn make_weights(ticks: usize, (norm, sink): Variant) -> RegionalWeights {
+    let mut cfg = RegionalConfig::eight_region_small_scaled(OBS_DIM, OUT_DIMS, ticks, 32, 4);
+    cfg.global_sync_norm = norm;
+    for r in cfg.regions.iter_mut() { r.sync_norm = norm; r.attn_sink = sink; }
     let mut w = RegionalWeights::new_seeded(cfg, 11);
+    assert!(w.regions.iter().all(|r| r.config.sync_norm == norm));
+    assert!(w.regions.iter().all(|r| r.attn_sink_key.is_some() == (sink == AttnSink::LearnedKey)));
     w.outer_exit_gate = None;
     for (i, d) in w.global_decay.iter_mut().enumerate() {
         *d = 0.2 + 0.8 * frac(i, 1.0);
@@ -47,6 +64,10 @@ fn make_weights(ticks: usize) -> RegionalWeights {
         }
         for (i, d) in rw.decay_params_out.iter_mut().enumerate() {
             *d = 0.2 + 0.8 * frac(i + 100 * r, 3.0);
+        }
+        // Non-zero sink key so its gradient path is not degenerate.
+        if let Some(k) = rw.attn_sink_key.as_mut() {
+            for (i, x) in k.iter_mut().enumerate() { *x = 0.4 * (frac(i + 100 * r, 6.0) - 0.5); }
         }
         // Non-trivial start trace so d_start_trace is exercised.
         for (i, t) in rw.start_trace.iter_mut().enumerate() {
@@ -114,6 +135,7 @@ fn walk_ctm(rw: &mut CtmWeights, p: &str, f: &mut dyn FnMut(String, &mut [f32]))
         f(format!("{p}.exit_gate.w"), &mut g.weight);
         f(format!("{p}.exit_gate.b"), &mut g.bias);
     }
+    if let Some(k) = rw.attn_sink_key.as_mut() { f(format!("{p}.attn_sink_key"), k); }
 }
 
 fn walk(w: &mut RegionalWeights, f: &mut dyn FnMut(String, &mut [f32])) {
@@ -179,6 +201,7 @@ fn flat_typed(g: &RegionalGradientsTyped<Cpu>) -> Vec<f32> {
         push(&rg.out_proj_w, &mut b); push(&rg.out_proj_b, &mut b);
         if let Some(t) = &rg.exit_gate_w { push(t, &mut b); }
         if let Some(t) = &rg.exit_gate_b { push(t, &mut b); }
+        if let Some(t) = &rg.d_attn_sink_key { push(t, &mut b); }
     }
     for c in &g.connection_synapses { push(&c.d_w, &mut b); push(&c.d_b, &mut b); }
     push(&g.obs_proj.d_w, &mut b); push(&g.obs_proj.d_b, &mut b);
@@ -259,18 +282,28 @@ fn analytic(path: Path, w: &RegionalWeights, dp: &[Vec<f32>]) -> Vec<f32> {
 /// level (measured |FD − analytic| up to ~3e-4 on such groups across step
 /// sizes); relative error is taken against at least this magnitude.
 const FD_FLOOR: f64 = 2.5e-2;
+/// With the attention sink the query path (action sync → q_proj → softmax
+/// gate) is live, which adds curvature and f32 rounding noise to the forward.
+/// Measured at 4 outer ticks: small groups (|<g,v>| ~ 5e-3, e.g. sink key,
+/// decay_action) show |FD − analytic| up to ~3e-3, and the FD value moves by
+/// that much between ε = 2e-4, 5e-4 and the default ε while the analytic
+/// value is fixed (noise, not bias). Typed and untyped backwards, written
+/// independently, agree to 1e-3 (`typed_matches_untyped_gradients`), and
+/// the single-CTM sink gradcheck in train.rs checks the sink path
+/// element-wise. Floor for sink variants is therefore doubled.
+const FD_FLOOR_SINK: f64 = 5e-2;
 
-struct GroupResult { name: String, analytic: f64, fd: f64 }
+struct GroupResult { name: String, analytic: f64, fd: f64, floor: f64 }
 
 impl GroupResult {
     /// Relative error with an absolute floor (see `FD_FLOOR`).
     fn rel(&self) -> f64 {
-        (self.analytic - self.fd).abs() / self.analytic.abs().max(self.fd.abs()).max(FD_FLOOR)
+        (self.analytic - self.fd).abs() / self.analytic.abs().max(self.fd.abs()).max(self.floor)
     }
 }
 
-fn fd_check(path: Path, ticks: usize) -> Vec<GroupResult> {
-    let w = make_weights(ticks);
+fn fd_check(path: Path, ticks: usize, v: Variant) -> Vec<GroupResult> {
+    let w = make_weights(ticks, v);
     let dp = d_preds(ticks);
     let g = analytic(path, &w, &dp);
     let gs = groups(&w);
@@ -300,19 +333,20 @@ fn fd_check(path: Path, ticks: usize) -> Vec<GroupResult> {
         let d_h = (perturbed(1.0, eps) - perturbed(-1.0, eps)) / (2.0 * eps as f64);
         let d_2h = (perturbed(1.0, 2.0 * eps) - perturbed(-1.0, 2.0 * eps)) / (4.0 * eps as f64);
         let fd = (4.0 * d_h - d_2h) / 3.0;
-        out.push(GroupResult { name: name.clone(), analytic: a, fd });
+        let floor = if v.1 == AttnSink::LearnedKey { FD_FLOOR_SINK } else { FD_FLOOR };
+        out.push(GroupResult { name: name.clone(), analytic: a, fd, floor });
         off += len;
     }
     out
 }
 
-fn report(path: Path, ticks: usize, res: &[GroupResult]) -> f64 {
+fn report(path: Path, ticks: usize, v: Variant, res: &[GroupResult]) -> f64 {
     let mut worst = 0.0f64;
     let mut worst_name = String::new();
     for r in res {
         if r.rel() > worst { worst = r.rel(); worst_name = r.name.clone(); }
     }
-    eprintln!("[{path:?} T={ticks}] groups={} max_rel={worst:.4} ({worst_name})", res.len());
+    eprintln!("[{path:?} T={ticks} {v:?}] groups={} max_rel={worst:.4} ({worst_name})", res.len());
     for r in res.iter().filter(|r| r.rel() > 0.02) {
         eprintln!("    {:<28} analytic {:>12.6} fd {:>12.6} rel {:.3}", r.name, r.analytic, r.fd, r.rel());
     }
@@ -320,9 +354,11 @@ fn report(path: Path, ticks: usize, res: &[GroupResult]) -> f64 {
 }
 
 fn run(path: Path, ticks: usize) {
-    let res = fd_check(path, ticks);
-    let worst = report(path, ticks, &res);
-    assert!(worst < 0.02, "{path:?} at {ticks} outer ticks: max rel err {worst:.4}");
+    for v in VARIANTS {
+        let res = fd_check(path, ticks, v);
+        let worst = report(path, ticks, v, &res);
+        assert!(worst < 0.02, "{path:?} {v:?} at {ticks} outer ticks: max rel err {worst:.4}");
+    }
 }
 
 #[test] fn brain_fd_1_tick() { run(Path::Brain, 1); }
@@ -343,8 +379,8 @@ fn run(path: Path, ticks: usize) {
 /// outer tick; the untyped training forward used to carry them).
 #[test]
 fn forwards_agree_across_paths() {
-    for ticks in 1..=4 {
-        let w = make_weights(ticks);
+    for (ticks, v) in (1..=4).flat_map(|t| VARIANTS.map(|v| (t, v))) {
+        let w = make_weights(ticks, v);
         let dp = d_preds(ticks);
         let lb = loss(Path::Brain, &w, &dp);
         let ls = loss(Path::TrainStep, &w, &dp);
@@ -358,8 +394,8 @@ fn forwards_agree_across_paths() {
 /// Typed and untyped gradients must agree element-wise.
 #[test]
 fn typed_matches_untyped_gradients() {
-    for ticks in 1..=4 {
-        let w = make_weights(ticks);
+    for (ticks, v) in (1..=4).flat_map(|t| VARIANTS.map(|v| (t, v))) {
+        let w = make_weights(ticks, v);
         let dp = d_preds(ticks);
         let gu = analytic(Path::Brain, &w, &dp);
         let gs = analytic(Path::TrainStep, &w, &dp);
@@ -383,20 +419,25 @@ fn typed_matches_untyped_gradients() {
 /// cannot affect the regional loss in this (non-spatial, no local head)
 /// config: per-region `out_proj` / `exit_gate` / `decay_out` (the region's
 /// own `sync_out` only feeds its discarded per-region predictions),
-/// `q_proj` / `decay_action` (with ONE kv token, attention ignores the
-/// query), and `obs_proj` (every region has an incoming connection). The FD
-/// tests above confirm those are zero by FD as well.
+/// and `obs_proj` (every region has an incoming connection). WITHOUT an
+/// attention sink, `q_proj` / `decay_action` are dead too: with ONE kv token
+/// the softmax is identically 1 and attention ignores the query. The sink
+/// is the fix, so with it they must be alive. The FD tests above confirm
+/// the dead ones are zero by FD as well.
 #[test]
 fn only_structurally_dead_groups_have_zero_gradient() {
+  for v in VARIANTS {
+    let sink = v.1 == AttnSink::LearnedKey;
     let structural = |n: &str| {
         n.ends_with(".out_proj.w") || n.ends_with(".out_proj.b")
             || n.ends_with(".exit_gate.w") || n.ends_with(".exit_gate.b")
-            || n.ends_with(".decay_out") || n.ends_with(".decay_action")
-            || n.ends_with(".q_proj.w") || n.ends_with(".q_proj.b")
+            || n.ends_with(".decay_out")
+            || (!sink && (n.ends_with(".decay_action")
+                || n.ends_with(".q_proj.w") || n.ends_with(".q_proj.b")))
             || n.starts_with("obs_proj.")
     };
     for path in [Path::Brain, Path::TrainStep, Path::TypedBatched] {
-        let w = make_weights(3);
+        let w = make_weights(3, v);
         let g = analytic(path, &w, &d_preds(3));
         let mut off = 0;
         let mut bad = Vec::new();
@@ -405,6 +446,7 @@ fn only_structurally_dead_groups_have_zero_gradient() {
             if zero != structural(&name) { bad.push(format!("{name} (zero={zero})")); }
             off += len;
         }
-        assert!(bad.is_empty(), "{path:?}: unexpected gradient presence: {bad:?}");
+        assert!(bad.is_empty(), "{path:?} {v:?}: unexpected gradient presence: {bad:?}");
     }
+  }
 }

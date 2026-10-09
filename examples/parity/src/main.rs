@@ -112,6 +112,8 @@ fn make_config(ticks: usize, d_model: usize, adaptive: bool) -> CtmConfig {
         },
         collect_trajectories: false,
         spatial: None,
+        sync_norm: modgrad_ctm::SyncNorm::Linear,
+        attn_sink: modgrad_ctm::AttnSink::LearnedKey,
     }
 }
 

@@ -72,6 +72,31 @@ pub enum Node {
     /// `Tape.topos[tgt]`. Output is the mean CE (scalar `[1,1]`). Backward is the
     /// numerically-stable `(softmax − onehot)/rows`.
     SoftmaxCe { x: usize, tgt: usize, rows: usize, c: usize },
+
+    // ── sequence-model ops (values in `kernels.rs`, builders in `ops_seq.rs`) ──
+    /// `y[n,m] = x[n,k] · w[m,k]ᵀ (+ b[m])` — `Linear` storage, one `matmul_nt`.
+    Linear { x: usize, w: usize, b: Option<usize>, n: usize, k: usize, m: usize },
+    /// Row-wise softmax; backward reads its own output.
+    SoftmaxRows(usize),
+    /// Batched matmul over `e` blocks `[n,k]·[k,m]` (`tb`: b blocks are `[m,k]`).
+    Bmm { a: usize, b: usize, e: usize, n: usize, k: usize, m: usize, tb: bool },
+    /// 4-D axis permutation of a row-major view `dims`.
+    Permute4 { x: usize, dims: [usize; 4], perm: [usize; 4] },
+    /// `out[r, j] = x[r, idx[j]]`, `idx` in `Tape.topos[topo]`.
+    GatherCols { x: usize, topo: usize },
+    /// Per-group linear: `x [n, g·ki]`, `w [g, ko, ki]`, `b [g, ko]`.
+    GroupedLinear { x: usize, w: usize, b: usize, g: usize, ki: usize, ko: usize },
+    /// Per-group GLU over groups of width `2h`.
+    GroupedGlu { x: usize, g: usize, h: usize },
+    /// Row-broadcast multiply `x[n,m] ⊙ r[1,m]`.
+    MulRow { x: usize, r: usize },
+    Sqrt(usize),
+    /// `exp(-clamp(x, lo, hi))`.
+    ExpNegClamp { x: usize, lo: f32, hi: f32 },
+    /// Row-block concat; inputs in `Tape.varlists[list]`.
+    VCat { list: usize },
+    /// Each row repeated `times` times consecutively.
+    RepeatRows { x: usize, times: usize },
 }
 
 /// Gradient buffers, one per tape value (indexed by `Var` id).
@@ -406,6 +431,139 @@ impl Tape {
                 Node::Reshape(a) => {
                     for kk in 0..gi.len() {
                         lo[a].data[kk] += gi[kk];
+                    }
+                }
+                Node::Linear { x, w, b, n, k, m } => {
+                    // dx = g·W ; dW = gᵀ·x ; db = Σ_rows g
+                    let (vx, vw) = (&self.vals[x].data, &self.vals[w].data);
+                    let mut dx = vec![0.0f32; n * k];
+                    let mut dw = vec![0.0f32; m * k];
+                    dops::matmul_nn(gi, vw, &mut dx, None, n, m, k).expect("matmul_nn");
+                    dops::matmul_tn(gi, vx, &mut dw, None, m, n, k).expect("matmul_tn");
+                    for t in 0..dx.len() { lo[x].data[t] += dx[t]; }
+                    for t in 0..dw.len() { lo[w].data[t] += dw[t]; }
+                    if let Some(b) = b {
+                        for r in 0..n { for j in 0..m { lo[b].data[j] += gi[r * m + j]; } }
+                    }
+                }
+                Node::SoftmaxRows(a) => {
+                    let y = &self.vals[i].data;
+                    let c = self.vals[i].cols;
+                    for r in 0..y.len() / c.max(1) {
+                        let (yr, gr) = (&y[r * c..(r + 1) * c], &gi[r * c..(r + 1) * c]);
+                        let dot: f32 = yr.iter().zip(gr).map(|(a, b)| a * b).sum();
+                        for j in 0..c { lo[a].data[r * c + j] += yr[j] * (gr[j] - dot); }
+                    }
+                }
+                Node::Bmm { a, b, e, n, k, m, tb } => {
+                    let (va, vb) = (&self.vals[a].data, &self.vals[b].data);
+                    for p in 0..e {
+                        let (ao, bo, go) = (p * n * k, p * k * m, p * n * m);
+                        for ii in 0..n {
+                            for j in 0..m {
+                                let g = gi[go + ii * m + j];
+                                if g == 0.0 { continue; }
+                                for t in 0..k {
+                                    let bidx = if tb { bo + j * k + t } else { bo + t * m + j };
+                                    lo[a].data[ao + ii * k + t] += g * vb[bidx];
+                                    lo[b].data[bidx] += g * va[ao + ii * k + t];
+                                }
+                            }
+                        }
+                    }
+                }
+                Node::Permute4 { x, dims, perm } => {
+                    let od = crate::kernels::permuted_dims(dims, perm);
+                    let is = crate::kernels::strides4(dims);
+                    let mut o = 0usize;
+                    for i0 in 0..od[0] {
+                        for i1 in 0..od[1] {
+                            for i2 in 0..od[2] {
+                                let base = i0 * is[perm[0]] + i1 * is[perm[1]] + i2 * is[perm[2]];
+                                let s3 = is[perm[3]];
+                                for i3 in 0..od[3] {
+                                    lo[x].data[base + i3 * s3] += gi[o];
+                                    o += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                Node::GatherCols { x, topo } => {
+                    let idx = &self.topos[topo];
+                    let (c, p) = (self.vals[x].cols, idx.len());
+                    for r in 0..self.vals[x].rows {
+                        for (j, &s) in idx.iter().enumerate() { lo[x].data[r * c + s] += gi[r * p + j]; }
+                    }
+                }
+                Node::GroupedLinear { x, w, b, g, ki, ko } => {
+                    let (vx, vw) = (&self.vals[x].data, &self.vals[w].data);
+                    let n = self.vals[x].rows;
+                    for r in 0..n {
+                        for q in 0..g {
+                            let xo = r * g * ki + q * ki;
+                            for o in 0..ko {
+                                let gv = gi[r * g * ko + q * ko + o];
+                                if gv == 0.0 { continue; }
+                                lo[b].data[q * ko + o] += gv;
+                                let wo = (q * ko + o) * ki;
+                                for t in 0..ki {
+                                    lo[x].data[xo + t] += gv * vw[wo + t];
+                                    lo[w].data[wo + t] += gv * vx[xo + t];
+                                }
+                            }
+                        }
+                    }
+                }
+                Node::GroupedGlu { x, g, h } => {
+                    let vx = &self.vals[x].data;
+                    let n = self.vals[x].rows;
+                    for r in 0..n {
+                        for q in 0..g {
+                            let base = r * g * 2 * h + q * 2 * h;
+                            for j in 0..h {
+                                let gv = gi[r * g * h + q * h + j];
+                                let (a, c) = (vx[base + j], vx[base + h + j]);
+                                let s = crate::kernels::sigmoid_scalar(c);
+                                lo[x].data[base + j] += gv * s;
+                                lo[x].data[base + h + j] += gv * a * s * (1.0 - s);
+                            }
+                        }
+                    }
+                }
+                Node::MulRow { x, r } => {
+                    let (vx, vr) = (&self.vals[x].data, &self.vals[r].data);
+                    let m = vr.len();
+                    for t in 0..gi.len() {
+                        lo[x].data[t] += gi[t] * vr[t % m];
+                        lo[r].data[t % m] += gi[t] * vx[t];
+                    }
+                }
+                Node::Sqrt(a) => {
+                    let y = &self.vals[i].data;
+                    for t in 0..gi.len() { lo[a].data[t] += gi[t] * 0.5 / y[t]; }
+                }
+                Node::ExpNegClamp { x, lo: l, hi } => {
+                    let (vx, y) = (&self.vals[x].data, &self.vals[i].data);
+                    for t in 0..gi.len() {
+                        if vx[t] > l && vx[t] < hi { lo[x].data[t] -= gi[t] * y[t]; }
+                    }
+                }
+                Node::VCat { list } => {
+                    let mut off = 0usize;
+                    for &src in &self.varlists[list] {
+                        let len = self.vals[src].data.len();
+                        for t in 0..len { lo[src].data[t] += gi[off + t]; }
+                        off += len;
+                    }
+                }
+                Node::RepeatRows { x, times } => {
+                    let (r, c) = (self.vals[x].rows, self.vals[x].cols);
+                    for ii in 0..r {
+                        for t in 0..times {
+                            let o = (ii * times + t) * c;
+                            for j in 0..c { lo[x].data[ii * c + j] += gi[o + j]; }
+                        }
                     }
                 }
                 Node::SoftmaxCe { x, tgt, rows, c } => {

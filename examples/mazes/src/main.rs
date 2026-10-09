@@ -513,6 +513,8 @@ fn main() {
         exit_strategy,
         collect_trajectories: false,
         spatial: None,
+        sync_norm: modgrad_ctm::SyncNorm::Linear,
+        attn_sink: modgrad_ctm::AttnSink::LearnedKey,
     };
 
     let mut w = match mcfg.init {
@@ -2585,7 +2587,7 @@ mod export_brain {
             }
             let mut gs_buf = vec![0.0f32; n_sync];
             for i in 0..n_sync {
-                gs_buf[i] = state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8);
+                gs_buf[i] = w.config.global_sync_norm.read(state.global_alpha[i], state.global_beta[i]);
             }
 
             // Phase 4: output prediction.

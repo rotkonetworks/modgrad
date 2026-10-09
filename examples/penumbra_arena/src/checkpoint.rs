@@ -316,6 +316,7 @@ mod tests {
             router: None,
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: modgrad_ctm::SyncNorm::Linear,
         }
     }
 

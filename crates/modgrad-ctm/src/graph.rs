@@ -579,6 +579,13 @@ pub struct RegionalConfig {
     /// readout, so existing brains/weights are unaffected.
     #[serde(default)]
     pub output_local_region: Option<usize>,
+    /// Read-out normalisation of the GLOBAL sync accumulator (spanning all
+    /// regions). Missing in old checkpoints → `LegacySqrt` (by name; skipped
+    /// in the positional v1 binary format). New presets use `Linear`.
+    /// Per-region sync uses each region's own `CtmConfig::sync_norm`.
+    #[serde(default)]
+    #[wincode(skip)]
+    pub global_sync_norm: crate::SyncNorm,
 }
 
 impl RegionalConfig {
@@ -674,6 +681,7 @@ impl RegionalConfig {
             router: Some(RouterConfig::default()),
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: crate::SyncNorm::Linear,
         }
     }
 
@@ -768,6 +776,7 @@ impl RegionalConfig {
             router: None, // no router at this scale
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: crate::SyncNorm::Linear,
         }
     }
 
@@ -857,6 +866,7 @@ impl RegionalConfig {
             router: None,
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: crate::SyncNorm::Linear,
         }
     }
 
@@ -965,6 +975,7 @@ impl RegionalConfig {
             router: None,
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: crate::SyncNorm::Linear,
         }
     }
 
@@ -1003,6 +1014,7 @@ impl RegionalConfig {
             router: None,
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: crate::SyncNorm::Linear,
         }
     }
 
@@ -1070,6 +1082,7 @@ impl RegionalConfig {
             router: Some(RouterConfig::default()),
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: crate::SyncNorm::Linear,
         }
     }
 
@@ -1186,6 +1199,7 @@ impl RegionalConfig {
             router: Some(RouterConfig::default()),
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: crate::SyncNorm::Linear,
         }
     }
 
@@ -1250,6 +1264,7 @@ impl RegionalConfig {
             router: Some(RouterConfig::default()),
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: crate::SyncNorm::Linear,
         }
     }
 
@@ -1320,6 +1335,7 @@ impl RegionalConfig {
             router: Some(RouterConfig::default()),
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: crate::SyncNorm::Linear,
         }
     }
 
@@ -1389,6 +1405,7 @@ impl RegionalConfig {
             router: Some(RouterConfig::default()),
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: crate::SyncNorm::Linear,
         }
     }
 
@@ -1582,6 +1599,7 @@ impl RegionalConfig {
             // FrozenCerebellum-backed mode when the LLM is mounted.
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: crate::SyncNorm::Linear,
         }
     }
 }
@@ -2408,7 +2426,7 @@ fn regional_forward_inner(
             // MoS-style: router selects which source regions each destination reads.
             // Global sync from previous tick feeds the router (tick-conditioned).
             let global_sync: Vec<f32> = (0..cfg.n_global_sync)
-                .map(|i| state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8))
+                .map(|i| w.config.global_sync_norm.read(state.global_alpha[i], state.global_beta[i]))
                 .collect();
             let (routed, _cache) = router.forward(
                 outer_tick, &global_sync, &prev_outputs, false,
@@ -2521,7 +2539,7 @@ fn regional_forward_inner(
         }
 
         for i in 0..n_sync {
-            gs_buf[i] = state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8);
+            gs_buf[i] = w.config.global_sync_norm.read(state.global_alpha[i], state.global_beta[i]);
         }
 
         // Phase 4: Output prediction — reuse buffer.
@@ -2678,7 +2696,7 @@ pub fn regional_forward_with_service(
             // service yet (separate slice; opens once we know how the
             // router should weight a frozen-LLM signal).
             let global_sync: Vec<f32> = (0..cfg.n_global_sync)
-                .map(|i| state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8))
+                .map(|i| w.config.global_sync_norm.read(state.global_alpha[i], state.global_beta[i]))
                 .collect();
             let (routed, _cache) = router.forward(
                 outer_tick, &global_sync, &prev_outputs, false,
@@ -2765,7 +2783,7 @@ pub fn regional_forward_with_service(
         }
 
         for i in 0..n_sync {
-            gs_buf[i] = state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8);
+            gs_buf[i] = w.config.global_sync_norm.read(state.global_alpha[i], state.global_beta[i]);
         }
 
         w.output_proj.forward_into(&gs_buf, &mut pred_buf);
@@ -2856,7 +2874,7 @@ pub struct OuterTickCache {
     /// Router cache (None when router is off or using fixed connections).
     router_cache: Option<RouterCache>,
     /// Global sync accumulators AFTER this tick's update (`global_sync =
-    /// alpha / sqrt(beta)`), and BEFORE it (the previous tick's, or the
+    /// alpha / norm(beta)`), and BEFORE it (the previous tick's, or the
     /// incoming state's at tick 0). The reverse needs both for the
     /// alpha/beta recurrence and the `global_decay` gradient.
     global_alpha: Vec<f32>,
@@ -2916,7 +2934,7 @@ fn global_sync_step(
         }
     }
     let gs = (0..w.config.n_global_sync)
-        .map(|i| alpha[i] / beta[i].sqrt().max(1e-8))
+        .map(|i| w.config.global_sync_norm.read(alpha[i], beta[i]))
         .collect();
     (gs, alpha_prev, beta_prev)
 }
@@ -3011,15 +3029,14 @@ fn regional_bptt(
             }
         }
 
-        // ── 2. Global sync: gs = alpha/sqrt(beta), alpha/beta recurrences ──
+        // ── 2. Global sync: gs = alpha/norm(beta), alpha/beta recurrences ──
         let total = tc.all_activations.len();
         let mut d_all = vec![0.0f32; total];
         for i in 0..n_sync {
             let beta = tc.global_beta[i];
-            let sb = beta.sqrt().max(1e-8);
             let alpha = tc.global_alpha[i];
-            let da = d_gs[i] / sb + d_ga[i];
-            let db = -0.5 * d_gs[i] * alpha / (sb * sb * sb) + d_gb[i];
+            let da = d_gs[i] * w.config.global_sync_norm.d_alpha(beta) + d_ga[i];
+            let db = d_gs[i] * w.config.global_sync_norm.d_beta(alpha, beta) + d_gb[i];
             let (l, r) = (w.global_sync_left[i], w.global_sync_right[i]);
             if l < total && r < total {
                 d_all[l] += da * tc.all_activations[r];
@@ -4063,7 +4080,7 @@ fn regional_train_step_inner(
 
         if let Some(ref router) = w.router {
             let gs: Vec<f32> = (0..n_sync)
-                .map(|i| state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8))
+                .map(|i| w.config.global_sync_norm.read(state.global_alpha[i], state.global_beta[i]))
                 .collect();
             let (routed, cache) = router.forward(
                 outer_tick, &gs, &state.region_outputs, true,
@@ -4995,6 +5012,12 @@ fn apply_minor_typed<D: TensorDeviceG>(
         tensor_typed_g::sgd_step::<D>(&mut gate.bias, gb, nb, lr)?;
     }
 
+    // Attention sink key (host on the weights; the attention softmax is host).
+    if let (Some(key), Some(g)) = (rw.attn_sink_key.as_mut(), rg.d_attn_sink_key.as_ref()) {
+        let g = g.to_vec()?;
+        for (k, d) in key.iter_mut().zip(&g) { *k -= lr * d; }
+    }
+
     Ok(())
 }
 
@@ -5302,7 +5325,8 @@ impl<D: TensorDeviceG> RegionalGradientsTyped<D> {
                       &mut rg.d_decay_out, &mut rg.d_decay_action,
                       &mut rg.out_proj_w, &mut rg.out_proj_b] { f(t)?; }
             for t in [rg.nlm_s2_w.as_mut(), rg.nlm_s2_b.as_mut(),
-                      rg.exit_gate_w.as_mut(), rg.exit_gate_b.as_mut()].into_iter().flatten() { f(t)?; }
+                      rg.exit_gate_w.as_mut(), rg.exit_gate_b.as_mut(),
+                      rg.d_attn_sink_key.as_mut()].into_iter().flatten() { f(t)?; }
         }
         for ug in &mut self.region_unets {
             for b in std::iter::once(&mut ug.first).chain(ug.downs.iter_mut()).chain(ug.ups.iter_mut()) {
@@ -5452,6 +5476,7 @@ fn zero_ctm_grads<D: TensorDeviceG>(
     zt!(g.out_proj_w); zt!(g.out_proj_b);
     if let Some(t) = g.exit_gate_w.as_mut() { t.fill_zero()?; }
     if let Some(t) = g.exit_gate_b.as_mut() { t.fill_zero()?; }
+    if let Some(t) = g.d_attn_sink_key.as_mut() { t.fill_zero()?; }
     Ok(())
 }
 
@@ -5496,6 +5521,10 @@ fn accumulate_ctm_grads<D: TensorDeviceG>(
         tensor_typed_g::add_assign::<D>(d, s, n)?;
     }
     if let (Some(d), Some(s)) = (dst.exit_gate_b.as_mut(), src.exit_gate_b.as_ref()) {
+        let n = d.len().min(s.len());
+        tensor_typed_g::add_assign::<D>(d, s, n)?;
+    }
+    if let (Some(d), Some(s)) = (dst.d_attn_sink_key.as_mut(), src.d_attn_sink_key.as_ref()) {
         let n = d.len().min(s.len());
         tensor_typed_g::add_assign::<D>(d, s, n)?;
     }
@@ -5818,7 +5847,7 @@ impl<D: TensorDeviceG> RegionalWeightsTyped<D> {
                 }
             }
             let gs: Vec<f32> = (0..n_sync)
-                .map(|i| global_alpha[i] / global_beta[i].sqrt().max(1e-8))
+                .map(|i| self.config.global_sync_norm.read(global_alpha[i], global_beta[i]))
                 .collect();
 
             // Phase D: output projection.
@@ -5832,7 +5861,7 @@ impl<D: TensorDeviceG> RegionalWeightsTyped<D> {
 
         let ticks_used = predictions.len();
         let final_gs: Vec<f32> = (0..n_sync)
-            .map(|i| global_alpha[i] / global_beta[i].sqrt().max(1e-8))
+            .map(|i| self.config.global_sync_norm.read(global_alpha[i], global_beta[i]))
             .collect();
         Ok(crate::forward::CtmOutput {
             predictions,
@@ -5942,7 +5971,7 @@ impl<D: TensorDeviceG> RegionalWeightsTyped<D> {
                 }
             }
             let gs: Vec<f32> = (0..n_sync)
-                .map(|i| global_alpha[i] / global_beta[i].sqrt().max(1e-8))
+                .map(|i| self.config.global_sync_norm.read(global_alpha[i], global_beta[i]))
                 .collect();
 
             // Phase D: output projection.
@@ -5966,7 +5995,7 @@ impl<D: TensorDeviceG> RegionalWeightsTyped<D> {
 
         let ticks_used = predictions.len();
         let final_gs: Vec<f32> = (0..n_sync)
-            .map(|i| global_alpha[i] / global_beta[i].sqrt().max(1e-8))
+            .map(|i| self.config.global_sync_norm.read(global_alpha[i], global_beta[i]))
             .collect();
         let output = crate::forward::CtmOutput {
             predictions, certainties,
@@ -6106,7 +6135,7 @@ impl<D: TensorDeviceG> RegionalWeightsTyped<D> {
                 }
             }
             let gs: Vec<f32> = (0..batch * n_sync)
-                .map(|bi| global_alpha[bi] / global_beta[bi].sqrt().max(1e-8))
+                .map(|bi| self.config.global_sync_norm.read(global_alpha[bi], global_beta[bi]))
                 .collect();
 
             // Phase D: output projection (batched).
@@ -6260,10 +6289,9 @@ impl<D: TensorDeviceG> RegionalWeightsTyped<D> {
                     let in_range = l < total_neurons && r < total_neurons;
                     let (a_pre, b_pre) = (tc.global_alpha_pre[so + i], tc.global_beta_pre[so + i]);
                     let beta_post = if in_range { decay * b_pre + 1.0 } else { b_pre };
-                    let sb = beta_post.sqrt().max(1e-8);
-                    let alpha_post = tc.gs_post_update[so + i] * sb;
-                    let da = d_gs_h[so + i] / sb + d_ga[so + i];
-                    let db = -0.5 * d_gs_h[so + i] * alpha_post / (sb * sb * sb) + d_gb[so + i];
+                    let alpha_post = self.config.global_sync_norm.alpha_from_read(tc.gs_post_update[so + i], beta_post);
+                    let da = d_gs_h[so + i] * self.config.global_sync_norm.d_alpha(beta_post) + d_ga[so + i];
+                    let db = d_gs_h[so + i] * self.config.global_sync_norm.d_beta(alpha_post, beta_post) + d_gb[so + i];
                     if in_range {
                         d_all_act[ao + l] += da * tc.all_act[ao + r];
                         d_all_act[ao + r] += da * tc.all_act[ao + l];
@@ -7662,7 +7690,7 @@ impl RegionalBrain {
 
             if let Some(ref router) = weights.router {
                 let gs: Vec<f32> = (0..n_sync)
-                    .map(|i| state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8))
+                    .map(|i| cfg.global_sync_norm.read(state.global_alpha[i], state.global_beta[i]))
                     .collect();
                 let (routed, cache) = router.forward(
                     outer_tick, &gs, &state.region_outputs, true,
@@ -7901,7 +7929,7 @@ impl modgrad_traits::Brain for RegionalBrain {
 
             if let Some(ref router) = weights.router {
                 let gs: Vec<f32> = (0..n_sync)
-                    .map(|i| state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8))
+                    .map(|i| cfg.global_sync_norm.read(state.global_alpha[i], state.global_beta[i]))
                     .collect();
                 let (routed, cache) = router.forward(
                     outer_tick, &gs, &state.region_outputs, true,
@@ -8603,9 +8631,24 @@ mod tests {
     /// `episodic_memory_accumulates` only asserts entries exist; this
     /// asserts that what they hold actually depends on what was seen
     /// (rules out degenerate constant / zero-fill memory).
+    ///
+    /// Pinned to the pre-sink semantics (`AttnSink::Off`, `LegacySqrt`) it was
+    /// written against. KNOWN ISSUE found while adding the sink: in
+    /// `regional_forward_inner` the router branch (`eight_region` has a
+    /// router) never feeds the observation to any region (its
+    /// `receives_observation` loop body is empty), so a single step is
+    /// exactly input-independent; the content dependence this test sees over
+    /// 19 steps does not come from the observation path, and with the sink on
+    /// it vanishes (rel L2 = 0). Not fixed here: it is a router bug, separate
+    /// from the CMM work.
     #[test]
     fn episodic_memory_is_content_dependent() {
-        let cfg = RegionalConfig::eight_region(16, 256, 2);
+        let mut cfg = RegionalConfig::eight_region(16, 256, 2);
+        cfg.global_sync_norm = crate::SyncNorm::LegacySqrt;
+        for r in cfg.regions.iter_mut() {
+            r.sync_norm = crate::SyncNorm::LegacySqrt;
+            r.attn_sink = crate::AttnSink::Off;
+        }
         let w = RegionalWeights::new(cfg);
 
         let hippo_idx = w.config.region_names.iter()

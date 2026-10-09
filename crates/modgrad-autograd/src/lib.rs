@@ -16,6 +16,8 @@
 //! than its consumer's id (topological by construction).
 
 mod fixed_point;
+pub mod kernels;
+mod ops_seq;
 mod numeric;
 mod ops;
 mod tape;

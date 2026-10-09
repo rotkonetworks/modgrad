@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 use wincode_derive::{SchemaRead, SchemaWrite};
+pub use crate::sync_norm::SyncNorm;
+pub use crate::attn_sink::AttnSink;
 
 /// Configuration matching the Ctm AI Continuous Thought Machine.
 ///
@@ -59,6 +61,19 @@ pub struct CtmConfig {
     /// Existing configs/weights deserialize unchanged.
     #[serde(default)]
     pub spatial: Option<(usize, usize)>,
+    /// Sync read-out normalisation for both the output and action sync.
+    /// A checkpoint without the field loads as [`SyncNorm::LegacySqrt`]
+    /// (serde default by name; skipped in the positional v1 binary format),
+    /// so shipped weights keep their trained semantics. New configs built
+    /// in code use [`SyncNorm::Linear`].
+    #[serde(default)]
+    #[wincode(skip)]
+    pub sync_norm: SyncNorm,
+    /// Zero-value sink in the input attention ([`AttnSink`]). Missing in old
+    /// checkpoints → `Off`; new configs built in code use `LearnedKey`.
+    #[serde(default)]
+    #[wincode(skip)]
+    pub attn_sink: AttnSink,
 }
 
 /// Tick-loop exit strategy. Exactly one mechanism — no overlap, no ambiguity.
@@ -146,6 +161,8 @@ impl Default for CtmConfig {
             exit_strategy: ExitStrategy::None,
             collect_trajectories: false,
             spatial: None,
+            sync_norm: SyncNorm::Linear,
+            attn_sink: AttnSink::LearnedKey,
         }
     }
 }
@@ -202,6 +219,8 @@ impl CtmConfig {
             exit_strategy,
             collect_trajectories: false,
             spatial: None,
+            sync_norm: SyncNorm::Linear,
+            attn_sink: AttnSink::LearnedKey,
         }
     }
 
