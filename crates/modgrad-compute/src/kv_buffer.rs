@@ -13,7 +13,7 @@
 //! the entries as a KV buffer. This separation is deliberate.
 
 /// Adaptive hierarchical memory with bounded capacity.
-pub struct EpisodicMemory {
+pub struct KvEpisodeBuffer {
     dim: usize,
     short: Vec<f32>,   // [n_short × dim]
     mid: Vec<f32>,     // [n_mid × dim]
@@ -24,7 +24,7 @@ pub struct EpisodicMemory {
     recent_distances: Vec<f32>, // rolling window for Otsu threshold
 }
 
-impl EpisodicMemory {
+impl KvEpisodeBuffer {
     /// Create a new episodic memory.
     ///
     /// `dim`: vector dimension per entry.
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn basic_insert_and_read() {
-        let mut mem = EpisodicMemory::new(4, 2, 4, 8);
+        let mut mem = KvEpisodeBuffer::new(4, 2, 4, 8);
         mem.push(&[1.0, 0.0, 0.0, 0.0]);
         mem.push(&[0.0, 1.0, 0.0, 0.0]);
         assert_eq!(mem.n_short(), 2);
@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn overflow_short_to_mid() {
-        let mut mem = EpisodicMemory::new(4, 2, 4, 8);
+        let mut mem = KvEpisodeBuffer::new(4, 2, 4, 8);
         mem.push(&[1.0, 0.0, 0.0, 0.0]);
         mem.push(&[0.0, 1.0, 0.0, 0.0]);
         mem.push(&[0.0, 0.0, 1.0, 0.0]); // triggers overflow
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn similar_entries_deduplicated() {
-        let mut mem = EpisodicMemory::new(4, 2, 10, 10);
+        let mut mem = KvEpisodeBuffer::new(4, 2, 10, 10);
         for _ in 0..10 {
             mem.push(&[1.0, 0.0, 0.0, 0.0]);
         }
@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn bounded_memory() {
-        let mut mem = EpisodicMemory::new(4, 2, 4, 8);
+        let mut mem = KvEpisodeBuffer::new(4, 2, 4, 8);
         for i in 0..100u32 {
             let v = [
                 (i as f32 * 0.1).sin(),

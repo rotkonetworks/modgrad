@@ -861,7 +861,7 @@ pub struct CtmState {
     /// When present, MHA attends over episodic entries in addition to
     /// the current observation. Entries accumulate across forward calls
     /// with bounded memory via hierarchical compression.
-    pub episodic: Option<modgrad_compute::kv_buffer::EpisodicMemory>,
+    pub episodic: Option<modgrad_compute::kv_buffer::KvEpisodeBuffer>,
 }
 
 impl CtmState {
@@ -881,7 +881,7 @@ impl CtmState {
     /// `short`, `mid`, `long`: capacity in entries per tier.
     pub fn with_episodic(w: &CtmWeights, short: usize, mid: usize, long: usize) -> Self {
         let mut s = Self::new(w);
-        s.episodic = Some(modgrad_compute::kv_buffer::EpisodicMemory::new(
+        s.episodic = Some(modgrad_compute::kv_buffer::KvEpisodeBuffer::new(
             w.config.d_input, short, mid, long,
         ));
         s
