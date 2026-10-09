@@ -2129,13 +2129,38 @@ pub struct RegionalState {
 }
 
 impl RegionalState {
+    /// Fresh state for the deployed forward. Every region — the
+    /// hippocampus included — runs WITHOUT an episodic KV buffer, because
+    /// no training path (`Brain::forward_cached`, `regional_train_step_*`,
+    /// the typed batched path) has one: the hippocampus is trained
+    /// attending over its current input only, so that is what it must see
+    /// at inference (train == deploy). It used to get
+    /// `CtmState::with_episodic(rw, 4, 16, 64)` here, which made every outer
+    /// tick after the first attend over KV the weights were never trained
+    /// against. For the untrained, inference-only memory experiment use
+    /// [`Self::with_episodic_hippocampus`].
     pub fn new(w: &RegionalWeights) -> Self {
+        Self::build(w, false)
+    }
+
+    /// Like [`Self::new`] but gives the hippocampus an episodic KV buffer
+    /// (4 short / 16 mid / 64 long entries) that `ctm_forward` prepends to
+    /// its attention and appends to on every call (= every outer tick).
+    ///
+    /// **Inference-only and untrained**: no training forward models this
+    /// buffer, so weights trained by this crate never learned to use it,
+    /// and outputs diverge from the training forward from the second
+    /// outer tick on. Kept for memory experiments (NeuralComputer).
+    pub fn with_episodic_hippocampus(w: &RegionalWeights) -> Self {
+        Self::build(w, true)
+    }
+
+    fn build(w: &RegionalWeights, episodic_hippocampus: bool) -> Self {
         let region_states: Vec<CtmState> = w.regions.iter().enumerate()
             .map(|(i, rw)| {
                 let is_hippocampus = w.config.region_names.get(i)
                     .map_or(false, |n| n.contains("hippocampus"));
-                if is_hippocampus {
-                    // Hippocampus gets episodic memory: 4 short, 16 mid, 64 long
+                if episodic_hippocampus && is_hippocampus {
                     CtmState::with_episodic(rw, 4, 16, 64)
                 } else {
                     CtmState::new(rw)
@@ -8458,6 +8483,8 @@ mod tests {
         let cfg = RegionalConfig::eight_region(16, 256, 2);
         let w = RegionalWeights::new(cfg);
         let mut nc = NeuralComputer::new(w);
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+        nc.state = RegionalState::with_episodic_hippocampus(&nc.weights);
 
         // Find hippocampus
         let idx = nc.weights.config.region_names.iter()
@@ -8499,11 +8526,19 @@ mod tests {
             .expect("eight_region should have hippocampus");
 
         let mut nc_a = NeuralComputer::new(w.clone());
+
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+
+        nc_a.state = RegionalState::with_episodic_hippocampus(&nc_a.weights);
         for i in 1..=19usize { let _ = nc_a.step(i); }
         let kv_a: Vec<f32> = nc_a.state.region_states[hippo_idx]
             .episodic.as_ref().unwrap().as_kv();
 
         let mut nc_b = NeuralComputer::new(w);
+
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+
+        nc_b.state = RegionalState::with_episodic_hippocampus(&nc_b.weights);
         for i in 200..=218usize { let _ = nc_b.step(i); }
         let kv_b: Vec<f32> = nc_b.state.region_states[hippo_idx]
             .episodic.as_ref().unwrap().as_kv();
@@ -8558,11 +8593,15 @@ mod tests {
 
         // Path A.
         let mut nc_a = NeuralComputer::new(w.clone());
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+        nc_a.state = RegionalState::with_episodic_hippocampus(&nc_a.weights);
         for i in 1..=19usize { let _ = nc_a.step(i); }
         let brain_out_a = nc_a.step(42);
 
         // Path B.
         let mut nc_b = NeuralComputer::new(w);
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+        nc_b.state = RegionalState::with_episodic_hippocampus(&nc_b.weights);
         for i in 200..=218usize { let _ = nc_b.step(i); }
         let brain_out_b = nc_b.step(42);
 
@@ -8754,10 +8793,18 @@ mod tests {
         let w = RegionalWeights::new(cfg);
 
         let mut nc_a = NeuralComputer::new(w.clone());
+
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+
+        nc_a.state = RegionalState::with_episodic_hippocampus(&nc_a.weights);
         for i in 1..=19usize { let _ = nc_a.step(i); }
         let logits_a = nc_a.step(42);
 
         let mut nc_b = NeuralComputer::new(w);
+
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+
+        nc_b.state = RegionalState::with_episodic_hippocampus(&nc_b.weights);
         for i in 200..=218usize { let _ = nc_b.step(i); }
         let logits_b = nc_b.step(42);
 
