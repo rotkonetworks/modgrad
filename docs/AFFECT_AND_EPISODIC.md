@@ -241,3 +241,13 @@ struct WorkingMemory { b: Mat /* M_L × d_mem, learned init B0 */, sink: Vec<f32
 2. **Sink token in CTM attention and the bridge:** an extra key with zero value. Attention can then pick "nothing", and single-token attention stops being a no-op with zero query gradient.
 
 **Order:** sync norm → sink → multi-token CTM path (prerequisite) → reproduce CMM on its cheap tasks in the single-CTM core (parity and sort length generalisation at 60K params, copy/recall at 500K) as the gate → move into the regional brain as the Hippocampus bank → link to `EpisodeStore`.
+
+**§11 implementation invariants (SDK shape):**
+- `trait WorkingMemory<D> { type State; init; update(&mut State, &Stm<D>) -> Stm<D> }` (+ `Vjp` backward). `Ctm<M: WorkingMemory>`; `NoMemory` = identity ⇒ **CTM ≡ CMM<NoMemory>, bit-identical**; the paper's ablation is a type parameter.
+- Illegal states unrepresentable: the sink has a key and NO value parameter; `SyncNorm` is an enum; cadence is `NonZeroU32`.
+- Zero-init identity: all γ = 0 ⇒ the memory update is the identity ⇒ output == CTM (test).
+- One of everything: existing attention, SuperLinear/NLM, `optim::AdamW`, `Vjp` for new ops; no new optimizer or gradient system.
+- Device-generic over `Tensor<D>`; the wasm forward needs no tape.
+- B lives in per-episode state; `Reset::{Learned, Seeded(&[Facet])}` is the episodic-store hook.
+- Versioned, field-named checkpoints; missing `sync_norm` ⇒ `LegacySqrt`.
+- `cost()` is API; the budget for the wasm config is asserted in tests.
