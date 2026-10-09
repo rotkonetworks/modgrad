@@ -64,6 +64,31 @@ fn main() {
                 println!("{spec:10} core {:>9}  maze-adapters {:>8}", m.core_params(), m.task_params(s));
             }
         }
+        Some("baselines") => {
+            // Majority-class accuracy (class frequencies from 20k train draws)
+            // on each fixed eval set; mazes also: uniform over open neighbours.
+            for name in args[2].split(',') {
+                let t = make_task(name, &mut chess);
+                let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+                let mut freq = vec![0usize; t.spec().n_classes];
+                for _ in 0..20_000 { freq[t.sample_example(&mut rng, Split::Train).target as usize] += 1; }
+                let maj = (0..freq.len()).max_by_key(|&c| freq[c]).unwrap() as u32;
+                let ev = eval_set(&*t, 1000, EVAL_SEED);
+                let acc = ev.iter().filter(|e| e.correct(maj)).count() as f64 / ev.len() as f64;
+                let mut line = format!("{name:12} eval_n={} majority-class acc {acc:.3}", ev.len());
+                if name == "maze" {
+                    let g = 11usize;
+                    let nb: f64 = ev.iter().map(|e| {
+                        let s = e.tokens.iter().position(|&x| x == 2).unwrap();
+                        let n_open = [s as isize - g as isize, s as isize + 1, s as isize + g as isize, s as isize - 1].iter()
+                            .filter(|&&v| v >= 0 && (v as usize) < g * g && e.tokens[v as usize] != 0).count();
+                        1.0 / n_open as f64
+                    }).sum::<f64>() / ev.len() as f64;
+                    line += &format!(" | random-open-neighbour acc {nb:.3}");
+                }
+                println!("{line}");
+            }
+        }
         Some("bench") => {
             let spec = &args[2];
             let tname = &args[3];
