@@ -592,6 +592,7 @@ mod ctm_weights_typed_tests {
             exit_strategy: crate::config::ExitStrategy::None,
             collect_trajectories: false,
             spatial: None,
+            sync_norm: crate::SyncNorm::Linear,
         };
         let w = CtmWeights::new(cfg.clone(), 8);
         let typed = CtmWeightsTyped::<Cpu>::from_untyped(&w)
@@ -625,6 +626,7 @@ mod ctm_weights_typed_tests {
             exit_strategy: crate::config::ExitStrategy::None,
             collect_trajectories: false,
             spatial: None,
+            sync_norm: crate::SyncNorm::Linear,
         };
         let w = CtmWeights::new(cfg, 8);
         let typed = CtmWeightsTyped::<Cpu>::from_untyped(&w).unwrap();
@@ -651,6 +653,7 @@ mod ctm_weights_typed_tests {
             exit_strategy: crate::config::ExitStrategy::None,
             collect_trajectories: false,
             spatial: None,
+            sync_norm: crate::SyncNorm::Linear,
         };
         let raw_in = 4;
         let w = CtmWeights::new(cfg, raw_in);
@@ -701,6 +704,7 @@ mod ctm_weights_typed_tests {
             exit_strategy: crate::config::ExitStrategy::None,
             collect_trajectories: false,
             spatial: None,
+            sync_norm: crate::SyncNorm::Linear,
         };
         let w = CtmWeights::new(cfg.clone(), 4);
         let typed = CtmWeightsTyped::<Cpu>::from_untyped(&w).unwrap();
@@ -752,6 +756,7 @@ mod ctm_weights_typed_tests {
             exit_strategy: crate::config::ExitStrategy::None,
             collect_trajectories: false,
             spatial: None,
+            sync_norm: crate::SyncNorm::Linear,
         };
         let w = CtmWeights::new(cfg, 4);
         let typed = CtmWeightsTyped::<Cpu>::from_untyped(&w).unwrap();
@@ -792,6 +797,7 @@ mod ctm_weights_typed_tests {
             exit_strategy: crate::config::ExitStrategy::None,
             collect_trajectories: false,
             spatial: None,
+            sync_norm: crate::SyncNorm::Linear,
         };
         let w = CtmWeights::new(cfg, 8);
         let typed = match CtmWeightsTyped::<Rocm>::from_untyped(&w) {
@@ -880,6 +886,7 @@ mod tests {
             exit_strategy: ExitStrategy::None,
             collect_trajectories: false,
             spatial: None,
+            sync_norm: crate::SyncNorm::Linear,
         }
     }
 

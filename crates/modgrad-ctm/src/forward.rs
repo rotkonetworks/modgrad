@@ -6,6 +6,7 @@
 
 use modgrad_compute::neuron::Linear;
 use super::weights::{CtmWeights, CtmState};
+use crate::sync_norm::SyncNorm;
 
 /// Result of one forward pass.
 pub struct CtmOutput {
@@ -224,10 +225,10 @@ fn ctm_forward_with_kv_inner(
             sync_init(&state.activated, &w.sync_action_left, &w.sync_action_right,
                 &mut alpha_action, &mut beta_action);
             action_initialized = true;
-            sync_read(&alpha_action, &beta_action)
+            sync_read(w.config.sync_norm, &alpha_action, &beta_action)
         } else {
             sync_update(&state.activated, &w.sync_action_left, &w.sync_action_right,
-                &mut alpha_action, &mut beta_action, &r_action)
+                &mut alpha_action, &mut beta_action, &r_action, w.config.sync_norm)
         };
 
         let q = {
@@ -281,7 +282,7 @@ fn ctm_forward_with_kv_inner(
         }
 
         let sync_out = sync_update(&state.activated, &w.sync_out_left, &w.sync_out_right,
-            &mut state.alpha_out, &mut state.beta_out, &r_out);
+            &mut state.alpha_out, &mut state.beta_out, &r_out, w.config.sync_norm);
 
         let pred = {
             let _g = crate::dispatch_profile::Guard::new(
@@ -314,7 +315,7 @@ fn ctm_forward_with_kv_inner(
     }
 
     let ticks_used = predictions.len();
-    let sync_out = sync_read(&state.alpha_out, &state.beta_out);
+    let sync_out = sync_read(w.config.sync_norm, &state.alpha_out, &state.beta_out);
     CtmOutput { predictions, certainties, sync_out, exit_lambdas, ticks_used, trajectory }
 }
 // ─── Episodic memory bridge ────────────────────────────────
@@ -387,7 +388,7 @@ fn sync_init(
 /// Update sync accumulators with exponential decay.
 fn sync_update(
     activated: &[f32], left: &[usize], right: &[usize],
-    alpha: &mut Vec<f32>, beta: &mut Vec<f32>, r: &[f32],
+    alpha: &mut Vec<f32>, beta: &mut Vec<f32>, r: &[f32], norm: SyncNorm,
 ) -> Vec<f32> {
     let n = left.len();
     for i in 0..n {
@@ -395,12 +396,12 @@ fn sync_update(
         alpha[i] = r[i] * alpha[i] + pw;
         beta[i] = r[i] * beta[i] + 1.0;
     }
-    sync_read(alpha, beta)
+    sync_read(norm, alpha, beta)
 }
 
-/// Read normalized sync: alpha / sqrt(beta).
-fn sync_read(alpha: &[f32], beta: &[f32]) -> Vec<f32> {
-    alpha.iter().zip(beta).map(|(&a, &b)| a / b.sqrt().max(1e-8)).collect()
+/// Read normalized sync: `alpha / norm(beta)` (see [`SyncNorm`]).
+fn sync_read(norm: SyncNorm, alpha: &[f32], beta: &[f32]) -> Vec<f32> {
+    norm.read_all(alpha, beta)
 }
 
 // ─── Batched sync (per-example offsets) ────────────────────────
@@ -435,6 +436,7 @@ fn sync_init_batched(
 fn sync_update_batched(
     activated: &[f32], left: &[usize], right: &[usize],
     alpha: &mut [f32], beta: &mut [f32], r: &[f32], batch: usize, d_model: usize,
+    norm: SyncNorm,
 ) -> Vec<f32> {
     let n = left.len();
     let mut sync = vec![0.0f32; batch * n];
@@ -445,7 +447,7 @@ fn sync_update_batched(
             let pw = activated[ao + left[i]] * activated[ao + right[i]];
             alpha[so + i] = r[i] * alpha[so + i] + pw;
             beta[so + i] = r[i] * beta[so + i] + 1.0;
-            sync[so + i] = alpha[so + i] / beta[so + i].sqrt().max(1e-8);
+            sync[so + i] = norm.read(alpha[so + i], beta[so + i]);
         }
     }
     sync
@@ -459,15 +461,14 @@ fn sync_update_reverse_host_batched(
     d_sync: &[f32], activated: &[f32], _alpha: &[f32], beta: &[f32], r: &[f32],
     left: &[usize], right: &[usize],
     d_activated: &mut [f32], d_alpha_carry: &mut [f32],
-    batch: usize, d_model: usize,
+    batch: usize, d_model: usize, norm: SyncNorm,
 ) {
     let n = left.len();
     for b in 0..batch {
         let ao = b * d_model;
         let so = b * n;
         for i in 0..n {
-            let inv_sqrt_beta = 1.0 / beta[so + i].max(1e-8).sqrt();
-            let a_i = d_sync[so + i] * inv_sqrt_beta + r[i] * d_alpha_carry[so + i];
+            let a_i = d_sync[so + i] * norm.d_alpha(beta[so + i]) + r[i] * d_alpha_carry[so + i];
             d_activated[ao + left[i]] += a_i * activated[ao + right[i]];
             d_activated[ao + right[i]] += a_i * activated[ao + left[i]];
             d_alpha_carry[so + i] = a_i;
@@ -727,10 +728,10 @@ pub fn ctm_forward_typed<D: TensorDevice>(
             sync_init(activated, &w.sync_action_left, &w.sync_action_right,
                 &mut alpha_action, &mut beta_action);
             action_initialized = true;
-            sync_read(&alpha_action, &beta_action)
+            sync_read(w.config.sync_norm, &alpha_action, &beta_action)
         } else {
             sync_update(activated, &w.sync_action_left, &w.sync_action_right,
-                &mut alpha_action, &mut beta_action, &decay_action_host)
+                &mut alpha_action, &mut beta_action, &decay_action_host, w.config.sync_norm)
         };
 
         // 3b. q_proj on device.
@@ -771,7 +772,7 @@ pub fn ctm_forward_typed<D: TensorDevice>(
 
         // 3g. sync_out update.
         let sync_out = sync_update(activated, &w.sync_out_left, &w.sync_out_right,
-            &mut alpha_out, &mut beta_out, &decay_out_host);
+            &mut alpha_out, &mut beta_out, &decay_out_host, w.config.sync_norm);
 
         // 3h. output_proj on device.
         let so_t = Tensor::<D>::from_slice(&sync_out)?;
@@ -783,7 +784,7 @@ pub fn ctm_forward_typed<D: TensorDevice>(
     }
 
     let ticks_used = predictions.len();
-    let sync_out_final = sync_read(&alpha_out, &beta_out);
+    let sync_out_final = sync_read(w.config.sync_norm, &alpha_out, &beta_out);
     Ok(CtmOutput {
         predictions,
         certainties,
@@ -918,10 +919,10 @@ pub fn ctm_forward_typed_with_cache_mem<D: TensorDevice>(
             sync_init(activated, &w.sync_action_left, &w.sync_action_right,
                 &mut alpha_action, &mut beta_action);
             action_initialized = true;
-            sync_read(&alpha_action, &beta_action)
+            sync_read(w.config.sync_norm, &alpha_action, &beta_action)
         } else {
             sync_update(activated, &w.sync_action_left, &w.sync_action_right,
-                &mut alpha_action, &mut beta_action, &decay_action_host)
+                &mut alpha_action, &mut beta_action, &decay_action_host, w.config.sync_norm)
         };
         let alpha_action_post = alpha_action.clone();
         let beta_action_post = beta_action.clone();
@@ -975,7 +976,7 @@ pub fn ctm_forward_typed_with_cache_mem<D: TensorDevice>(
 
         // sync_out update.
         let sync_out = sync_update(activated, &w.sync_out_left, &w.sync_out_right,
-            &mut alpha_out, &mut beta_out, &decay_out_host);
+            &mut alpha_out, &mut beta_out, &decay_out_host, w.config.sync_norm);
         let alpha_out_post = alpha_out.clone();
         let beta_out_post = beta_out.clone();
 
@@ -1009,7 +1010,7 @@ pub fn ctm_forward_typed_with_cache_mem<D: TensorDevice>(
     }
 
     let ticks_used = predictions.len();
-    let sync_out_final = sync_read(&alpha_out, &beta_out);
+    let sync_out_final = sync_read(w.config.sync_norm, &alpha_out, &beta_out);
     let output = CtmOutput {
         predictions, certainties,
         sync_out: sync_out_final,
@@ -1224,10 +1225,10 @@ pub fn ctm_forward_typed_batched_with_cache<D: TensorDevice>(
             sync_init_batched(activated, &w.sync_action_left, &w.sync_action_right,
                 &mut alpha_action, &mut beta_action, batch, d);
             action_init = true;
-            sync_read(&alpha_action, &beta_action)
+            sync_read(w.config.sync_norm, &alpha_action, &beta_action)
         } else {
             sync_update_batched(activated, &w.sync_action_left, &w.sync_action_right,
-                &mut alpha_action, &mut beta_action, &decay_action, batch, d)
+                &mut alpha_action, &mut beta_action, &decay_action, batch, d, w.config.sync_norm)
         };
         let alpha_action_post = alpha_action.clone();
         let beta_action_post = beta_action.clone();
@@ -1272,7 +1273,7 @@ pub fn ctm_forward_typed_batched_with_cache<D: TensorDevice>(
         let activated_post = activated.clone();
 
         let sync_out = sync_update_batched(activated, &w.sync_out_left, &w.sync_out_right,
-            &mut alpha_out, &mut beta_out, &decay_out, batch, d);
+            &mut alpha_out, &mut beta_out, &decay_out, batch, d, w.config.sync_norm);
         let so_t = Tensor::<D>::from_slice(&sync_out)?;
         let mut pred_t = Tensor::<D>::zeros(batch * cfg.out_dims)?;
         w.output_proj.forward_batched(&so_t, &mut pred_t, batch)?;
@@ -1365,10 +1366,10 @@ pub fn ctm_forward_typed_batched<D: TensorDevice>(
             sync_init_batched(activated, &w.sync_action_left, &w.sync_action_right,
                 &mut alpha_action, &mut beta_action, batch, d);
             action_init = true;
-            sync_read(&alpha_action, &beta_action)
+            sync_read(w.config.sync_norm, &alpha_action, &beta_action)
         } else {
             sync_update_batched(activated, &w.sync_action_left, &w.sync_action_right,
-                &mut alpha_action, &mut beta_action, &decay_action, batch, d)
+                &mut alpha_action, &mut beta_action, &decay_action, batch, d, w.config.sync_norm)
         };
 
         // q_proj (batched).
@@ -1416,7 +1417,7 @@ pub fn ctm_forward_typed_batched<D: TensorDevice>(
 
         // sync_out (batched) → output_proj (batched).
         let sync_out = sync_update_batched(activated, &w.sync_out_left, &w.sync_out_right,
-            &mut alpha_out, &mut beta_out, &decay_out, batch, d);
+            &mut alpha_out, &mut beta_out, &decay_out, batch, d, w.config.sync_norm);
         let so_t = Tensor::<D>::from_slice(&sync_out)?;
         let mut pred_t = Tensor::<D>::zeros(batch * cfg.out_dims)?;
         w.output_proj.forward_batched(&so_t, &mut pred_t, batch)?;
@@ -1543,7 +1544,7 @@ pub fn ctm_backward_typed_mem<D: TensorDevice>(
             &r_out,
             &w.sync_out_left, &w.sync_out_right,
             &mut d_activated,
-            &mut d_alpha_out_carry,
+            &mut d_alpha_out_carry, w.config.sync_norm,
         );
         for i in 0..d { d_activated[i] += d_activated_carry[i]; }
 
@@ -1629,7 +1630,7 @@ pub fn ctm_backward_typed_mem<D: TensorDevice>(
             &r_action,
             &w.sync_action_left, &w.sync_action_right,
             &mut d_activated_carry,
-            &mut d_alpha_action_carry,
+            &mut d_alpha_action_carry, w.config.sync_norm,
         );
 
         let _ = tick_idx;
@@ -1689,7 +1690,7 @@ pub fn ctm_backward_typed_batched<D: TensorDevice>(
         sync_update_reverse_host_batched(
             &d_sync_out_h, &tc.activated_post, &tc.alpha_out_post, &tc.beta_out_post,
             &r_out, &w.sync_out_left, &w.sync_out_right,
-            &mut d_activated, &mut d_alpha_out_carry, batch, d);
+            &mut d_activated, &mut d_alpha_out_carry, batch, d, w.config.sync_norm);
         for i in 0..batch * d { d_activated[i] += d_activated_carry[i]; }
 
         // 3. NLM backward → d_trace.
@@ -1745,7 +1746,7 @@ pub fn ctm_backward_typed_batched<D: TensorDevice>(
         sync_update_reverse_host_batched(
             &d_sync_action_h, &tc.activated_pre_tick, &tc.alpha_action_post, &tc.beta_action_post,
             &r_action, &w.sync_action_left, &w.sync_action_right,
-            &mut d_activated_carry, &mut d_alpha_action_carry, batch, d);
+            &mut d_activated_carry, &mut d_alpha_action_carry, batch, d, w.config.sync_norm);
     }
 
     // kv_ln backward → d_kv_pre_ln, then kv_proj backward → d_obs.
@@ -1758,7 +1759,7 @@ pub fn ctm_backward_typed_batched<D: TensorDevice>(
 /// Exact reverse of the action-sync recurrence for one tick of ONE example
 /// (host). Forward: `alpha = r·alpha_prev + pw(act_prev)`, `beta = r·beta_prev
 /// + 1` (or `alpha = pw, beta = 1` on the initialising tick, `prev = None`),
-/// `sync = alpha / sqrt(beta)`. Scatters dalpha into `d_act` (gradient on
+/// `sync = alpha / norm(beta)` ([`SyncNorm`]). Scatters dalpha into `d_act` (gradient on
 /// `act_prev`), updates the alpha/beta carries for the earlier tick, and
 /// accumulates `dL/dr` into `d_r`.
 #[allow(clippy::too_many_arguments)]
@@ -1767,18 +1768,16 @@ fn action_sync_reverse_host(
     prev: Option<(&[f32], &[f32])>, r: &[f32],
     left: &[usize], right: &[usize],
     d_act: &mut [f32], d_alpha_carry: &mut [f32], d_beta_carry: &mut [f32],
-    d_r: &mut [f32],
+    d_r: &mut [f32], norm: SyncNorm,
 ) {
     for i in 0..left.len() {
-        let b = beta[i].max(1e-8);
-        let sb = b.sqrt();
-        let a = d_sync[i] / sb + r[i] * d_alpha_carry[i];
+        let a = d_sync[i] * norm.d_alpha(beta[i]) + r[i] * d_alpha_carry[i];
         d_act[left[i]] += a * act_prev[right[i]];
         d_act[right[i]] += a * act_prev[left[i]];
         match prev {
             None => { d_alpha_carry[i] = 0.0; d_beta_carry[i] = 0.0; }
             Some((ap, bp)) => {
-                let db = -0.5 * d_sync[i] * alpha[i] / (b * sb) + r[i] * d_beta_carry[i];
+                let db = d_sync[i] * norm.d_beta(alpha[i], beta[i]) + r[i] * d_beta_carry[i];
                 d_r[i] += a * ap[i] + db * bp[i];
                 d_alpha_carry[i] = a;
                 d_beta_carry[i] = db;
@@ -1938,7 +1937,7 @@ pub fn ctm_backward_from_d_activated_batched_bptt<D: TensorDevice>(
                 prev, &r_action, &w.sync_action_left, &w.sync_action_right,
                 &mut d_activated_carry[ao..ao + d],
                 &mut d_alpha_action_carry[so..so + n_a], &mut d_beta_action_carry[so..so + n_a],
-                &mut d_r_action);
+                &mut d_r_action, w.config.sync_norm);
         }
     }
 
@@ -2100,7 +2099,7 @@ pub fn ctm_backward_from_d_activated_bptt<D: TensorDevice>(
             &tick_cache.alpha_action_post, &tick_cache.beta_action_post,
             prev, &r_action, &w.sync_action_left, &w.sync_action_right,
             &mut d_activated_carry, &mut d_alpha_action_carry, &mut d_beta_action_carry,
-            &mut d_r_action,
+            &mut d_r_action, w.config.sync_norm,
         );
     }
 
@@ -2273,13 +2272,13 @@ fn nlm_backward_batched<D: TensorDevice>(
 ///
 /// Forward: `alpha[i] = r[i]·alpha_prev[i] + activated[left[i]]·activated[right[i]]`
 ///          `beta[i]  = r[i]·beta_prev[i]  + 1`
-///          `sync[i]  = alpha[i] / sqrt(beta[i])`
+///          `sync[i]  = alpha[i] / norm(beta[i])`   ([`SyncNorm`])
 ///
 /// Backward (Bug-3 fix): the sync accumulator is a linear recurrence
 /// `alpha_t = r·alpha_{t-1} + product_t`, so the readout at tick t
 /// receives gradient from every later tick through the `r` chain. Define
 /// `A_t = dL/d(alpha_t)`. The reverse recurrence is
-///   `A_t[i] = d_sync_t[i]/sqrt(beta_t[i]) + r[i]·A_{t+1}[i]`
+///   `A_t[i] = d_sync_t[i]/norm(beta_t[i]) + r[i]·A_{t+1}[i]`
 /// and `A_t` scatters into `activated_t` via the product term. The
 /// `r·A_{t+1}` carry (~37%/tick at r=e⁻¹) was previously DROPPED — only
 /// the current tick's product term was backprop'd, losing all cross-tick
@@ -2301,15 +2300,14 @@ pub fn sync_update_reverse_host(
     right: &[usize],
     d_activated: &mut [f32],
     d_alpha_carry: &mut [f32],    // in: A_{t+1}; out: A_t
+    norm: SyncNorm,
 ) {
     let n_pairs = left.len();
     debug_assert_eq!(d_sync.len(), n_pairs);
     debug_assert_eq!(d_alpha_carry.len(), n_pairs);
     for i in 0..n_pairs {
-        let beta_i = beta[i].max(1e-8);
-        let inv_sqrt_beta = 1.0 / beta_i.sqrt();
-        // A_t[i] = d_sync_t/sqrt(beta_t) + r[i]·A_{t+1}[i].
-        let a_i = d_sync[i] * inv_sqrt_beta + r[i] * d_alpha_carry[i];
+        // A_t[i] = d_sync_t · ∂S/∂α + r[i]·A_{t+1}[i].
+        let a_i = d_sync[i] * norm.d_alpha(beta[i]) + r[i] * d_alpha_carry[i];
         let l = left[i];
         let ri = right[i];
         // d_product / d_activated[left]  = activated[right]
@@ -2794,6 +2792,7 @@ mod typed_forward_tests {
             exit_strategy: crate::config::ExitStrategy::None,
             collect_trajectories: false,
             spatial: None,
+            sync_norm: crate::SyncNorm::Linear,
         }
     }
 
@@ -3218,23 +3217,29 @@ mod typed_forward_tests {
     /// sit at the FD floor — see ABS_FLOOR).
     #[test]
     fn cpu_ctm_backward_typed_matches_finite_difference() {
+        typed_fd(crate::SyncNorm::Linear);
+        typed_fd(crate::SyncNorm::LegacySqrt);
+    }
+    fn typed_fd(norm: crate::SyncNorm) {
         use crate::weights::{CtmWeights, CtmGradientsTyped};
         use crate::synapse::UNetGradsTyped;
 
-        let cfg = small_cfg();
+        let mut cfg = small_cfg();
+        cfg.sync_norm = norm;
         let raw_input_dim = 6;
         let w = CtmWeights::new(cfg.clone(), raw_input_dim);
         let obs: Vec<f32> = (0..raw_input_dim).map(|i| (i as f32 - 2.5) * 0.3).collect();
 
         // L = sum of all per-tick predictions  ⇒  d_preds = ones.
-        let loss_of = |w: &CtmWeights| -> f32 {
+        // Summed in f64 so the reduction itself adds no FD noise.
+        let loss_of = |w: &CtmWeights| -> f64 {
             let typed = CtmWeightsTyped::<Cpu>::from_untyped(w).unwrap();
             let mut activated = w.start_activated.clone();
             let mut trace = w.start_trace.clone();
             let (out, _) = ctm_forward_typed_with_cache::<Cpu>(
                 &typed, &mut activated, &mut trace, &obs,
             ).expect("forward");
-            out.predictions.iter().flat_map(|p| p.iter()).sum::<f32>()
+            out.predictions.iter().flat_map(|p| p.iter()).map(|&x| x as f64).sum::<f64>()
         };
 
         // Analytic grads at the base point.
@@ -3287,13 +3292,15 @@ mod typed_forward_tests {
                 let lp = loss_of(&wp);
                 accessor(&mut wp)[idx] = orig - EPS;
                 let lm = loss_of(&wp);
-                let fd = (lp - lm) / (2.0 * EPS);
+                // The perturbation actually applied (f32 rounding of orig±EPS).
+                let h = ((orig + EPS) as f64 - (orig - EPS) as f64) as f64;
+                let fd = ((lp - lm) / h) as f32;
                 let a = analytic[idx];
                 let abs_diff = (fd - a).abs();
                 let denom = fd.abs().max(a.abs()).max(1e-4);
                 let rel = abs_diff / denom;
                 eprintln!(
-                    "ctm-gradcheck: {name}[{idx}] analytic={a:+.6e} fd={fd:+.6e} rel={rel:.3e} abs={abs_diff:.3e}"
+                    "ctm-gradcheck[{norm:?}]: {name}[{idx}] analytic={a:+.6e} fd={fd:+.6e} rel={rel:.3e} abs={abs_diff:.3e}"
                 );
                 if rel > TOL && abs_diff > ABS_FLOOR {
                     failures.push(format!(
@@ -3396,7 +3403,7 @@ mod typed_forward_tests {
         let mut alpha_b = Vec::new();
         let mut beta_b = Vec::new();
         sync_init_batched(&activated, &left, &right, &mut alpha_b, &mut beta_b, batch, d_model);
-        let sync_b = sync_update_batched(&activated, &left, &right, &mut alpha_b, &mut beta_b, &r, batch, d_model);
+        let sync_b = sync_update_batched(&activated, &left, &right, &mut alpha_b, &mut beta_b, &r, batch, d_model, SyncNorm::LegacySqrt);
 
         // Scalar per example.
         for b in 0..batch {
@@ -3404,7 +3411,7 @@ mod typed_forward_tests {
             let mut a = Vec::new();
             let mut be = Vec::new();
             sync_init(act_b, &left, &right, &mut a, &mut be);
-            let s = sync_update(act_b, &left, &right, &mut a, &mut be, &r);
+            let s = sync_update(act_b, &left, &right, &mut a, &mut be, &r, SyncNorm::LegacySqrt);
             for i in 0..n {
                 assert!((sync_b[b * n + i] - s[i]).abs() < 1e-5, "sync[{b}][{i}]");
                 assert!((alpha_b[b * n + i] - a[i]).abs() < 1e-5, "alpha[{b}][{i}]");
@@ -3416,14 +3423,14 @@ mod typed_forward_tests {
         let mut d_act_b = vec![0.0f32; batch * d_model];
         let mut carry_b = vec![0.0f32; batch * n];
         sync_update_reverse_host_batched(&d_sync, &activated, &alpha_b, &beta_b, &r,
-            &left, &right, &mut d_act_b, &mut carry_b, batch, d_model);
+            &left, &right, &mut d_act_b, &mut carry_b, batch, d_model, SyncNorm::LegacySqrt);
         for b in 0..batch {
             let act_b = &activated[b * d_model..(b + 1) * d_model];
             let mut da = vec![0.0f32; d_model];
             let mut carry = vec![0.0f32; n];
             sync_update_reverse_host(&d_sync[b * n..(b + 1) * n], act_b,
                 &alpha_b[b * n..(b + 1) * n], &beta_b[b * n..(b + 1) * n], &r,
-                &left, &right, &mut da, &mut carry);
+                &left, &right, &mut da, &mut carry, SyncNorm::LegacySqrt);
             for j in 0..d_model {
                 assert!((d_act_b[b * d_model + j] - da[j]).abs() < 1e-5, "d_act[{b}][{j}]");
             }
@@ -3455,7 +3462,7 @@ mod typed_forward_tests {
         let r = vec![0.5f32, 0.5];
         let mut d_alpha_carry = vec![0.0f32; 2];
         sync_update_reverse_host(&d_sync, &activated, &alpha, &beta,
-            &r, &left, &right, &mut d_activated, &mut d_alpha_carry);
+            &r, &left, &right, &mut d_activated, &mut d_alpha_carry, SyncNorm::LegacySqrt);
         assert!((d_activated[0] - 10.0).abs() < 1e-5);
         assert!((d_activated[1] - 20.0).abs() < 1e-5);
         assert!((d_activated[2] - 2.0).abs() < 1e-5);

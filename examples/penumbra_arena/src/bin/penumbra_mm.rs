@@ -215,6 +215,7 @@ fn small_eight_region_mm_cfg() -> RegionalConfig {
         router: None,
         cereb_mode: Default::default(),
         output_local_region: None,
+        global_sync_norm: modgrad_ctm::SyncNorm::Linear,
     }
 }
 

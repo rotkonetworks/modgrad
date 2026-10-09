@@ -308,6 +308,7 @@ impl BrainArch {
             },
             cereb_mode: Default::default(),
             output_local_region: None,
+            global_sync_norm: crate::SyncNorm::Linear,
         }
     }
 

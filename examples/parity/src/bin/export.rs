@@ -66,6 +66,7 @@ fn make_config() -> CtmConfig {
         exit_strategy: ExitStrategy::None,
         collect_trajectories: true, // populate per-tick activations for the viz
         spatial: None,
+        sync_norm: modgrad_ctm::SyncNorm::Linear,
     }
 }
 

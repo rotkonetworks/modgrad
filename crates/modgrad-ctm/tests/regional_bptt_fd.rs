@@ -13,6 +13,10 @@
 //! we compare the directional derivative along a fixed pseudo-random
 //! direction `v`: analytic `<g, v>` vs central FD `(L(w+εv) − L(w−εv))/2ε`.
 //!
+//! Every check runs under both sync normalisations ([`SyncNorm::Linear`],
+//! the default for new configs, and [`SyncNorm::LegacySqrt`], what shipped
+//! checkpoints load as), applied to every region and the global sync.
+//!
 //! Config: `eight_region_small_scaled(…, 32, 4)` with the outer exit gate
 //! removed (it adds a loss term the caller does not own), and the decay
 //! parameters moved strictly inside the clamp interval (0, 15) so they have
@@ -22,7 +26,7 @@ use modgrad_ctm::graph::{
     regional_train_step_generic, RegionalBrain, RegionalConfig, RegionalGradients,
     RegionalGradientsTyped, RegionalState, RegionalWeights, RegionalWeightsTyped,
 };
-use modgrad_ctm::CtmWeights;
+use modgrad_ctm::{CtmWeights, SyncNorm};
 use modgrad_device::backend::tensor::Cpu;
 use modgrad_traits::{Brain, TokenInput};
 
@@ -34,9 +38,12 @@ fn frac(i: usize, salt: f32) -> f32 {
     x - x.floor()
 }
 
-fn make_weights(ticks: usize) -> RegionalWeights {
-    let cfg = RegionalConfig::eight_region_small_scaled(OBS_DIM, OUT_DIMS, ticks, 32, 4);
+fn make_weights(ticks: usize, norm: SyncNorm) -> RegionalWeights {
+    let mut cfg = RegionalConfig::eight_region_small_scaled(OBS_DIM, OUT_DIMS, ticks, 32, 4);
+    cfg.global_sync_norm = norm;
+    for r in cfg.regions.iter_mut() { r.sync_norm = norm; }
     let mut w = RegionalWeights::new_seeded(cfg, 11);
+    assert!(w.regions.iter().all(|r| r.config.sync_norm == norm));
     w.outer_exit_gate = None;
     for (i, d) in w.global_decay.iter_mut().enumerate() {
         *d = 0.2 + 0.8 * frac(i, 1.0);
@@ -269,8 +276,8 @@ impl GroupResult {
     }
 }
 
-fn fd_check(path: Path, ticks: usize) -> Vec<GroupResult> {
-    let w = make_weights(ticks);
+fn fd_check(path: Path, ticks: usize, norm: SyncNorm) -> Vec<GroupResult> {
+    let w = make_weights(ticks, norm);
     let dp = d_preds(ticks);
     let g = analytic(path, &w, &dp);
     let gs = groups(&w);
@@ -306,13 +313,13 @@ fn fd_check(path: Path, ticks: usize) -> Vec<GroupResult> {
     out
 }
 
-fn report(path: Path, ticks: usize, res: &[GroupResult]) -> f64 {
+fn report(path: Path, ticks: usize, norm: SyncNorm, res: &[GroupResult]) -> f64 {
     let mut worst = 0.0f64;
     let mut worst_name = String::new();
     for r in res {
         if r.rel() > worst { worst = r.rel(); worst_name = r.name.clone(); }
     }
-    eprintln!("[{path:?} T={ticks}] groups={} max_rel={worst:.4} ({worst_name})", res.len());
+    eprintln!("[{path:?} T={ticks} {norm:?}] groups={} max_rel={worst:.4} ({worst_name})", res.len());
     for r in res.iter().filter(|r| r.rel() > 0.02) {
         eprintln!("    {:<28} analytic {:>12.6} fd {:>12.6} rel {:.3}", r.name, r.analytic, r.fd, r.rel());
     }
@@ -320,9 +327,11 @@ fn report(path: Path, ticks: usize, res: &[GroupResult]) -> f64 {
 }
 
 fn run(path: Path, ticks: usize) {
-    let res = fd_check(path, ticks);
-    let worst = report(path, ticks, &res);
-    assert!(worst < 0.02, "{path:?} at {ticks} outer ticks: max rel err {worst:.4}");
+    for norm in [SyncNorm::Linear, SyncNorm::LegacySqrt] {
+        let res = fd_check(path, ticks, norm);
+        let worst = report(path, ticks, norm, &res);
+        assert!(worst < 0.02, "{path:?} {norm:?} at {ticks} outer ticks: max rel err {worst:.4}");
+    }
 }
 
 #[test] fn brain_fd_1_tick() { run(Path::Brain, 1); }
@@ -343,8 +352,8 @@ fn run(path: Path, ticks: usize) {
 /// outer tick; the untyped training forward used to carry them).
 #[test]
 fn forwards_agree_across_paths() {
-    for ticks in 1..=4 {
-        let w = make_weights(ticks);
+    for (ticks, norm) in (1..=4).flat_map(|t| [(t, SyncNorm::Linear), (t, SyncNorm::LegacySqrt)]) {
+        let w = make_weights(ticks, norm);
         let dp = d_preds(ticks);
         let lb = loss(Path::Brain, &w, &dp);
         let ls = loss(Path::TrainStep, &w, &dp);
@@ -358,8 +367,8 @@ fn forwards_agree_across_paths() {
 /// Typed and untyped gradients must agree element-wise.
 #[test]
 fn typed_matches_untyped_gradients() {
-    for ticks in 1..=4 {
-        let w = make_weights(ticks);
+    for (ticks, norm) in (1..=4).flat_map(|t| [(t, SyncNorm::Linear), (t, SyncNorm::LegacySqrt)]) {
+        let w = make_weights(ticks, norm);
         let dp = d_preds(ticks);
         let gu = analytic(Path::Brain, &w, &dp);
         let gs = analytic(Path::TrainStep, &w, &dp);
@@ -396,7 +405,7 @@ fn only_structurally_dead_groups_have_zero_gradient() {
             || n.starts_with("obs_proj.")
     };
     for path in [Path::Brain, Path::TrainStep, Path::TypedBatched] {
-        let w = make_weights(3);
+        let w = make_weights(3, SyncNorm::Linear);
         let g = analytic(path, &w, &d_preds(3));
         let mut off = 0;
         let mut bad = Vec::new();

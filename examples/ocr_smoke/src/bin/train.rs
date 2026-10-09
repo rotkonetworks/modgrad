@@ -260,6 +260,7 @@ fn main() {
         exit_strategy: modgrad_ctm::config::ExitStrategy::None,
         collect_trajectories: false,
         spatial: None,
+        sync_norm: modgrad_ctm::SyncNorm::Linear,
     };
 
     // Optionally warm-start from saved weights, otherwise initialise

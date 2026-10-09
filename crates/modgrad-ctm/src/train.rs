@@ -515,16 +515,29 @@ fn superlinear_backward(
 
 // ─── Sync backward ─────────────────────────────────────────
 
-/// d_sync → d_activated. Sync = alpha/sqrt(beta), alpha accumulates pairwise products.
+/// d_sync → d_activated. Sync = alpha/norm(beta), alpha accumulates pairwise products.
 /// At the current tick, the contribution to alpha[i] is activated[left[i]] * activated[right[i]].
-/// d_activated[left[i]] += d_sync[i] / sqrt(beta[i]) * activated[right[i]]
-/// d_activated[right[i]] += d_sync[i] / sqrt(beta[i]) * activated[left[i]]
+/// d_activated[left[i]] += d_sync[i] · ∂S/∂α · activated[right[i]]
+/// d_activated[right[i]] += d_sync[i] · ∂S/∂α · activated[left[i]]
 ///
-/// GPU-accelerated via atomic scatter kernel when available.
+/// GPU-accelerated via atomic scatter kernel when available. The device op
+/// (`SyncBackwardScatter`) hard-codes the LegacySqrt factor `1/√β`; for
+/// [`SyncNorm::Linear`](crate::SyncNorm) we fold `∂S/∂α = 1/β` into `d_sync`
+/// on the host and hand the op `β = 1` (so its `1/√β` is exactly 1). The
+/// LegacySqrt call is unchanged, keeping old-checkpoint training bit-stable.
 fn sync_backward(
     d_sync: &[f32], activated: &[f32], beta: &[f32],
-    left: &[usize], right: &[usize], d_model: usize,
+    left: &[usize], right: &[usize], d_model: usize, norm: crate::SyncNorm,
 ) -> Vec<f32> {
+    let (d_sync_eff, beta_eff);
+    let (d_sync, beta) = match norm {
+        crate::SyncNorm::LegacySqrt => (d_sync, beta),
+        crate::SyncNorm::Linear => {
+            d_sync_eff = d_sync.iter().zip(beta).map(|(&g, &b)| g * norm.d_alpha(b)).collect::<Vec<f32>>();
+            beta_eff = vec![1.0f32; beta.len()];
+            (d_sync_eff.as_slice(), beta_eff.as_slice())
+        }
+    };
     let n_pairs = left.len();
     // GPU path: convert usize indices to u32, dispatch scatter kernel
     use modgrad_device::backend::{ops, SyncBackwardScatterArgs};
@@ -1434,7 +1447,7 @@ pub fn train_step(
             action_init = true;
             let mut sa = be.alloc_f32(cfg.n_synch_action);
             for i in 0..cfg.n_synch_action {
-                sa[i] = alpha_action[i] / beta_action[i].sqrt().max(1e-8);
+                sa[i] = cfg.sync_norm.read(alpha_action[i], beta_action[i]);
             }
             (sa, beta_action.clone())
         } else {
@@ -1445,7 +1458,7 @@ pub fn train_step(
             }
             let mut sa = be.alloc_f32(cfg.n_synch_action);
             for i in 0..cfg.n_synch_action {
-                sa[i] = alpha_action[i] / beta_action[i].sqrt().max(1e-8);
+                sa[i] = cfg.sync_norm.read(alpha_action[i], beta_action[i]);
             }
             (sa, beta_action.clone())
         };
@@ -1483,7 +1496,7 @@ pub fn train_step(
         }
         let mut sync_out = be.alloc_f32(cfg.n_synch_out);
         for i in 0..cfg.n_synch_out {
-            sync_out[i] = alpha_out[i] / beta_out[i].sqrt().max(1e-8);
+            sync_out[i] = cfg.sync_norm.read(alpha_out[i], beta_out[i]);
         }
 
         // Output proj
@@ -1562,7 +1575,7 @@ pub fn train_step(
 
         // Sync out backward → d_activated
         let d_from_sync_out = sync_backward(d_sync_out, &tc.activated_post, &tc.beta_out,
-            &w.sync_out_left, &w.sync_out_right, d);
+            &w.sync_out_left, &w.sync_out_right, d, w.config.sync_norm);
         for i in 0..d { d_activated[i] += d_from_sync_out[i]; }
 
         // NLM backward → d_trace
@@ -1600,7 +1613,7 @@ pub fn train_step(
 
         // Sync action backward → d_activated_prev
         let d_from_sync_action = sync_backward(&d_sync_action, &tc.activated_prev, &tc.beta_action,
-            &w.sync_action_left, &w.sync_action_right, d);
+            &w.sync_action_left, &w.sync_action_right, d, w.config.sync_norm);
 
         // Accumulate into d_activated for previous tick
         d_activated = vec![0.0f32; d];
@@ -1685,12 +1698,12 @@ impl CtmCache {
     /// Backprop a gradient on the final-tick `sync_out` into a gradient on
     /// the region's `activated` state at EACH inner tick, summed.
     ///
-    /// The final sync readout is `sync_out[i] = alpha_out[i]/sqrt(beta[i])`
+    /// The final sync readout is `sync_out[i] = alpha_out[i]/norm(beta[i])`
     /// where `alpha_out` accumulates each inner tick's pairwise product with
     /// a geometric decay: tick `t`'s contribution to the final alpha is
     /// `r_out[i]^(K-1-t) · activated_post[t][l]·activated_post[t][r]`. So
     /// the gradient on `d_sync_out` flows to EVERY tick's activated state,
-    /// scaled by that decay weight (and `1/sqrt(beta_final)`). Distributing
+    /// scaled by that decay weight (and `∂S/∂α at beta_final`). Distributing
     /// across all ticks — not just the last — was necessary: the
     /// final-tick-only approximation produced a biased outer-readout
     /// gradient that destabilised training.
@@ -1722,7 +1735,7 @@ impl CtmCache {
                 .collect();
             let contrib = sync_backward(
                 &scaled, &tc.activated_post, beta_final,
-                &w.sync_out_left, &w.sync_out_right, d,
+                &w.sync_out_left, &w.sync_out_right, d, w.config.sync_norm,
             );
             for j in 0..d { d_act[j] += contrib[j]; }
         }
@@ -1847,7 +1860,7 @@ impl Brain for Ctm {
                 state.beta_action = vec![1.0f32; cfg.n_synch_action];
                 state.action_initialized = true;
                 let sa: Vec<f32> = (0..cfg.n_synch_action).map(|i|
-                    state.alpha_action[i] / state.beta_action[i].sqrt().max(1e-8)).collect();
+                    cfg.sync_norm.read(state.alpha_action[i], state.beta_action[i])).collect();
                 (sa, state.beta_action.clone())
             } else {
                 for i in 0..cfg.n_synch_action {
@@ -1856,7 +1869,7 @@ impl Brain for Ctm {
                     state.beta_action[i] = r_action[i] * state.beta_action[i] + 1.0;
                 }
                 let sa: Vec<f32> = (0..cfg.n_synch_action).map(|i|
-                    state.alpha_action[i] / state.beta_action[i].sqrt().max(1e-8)).collect();
+                    cfg.sync_norm.read(state.alpha_action[i], state.beta_action[i])).collect();
                 (sa, state.beta_action.clone())
             };
 
@@ -1885,7 +1898,7 @@ impl Brain for Ctm {
                 state.beta_out[i] = r_out[i] * state.beta_out[i] + 1.0;
             }
             let sync_out: Vec<f32> = (0..cfg.n_synch_out).map(|i|
-                state.alpha_out[i] / state.beta_out[i].sqrt().max(1e-8)).collect();
+                cfg.sync_norm.read(state.alpha_out[i], state.beta_out[i])).collect();
 
             let (pred, out_lin) = linear_forward_cached(&w.output_proj, &sync_out);
             let cert = super::forward::compute_certainty_pub(&pred);
@@ -1955,7 +1968,7 @@ impl Brain for Ctm {
             let d_sync_out: &[f32] = &d_sync_out_scratch;
 
             let d_from_sync_out = sync_backward(d_sync_out, &tc.activated_post, &tc.beta_out,
-                &w.sync_out_left, &w.sync_out_right, d);
+                &w.sync_out_left, &w.sync_out_right, d, w.config.sync_norm);
             for i in 0..d { d_activated[i] += d_from_sync_out[i]; }
 
             let d_trace = nlm_backward(&d_activated, &tc.nlm_cache,
@@ -1982,7 +1995,7 @@ impl Brain for Ctm {
             let d_sync_action: &[f32] = &d_sync_action_scratch;
 
             let d_from_sync_action = sync_backward(d_sync_action, &tc.activated_prev, &tc.beta_action,
-                &w.sync_action_left, &w.sync_action_right, d);
+                &w.sync_action_left, &w.sync_action_right, d, w.config.sync_norm);
 
             d_activated = vec![0.0f32; d];
             for i in 0..d {
@@ -2091,7 +2104,7 @@ pub fn backward_from_activated(
 ///
 /// Action sync: `alpha_t = r·alpha_{t-1} + pw_t`, `beta_t = r·beta_{t-1} + 1`
 /// (or `alpha_0 = pw_0, beta_0 = 1` on an initialising tick),
-/// `sync = alpha/sqrt(beta)`. The reverse carries both `dalpha` and `dbeta`;
+/// `sync = alpha/norm(beta)` ([`SyncNorm`](crate::SyncNorm)). The reverse carries both `dalpha` and `dbeta`;
 /// `beta` does not depend on activations but does on the decay parameter.
 pub fn backward_from_activated_bptt(
     w: &CtmWeights,
@@ -2145,11 +2158,12 @@ pub fn backward_from_activated_bptt(
     // Seed the out-sync recurrence from the final-tick readout gradient.
     if let (Some(ds), true) = (d_sync_out_final, k > 0) {
         let tc = &cache.tick_caches[k - 1];
+        let norm = cfg.sync_norm;
         for i in 0..n_o.min(ds.len()) {
-            let beta = tc.beta_out[i].max(1e-8);
-            let alpha = tc.sync_out[i] * beta.sqrt();
-            d_alpha_out_carry[i] = ds[i] / beta.sqrt();
-            d_beta_out_carry[i] = -0.5 * ds[i] * alpha / (beta * beta.sqrt());
+            let beta = tc.beta_out[i];
+            let alpha = norm.alpha_from_read(tc.sync_out[i], beta);
+            d_alpha_out_carry[i] = ds[i] * norm.d_alpha(beta);
+            d_beta_out_carry[i] = ds[i] * norm.d_beta(alpha, beta);
         }
     }
     let has_out_grad = d_sync_out_final.is_some();
@@ -2176,8 +2190,7 @@ pub fn backward_from_activated_bptt(
                 d_act_total[r] += a * tc.activated_post[l];
                 let (alpha_prev, beta_prev) = if tick > 0 {
                     let p = &cache.tick_caches[tick - 1];
-                    let b = p.beta_out[i].max(1e-8);
-                    (p.sync_out[i] * b.sqrt(), p.beta_out[i])
+                    (cfg.sync_norm.alpha_from_read(p.sync_out[i], p.beta_out[i]), p.beta_out[i])
                 } else {
                     (cache.alpha_out_in[i], cache.beta_out_in[i])
                 };
@@ -2231,10 +2244,10 @@ pub fn backward_from_activated_bptt(
         let init_tick = tick == 0 && cache.action_init_tick0;
         for i in 0..n_a {
             let ds = d_sync_action_scratch[i];
-            let beta = tc.beta_action[i].max(1e-8);
-            let sqrt_b = beta.sqrt();
-            let alpha = tc.sync_action[i] * sqrt_b;
-            let a = ds / sqrt_b + cache.r_action[i] * d_alpha_action_carry[i];
+            let norm = cfg.sync_norm;
+            let beta = tc.beta_action[i];
+            let alpha = norm.alpha_from_read(tc.sync_action[i], beta);
+            let a = ds * norm.d_alpha(beta) + cache.r_action[i] * d_alpha_action_carry[i];
             let (l, r) = (w.sync_action_left[i], w.sync_action_right[i]);
             d_activated_carry[l] += a * tc.activated_prev[r];
             d_activated_carry[r] += a * tc.activated_prev[l];
@@ -2243,12 +2256,11 @@ pub fn backward_from_activated_bptt(
                 d_alpha_action_carry[i] = 0.0;
                 d_beta_action_carry[i] = 0.0;
             } else {
-                let b = -0.5 * ds * alpha / (beta * sqrt_b)
+                let b = ds * norm.d_beta(alpha, beta)
                     + cache.r_action[i] * d_beta_action_carry[i];
                 let (alpha_prev, beta_prev) = if tick > 0 {
                     let p = &cache.tick_caches[tick - 1];
-                    let bp = p.beta_action[i].max(1e-8);
-                    (p.sync_action[i] * bp.sqrt(), p.beta_action[i])
+                    (norm.alpha_from_read(p.sync_action[i], p.beta_action[i]), p.beta_action[i])
                 } else {
                     (cache.alpha_action_in.get(i).copied().unwrap_or(0.0),
                      cache.beta_action_in.get(i).copied().unwrap_or(0.0))
@@ -2327,6 +2339,7 @@ mod backward_from_activated_gradcheck {
             memory_length: 4, deep_nlms: false, memory_hidden_dims: 0,
             out_dims: 3, n_random_pairing_self: 0, min_width: 2,
             exit_strategy: ExitStrategy::None, collect_trajectories: false, spatial: None,
+            sync_norm: crate::SyncNorm::Linear,
         }
     }
 
@@ -2338,7 +2351,12 @@ mod backward_from_activated_gradcheck {
     /// path is exercised (single-token makes softmax trivially [1.0]).
     #[test]
     fn cpu_backward_from_activated_matches_finite_difference() {
-        let cfg = gc_cfg();
+        bfa_fd(crate::SyncNorm::Linear);
+        bfa_fd(crate::SyncNorm::LegacySqrt);
+    }
+    fn bfa_fd(norm: crate::SyncNorm) {
+        let mut cfg = gc_cfg();
+        cfg.sync_norm = norm;
         let raw_input_dim = 6;
         let n_tokens = 3;
         let token_dim = raw_input_dim;
@@ -2388,7 +2406,7 @@ mod backward_from_activated_gradcheck {
                 let a = analytic[idx];
                 let abs_diff = (fd - a).abs();
                 let rel = abs_diff / fd.abs().max(a.abs()).max(1e-4);
-                eprintln!("bfa-gradcheck: {name}[{idx}] analytic={a:+.6e} fd={fd:+.6e} rel={rel:.3e} abs={abs_diff:.3e}");
+                eprintln!("bfa-gradcheck[{norm:?}]: {name}[{idx}] analytic={a:+.6e} fd={fd:+.6e} rel={rel:.3e} abs={abs_diff:.3e}");
                 if rel > TOL && abs_diff > ABS_FLOOR {
                     failures.push(format!("{name}[{idx}]: analytic={a:+e} fd={fd:+e} rel={rel:.3e}"));
                 }
@@ -2405,7 +2423,12 @@ mod backward_from_activated_gradcheck {
     /// Every probed group is checked as a directional derivative.
     #[test]
     fn cpu_backward_from_activated_bptt_full_state_fd() {
+        bptt_full_state_fd(crate::SyncNorm::Linear);
+        bptt_full_state_fd(crate::SyncNorm::LegacySqrt);
+    }
+    fn bptt_full_state_fd(norm: crate::SyncNorm) {
         let mut cfg = gc_cfg();
+        cfg.sync_norm = norm;
         cfg.iterations = 3;
         let raw_input_dim = 6;
         let n_tokens = 3;
@@ -2459,7 +2482,7 @@ mod backward_from_activated_gradcheck {
             let lm = loss_of(&wm);
             let fd = (lp - lm) / (2.0 * eps as f64);
             let rel = (a - fd).abs() / a.abs().max(fd.abs()).max(1e-3);
-            eprintln!("bptt-gradcheck: {name} analytic={a:+.6e} fd={fd:+.6e} rel={rel:.2e}");
+            eprintln!("bptt-gradcheck[{norm:?}]: {name} analytic={a:+.6e} fd={fd:+.6e} rel={rel:.2e}");
             if rel > 2e-2 { failures.push(format!("{name}: analytic {a} fd {fd} rel {rel}")); }
         }
         assert!(failures.is_empty(), "region BPTT disagrees with FD:\n  {}", failures.join("\n  "));

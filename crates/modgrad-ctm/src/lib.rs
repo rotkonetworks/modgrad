@@ -11,6 +11,8 @@
 pub mod rayon_shim;
 
 pub mod config;
+/// Sync read-out normalisation (`α/√β` legacy vs `α/β` CMM App. A.3).
+pub mod sync_norm;
 /// Fixed 2D sinusoidal positional encoding (no trainable params). Added
 /// in place to a flattened `[n_tokens × raw_dim]` spatial-token buffer so
 /// attention can recover token grid position.
@@ -84,6 +86,7 @@ pub mod monarch;
 pub mod logit_modulator;
 
 pub use config::CtmConfig;
+pub use sync_norm::SyncNorm;
 pub use weights::{CtmWeights, CtmState};
 pub use train::{Ctm, CtmGradients, CtmCache, RegionBackwardResult, train_step, backward_from_activated};
 pub use forward::{ctm_forward, CtmInput};
