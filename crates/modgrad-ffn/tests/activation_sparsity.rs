@@ -22,9 +22,25 @@ fn golden_cfg() -> FfnConfig {
     FfnConfig { vocab: 7, d_model: 16, hidden: 32, n_layers: 2, context: 16, gate_act: GateAct::Silu }
 }
 
+/// The pre-2026-10 init (`Linear::new(in, out)` seeds from `in ^ out`, so
+/// gate == up and every block is identical). Kept test-local so the golden
+/// hash keeps pinning the forward/backward/AdamW numerics bit-for-bit,
+/// independent of the (since fixed) init.
+fn legacy_init_weights(cfg: FfnConfig) -> FfnWeights {
+    use modgrad_compute::neuron::Linear;
+    let mut w = FfnWeights::new(cfg);
+    let (d, h) = (w.config.d_model, w.config.hidden);
+    for b in &mut w.blocks {
+        b.gate = Linear::new(d, h);
+        b.up = Linear::new(d, h);
+        b.down = Linear::new(h, d);
+    }
+    w
+}
+
 #[test]
 fn default_config_is_bit_identical() {
-    let mut w = FfnWeights::new(golden_cfg());
+    let mut w = legacy_init_weights(golden_cfg());
     let toks: Vec<usize> = (0..13).map(|i| (i * 5 + 3) % 7).collect();
     let (logits, cache) = ffn_forward(&w, &toks[..12]);
     let (_l, dl) = ffn_loss(&logits, &toks[1..]);
@@ -193,10 +209,12 @@ fn train_toy(gate: GateAct, opts: &FfnTrainOpts, steps: usize) -> (f32, f32, Spa
 #[test]
 fn l1_reduces_l0_on_small_run() {
     let (loss0, l0_base, _) = train_toy(GateAct::Relu, &FfnTrainOpts::default(), 300);
-    let opts = FfnTrainOpts { act_l1: 0.1, ..Default::default() };
+    // 0.3: calibrated on the distinct-seed FFN init (gate != up). The
+    // old identical-projection init reached the 20% cut at 0.1.
+    let opts = FfnTrainOpts { act_l1: 0.3, ..Default::default() };
     let (loss1, l0_l1, win) = train_toy(GateAct::Relu, &opts, 300);
     eprintln!("relu: coef 0 → loss {loss0:.3} L0 {l0_base:.1}/128; \
-               coef 0.1 → loss {loss1:.3} L0 {l0_l1:.1}/128 dead {:.2}", win.dead_frac());
+               coef 0.3 → loss {loss1:.3} L0 {l0_l1:.1}/128 dead {:.2}", win.dead_frac());
     assert!(l0_l1 < 0.8 * l0_base, "L1 should cut L0: {l0_base} → {l0_l1}");
     assert!(loss1.is_finite());
 }

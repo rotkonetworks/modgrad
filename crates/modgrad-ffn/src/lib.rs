@@ -106,13 +106,23 @@ pub struct FfnBlock {
 }
 
 impl FfnBlock {
+    /// Block with a fixed default seed. Prefer [`FfnBlock::new_seeded`]
+    /// when building several blocks so they are not identical.
     pub fn new(d_model: usize, hidden: usize) -> Self {
+        Self::new_seeded(d_model, hidden, 0)
+    }
+
+    /// He-init with a distinct RNG stream per projection, derived from
+    /// `seed`. (`Linear::new` seeds from `in ^ out`, which made gate == up
+    /// and every block in a stack identical.)
+    pub fn new_seeded(d_model: usize, hidden: usize, seed: u64) -> Self {
+        use modgrad_compute::neuron::mix_seed;
         Self {
             ln_gamma: vec![1.0; d_model],
             ln_beta: vec![0.0; d_model],
-            gate: Linear::new(d_model, hidden),
-            up: Linear::new(d_model, hidden),
-            down: Linear::new(hidden, d_model),
+            gate: Linear::new_seeded(d_model, hidden, mix_seed(seed, 1)),
+            up: Linear::new_seeded(d_model, hidden, mix_seed(seed, 2)),
+            down: Linear::new_seeded(hidden, d_model, mix_seed(seed, 3)),
         }
     }
 
@@ -148,7 +158,9 @@ impl FfnWeights {
         let embed: Vec<f32> = (0..config.vocab * d)
             .map(|_| (rng.next_f32() * 2.0 - 1.0) * bound).collect();
         let blocks: Vec<FfnBlock> = (0..config.n_layers)
-            .map(|_| FfnBlock::new(d, config.hidden)).collect();
+            .map(|l| FfnBlock::new_seeded(d, config.hidden,
+                modgrad_compute::neuron::mix_seed(42, 0x1000 + l as u64)))
+            .collect();
         let lm_head: Vec<f32> = (0..config.vocab * d)
             .map(|_| (rng.next_f32() * 2.0 - 1.0) * bound).collect();
 
@@ -1446,6 +1458,28 @@ impl ParamIter for FfnGradients {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Init must break symmetry: gate != up inside a block, and no two
+    /// blocks share weights. The old `Linear::new(in, out)` seeding
+    /// (`in ^ out`) made both false.
+    #[test]
+    fn init_projections_and_blocks_are_distinct() {
+        let cfg = FfnConfig { vocab: 4, d_model: 8, hidden: 16, n_layers: 3, context: 16, gate_act: GateAct::Silu };
+        let w = FfnWeights::new(cfg);
+        for (i, b) in w.blocks.iter().enumerate() {
+            assert_ne!(b.gate.weight, b.up.weight, "block {i}: gate == up");
+        }
+        for i in 0..w.blocks.len() {
+            for j in i + 1..w.blocks.len() {
+                assert_ne!(w.blocks[i].gate.weight, w.blocks[j].gate.weight, "blocks {i},{j} gate identical");
+                assert_ne!(w.blocks[i].up.weight, w.blocks[j].up.weight, "blocks {i},{j} up identical");
+                assert_ne!(w.blocks[i].down.weight, w.blocks[j].down.weight, "blocks {i},{j} down identical");
+            }
+        }
+        // Deterministic.
+        let w2 = FfnWeights::new(w.config.clone());
+        assert_eq!(w.blocks[1].up.weight, w2.blocks[1].up.weight);
+    }
 
     #[test]
     fn param_iter_visits_every_tensor_exactly_once() {
