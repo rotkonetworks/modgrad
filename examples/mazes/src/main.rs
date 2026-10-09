@@ -1941,7 +1941,9 @@ fn run_brain(
                     } else {
                         encoder.encode(&px)
                     };
-                    let (output, _) = RegionalBrain::forward(&w, RegionalBrain::init_state(&w), &input);
+                    // forward_cached, as in training, so the replay loss is the
+                    // training loss on the same weights (the cache is dropped).
+                    let (output, _, _) = RegionalBrain::forward_cached(&w, RegionalBrain::init_state(&w), &input);
                     let (loss, _) = loss_fn.compute(&output.predictions, &output.certainties, &route);
                     let n_correct = output.predictions.last().map_or(0, |pred| {
                         (0..n_scored.min(route.len())).filter(|&pos| {
