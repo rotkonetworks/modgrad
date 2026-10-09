@@ -52,6 +52,28 @@ fn merge_into_region_obs(slot: &mut Vec<f32>, projected: Vec<f32>) {
     }
 }
 
+/// Regions that a `receives_observation` connection targets. Under a router
+/// the connection synapses are bypassed, so these regions get the projected
+/// observation added to their routed input ([`add_router_observation`]).
+fn router_observation_targets(cfg: &RegionalConfig) -> Vec<bool> {
+    let mut t = vec![false; cfg.regions.len()];
+    for c in &cfg.connections { if c.receives_observation { t[c.to] = true; } }
+    t
+}
+
+/// Router path: add `obs_projected` to every observation-receiving region's
+/// routed input. (The router used to replace the connections without ever
+/// adding the observation, so router brains were input-independent.)
+fn add_router_observation(cfg: &RegionalConfig, routed: &mut [Vec<f32>], obs_projected: &[f32]) {
+    for (r, is_target) in router_observation_targets(cfg).into_iter().enumerate() {
+        if !is_target { continue; }
+        let slot = &mut routed[r];
+        if slot.is_empty() { *slot = obs_projected.to_vec(); continue; }
+        let n = slot.len().min(obs_projected.len());
+        for i in 0..n { slot[i] += obs_projected[i]; }
+    }
+}
+
 // ─── Unified token space ──────────────────────────────────
 
 // ── Token layout ──────────────────────────────────────────
@@ -402,7 +424,7 @@ impl RegionalRouter {
                 let mut indices: Vec<usize> = (0..n).collect();
                 let r = rng.as_mut().unwrap();
                 for idx in 0..k {
-                    let swap = idx + (r.next_u64() as usize % (n - idx));
+                    let swap = idx + r.below(n - idx);
                     indices.swap(idx, swap);
                 }
                 indices[..k].to_vec()
@@ -1945,9 +1967,9 @@ impl RegionalWeights {
         let total_neurons: usize = config.regions.iter().map(|r| r.d_model).sum();
         let n_sync = config.n_global_sync;
         let global_sync_left: Vec<usize> = (0..n_sync)
-            .map(|_| (rng.next_u64() as usize) % total_neurons).collect();
+            .map(|_| rng.below(total_neurons)).collect();
         let global_sync_right: Vec<usize> = (0..n_sync)
-            .map(|_| (rng.next_u64() as usize) % total_neurons).collect();
+            .map(|_| rng.below(total_neurons)).collect();
         let global_decay = vec![1.0f32; n_sync];
 
         // Output projection (head 0: next byte)
@@ -2511,18 +2533,10 @@ fn regional_forward_inner(
             let (routed, _cache) = router.forward(
                 outer_tick, &global_sync, &prev_outputs, false,
             );
-            // Routed inputs replace connection-based observations.
-            // Regions that need raw observation get it added.
-            let obs = routed;
-            for conn in &cfg.connections {
-                if conn.receives_observation {
-                    // Add observation signal to regions that need it
-                    for _v in obs_projected.iter() {
-                        // obs[conn.to] already has routed context; observation
-                        // was part of global sync — no separate concat needed
-                    }
-                }
-            }
+            // Routed inputs replace connection-based observations; regions
+            // that receive the observation get it added.
+            let mut obs = routed;
+            add_router_observation(cfg, &mut obs, &obs_projected);
             obs
         } else {
             // Fixed connections (backward compatible). Multiple incoming
@@ -2779,9 +2793,10 @@ pub fn regional_forward_with_service(
             let global_sync: Vec<f32> = (0..cfg.n_global_sync)
                 .map(|i| w.config.global_sync_norm.read(state.global_alpha[i], state.global_beta[i]))
                 .collect();
-            let (routed, _cache) = router.forward(
+            let (mut routed, _cache) = router.forward(
                 outer_tick, &global_sync, &prev_outputs, false,
             );
+            add_router_observation(cfg, &mut routed, &obs_projected);
             routed
         } else {
             (0..n_regions).into_par_iter().map(|r| {
@@ -3298,6 +3313,22 @@ fn regional_bptt(
             }
             for k in 0..n_sync_in.min(n_sync) {
                 d_gs_router[k] = rg.scratch_d_proj_input[k];
+            }
+            // The observation added to observation-receiving regions
+            // (`add_router_observation`) flows back into obs_proj.
+            for (r, is_target) in router_observation_targets(cfg).into_iter().enumerate() {
+                if !is_target || d_region_obs[r].is_empty() { continue; }
+                let (out_dim, in_dim) = (w.obs_proj.out_dim, w.obs_proj.in_dim);
+                if in_dim != obs.len() { continue; }
+                let d_y: Vec<f32> = d_region_obs[r].iter().copied()
+                    .chain(std::iter::repeat(0.0)).take(out_dim).collect();
+                for i in 0..out_dim { grads.obs_proj_db[i] += d_y[i]; }
+                ops::outer_product_acc(&d_y, obs, &mut grads.obs_proj_dw, out_dim, in_dim)
+                    .expect("obs_proj backward: outer_product_acc");
+                let mut d_x = vec![0.0f32; in_dim];
+                ops::matvec_t(&d_y, &w.obs_proj.weight, &mut d_x, out_dim, in_dim)
+                    .expect("obs_proj backward: matvec_t");
+                for (o, g) in d_observation.iter_mut().zip(&d_x) { *o += g; }
             }
         } else {
             for (ci, conn) in cfg.connections.iter().enumerate() {
@@ -4170,6 +4201,7 @@ fn regional_train_step_inner(
             for r in 0..n_regions {
                 region_obs[r] = routed[r].clone();
             }
+            add_router_observation(cfg, &mut region_obs, &obs_projected);
         } else {
             for (ci, conn) in cfg.connections.iter().enumerate() {
                 let mut src = Vec::new();
@@ -7780,6 +7812,7 @@ impl RegionalBrain {
                 for r in 0..n_regions {
                     region_obs[r] = routed[r].clone();
                 }
+                add_router_observation(cfg, &mut region_obs, &obs_projected);
             } else {
                 for (ci, conn) in cfg.connections.iter().enumerate() {
                     let mut src = Vec::new();
@@ -8019,6 +8052,7 @@ impl modgrad_traits::Brain for RegionalBrain {
                 for r in 0..n_regions {
                     region_obs[r] = routed[r].clone();
                 }
+                add_router_observation(cfg, &mut region_obs, &obs_projected);
             } else {
                 for (ci, conn) in cfg.connections.iter().enumerate() {
                     let mut src = Vec::new();
@@ -8714,14 +8748,9 @@ mod tests {
     /// (rules out degenerate constant / zero-fill memory).
     ///
     /// Pinned to the pre-sink semantics (`AttnSink::Off`, `LegacySqrt`) it was
-    /// written against. KNOWN ISSUE found while adding the sink: in
-    /// `regional_forward_inner` the router branch (`eight_region` has a
-    /// router) never feeds the observation to any region (its
-    /// `receives_observation` loop body is empty), so a single step is
-    /// exactly input-independent; the content dependence this test sees over
-    /// 19 steps does not come from the observation path, and with the sink on
-    /// it vanishes (rel L2 = 0). Not fixed here: it is a router bug, separate
-    /// from the CMM work.
+    /// written against. Content dependence comes through the observation
+    /// path: the router branch used to drop the observation entirely (fixed,
+    /// `add_router_observation`; see tests/router_observation.rs).
     #[test]
     fn episodic_memory_is_content_dependent() {
         let mut cfg = RegionalConfig::eight_region(16, 256, 2);

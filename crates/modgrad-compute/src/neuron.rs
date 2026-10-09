@@ -1360,9 +1360,20 @@ pub struct SimpleRng(u64);
 impl SimpleRng {
     pub fn new(seed: u64) -> Self { Self(seed.wrapping_add(1)) }
 
+    /// Raw LCG state. **Do not take `% n` of this**: the low k bits of an
+    /// LCG cycle with period 2^k, so `next_u64() % 32` walks a fixed
+    /// permutation of 0..32 instead of drawing at random (this made every
+    /// CTM region's sync pairs self-pairs). Use [`Self::below`].
     pub fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         self.0
+    }
+
+    /// Uniform in `0..n` from the high 32 bits (multiply-shift). Consumes
+    /// exactly one `next_u64`, like the `% n` it replaces.
+    pub fn below(&mut self, n: usize) -> usize {
+        assert!(n > 0 && n <= u32::MAX as usize, "SimpleRng::below: n = {n}");
+        (((self.next_u64() >> 32) * n as u64) >> 32) as usize
     }
 
     pub fn next_f32(&mut self) -> f32 {

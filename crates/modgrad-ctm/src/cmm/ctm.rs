@@ -64,8 +64,8 @@ impl<M: WorkingMemory> Ctm<M> {
         let decay = store.add("ctm.sync.decay", 1, ns, Init::Zeros, rng);
         let out_w = store.add("ctm.out.w", cfg.out_dims, ns, Init::Normal(1.0 / (ns as f32).sqrt()), rng);
         let out_b = store.add("ctm.out.b", 1, cfg.out_dims, Init::Zeros, rng);
-        let pairs_l = (0..ns).map(|_| (rng.next_u64() % d as u64) as usize).collect();
-        let pairs_r = (0..ns).map(|_| (rng.next_u64() % d as u64) as usize).collect();
+        let pairs_l = (0..ns).map(|_| rng.below(d)).collect();
+        let pairs_r = (0..ns).map(|_| rng.below(d)).collect();
         let mem = M::build(mem_cfg, d, ms, store, rng);
         Ctm { cfg, mem, syn_w, syn_b, z0, a0, nlm1_w, nlm1_b, nlm2_w, nlm2_b, decay, out_w, out_b, pairs_l, pairs_r }
     }
@@ -191,7 +191,7 @@ mod tests {
             let mut probe = SimpleRng::new(3);
             let mut worst = 0.0f32;
             for _ in 0..40 {
-                let i = (probe.next_u64() % store.data.len() as u64) as usize;
+                let i = probe.below(store.data.len());
                 // 1e-3: `cmm.b0` (~0.01) and the zero-init sink pass through
                 // layer norm near zero variance, so 1e-2 is all curvature
                 // (b0[6]: fd 0.26 at 1e-2, 0.80 at 3e-3, matches 0.86 at 1e-3).

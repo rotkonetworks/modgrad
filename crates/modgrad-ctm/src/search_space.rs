@@ -431,7 +431,7 @@ fn d_model_lower_band() -> &'static [usize] {
 }
 
 fn pick<T: Copy>(rng: &mut SimpleRng, grid: &[T]) -> T {
-    let idx = (rng.next_u64() as usize) % grid.len();
+    let idx = rng.below(grid.len());
     grid[idx]
 }
 

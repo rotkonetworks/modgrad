@@ -48,7 +48,10 @@ fn sync_magnitude_linear_bounded_legacy_grows_sqrt_t() {
     // Linear: bounded and roughly constant from 8 to 512 ticks (64×).
     let (lmin, lmax) = lin.iter().fold((f32::MAX, 0.0f32), |(a, b), &x| (a.min(x), b.max(x)));
     assert!(lmax / lmin < 1.5, "Linear sync magnitude drifts with ticks: {lin:?}");
-    // LegacySqrt: grows ~√K. 64× more ticks ⇒ ≈8× larger (allow 6–10×).
-    let growth = leg[3] / leg[0];
-    assert!((6.0..10.0).contains(&growth), "LegacySqrt growth 8→512 ticks = {growth:.2}, expected ≈8 (√64)");
+    // LegacySqrt: grows ~√K once past the start-up transient. Measured from
+    // 32 ticks: 16× more ticks ⇒ ≈4× larger (allow 3–5×). (8 ticks is still
+    // in the transient with random cross-neuron pairs: Legacy/√K = 0.031,
+    // 0.038, 0.041, 0.042 at 8/32/128/512.)
+    let growth = leg[3] / leg[1];
+    assert!((3.0..5.0).contains(&growth), "LegacySqrt growth 32→512 ticks = {growth:.2}, expected ≈4 (√16)");
 }

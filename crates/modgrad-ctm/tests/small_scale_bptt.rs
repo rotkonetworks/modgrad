@@ -41,7 +41,11 @@ fn small_ctm_bptt_converges() {
     let clip = 5.0;
     let mut losses = Vec::new();
 
-    for epoch in 0..200 {
+    // 400 epochs: with genuinely random sync pairs (they used to be all
+    // self-pairs, see tests/sync_pair_probe.rs) the 8-pair readout starts
+    // slower — 2/4 at epoch 200, 4/4 by 400, loss 0.0035 by 800.
+    let ep = 400usize;
+    for epoch in 0..ep {
         let mut epoch_loss = 0.0;
         let mut correct = 0;
 
@@ -56,14 +60,14 @@ fn small_ctm_bptt_converges() {
         epoch_loss /= examples.len() as f32;
         losses.push(epoch_loss);
 
-        if epoch % 50 == 0 || epoch == 199 {
+        if epoch % 50 == 0 || epoch == ep - 1 {
             eprintln!("  epoch {epoch:3}: loss={epoch_loss:.4} acc={correct}/{}", examples.len());
         }
     }
 
     // Loss should decrease
     let first_10: f32 = losses[..10].iter().sum::<f32>() / 10.0;
-    let last_10: f32 = losses[190..].iter().sum::<f32>() / 10.0;
+    let last_10: f32 = losses[ep - 10..].iter().sum::<f32>() / 10.0;
     eprintln!("  first 10 avg: {first_10:.4}, last 10 avg: {last_10:.4}");
     assert!(last_10 < first_10, "loss should decrease: first={first_10:.4} last={last_10:.4}");
 

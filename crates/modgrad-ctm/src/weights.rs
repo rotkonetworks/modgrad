@@ -889,7 +889,7 @@ impl CtmState {
 }
 
 fn random_indices(max: usize, count: usize, rng: &mut SimpleRng) -> Vec<usize> {
-    (0..count).map(|_| (rng.next_u64() as usize) % max).collect()
+    (0..count).map(|_| rng.below(max)).collect()
 }
 
 #[cfg(test)]

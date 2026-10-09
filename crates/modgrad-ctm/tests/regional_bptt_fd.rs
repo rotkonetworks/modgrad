@@ -329,12 +329,24 @@ fn fd_check(path: Path, ticks: usize, v: Variant) -> Vec<GroupResult> {
             });
             loss(path, &wp, &dp)
         };
-        let eps = eps_override.unwrap_or_else(|| (2e-3 / a.abs().max(1e-9)).clamp(1e-4, 4e-3) as f32);
-        let d_h = (perturbed(1.0, eps) - perturbed(-1.0, eps)) / (2.0 * eps as f64);
-        let d_2h = (perturbed(1.0, 2.0 * eps) - perturbed(-1.0, 2.0 * eps)) / (4.0 * eps as f64);
-        let fd = (4.0 * d_h - d_2h) / 3.0;
+        let base = eps_override.unwrap_or_else(|| (2e-3 / a.abs().max(1e-9)).clamp(1e-4, 4e-3) as f32);
         let floor = if v.1 == AttnSink::LearnedKey { FD_FLOOR_SINK } else { FD_FLOOR };
-        out.push(GroupResult { name: name.clone(), analytic: a, fd, floor });
+        // Step ladder: no single f32 step suits every group — large steps
+        // cross kinks/curvature (e.g. conn3.w at 3 ticks: fd -1.95 at the
+        // base step, 0.898 at 1e-3, matches 0.853 at <= 3e-4), small steps
+        // drown in rounding on other groups. A correct gradient matches at
+        // SOME step; a wrong one matches at none. Keep the best.
+        let ladder: &[f32] = if eps_override.is_some() { &[1.0] } else { &[1.0, 0.5, 0.25, 0.0625] };
+        let mut best: Option<GroupResult> = None;
+        for &f in ladder {
+            let eps = base * f;
+            let d_h = (perturbed(1.0, eps) - perturbed(-1.0, eps)) / (2.0 * eps as f64);
+            let d_2h = (perturbed(1.0, 2.0 * eps) - perturbed(-1.0, 2.0 * eps)) / (4.0 * eps as f64);
+            let fd = (4.0 * d_h - d_2h) / 3.0;
+            let r = GroupResult { name: name.clone(), analytic: a, fd, floor };
+            if best.as_ref().map_or(true, |b| r.rel() < b.rel()) { best = Some(r); }
+        }
+        out.push(best.unwrap());
         off += len;
     }
     out
