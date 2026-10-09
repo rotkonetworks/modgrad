@@ -47,5 +47,14 @@ A `WorkingMemory` that bridges glimpses. The name is earned only by the properti
 
 **Earned-name test (gate):** with memory, glimpse-prediction error falls as a scene is explored and stays low on revisits; ablating the memory makes revisits as surprising as first looks.
 
-## 4. Order
+## 4. Depth: a consequence of prediction, not a head
+
+Depth is learned by predicting the next view from the brain's own motion (Monodepth-style self-supervision): predict depth + ego-motion, warp the last view, penalise the mismatch. That is the predictive `Glimpse` with a 3D model inside it.
+
+- **Metric scale comes from action:** monocular depth is scale-ambiguous; an agent that knows how far it moved (it chose the action) gets absolute scale. *Motivation:* humans calibrate depth through motion parallax and reaching.
+- **No retina/V1–V4 for this:** fixed filters don't learn geometry. Early vision = a frozen encoder, or features learned by this prediction loss.
+- **Baseline / bootstrap:** a frozen depth expert (e.g. Depth Anything V2 small) on the bus.
+- **Evaluation:** synthetic worlds first (exact depth from the renderer, used only to check, never to train). Real world: Pumpire (arXiv 2610.12423; tape-measured point-pair distances, needs depth + intrinsics, report normal/challenging splits, AE/RE/δ1.05 and cross-view RSD).
+
+## 5. Order
 `SyncNorm::Linear` + sink (`feat/cmm` part 1) → CMM `WorkingMemory` + reproduction gate → Split vs Shared study (§2) → `TranssaccadicMemory` on a synthetic glimpse world (objects + occluders, rendered frames) → video bank with Sheaf consistency.
