@@ -47,3 +47,22 @@ fn bridge_grads_match_directional_fd_tiny() {
     assert!(report.iter().all(|r| r.3 < 2e-2), "gradcheck failed");
 }
 
+
+#[test]
+#[ignore]
+fn bench_block_at_smollm3_width() {
+    if !have_gpu() { return; }
+    let cfg = GatedXAttnConfig { lm_dim: 2048, enc_dim: 256, num_heads: 4, head_dim: 64, norm_eps: 1e-6 };
+    let mut b = GatedXAttn::new(cfg, 1, 0.5).unwrap();
+    let rows = 20;
+    let mut y: Vec<f32> = (0..rows * 2048).map(|i| ((i % 17) as f32 - 8.0) * 0.1).collect();
+    let enc: Vec<f32> = (0..64 * 256).map(|i| ((i % 13) as f32 - 6.0) * 0.1).collect();
+    let _ = b.forward(&mut y.clone(), &enc, false).unwrap(); // warm-up
+    let t = std::time::Instant::now();
+    let s = b.forward(&mut y, &enc, true).unwrap().unwrap();
+    let tf = t.elapsed().as_secs_f32();
+    let t = std::time::Instant::now();
+    let mut dy = y.clone();
+    b.backward(&mut dy, &s, None).unwrap();
+    eprintln!("one block, {rows} rows x 64 enc: fwd {:.1} ms, bwd {:.1} ms", tf * 1e3, t.elapsed().as_secs_f32() * 1e3);
+}
