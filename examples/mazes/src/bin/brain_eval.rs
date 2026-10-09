@@ -249,7 +249,11 @@ fn main() {
             let mazes = &set.mazes;
             let nn = mazes.len();
             let dists: Vec<f32> = mazes.iter().map(|m| m.path_length as f32).collect();
-            println!("  [{tag}] mean path length {:.1}", dists.iter().sum::<f32>() / nn as f32);
+            let mut cls = [0usize; N_DIRECTIONS];
+            for m in mazes { cls[m.route[0]] += 1; }
+            let maj = *cls.iter().max().unwrap();
+            println!("  [{tag}] mean path length {:.1}; majority-class first move {}",
+                dists.iter().sum::<f32>() / nn as f32, hygiene::fmt_rate(maj, nn));
             for it in [vin_base.config.iters, iters_scaled] {
                 let mut v = vin_base.clone();
                 v.config.iters = it;
