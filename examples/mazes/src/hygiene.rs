@@ -32,6 +32,30 @@ pub struct MeasureCfg {
     /// Eval seed domain (the historical constant, now applied to whichever
     /// eval generator is selected).
     pub eval_seed: u64,
+    /// Weight-init policy for the trained model.
+    pub init: InitChoice,
+}
+
+/// `--init`: how the run seed reaches weight initialisation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitChoice {
+    /// Historical seed-independent init (reproduces old results).
+    Legacy,
+    /// Seed-dependent; identically-shaped regions stay clones (default).
+    Symmetric,
+    /// Seed-dependent; every region/connection distinct.
+    Decorrelated,
+}
+
+impl InitChoice {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "legacy" => Some(Self::Legacy),
+            "symmetric" | "seeded" => Some(Self::Symmetric),
+            "decorrelated" => Some(Self::Decorrelated),
+            _ => None,
+        }
+    }
 }
 
 impl Default for MeasureCfg {
@@ -42,6 +66,7 @@ impl Default for MeasureCfg {
             min_path: crate::maze_gen::DEFAULT_MIN_PATH,
             allow_contaminated: false,
             eval_seed: 0xE7A1_5EED,
+            init: InitChoice::Symmetric,
         }
     }
 }

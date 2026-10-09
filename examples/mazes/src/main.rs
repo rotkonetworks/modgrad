@@ -261,6 +261,18 @@ fn main() {
     // agent's own cell, no global pooling). Keeps the legacy readout intact.
     let mut vin_readout = false;
 
+    // ── Measurement hygiene (see hygiene.rs) ──
+    // --generator wilson|wilson-corners|legacy : training-stream generator
+    //   (default wilson; `legacy` reproduces the historical DFS stream).
+    // --eval-generator G : held-out generator (default = --generator).
+    // --min-path N       : min start→goal path for wilson endpoints.
+    // --allow-contaminated : reproduce an old eval protocol verbatim even if
+    //   it overlaps training (overlap is still counted and printed).
+    // --init legacy|symmetric|decorrelated (--legacy-init = --init legacy):
+    //   how the run seed reaches weight init (default symmetric).
+    let mut mcfg = hygiene::MeasureCfg::default();
+    let mut eval_gen_set = false;
+
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -316,12 +328,34 @@ fn main() {
             "--probe-samples" => { probe_samples = args[i+1].parse().unwrap(); i += 2; }
             "--vin-readout" => { vin_readout = true; i += 1; }
             "--export" => { export_dir = Some(args[i+1].clone()); i += 2; }
+            "--generator" => {
+                mcfg.generator = Generator::parse(&args[i+1])
+                    .unwrap_or_else(|| { eprintln!("--generator: expected legacy|wilson|wilson-corners"); std::process::exit(2) });
+                i += 2;
+            }
+            "--eval-generator" => {
+                mcfg.eval_gen = Generator::parse(&args[i+1])
+                    .unwrap_or_else(|| { eprintln!("--eval-generator: expected legacy|wilson|wilson-corners"); std::process::exit(2) });
+                eval_gen_set = true;
+                i += 2;
+            }
+            "--min-path" => { mcfg.min_path = args[i+1].parse().unwrap(); i += 2; }
+            "--allow-contaminated" => { mcfg.allow_contaminated = true; i += 1; }
+            "--init" => {
+                mcfg.init = hygiene::InitChoice::parse(&args[i+1])
+                    .unwrap_or_else(|| { eprintln!("--init: expected legacy|symmetric|decorrelated"); std::process::exit(2) });
+                i += 2;
+            }
+            "--legacy-init" => { mcfg.init = hygiene::InitChoice::Legacy; i += 1; }
             "--help" | "-h" => {
                 eprintln!("Usage: mazes [--size N] [--ticks N] [--steps N] [--route-len N]");
                 eprintln!("             [--d-model N] [--lr F] [--batch N] [--no-adaptive]");
                 eprintln!("             [--imagination] [--brain] [--pain] [--plural] [--csv]");
                 eprintln!("             [--cereb-size N] [--frozen-cereb]");
                 eprintln!("             [--dream-epochs N] [--lsd-integration F (default 1.0)]");
+                eprintln!("             [--generator legacy|wilson|wilson-corners] [--eval-generator G]");
+                eprintln!("             [--min-path N] [--allow-contaminated]");
+                eprintln!("             [--init legacy|symmetric|decorrelated] [--legacy-init]");
                 return;
             }
             _ => { i += 1; }
@@ -329,6 +363,20 @@ fn main() {
     }
 
     let maze_size = maze_size | 1;
+
+    if !eval_gen_set { mcfg.eval_gen = mcfg.generator; }
+    // A fixed train bank with no test bank used to evaluate silently on the
+    // TRAIN bank. That is never a held-out number: refuse.
+    if train_bank_path.is_some() && test_bank_path.is_none() {
+        eprintln!("error: --load-mazes (train bank) requires --load-mazes-test (held-out bank); \
+                   evaluating on the training bank is not a held-out measurement.");
+        std::process::exit(2);
+    }
+    eprintln!("[measure] train generator={} eval generator={} min_path={} init={:?} seed={seed}{}",
+        mcfg.generator.name(), mcfg.eval_gen.name(), mcfg.min_path, mcfg.init,
+        if mcfg.allow_contaminated { " ALLOW-CONTAMINATED" } else { "" });
+    hygiene::set_measure_cfg(mcfg.clone());
+    if let Some(ref p) = test_bank_path { let _ = TEST_BANK_LABEL.set(p.clone()); }
 
     // Pixel rendering mode is a one-time process-wide setting. The
     // helper `render_input(&maze)` dispatches to `render_maze_sdf` if
@@ -395,7 +443,7 @@ fn main() {
         let mut pretrain_rng = MazeRng::new(seed ^ 0xA5A5);
         let mut bank: Vec<Vec<f32>> = Vec::with_capacity(hebbian_samples);
         while bank.len() < hebbian_samples {
-            let m = generate_maze_legacy(maze_size, &mut pretrain_rng);
+            let m = generate(mcfg.generator, maze_size, &mut pretrain_rng, mcfg.min_path);
             if m.path_length < 3 { continue; }
             bank.push(render_input(&m));
         }
@@ -467,7 +515,10 @@ fn main() {
         spatial: None,
     };
 
-    let mut w = CtmWeights::new(cfg, token_dim);
+    let mut w = match mcfg.init {
+        hygiene::InitChoice::Legacy => CtmWeights::new(cfg, token_dim),
+        _ => CtmWeights::new_seeded(cfg, token_dim, modgrad_compute::neuron::mix_seed(seed, 0x1417)),
+    };
     eprintln!("Brain: d_model={d_model} d_input={} ticks={ticks} out={out_dims} params={}",
         w.config.d_input, w.n_params());
 
@@ -485,7 +536,24 @@ fn main() {
     // ── Training ──
     let t_train_start = std::time::Instant::now();
     let budget = budget_secs.map(std::time::Duration::from_secs);
-    let mut rng = MazeRng::new(seed);
+    // Held-out sets (ID + optional OOD) are built BEFORE training, hash-
+    // disjoint from a replay of the training stream, and the training stream
+    // then refuses any eval maze. Fails here if that can't be done.
+    let train_hashes = hygiene::stream_hashes(mcfg.generator, maze_size, mcfg.min_path,
+        seed, steps * batch_size);
+    // Under --allow-contaminated the old per-run seeds (seed+999 / seed+1999)
+    // are reproduced verbatim; otherwise the fixed eval domain is used.
+    let (id_seed, ood_seed) = if mcfg.allow_contaminated { (seed + 999, seed + 1999) }
+        else { (mcfg.eval_seed, mcfg.eval_seed ^ 0x00D) };
+    let id_set = make_eval_set(&mcfg, maze_size, 200, id_seed, &train_hashes);
+    let ood_set = if ood_size > 0 && (ood_size | 1) != maze_size {
+        // OOD size: the training stream never produces this size, but keep
+        // the same report shape (overlap is trivially 0).
+        Some(make_eval_set(&mcfg, ood_size | 1, 200, ood_seed, &Default::default()))
+    } else { None };
+    let mut excl = id_set.hashes();
+    if let Some(ref o) = ood_set { excl.extend(o.hashes()); }
+    let mut stream = hygiene::TrainStream::new(mcfg.generator, maze_size, mcfg.min_path, seed, excl);
     let mut loss_history = Vec::new();
     let mut acc_history = Vec::new();
     let mut step = 0usize;
@@ -544,7 +612,7 @@ fn main() {
         let mut batch_valid = 0usize;
 
         for _ in 0..batch_size {
-            let maze = generate_maze_legacy(maze_size, &mut rng);
+            let maze = stream.next_maze();
             if maze.path_length < 3 { continue; }
 
             // Encode: pixels → TokenInput (bypasses retina if --no-retina)
@@ -654,18 +722,20 @@ fn main() {
 
     // ── Evaluation ──
     let training_seconds = t_train_start.elapsed().as_secs_f32();
-    eprintln!("\n--- Evaluation (200 mazes, size={maze_size}) ---");
-    let id_stats = eval(&w, &encoder, loss_fn, maze_size, route_len, seed + 999,
+    eprintln!("\n--- Evaluation ({} mazes, size={maze_size}) ---", id_set.mazes.len());
+    eprintln!("{}  [training draws refused as eval mazes: {}]", id_set.report_line(), stream.skipped);
+    let id_stats = eval(&w, &encoder, loss_fn, &id_set.mazes, route_len,
          autoresearch_summary, training_seconds, step, w.n_params());
 
     // ── OOD evaluation: larger mazes than training, same brain weights ──
     // The Hoel generalization test: if regularization (dreams, etc.) helps,
     // the gap between in-distribution and OOD accuracy should shrink.
-    if ood_size > 0 && ood_size != maze_size {
-        let ood_size = ood_size | 1;
-        eprintln!("\n--- OOD Evaluation (200 mazes, size={ood_size}) ---");
+    if let Some(ref ood_set) = ood_set {
+        let ood_size = ood_set.size;
+        eprintln!("\n--- OOD Evaluation ({} mazes, size={ood_size}) ---", ood_set.mazes.len());
+        eprintln!("{}", ood_set.report_line());
         let ood_encoder = make_encoder(ood_size, ood_size);
-        let ood_stats = eval(&w, &ood_encoder, loss_fn, ood_size, route_len, seed + 1999,
+        let ood_stats = eval(&w, &ood_encoder, loss_fn, &ood_set.mazes, route_len,
              false, training_seconds, step, w.n_params());
         eprintln!("\n--- Generalization gap (ID={maze_size} → OOD={ood_size}) ---");
         eprintln!("First step:  ID={:.1}% OOD={:.1}% gap={:.1} pp",
@@ -834,15 +904,46 @@ struct EvalStats {
     avg_prefix: f32,
 }
 
+/// Map `--init` to the SDK's init policy, keyed by the run seed.
+fn regional_init(c: hygiene::InitChoice, seed: u64) -> modgrad_ctm::graph::RegionalInit {
+    use modgrad_ctm::graph::RegionalInit;
+    match c {
+        hygiene::InitChoice::Legacy => RegionalInit::Legacy,
+        hygiene::InitChoice::Symmetric => RegionalInit::Symmetric(seed),
+        hygiene::InitChoice::Decorrelated => RegionalInit::Decorrelated(seed),
+    }
+}
+
+static TEST_BANK_LABEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+fn test_bank_path_label() -> String {
+    TEST_BANK_LABEL.get().cloned().unwrap_or_else(|| "test-bank".into())
+}
+
+/// Build the held-out set for one size: clean (hash-disjoint from `train`)
+/// by default; the exact old protocol under --allow-contaminated. Prints the
+/// hygiene line and exits(2) on contamination unless explicitly allowed.
+fn make_eval_set(
+    mcfg: &hygiene::MeasureCfg, size: usize, n: usize, eval_seed: u64,
+    train: &std::collections::HashSet<u64>,
+) -> hygiene::EvalSet {
+    let set = if mcfg.allow_contaminated {
+        hygiene::build_raw_eval(mcfg.eval_gen, size, mcfg.min_path, n, eval_seed, train)
+    } else {
+        hygiene::build_clean_eval(mcfg.eval_gen, size, mcfg.min_path, n, eval_seed, train)
+            .unwrap_or_else(|e| { eprintln!("[eval-hygiene] FATAL: {e}"); std::process::exit(2) })
+    };
+    hygiene::enforce(&set, mcfg.allow_contaminated);
+    set
+}
+
 fn eval(
     w: &CtmWeights, encoder: &VisualCortex, _loss_fn: &dyn LossFn<Target = [usize]>,
-    maze_size: usize, route_len: usize, seed: u64,
+    mazes: &[Maze], route_len: usize,
     autoresearch_summary: bool, training_seconds: f32,
     num_steps: usize, num_params: usize,
 ) -> EvalStats {
     let t_eval_start = std::time::Instant::now();
-    let mut rng = MazeRng::new(seed);
-    let n_eval = 200;
+    let maze_size = mazes.first().map(|m| m.grid_size).unwrap_or(0);
     let mut first_correct = 0usize;
     let mut route_correct = 0usize;
     let mut route_total = 0usize;
@@ -850,8 +951,8 @@ fn eval(
     let mut total_ticks = 0usize;
     let mut n_valid = 0usize;
 
-    for _ in 0..n_eval {
-        let maze = generate_maze_legacy(maze_size, &mut rng);
+    for maze in mazes {
+        let maze = maze.clone();
         if maze.path_length < 3 { continue; }
 
         let pixels = render_input(&maze);
@@ -1034,7 +1135,8 @@ fn run_rl(
     let genome = Genome::blank_slate(maze_size, maze_size, out_dims, ticks);
     let ExpressedBrain { cortex, config } = genome.express();
     let encoder = cortex;
-    let mut w = RegionalWeights::new(config);
+    let mcfg = hygiene::measure_cfg();
+    let mut w = RegionalWeights::new_with_init(config, regional_init(mcfg.init, seed));
     w.print_summary();
 
     // Neuromodulated three-factor plasticity (opt-in, `--three-factor`).
@@ -1091,7 +1193,7 @@ fn run_rl(
     eprintln!("RL: closed-loop REINFORCE — {maze_size}x{maze_size}, ticks={ticks}, lr={lr}, steps={steps}");
 
     for step in 1..=steps {
-        let maze = generate_maze_legacy(maze_size, &mut rng);
+        let maze = generate(mcfg.generator, maze_size, &mut rng, mcfg.min_path);
         if maze.path_length < 3 { continue; }
         let goal = maze.end;
         let dist = rl_dist(&maze);
@@ -1322,8 +1424,8 @@ fn train_brain_batched(
     w: &mut RegionalWeights,
     encoder: &VisualCortex,
     loss_fn: &dyn LossFn<Target = [usize]>,
-    steps: usize, batch_size: usize, route_len: usize, maze_size: usize,
-    lr: f32, seed: u64, budget: Option<std::time::Duration>,
+    steps: usize, batch_size: usize, route_len: usize,
+    lr: f32, stream: &mut hygiene::TrainStream, budget: Option<std::time::Duration>,
 ) {
     use modgrad_ctm::graph::{RegionalWeightsTyped, RegionalAdamWTyped, RegionalGradientsTyped};
     use modgrad_device::backend::tensor::{Cpu, Tensor as TensorG};
@@ -1338,7 +1440,6 @@ fn train_brain_batched(
     let n_sync = typed.config.n_global_sync;
     let raw_obs_dim = typed.config.raw_obs_dim;
     let od = typed.config.out_dims;
-    let mut rng = MazeRng::new(seed);
     let t_start = std::time::Instant::now();
     eprintln!("[batched] typed GEMM training: batch={batch_size} raw_obs={raw_obs_dim} out_dims={od}");
 
@@ -1350,7 +1451,7 @@ fn train_brain_batched(
         let mut obs_flat: Vec<f32> = Vec::with_capacity(batch_size * raw_obs_dim);
         let mut routes: Vec<Vec<usize>> = Vec::with_capacity(batch_size);
         while routes.len() < batch_size {
-            let maze = generate_maze_legacy(maze_size, &mut rng);
+            let maze = stream.next_maze();
             if maze.path_length < 3 { continue; }
             let input = encoder.encode(&render_input(&maze));
             // The flat regional brain consumes obs via `obs_proj` (in_dim =
@@ -1557,7 +1658,14 @@ fn run_brain(
     // through their distinct connections during training), so
     // de-correlating the init hurts at this horizon. Keep `new_seeded`
     // for seed-variation experiments only.
-    let mut w = RegionalWeights::new(cfg);
+    //
+    // 2026-10: the default is now `--init symmetric`: still shape-keyed (the
+    // four cortical regions remain identical clones, preserving the prior
+    // above) but derived from the run seed, so multi-seed runs vary the init
+    // and not only the data order. `--init legacy` reproduces the old
+    // seed-independent bytes; `--init decorrelated` is `new_seeded`.
+    let mcfg = hygiene::measure_cfg();
+    let mut w = RegionalWeights::new_with_init(cfg, regional_init(mcfg.init, seed));
 
     // Frozen cerebellum: RandomExpansion as biological cerebellar model
     let mut frozen_model: Option<modgrad_ctm::cerebellum::RandomExpansion> = if frozen_cereb {
@@ -1594,7 +1702,29 @@ fn run_brain(
     }
 
     let mut opt = RegionalAdamW::new(&w).with_lr(lr).with_clip(5.0);
-    let mut rng = MazeRng::new(seed);
+
+    // ── Held-out set, built hash-disjoint from the training stream ──
+    // Training hashes: the whole train bank, or a replay of the first
+    // steps×batch draws of the online stream (same RNG the loop uses). The
+    // eval set rejects those; the stream then refuses any eval maze (counted),
+    // so disjointness holds even if the loop draws more than the replay.
+    let eval_n: usize = std::env::var("EVAL_N").ok()
+        .and_then(|s| s.parse().ok()).unwrap_or(1000);
+    let train_hashes = match train_bank {
+        Some(ref bank) => hygiene::hashes_of(bank),
+        None => hygiene::stream_hashes(mcfg.generator, maze_size, mcfg.min_path,
+            seed, steps * batch_size),
+    };
+    let eval_set = match (test_bank, test_bank_path_label()) {
+        (Some(tb), label) => {
+            let set = hygiene::bank_eval(tb, &label, &train_hashes);
+            hygiene::enforce(&set, mcfg.allow_contaminated);
+            set
+        }
+        (None, _) => make_eval_set(&mcfg, maze_size, eval_n, mcfg.eval_seed, &train_hashes),
+    };
+    let mut stream = hygiene::TrainStream::new(mcfg.generator, maze_size, mcfg.min_path,
+        seed, eval_set.hashes());
     let mut loss_history = Vec::new();
     let mut acc_history = Vec::new();
 
@@ -1714,7 +1844,7 @@ fn run_brain(
         && !multiscale && !pain_mode && train_bank.is_none();
     if use_batched {
         train_brain_batched(&mut w, &encoder, loss_fn, steps, batch_size,
-            route_len, maze_size, lr, seed, budget);
+            route_len, lr, &mut stream, budget);
         steps_completed = steps;
     } else {
     for step in 1..=steps {
@@ -1738,9 +1868,9 @@ fn run_brain(
 
         for _ in 0..batch_size {
             let maze: Maze = if let Some(ref bank) = train_bank {
-                bank[rng.range(bank.len())].clone()
+                bank[stream.rng().range(bank.len())].clone()
             } else {
-                generate_maze_legacy(maze_size, &mut rng)
+                stream.next_maze()
             };
             if maze.path_length < 3 { continue; }
 
@@ -1748,7 +1878,7 @@ fn run_brain(
             // agent there, and supervise the REMAINING route from k. k=0 is the
             // original start-only behavior.
             let nav_k = if navigator && maze.path_length > 1 {
-                rng.range(maze.path_length)
+                stream.rng().range(maze.path_length)
             } else { 0 };
             let pixels = if navigator {
                 let mut apos = maze.start;
@@ -2034,7 +2164,7 @@ fn run_brain(
                 }
                 let replayed = n;
                 for _ in 0..dream_fresh {
-                    let maze = generate_maze_legacy(maze_size, &mut rng);
+                    let maze = stream.next_maze();
                     if maze.path_length < 3 { continue; }
                     let pixels = render_input(&maze);
                     let input = encoder.encode(&pixels);
@@ -2094,10 +2224,13 @@ fn run_brain(
     // only varies the training stream — the thing we actually want to average
     // over. `EVAL_N` (default 1000) shrinks the binomial noise floor (±5% at
     // 200 → ±1.5% at 1000). A `--test-bank` still overrides with its own set.
-    let eval_n: usize = std::env::var("EVAL_N").ok()
-        .and_then(|s| s.parse().ok()).unwrap_or(1000);
+    // 2026-10: the legacy generator made this "held-out" set 100% training
+    // mazes at 9×9 (322 distinct mazes exist). The set is now built above,
+    // hash-disjoint from the training stream, and every report names it.
+    let eval_n = eval_set.mazes.len();
     eprintln!("\n--- Evaluation ({eval_n} mazes, fixed held-out set) ---");
-    let mut eval_rng = MazeRng::new(0xE7A1_5EED);
+    eprintln!("{}  [training draws refused as eval mazes: {}]",
+        eval_set.report_line(), stream.skipped);
     let mut first_correct = 0usize;
     let mut solved = 0usize;       // open-loop: predicted 20-move route reaches goal
     let mut cl_solved = 0usize;    // closed-loop: re-observe each step, take first move
@@ -2109,14 +2242,8 @@ fn run_brain(
     // Use held-out test bank if provided; otherwise sample the training
     // bank (or generate fresh mazes). Keeping eval distinct from training
     // data matters when a fixed bank replaces the online generator.
-    let eval_source: Option<&[Maze]> = test_bank.as_deref().or(train_bank.as_deref());
-
-    for eval_i in 0..eval_n {
-        let maze: Maze = if let Some(bank) = eval_source {
-            bank[eval_i % bank.len()].clone()
-        } else {
-            generate_maze_legacy(maze_size, &mut eval_rng)
-        };
+    for maze in eval_set.mazes.iter() {
+        let maze: Maze = maze.clone();
         if maze.path_length < 3 { continue; }
 
         let pixels = render_input(&maze);
@@ -2232,12 +2359,13 @@ fn run_brain(
 
     let avg_prefix = prefix_lengths.iter().sum::<usize>() as f32 / n_valid.max(1) as f32;
     let first_step_acc = first_correct as f32 / n_valid.max(1) as f32;
-    eprintln!("First step acc:     {first_correct}/{n_valid} ({:.1}%)",
-        first_step_acc * 100.0);
-    eprintln!("Solve (open-loop):  {solved}/{n_valid} ({:.1}%)   [predicted 20-move route reaches goal]",
-        solved as f32 / n_valid.max(1) as f32 * 100.0);
-    eprintln!("Solve (closed-loop):{cl_solved}/{n_valid} ({:.1}%)   [re-observe each step, take first move]",
-        cl_solved as f32 / n_valid.max(1) as f32 * 100.0);
+    eprintln!("[eval] generator={} size={} overlap={} (95% Wilson CIs)",
+        eval_set.source, eval_set.size, eval_set.overlap);
+    eprintln!("First step acc:     {}", hygiene::fmt_rate(first_correct, n_valid));
+    eprintln!("Solve (open-loop):  {}   [predicted 20-move route reaches goal]",
+        hygiene::fmt_rate(solved, n_valid));
+    eprintln!("Solve (closed-loop):{}   [re-observe each step, take first move]",
+        hygiene::fmt_rate(cl_solved, n_valid));
     eprintln!("Per-step acc:       {route_correct}/{route_total} ({:.1}%)",
         if route_total > 0 { route_correct as f32 / route_total as f32 * 100.0 } else { 0.0 });
     eprintln!("Avg correct prefix: {avg_prefix:.1} steps (of {route_len})");
