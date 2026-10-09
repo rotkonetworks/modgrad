@@ -34,6 +34,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=ROCM_PATH");
     println!("cargo:rerun-if-changed=kernels/rms_norm.hip");
+    println!("cargo:rerun-if-changed=kernels/super_linear_batched.hip");
     println!("cargo:rerun-if-changed=kernels/dequant_q4k.hip");
     println!("cargo:rerun-if-changed=kernels/matvec_q4k.hip");
     println!("cargo:rerun-if-changed=kernels/matvec_q5k.hip");
@@ -132,6 +133,7 @@ fn compile_hipcc_kernels(rocm: &str) {
         "kernels/per_neuron_glu_batched.hip",
         "kernels/adamw.hip",
         "kernels/rope_backward.hip",
+        "kernels/super_linear_batched.hip",
     ];
 
     let mut object_files: Vec<String> = Vec::with_capacity(kernel_sources.len());

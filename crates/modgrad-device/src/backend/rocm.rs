@@ -550,6 +550,21 @@ pub mod ffi {
         // Per-neuron batched GLU backward (adjoint of the above), same
         // layout. `dx` is overwritten. See
         // `kernels/per_neuron_glu_batched.hip`.
+        // Whole-batch per-neuron linear (CTM NLM), see
+        // `kernels/super_linear_batched.hip`.
+        pub fn launch_super_linear_fwd_batched(
+            x: *const f32, w: *const f32, bias: *const f32, out: *mut f32,
+            b: c_int, n: c_int, i: c_int, o: c_int,
+        ) -> hipError_t;
+        pub fn launch_super_linear_bwd_dx_batched(
+            d: *const f32, w: *const f32, dx: *mut f32,
+            b: c_int, n: c_int, i: c_int, o: c_int,
+        ) -> hipError_t;
+        pub fn launch_super_linear_bwd_dw_batched(
+            d: *const f32, x: *const f32, dw: *mut f32,
+            b: c_int, n: c_int, i: c_int, o: c_int,
+        ) -> hipError_t;
+
         pub fn launch_per_neuron_glu_bwd_batched(
             x: *const f32,
             dy: *const f32,

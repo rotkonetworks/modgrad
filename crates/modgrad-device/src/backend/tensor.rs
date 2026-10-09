@@ -1234,11 +1234,24 @@ mod rocm_impl {
             out: &mut HipBuffer, batch: usize,
             n_neurons: usize, in_per: usize, out_per: usize,
         ) -> Result<(), BackendError> {
+            #[cfg(not(modgrad_hipcc_kernels))]
             let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
             let xp = x.device_ptr() as *const f32;
             let wp = weight.device_ptr() as *const f32;
             let bp = bias.device_ptr() as *const f32;
             let op = out.device_ptr() as *mut f32;
+            // One launch for the whole batch when the hipcc kernels are built.
+            #[cfg(modgrad_hipcc_kernels)]
+            {
+                use super::super::rocm::ffi;
+                let err = unsafe {
+                    ffi::launch_super_linear_fwd_batched(xp, wp, bp, op,
+                        dim_i32(batch)?, dim_i32(n_neurons)?, dim_i32(in_per)?, dim_i32(out_per)?)
+                };
+                hip_ok(err, "launch_super_linear_fwd_batched")
+            }
+            #[cfg(not(modgrad_hipcc_kernels))]
+            {
             for b in 0..batch {
                 unsafe {
                     super::super::ops::super_linear_fwd_resident(
@@ -1248,17 +1261,30 @@ mod rocm_impl {
                 }
             }
             Ok(())
+            }
         }
 
         fn super_linear_bwd_dw_batched(
             d_out: &HipBuffer, trace: &HipBuffer, d_weights: &mut HipBuffer,
             batch: usize, n_neurons: usize, in_per: usize, out_per: usize,
         ) -> Result<(), BackendError> {
+            #[cfg(not(modgrad_hipcc_kernels))]
             let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
             let dop = d_out.device_ptr() as *const f32;
             let trp = trace.device_ptr() as *const f32;
             let dwp = d_weights.device_ptr() as *mut f32;
+            #[cfg(modgrad_hipcc_kernels)]
+            {
+                use super::super::rocm::ffi;
+                let err = unsafe {
+                    ffi::launch_super_linear_bwd_dw_batched(dop, trp, dwp,
+                        dim_i32(batch)?, dim_i32(n_neurons)?, dim_i32(in_per)?, dim_i32(out_per)?)
+                };
+                hip_ok(err, "launch_super_linear_bwd_dw_batched")
+            }
             // beta=1 accumulation into the shared dW → batch-summed grads.
+            #[cfg(not(modgrad_hipcc_kernels))]
+            {
             for b in 0..batch {
                 unsafe {
                     super::super::ops::super_linear_bwd_dw_resident(
@@ -1268,16 +1294,29 @@ mod rocm_impl {
                 }
             }
             Ok(())
+            }
         }
 
         fn super_linear_bwd_dx_batched(
             d_out: &HipBuffer, weights: &HipBuffer, d_trace: &mut HipBuffer,
             batch: usize, n_neurons: usize, in_per: usize, out_per: usize,
         ) -> Result<(), BackendError> {
+            #[cfg(not(modgrad_hipcc_kernels))]
             let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
             let dop = d_out.device_ptr() as *const f32;
             let wp = weights.device_ptr() as *const f32;
             let dtp = d_trace.device_ptr() as *mut f32;
+            #[cfg(modgrad_hipcc_kernels)]
+            {
+                use super::super::rocm::ffi;
+                let err = unsafe {
+                    ffi::launch_super_linear_bwd_dx_batched(dop, wp, dtp,
+                        dim_i32(batch)?, dim_i32(n_neurons)?, dim_i32(in_per)?, dim_i32(out_per)?)
+                };
+                hip_ok(err, "launch_super_linear_bwd_dx_batched")
+            }
+            #[cfg(not(modgrad_hipcc_kernels))]
+            {
             for b in 0..batch {
                 unsafe {
                     super::super::ops::super_linear_bwd_dx_resident(
@@ -1287,6 +1326,7 @@ mod rocm_impl {
                 }
             }
             Ok(())
+            }
         }
 
         fn glu_bwd(
@@ -3624,6 +3664,42 @@ mod tests {
         }
     }
 
+    /// Batched per-neuron linear (fwd, bwd_dw accumulate, bwd_dx overwrite)
+    /// must agree between CPU and ROCm (one-launch hipcc kernels).
+    #[cfg(feature = "rocm")]
+    #[test]
+    fn cpu_and_rocm_super_linear_batched_match() {
+        fn run<D: Device>(x: &[f32], w: &[f32], b: &[f32], d: &[f32], dw0: &[f32],
+                          batch: usize, n: usize, ip: usize, op: usize)
+            -> Result<(Vec<f32>, Vec<f32>, Vec<f32>), BackendError> {
+            let (xt, wt, bt, dt) = (Tensor::<D>::from_slice(x)?, Tensor::<D>::from_slice(w)?,
+                                    Tensor::<D>::from_slice(b)?, Tensor::<D>::from_slice(d)?);
+            let mut out = Tensor::<D>::zeros(batch * n * op)?;
+            let mut dw = Tensor::<D>::from_slice(dw0)?;
+            let mut dx = Tensor::<D>::zeros(batch * n * ip)?;
+            D::super_linear_fwd_batched(&xt.buffer, &wt.buffer, &bt.buffer, &mut out.buffer, batch, n, ip, op)?;
+            D::super_linear_bwd_dw_batched(&dt.buffer, &xt.buffer, &mut dw.buffer, batch, n, ip, op)?;
+            D::super_linear_bwd_dx_batched(&dt.buffer, &wt.buffer, &mut dx.buffer, batch, n, ip, op)?;
+            Ok((out.to_vec()?, dw.to_vec()?, dx.to_vec()?))
+        }
+        let (batch, n, ip, op) = (7usize, 33usize, 9usize, 6usize);
+        let f = |len: usize, s: f32| -> Vec<f32> { (0..len).map(|i| ((i as f32) * s).sin()).collect() };
+        let (x, w, b, d, dw0) = (f(batch * n * ip, 0.37), f(n * op * ip, 0.23), f(n * op, 0.71),
+                                 f(batch * n * op, 0.13), f(n * op * ip, 0.05));
+        let cpu = run::<Cpu>(&x, &w, &b, &d, &dw0, batch, n, ip, op).unwrap();
+        let rocm = match run::<Rocm>(&x, &w, &b, &d, &dw0, batch, n, ip, op) {
+            Ok(v) => v,
+            Err(BackendError::Runtime(msg)) if msg.contains("hipMalloc") => return,
+            Err(BackendError::Unsupported { .. }) => return,
+            Err(e) => panic!("rocm super_linear batched failed: {:?}", e),
+        };
+        for (name, a, r) in [("fwd", &cpu.0, &rocm.0), ("dw", &cpu.1, &rocm.1), ("dx", &cpu.2, &rocm.2)] {
+            for (i, (c, g)) in a.iter().zip(r.iter()).enumerate() {
+                assert!((c - g).abs() < 1e-4 * (1.0 + c.abs()), "{name}[{i}] cpu={c} rocm={g}");
+            }
+        }
+    }
+
     #[cfg(feature = "rocm")]
     #[test]
     fn cpu_and_rocm_glu_bwd_match() {
@@ -3929,5 +4005,17 @@ mod tests {
             "CPU loss did not halve: init={} final={}", cpu_init, cpu_final);
         assert!(rocm_final < rocm_init * 0.5,
             "ROCm loss did not halve: init={} final={}", rocm_init, rocm_final);
+    }
+}
+
+#[cfg(all(feature = "rocm", modgrad_hipcc_kernels))]
+fn dim_i32(v: usize) -> Result<i32, BackendError> {
+    i32::try_from(v).map_err(|_| BackendError::Runtime(format!("dimension {v} exceeds i32")))
+}
+
+#[cfg(all(feature = "rocm", modgrad_hipcc_kernels))]
+fn hip_ok(err: super::rocm::ffi::hipError_t, what: &str) -> Result<(), BackendError> {
+    if err == 0 { Ok(()) } else {
+        Err(BackendError::Runtime(format!("{what}: {}", super::rocm::ffi::hip_err_str(err))))
     }
 }
