@@ -57,7 +57,7 @@ fn maze_end_to_end_io_parity() {
     for (k, v) in j["params"].as_object().unwrap() {
         m.insert(k.clone(), tensor(v));
     }
-    let wts = SheafWeights::from_flat(&m, cfg.clone());
+    let wts = SheafWeights::from_flat(&m, cfg.clone()).expect("load sheaf weights");
     let node_pos: Vec<(f32, f32)> = centers.iter().map(|&(y, x)| (y as f32, x as f32)).collect();
     let out = forward(&wts, &patches, &edges, &node_pos, centers.len(), batch, k_iters);
 

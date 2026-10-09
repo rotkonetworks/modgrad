@@ -6,7 +6,6 @@ use std::collections::HashMap;
 
 use modgrad_autograd::{Tape, Var};
 use modgrad_sheaf::config::SheafConfig;
-use modgrad_sheaf::ops::{inverse_softplus, softplus};
 use modgrad_sheaf::traced::{build_topo, param_tensors, value_and_grad_logits};
 use modgrad_sheaf::weights::{FlatTensor, SheafWeights};
 use modgrad_training::optim::{AdamW, Optimizer, OptimizerConfig};
@@ -30,8 +29,7 @@ fn native_training_step_learns() {
     let mut m: HashMap<String, FlatTensor> = HashMap::new();
     for (k, v) in j["params"].as_object().unwrap() { m.insert(k.clone(), tensor(v)); }
     let cfg = SheafConfig::default();
-    let w = SheafWeights::from_flat(&m, cfg.clone());
-    let rho = softplus(w.rho_raw + inverse_softplus(cfg.rho_init));
+    let w = SheafWeights::from_flat(&m, cfg.clone()).expect("load sheaf weights");
     let patches = f32s(&j["inputs"]["patches"]);
     let ei: Vec<i64> = j["inputs"]["edge_indices"]["data"].as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect();
     let edges: Vec<(usize, usize)> = ei.chunks(2).map(|c| (c[0] as usize, c[1] as usize)).collect();
@@ -66,7 +64,7 @@ fn native_training_step_learns() {
     let (mut first, mut last) = (0.0f32, 0.0f32);
     for step in 0..40 {
         let cef = ce.clone();
-        let (loss, grads) = value_and_grad_logits(&params, &patches, &topo, &cfg, rho, n_agents, batch, k_iters, cef);
+        let (loss, grads) = value_and_grad_logits(&params, &patches, &topo, &cfg, n_agents, batch, k_iters, cef);
         if step == 0 { first = loss; }
         last = loss;
         if step % 8 == 0 { println!("step {step:2}  loss {loss:.4}"); }

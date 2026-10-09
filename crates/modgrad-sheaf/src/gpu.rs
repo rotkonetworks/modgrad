@@ -102,6 +102,7 @@ struct CoreDev {
     gxw: Buf,
     hist: Buf,
     g_rm: Buf,
+    g_rho: Buf,
 }
 
 impl CoreDev {
@@ -144,6 +145,7 @@ impl CoreDev {
             gxw: Buf::new(),
             hist: Buf::new(),
             g_rm: Buf::new(),
+            g_rho: Buf::new(),
         })
     }
 
@@ -165,6 +167,7 @@ impl CoreDev {
         let gxw = self.gxw.ensure(batch * window * nv)?;
         let hist = self.hist.ensure(batch * (3 * p.cg_iters + 1) * nv)?;
         let g_rm = self.g_rm.ensure(batch * p.n_dir * p.d_e * p.d_v)?;
+        let g_rho = self.g_rho.ensure(batch)?;
         Ok(sh::CoreArgs {
             h: enc[0],
             qd: enc[1],
@@ -192,6 +195,7 @@ impl CoreDev {
             g_la: genc[5],
             g_lb: genc[6],
             g_rm,
+            g_rho,
             hist,
             n_agents: self.n_agents as i32,
             n_edges: self.n_edges as i32,
@@ -216,6 +220,12 @@ impl CoreDev {
             }
         }
         Ok(out)
+    }
+
+    /// Sum the per-maze `d loss / d rho` partials on the host (f64 accumulate).
+    fn g_rho_sum(&self, batch: usize) -> Result<f32, BackendError> {
+        let part = down(self.g_rho.get(), batch)?;
+        Ok(part.iter().map(|&x| x as f64).sum::<f64>() as f32)
     }
 }
 
@@ -292,11 +302,13 @@ impl GpuCore {
             g.push(down(self.genc[i].get(), n)?);
         }
         let rm = self.d.g_rm_sum(p, batch)?;
+        let rho = self.d.g_rho_sum(batch)?;
         let mut it = g.into_iter();
         let mut nx = || it.next().unwrap();
         Ok(FusedGrads {
             enc: EncBatch { h: nx(), qd: nx(), q: nx(), l1: nx(), up: nx(), la: nx(), lb: nx() },
             rm,
+            rho,
         })
     }
 }
@@ -350,7 +362,8 @@ mod pi {
     pub const DEC_W2: usize = 24;
     pub const DEC_B2: usize = 25;
     pub const RM0: usize = 26;
-    pub const N: usize = 34;
+    pub const RHO: usize = 34;
+    pub const N: usize = 35;
 }
 
 /// The whole maze training step on ROCm (see module docs).
@@ -369,6 +382,7 @@ pub struct GpuTrainer {
 impl GpuTrainer {
     pub fn new(topo: &FusedTopo, cfg: &SheafConfig, params: &[Tensor]) -> Result<Self, BackendError> {
         assert_eq!(params.len(), pi::N, "param count");
+        debug_assert_eq!((pi::RM0, pi::RHO, pi::N), (crate::traced::RM_PARAM0, crate::traced::RHO_PARAM, crate::traced::N_PARAMS));
         let d = CoreDev::new(topo, cfg)?;
         let plens: Vec<usize> = params.iter().map(|t| t.data.len()).collect();
         let mut pb = Vec::new();
@@ -399,7 +413,8 @@ impl GpuTrainer {
     }
 
     /// One training step: returns `(mean loss, grads)` in `param_tensors`
-    /// order — the same contract as `train::train_step`.
+    /// order (including the learnable `rho_raw`) — the same contract as
+    /// `train::train_step`. The ADMM penalty is read from `params[RHO]`.
     ///
     /// `patches` maze-major `[B·N, patch_len]`; `targets` maze-major
     /// `[B·N·ps·ps]` class indices.
@@ -409,11 +424,11 @@ impl GpuTrainer {
         params: &[Tensor],
         patches: &[f32],
         targets: &[usize],
-        rho: f32,
         batch: usize,
         k_iters: usize,
         loss_window: usize,
     ) -> Result<(f32, Vec<Tensor>), BackendError> {
+        assert_eq!(params.len(), pi::N, "param count");
         let cfg = self.cfg.clone();
         let (dv, plen, eh, dh) = (cfg.d_v, cfg.patch_len(), cfg.enc_hidden, cfg.dec_hidden);
         let (ps, nc) = (cfg.patch, cfg.num_classes);
@@ -422,7 +437,7 @@ impl GpuTrainer {
         let w = loss_window.max(1).min(k_iters);
         let lw = cfg.num_directions * cfg.d_e * cfg.lora_rank; // 160
         let lbw = cfg.num_directions * cfg.d_v * cfg.lora_rank; // 320
-        let p = CoreParams::new(&cfg, rho);
+        let p = CoreParams::new(&cfg, crate::traced::rho_from_params(params, &cfg));
         let s = self as *mut Self;
         // SAFETY (for the raw re-borrows below): `buf()` only touches
         // `self.bufs`, never `params`/`grads`/`d`/`blas`.
@@ -649,6 +664,8 @@ impl GpuTrainer {
         for k in 0..cfg.num_directions {
             grads[pi::RM0 + k].data.copy_from_slice(&grm[k * blk..(k + 1) * blk]);
         }
+        // d/d rho_raw = (Σ_mazes d/d rho) · sigmoid(rho_raw + invsp(rho_init))
+        grads[pi::RHO].data[0] = self.d.g_rho_sum(batch)? * crate::traced::rho_raw_chain(params, &cfg);
         mark("download");
         Ok((loss, grads))
     }

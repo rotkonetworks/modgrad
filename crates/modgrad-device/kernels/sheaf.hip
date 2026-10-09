@@ -106,6 +106,7 @@ struct CoreArgs {
     float* g_la;
     float* g_lb;
     float* g_rm; // [B, RMN] per-maze partials
+    float* g_rho; // [B] per-maze d loss / d rho partials
     float* hist; // [B, (3C+1), NV]
     int n_agents;
     int n_edges;
@@ -259,10 +260,18 @@ __device__ __forceinline__ void acc_rgrad(float* gR, const float* a1, const floa
 // Reverse of core_matvec at input w with output cotangent gsign·g:
 // gw += ρ·gsign·g + (∂Lw/∂w)ᵀ(γ·gsign·g); LoRA grads into gla/glb (one writer
 // per (agent, slot) — no atomics); restriction-map grads into s_grm (LDS
-// atomics, wave-reduced when the wave's edges share a direction).
+// atomics, wave-reduced when the wave's edges share a direction); this thread's
+// share of d/dρ = gsign·⟨g, w⟩ into the register accumulator grho.
 __device__ void core_matvec_bwd(const CoreArgs& A, const float* s_rm, const float* la, const float* lb, const float* w,
-                                const float* g, float gsign, float* gw, float* gla, float* glb, float* s_grm, float* c) {
+                                const float* g, float gsign, float* gw, float* gla, float* glb, float* s_grm, float* c,
+                                float& grho) {
     const float s = A.scale;
+    {
+        const int nv = A.n_agents * DV;
+        float part = 0.f;
+        for (int idx = threadIdx.x; idx < nv; idx += blockDim.x) part += g[idx] * w[idx];
+        grho += gsign * part;
+    }
     const int lane = threadIdx.x % warpSize;
     // uniform trip count across the block: every lane reaches the shuffles
     for (int base = 0; base < A.n_edges; base += blockDim.x) {
@@ -498,6 +507,7 @@ extern "C" __global__ void __launch_bounds__(NT) sheaf_core_bwd(CoreArgs A) {
         gz[i] = 0.f;
         gy[i] = 0.f;
     }
+    float grho = 0.f; // this thread's share of d loss / d rho (block-summed at the end)
     __syncthreads();
     for (int k = A.k_iters - 1; k >= 0; --k) {
         const float* z = zs + (size_t)k * nv;
@@ -588,7 +598,7 @@ extern "C" __global__ void __launch_bounds__(NT) sheaf_core_bwd(CoreArgs A) {
                 gap[t] += gptap * pi[t];
             }
             __syncthreads();
-            core_matvec_bwd(A, s_rm, la, lb, pi, gap, 1.0f, gpi, gla, glb, s_grm, c);
+            core_matvec_bwd(A, s_rm, la, lb, pi, gap, 1.0f, gpi, gla, glb, s_grm, c, grho);
             float* tswap = gp;
             gp = gpi;
             gpi = tswap;
@@ -598,9 +608,10 @@ extern "C" __global__ void __launch_bounds__(NT) sheaf_core_bwd(CoreArgs A) {
         for (int t = threadIdx.x; t < nv; t += blockDim.x) {
             gr[t] += gp[t] + 2.0f * grtr_next * hr[t];
             gzo[t] = gzo[t] + A.rho * gr[t]; // gzt accumulates into gzo
+            grho += gr[t] * zt[t];           // explicit ρ·zt term of r_0
         }
         __syncthreads();
-        core_matvec_bwd(A, s_rm, la, lb, zt, gr, -1.0f, gzo, gla, glb, s_grm, c);
+        core_matvec_bwd(A, s_rm, la, lb, zt, gr, -1.0f, gzo, gla, glb, s_grm, c, grho);
         // zt = x + y ; x = prox(z, y)
         for (int t = threadIdx.x; t < nv; t += blockDim.x) {
             float gxt = gx[t] + gzo[t];
@@ -629,6 +640,7 @@ extern "C" __global__ void __launch_bounds__(NT) sheaf_core_bwd(CoreArgs A) {
             A.g_l1[mo + t] += gthr * inv;
             A.g_qd[mo + t] += ginv * (-inv * inv);
             A.g_q[mo + t] -= gnum;
+            grho += gnum * (z[t] - y[t]) + ginv * (-inv * inv); // num = ρ(z−y)−q, inv = 1/(qd+ρ)
             float gzmy = A.rho * gnum;
             gz[t] = gzmy;
             gy[t] = gyt - gzmy;
@@ -637,6 +649,8 @@ extern "C" __global__ void __launch_bounds__(NT) sheaf_core_bwd(CoreArgs A) {
     }
     for (int i = threadIdx.x; i < nv; i += blockDim.x) A.g_h[mo + i] = gz[i];
     for (int i = threadIdx.x; i < RMN; i += blockDim.x) A.g_rm[(size_t)m * RMN + i] = s_grm[i];
+    const float grho_tot = block_sum(grho, red);
+    if (threadIdx.x == 0) A.g_rho[m] = grho_tot;
 }
 
 // ─────────────────────── 3. encoder / decoder helpers ───────────────────────

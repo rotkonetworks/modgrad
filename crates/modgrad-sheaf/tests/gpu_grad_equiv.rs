@@ -14,8 +14,7 @@ use modgrad_sheaf::config::SheafConfig;
 use modgrad_sheaf::fused::FusedTopo;
 use modgrad_sheaf::gpu::{GpuCore, GpuTrainer};
 use modgrad_sheaf::maze::{label_patches, patchify};
-use modgrad_sheaf::ops::{inverse_softplus, softplus};
-use modgrad_sheaf::traced::value_and_grad_fused;
+use modgrad_sheaf::traced::{RHO_PARAM, value_and_grad_fused};
 use modgrad_sheaf::train::{MazeGraph, MazeSplit, init_params, load_checkpoint, train_step};
 
 const BENCH: &str = "/steam/rotko/modgrad/benchmarks/maze_vs_sakana_v1";
@@ -38,14 +37,13 @@ fn report(label: &str, loss: f32, g: &[Tensor], ref_loss: f32, ref_g: &[Tensor])
     (lrel, grel)
 }
 
-fn run(params: &[Tensor], rho_raw: f32, k: usize, label: &str, tol: f32) {
+fn run(params: &[Tensor], k: usize, label: &str, tol: f32, rho_tol: f32) {
     let cfg = SheafConfig::default();
     let split = MazeSplit::load(&format!("{BENCH}/mazes_test.json")).expect("maze split");
     let graph = MazeGraph::build(&cfg, split.h, split.w, split.stride, split.connectivity);
-    let rho = softplus(rho_raw + inverse_softplus(cfg.rho_init));
     let idx: Vec<usize> = vec![3, 17, 40, 5, 63, 22, 9, 31];
     let window = 4;
-    let (ref_loss, ref_g) = train_step(params, &split, &graph, &cfg, rho, &idx, k, window);
+    let (ref_loss, ref_g) = train_step(params, &split, &graph, &cfg, &idx, k, window);
 
     let cells = split.h * split.w;
     let mut patches = Vec::new();
@@ -60,11 +58,11 @@ fn run(params: &[Tensor], rho_raw: f32, k: usize, label: &str, tol: f32) {
 
     let mut core = GpuCore::new(&topo, &cfg, idx.len()).expect("GpuCore");
     let (l1, g1) =
-        value_and_grad_fused(&mut core, params, &patches, &targets, &cfg, rho, graph.n_agents, idx.len(), k, window);
+        value_and_grad_fused(&mut core, params, &patches, &targets, &cfg, graph.n_agents, idx.len(), k, window);
     let (lr1, gr1) = report(&format!("{label} GpuCore"), l1, &g1, ref_loss, &ref_g);
 
     let mut tr = GpuTrainer::new(&topo, &cfg, params).expect("GpuTrainer");
-    let (l2, g2) = tr.step(params, &patches, &targets, rho, idx.len(), k, window).expect("gpu step");
+    let (l2, g2) = tr.step(params, &patches, &targets, idx.len(), k, window).expect("gpu step");
     let (lr2, gr2) = report(&format!("{label} GpuTrainer"), l2, &g2, ref_loss, &ref_g);
     for (i, (a, b)) in g2.iter().zip(&ref_g).enumerate() {
         let e = rel(&a.data, &b.data);
@@ -74,19 +72,31 @@ fn run(params: &[Tensor], rho_raw: f32, k: usize, label: &str, tol: f32) {
     }
     assert!(lr1 < 1e-5 && gr1 < tol, "[{label}] GpuCore mismatch");
     assert!(lr2 < 1e-5 && gr2 < tol, "[{label}] GpuTrainer mismatch");
+    // learnable ADMM penalty: d loss / d rho_raw (per-maze kernel partials,
+    // block-summed on device, summed + softplus-chained on the host)
+    let rr = ref_g[RHO_PARAM].data[0];
+    assert!(rr != 0.0, "[{label}] tape rho grad is exactly zero");
+    for (name, g) in [("GpuCore", &g1), ("GpuTrainer", &g2)] {
+        let gr = g[RHO_PARAM].data[0];
+        let rrel = (gr - rr).abs() / rr.abs();
+        println!("[{label}] {name} d/d rho_raw {gr:.6e} vs tape {rr:.6e} (rel {rrel:.2e})");
+        assert!(gr != 0.0, "[{label}] {name} rho grad exactly zero — stale code object or g_rho unwired");
+        assert!(rrel < rho_tol, "[{label}] {name} rho grad rel {rrel:.2e} >= {rho_tol:.0e}");
+    }
 }
 
 #[test]
 fn gpu_matches_tape_trained() {
     let cfg = SheafConfig::default();
-    let (params, rho_raw) = load_checkpoint(&format!("{BENCH}/sheaf_weights.json"), &cfg).expect("ckpt");
-    run(&params, rho_raw, 6, "trained K=6", 1e-5);
-    run(&params, rho_raw, 27, "trained K=27", 1e-4);
+    let params = load_checkpoint(&format!("{BENCH}/sheaf_weights.json"), &cfg).expect("ckpt");
+    run(&params, 6, "trained K=6", 1e-5, 1e-3);
+    run(&params, 27, "trained K=27", 1e-4, 1e-2);
 }
 
 #[test]
 fn gpu_matches_tape_scratch() {
     let cfg = SheafConfig::default();
-    let (params, rho_raw) = init_params(&cfg, 7);
-    run(&params, rho_raw, 15, "scratch K=15", 1e-5);
+    let mut params = init_params(&cfg, 7);
+    params[RHO_PARAM].data[0] = 0.4; // off-init rho: exercises the softplus chain factor
+    run(&params, 15, "scratch K=15", 1e-5, 1e-3);
 }

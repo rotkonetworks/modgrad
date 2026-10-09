@@ -176,10 +176,13 @@ pub struct FusedFwd {
 }
 
 /// Gradients of the core w.r.t. its inputs (same layout as `EncBatch`) plus the
-/// restriction maps `[K_dir, d_e, d_v]` (summed over the batch).
+/// restriction maps `[K_dir, d_e, d_v]` and the ADMM penalty `rho` (both summed
+/// over the batch). `rho` is `d loss / d rho`; the softplus chain to `rho_raw`
+/// is applied by the caller.
 pub struct FusedGrads {
     pub enc: EncBatch,
     pub rm: Vec<f32>,
+    pub rho: f32,
 }
 
 // ───────────────────────── per-maze views ─────────────────────────
@@ -329,8 +332,9 @@ fn gather_incident(p: &CoreParams, t: &FusedTopo, c: &[f32], w: &[f32], out: &mu
 }
 
 /// Reverse of `matvec` at input `w` with output cotangent `g`: accumulates
-/// `gw += ρ·g + γ·∂(L w)/∂w ᵀ g`, and the parameter grads (scaled by γ) into
-/// `gla/glb` (this maze) and `grm`. `c` is `[E, 2, d_v]` scratch.
+/// `gw += ρ·g + γ·∂(L w)/∂w ᵀ g`, the parameter grads (scaled by γ) into
+/// `gla/glb` (this maze) and `grm`, and `grho += ⟨g, w⟩`. `c` is `[E, 2, d_v]`
+/// scratch.
 #[allow(clippy::too_many_arguments)]
 fn matvec_bwd(
     p: &CoreParams,
@@ -343,11 +347,13 @@ fn matvec_bwd(
     gla: &mut [f32],
     glb: &mut [f32],
     grm: &mut [f32],
+    grho: &mut f32,
     c: &mut [f32],
 ) {
     let (dv, de, r) = (p.d_v, p.d_e, p.r);
     let (la_len, lb_len) = (p.la_len(), p.lb_len());
     let s = p.scale;
+    *grho += dot(g, w);
     let mut fu = [0.0f32; 16];
     let mut fv = [0.0f32; 16];
     let mut res = [0.0f32; 16];
@@ -515,6 +521,7 @@ fn x_update_bwd(
     gz: &mut [f32],
     gy: &mut [f32],
     g: &mut MazeEncGradMut,
+    grho: &mut f32,
 ) {
     for i in 0..gx.len() {
         let num = p.rho * (z[i] - y[i]) - me.q[i];
@@ -541,6 +548,8 @@ fn x_update_bwd(
         g.l1[i] += gthr * inv;
         g.qd[i] += ginv * (-inv * inv);
         g.q[i] -= gnum;
+        // num = ρ(z−y) − q ; inv = 1/(qd+ρ)
+        *grho += gnum * (z[i] - y[i]) + ginv * (-inv * inv);
         let gzmy = p.rho * gnum;
         gz[i] += gzmy;
         gy[i] -= gzmy;
@@ -623,6 +632,7 @@ fn cg_bwd(
     gxo: &[f32],
     g: &mut MazeEncGradMut,
     grm: &mut [f32],
+    grho: &mut f32,
     c: &mut [f32],
 ) -> Vec<f32> {
     let nv = zt.len();
@@ -669,7 +679,7 @@ fn cg_bwd(
             gap[k] += gptap * pi[k];
         }
         // Ap_i = A p_i
-        matvec_bwd(p, t, rm, me, pi, &gap, &mut gpi, g.la, g.lb, grm, c);
+        matvec_bwd(p, t, rm, me, pi, &gap, &mut gpi, g.la, g.lb, grm, grho, c);
         std::mem::swap(&mut gp, &mut gpi);
         // gr (grad of r_{i+1}) flows unchanged into r_i
         grtr_next = grtr_i;
@@ -681,8 +691,11 @@ fn cg_bwd(
     }
     // r_0 = ρ·zt − A zt ;  X_0 = zt
     let mut gzt: Vec<f32> = (0..nv).map(|k| gxo[k] + p.rho * gr[k]).collect();
+    // the explicit ρ·zt term (cancels the ρ·zt inside A·zt analytically; both
+    // kept so the arithmetic mirrors the tape and the GPU kernel)
+    *grho += dot(&gr, zt);
     let neg: Vec<f32> = gr.iter().map(|&x| -x).collect();
-    matvec_bwd(p, t, rm, me, zt, &neg, &mut gzt, g.la, g.lb, grm, c);
+    matvec_bwd(p, t, rm, me, zt, &neg, &mut gzt, g.la, g.lb, grm, grho, c);
     gzt
 }
 
@@ -740,7 +753,7 @@ pub fn admm_backward(p: &CoreParams, t: &FusedTopo, rm: &[f32], enc: &EncBatch, 
     let (sa, sb) = (n * p.la_len(), n * p.lb_len());
     let (kk, win) = (fwd.k_iters, fwd.window);
     let rm_len = rm.len();
-    let per: Vec<(EncBatch, Vec<f32>)> = (0..batch)
+    let per: Vec<(EncBatch, Vec<f32>, f32)> = (0..batch)
         .into_par_iter()
         .map(|m| {
             let (_h, me) = maze_enc(enc, m, sv, sa, sb);
@@ -755,6 +768,7 @@ pub fn admm_backward(p: &CoreParams, t: &FusedTopo, rm: &[f32], enc: &EncBatch, 
                 lb: vec![0.0; sb],
             };
             let mut grm = vec![0.0f32; rm_len];
+            let mut grho = 0.0f32;
             let zs = &fwd.zs[m * (kk + 1) * sv..(m + 1) * (kk + 1) * sv];
             let ys = &fwd.ys[m * (kk + 1) * sv..(m + 1) * (kk + 1) * sv];
             let gxw_m = &gxw[m * win * sv..(m + 1) * win * sv];
@@ -781,7 +795,7 @@ pub fn admm_backward(p: &CoreParams, t: &FusedTopo, rm: &[f32], enc: &EncBatch, 
                     gzt_out[i] = gz[i] - gy[i];
                 }
                 let mut gm = MazeEncGradMut { qd: &mut ge.qd, q: &mut ge.q, l1: &mut ge.l1, up: &mut ge.up, la: &mut ge.la, lb: &mut ge.lb };
-                let gzt = cg_bwd(p, t, rm, &me, &zt, &hist, &gzt_out, &mut gm, &mut grm, &mut c);
+                let gzt = cg_bwd(p, t, rm, &me, &zt, &hist, &gzt_out, &mut gm, &mut grm, &mut grho, &mut c);
                 // zt = x + y
                 let mut gy_prev = gy.clone();
                 for i in 0..sv {
@@ -789,19 +803,21 @@ pub fn admm_backward(p: &CoreParams, t: &FusedTopo, rm: &[f32], enc: &EncBatch, 
                     gy_prev[i] += gzt[i];
                 }
                 let mut gz_prev = vec![0.0f32; sv];
-                x_update_bwd(p, &me, z, y, &gx, &mut gz_prev, &mut gy_prev, &mut gm);
+                x_update_bwd(p, &me, z, y, &gx, &mut gz_prev, &mut gy_prev, &mut gm, &mut grho);
                 gz = gz_prev;
                 gy = gy_prev;
             }
             ge.h = gz; // z_0 = h
-            (ge, grm)
+            (ge, grm, grho)
         })
         .collect();
     let mut out = FusedGrads {
         enc: EncBatch::default(),
         rm: vec![0.0f32; rm_len],
+        rho: 0.0,
     };
-    for (ge, grm) in per {
+    for (ge, grm, grho) in per {
+        out.rho += grho;
         out.enc.h.extend(ge.h);
         out.enc.qd.extend(ge.qd);
         out.enc.q.extend(ge.q);

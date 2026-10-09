@@ -260,6 +260,8 @@ pub struct CoreArgs {
     pub g_la: *mut f32,
     pub g_lb: *mut f32,
     pub g_rm: *mut f32,
+    /// `[B]` per-maze `d loss / d rho` partials (backward only).
+    pub g_rho: *mut f32,
     pub hist: *mut f32,
     pub n_agents: c_int,
     pub n_edges: c_int,

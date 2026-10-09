@@ -38,7 +38,7 @@ fn load_weights() -> Option<(SheafWeights, SheafConfig)> {
         m.insert(k.clone(), tensor(v));
     }
     let cfg = SheafConfig::default();
-    let w = SheafWeights::from_flat(&m, cfg.clone());
+    let w = SheafWeights::from_flat(&m, cfg.clone()).expect("load sheaf weights");
     Some((w, cfg))
 }
 
@@ -74,7 +74,7 @@ fn measure_admm_contraction_factor() {
         m.insert(k.clone(), tensor(v));
     }
     let cfg = SheafConfig::default();
-    let w = SheafWeights::from_flat(&m, cfg.clone());
+    let w = SheafWeights::from_flat(&m, cfg.clone()).expect("load sheaf weights");
 
     // Measure on in-distribution ("test") and the two OOD splits — the whole
     // point is whether contractivity holds as the graph grows.

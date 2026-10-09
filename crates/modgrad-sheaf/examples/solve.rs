@@ -35,7 +35,7 @@ fn main() {
         m.insert(k.clone(), tensor(v));
     }
     let cfg = SheafConfig::default();
-    let w = SheafWeights::from_flat(&m, cfg.clone());
+    let w = SheafWeights::from_flat(&m, cfg.clone()).expect("load sheaf weights");
 
     let mj: Value = serde_json::from_str(&std::fs::read_to_string(&args[2]).unwrap()).unwrap();
     let batch = mj["batch"].as_u64().unwrap() as usize;

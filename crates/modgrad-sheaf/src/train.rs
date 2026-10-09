@@ -31,7 +31,7 @@ use crate::config::{DIR_NAMES, SheafConfig};
 use crate::forward::forward;
 use crate::maze::{build_edges, grid_agent_centers, label_patches, patchify, reassemble_argmax, solved};
 use crate::ops::inverse_softplus;
-use crate::traced::{EdgeTopoV, build_topo, param_tensors, value_and_grad_logits_window};
+use crate::traced::{EdgeTopoV, RHO_PARAM, build_topo, param_tensors, rho_from_params, value_and_grad_logits_window};
 use crate::weights::{FlatTensor, SheafWeights};
 
 // ─── data ──────────────────────────────────────────────────────────────────
@@ -153,10 +153,15 @@ pub enum KSchedule {
 }
 
 impl KSchedule {
-    fn sample(&self, rng: &mut Rng) -> usize {
+    /// Sample K. A `Uniform` range given as `{min > max}` is treated as the
+    /// ordered range (no underflow); K is at least 1.
+    pub fn sample(&self, rng: &mut Rng) -> usize {
         match *self {
-            KSchedule::Uniform { min, max } => min + rng.below(max - min + 1),
-            KSchedule::Fixed(k) => k,
+            KSchedule::Uniform { min, max } => {
+                let (lo, hi) = (min.min(max), min.max(max));
+                (lo + rng.below(hi - lo + 1)).max(1)
+            }
+            KSchedule::Fixed(k) => k.max(1),
         }
     }
 }
@@ -236,6 +241,7 @@ pub fn param_names() -> Vec<String> {
     for dir in DIR_NAMES {
         v.push(format!("rm/R_{dir}"));
     }
+    v.push("rho_raw".to_string());
     v
 }
 
@@ -243,27 +249,29 @@ pub fn param_names() -> Vec<String> {
 /// `SheafWeights::from_flat` (and the JSON checkpoint schema) consume.
 /// `param_tensors` already stores kernels `[in, out]` row-major — the Flax
 /// layout — so this is a pure re-labelling. Row tensors (`[1, n]` biases /
-/// norm scales) export as 1-D `[n]`, matching the reference export.
-pub fn params_to_flat_map(params: &[Tensor], rho_raw: f32) -> HashMap<String, FlatTensor> {
+/// norm scales) export as 1-D `[n]`, and `rho_raw` as a scalar `[]`, matching
+/// the reference export.
+pub fn params_to_flat_map(params: &[Tensor]) -> HashMap<String, FlatTensor> {
     let names = param_names();
     assert_eq!(names.len(), params.len(), "param/name count mismatch");
     let mut m = HashMap::new();
     for (name, p) in names.iter().zip(params) {
-        let shape = if p.rows == 1 && !name.starts_with("rm/") {
+        let shape = if name == "rho_raw" {
+            vec![]
+        } else if p.rows == 1 && !name.starts_with("rm/") {
             vec![p.cols]
         } else {
             vec![p.rows, p.cols]
         };
         m.insert(name.clone(), FlatTensor { shape, data: p.data.clone() });
     }
-    m.insert("rho_raw".into(), FlatTensor { shape: vec![], data: vec![rho_raw] });
     m
 }
 
 /// Write a checkpoint JSON `{"params": {name: {shape, data}}}` — the exact
 /// schema `native_solve.rs` / `SheafWeights::from_flat` read.
-pub fn save_checkpoint(path: &str, params: &[Tensor], rho_raw: f32) -> std::io::Result<()> {
-    let m = params_to_flat_map(params, rho_raw);
+pub fn save_checkpoint(path: &str, params: &[Tensor]) -> std::io::Result<()> {
+    let m = params_to_flat_map(params);
     let mut obj = serde_json::Map::new();
     for (k, t) in m {
         obj.insert(
@@ -281,19 +289,33 @@ pub fn save_checkpoint(path: &str, params: &[Tensor], rho_raw: f32) -> std::io::
     std::fs::write(path, serde_json::to_string(&root)?)
 }
 
-/// Load flat params (+ rho_raw) from a checkpoint JSON (same schema).
-pub fn load_checkpoint(path: &str, cfg: &SheafConfig) -> Result<(Vec<Tensor>, f32), String> {
+/// Load flat params (`param_tensors` order, `rho_raw` last) from a checkpoint
+/// JSON (same schema). Shapes are checked against `cfg`; malformed JSON, a
+/// missing tensor or a shape mismatch is an `Err`. Checkpoints written while
+/// rho was frozen may lack `rho_raw`: it then loads as 0 (rho = `rho_init`).
+pub fn load_checkpoint(path: &str, cfg: &SheafConfig) -> Result<Vec<Tensor>, String> {
     let raw = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let j: serde_json::Value = serde_json::from_str(&raw).map_err(|e| format!("{path}: {e}"))?;
-    let obj = j.get("params").unwrap_or(&j).as_object().ok_or("no params object")?;
+    let obj = j.get("params").unwrap_or(&j).as_object().ok_or_else(|| format!("{path}: no params object"))?;
     let mut m: HashMap<String, FlatTensor> = HashMap::new();
     for (k, v) in obj {
-        let shape = v["shape"].as_array().ok_or("shape")?.iter().map(|x| x.as_u64().unwrap() as usize).collect();
-        let data = v["data"].as_array().ok_or("data")?.iter().map(|x| x.as_f64().unwrap() as f32).collect();
+        let bad = |what: &str| format!("{path}: tensor '{k}': bad {what}");
+        let shape = v["shape"]
+            .as_array()
+            .ok_or_else(|| bad("shape"))?
+            .iter()
+            .map(|x| x.as_u64().map(|u| u as usize).ok_or_else(|| bad("shape entry")))
+            .collect::<Result<Vec<usize>, String>>()?;
+        let data = v["data"]
+            .as_array()
+            .ok_or_else(|| bad("data"))?
+            .iter()
+            .map(|x| x.as_f64().map(|f| f as f32).ok_or_else(|| bad("data entry")))
+            .collect::<Result<Vec<f32>, String>>()?;
         m.insert(k.clone(), FlatTensor { shape, data });
     }
-    let w = SheafWeights::from_flat(&m, cfg.clone());
-    Ok((param_tensors(&w), w.rho_raw))
+    let w = SheafWeights::from_flat(&m, cfg.clone()).map_err(|e| format!("{path}: {e}"))?;
+    Ok(param_tensors(&w))
 }
 
 // ─── scratch init (Flax conventions) ───────────────────────────────────────
@@ -305,12 +327,13 @@ pub fn load_checkpoint(path: &str, cfg: &SheafConfig) -> Result<(Vec<Tensor>, f3
 /// - LoRA (`lora_init_style: standard`): A kernel = 0, B kernel = lecun-normal;
 /// - norms: scale 1, bias 0 (`comm_norm_type: layernorm`);
 /// - restriction maps: orthonormal rows (Gram–Schmidt on gaussian);
-/// - rho_raw = 0 (softplus offset makes rho start at rho_init = 0.25).
+/// - rho_raw = 0 (softplus offset makes rho start at rho_init = 0.25), stored
+///   as the last param (`RHO_PARAM`, learnable like the reference).
 ///
 /// Divergence from Flax noted honestly: lecun_normal there is a TRUNCATED
 /// normal and `orthogonal()` uses QR of a square gaussian; we use plain
 /// normals + Gram–Schmidt. Same scale and structure, not bit-identical.
-pub fn init_params(cfg: &SheafConfig, seed: u64) -> (Vec<Tensor>, f32) {
+pub fn init_params(cfg: &SheafConfig, seed: u64) -> Vec<Tensor> {
     let mut rng = Rng::new(seed);
     let plen = cfg.patch_len();
     let (dv, de, r, kk, eh, dh) = (cfg.d_v, cfg.d_e, cfg.lora_rank, cfg.num_directions, cfg.enc_hidden, cfg.dec_hidden);
@@ -369,7 +392,9 @@ pub fn init_params(cfg: &SheafConfig, seed: u64) -> (Vec<Tensor>, f32) {
         let flat: Vec<f32> = rows.into_iter().flatten().collect();
         v.push(Tensor::from_slice(&flat, de, dv));
     }
-    (v, 0.0)
+    v.push(Tensor::zeros(1, 1)); // rho_raw
+    debug_assert_eq!(v.len(), RHO_PARAM + 1);
+    v
 }
 
 // ─── EMA ───────────────────────────────────────────────────────────────────
@@ -432,7 +457,6 @@ pub fn train_step(
     split: &MazeSplit,
     graph: &MazeGraph,
     cfg: &SheafConfig,
-    rho: f32,
     idx: &[usize],
     k_iters: usize,
     loss_window: usize,
@@ -463,7 +487,7 @@ pub fn train_step(
                 t.scalar_mul(a, 1.0 / window.len() as f32)
             };
             value_and_grad_logits_window(
-                params, &patches, &graph.topo, cfg, rho, graph.n_agents, 1, k_iters, loss_window, loss_fn,
+                params, &patches, &graph.topo, cfg, graph.n_agents, 1, k_iters, loss_window, loss_fn,
             )
         })
         .reduce(
@@ -504,9 +528,9 @@ pub struct EvalOut {
 /// accuracy and exact-path solve rate (the paper's metrics). Uses the eager,
 /// tape-free forward (parity-validated against the traced one) so K=100 over
 /// hundreds of mazes stays cheap; mazes run in parallel.
-pub fn evaluate(params: &[Tensor], rho_raw: f32, split: &MazeSplit, cfg: &SheafConfig, k_eval: usize, max_n: usize) -> EvalOut {
-    let m = params_to_flat_map(params, rho_raw);
-    let w = SheafWeights::from_flat(&m, cfg.clone());
+pub fn evaluate(params: &[Tensor], split: &MazeSplit, cfg: &SheafConfig, k_eval: usize, max_n: usize) -> EvalOut {
+    let m = params_to_flat_map(params);
+    let w = SheafWeights::from_flat(&m, cfg.clone()).expect("flat params always carry every tensor at the config shapes");
     let graph = MazeGraph::build(cfg, split.h, split.w, split.stride, split.connectivity);
     let cells = split.h * split.w;
     let n = if max_n > 0 { max_n.min(split.n) } else { split.n };
@@ -568,17 +592,15 @@ pub type StepFn<'a> = dyn FnMut(&[Tensor], &[usize], usize) -> (f32, Vec<Tensor>
 #[allow(clippy::too_many_arguments)]
 pub fn fit(
     params: &mut Vec<Tensor>,
-    rho_raw: f32,
     train: &MazeSplit,
     val: &MazeSplit,
     cfg: &SheafConfig,
     tc: &TrainConfig,
     out_dir: &str,
 ) -> FitReport {
-    let rho = crate::ops::softplus(rho_raw + inverse_softplus(cfg.rho_init));
     let graph = MazeGraph::build(cfg, train.h, train.w, train.stride, train.connectivity);
-    let mut step = |p: &[Tensor], idx: &[usize], k: usize| train_step(p, train, &graph, cfg, rho, idx, k, tc.loss_window);
-    fit_with(params, rho_raw, train, val, cfg, tc, out_dir, &mut step)
+    let mut step = |p: &[Tensor], idx: &[usize], k: usize| train_step(p, train, &graph, cfg, idx, k, tc.loss_window);
+    fit_with(params, train, val, cfg, tc, out_dir, &mut step)
 }
 
 /// `fit` with a caller-supplied gradient step (e.g. the GPU trainer). The
@@ -586,7 +608,6 @@ pub fn fit(
 #[allow(clippy::too_many_arguments)]
 pub fn fit_with(
     params: &mut Vec<Tensor>,
-    rho_raw: f32,
     train: &MazeSplit,
     val: &MazeSplit,
     cfg: &SheafConfig,
@@ -594,6 +615,7 @@ pub fn fit_with(
     out_dir: &str,
     step_fn: &mut StepFn,
 ) -> FitReport {
+    assert_eq!(params.len(), RHO_PARAM + 1, "params must be in param_tensors order with rho_raw last");
     let graph = MazeGraph::build(cfg, train.h, train.w, train.stride, train.connectivity);
     assert!(
         graph.full_coverage,
@@ -652,7 +674,8 @@ pub fn fit_with(
             step += 1;
             if step <= 3 || step % 50 == 0 {
                 println!(
-                    "  step {step:5} (ep {epoch:2}) K={k:2} loss {loss:.4} gnorm {gnorm:.3} lr {lr:.2e} [{:.0}s]",
+                    "  step {step:5} (ep {epoch:2}) K={k:2} loss {loss:.4} gnorm {gnorm:.3} lr {lr:.2e} rho {:.5} [{:.0}s]",
+                    rho_from_params(params, cfg),
                     t_start.elapsed().as_secs_f64()
                 );
             }
@@ -663,12 +686,12 @@ pub fn fit_with(
         let capped = tc.max_steps > 0 && step >= tc.max_steps;
         let last = epoch + 1 == tc.epochs || capped;
         if (epoch + 1) % tc.val_every == 0 || last {
-            let ev = evaluate(&ema.shadow, rho_raw, val, cfg, tc.k_eval, tc.eval_n);
+            let ev = evaluate(&ema.shadow, val, cfg, tc.k_eval, tc.eval_n);
             // raw-params read too: EMA@0.999 lags ~1k steps, so short runs would
             // otherwise look flat. The paper metric (and best-ckpt gate) stays EMA.
-            let evr = evaluate(params, rho_raw, val, cfg, tc.k_eval, tc.eval_n);
+            let evr = evaluate(params, val, cfg, tc.k_eval, tc.eval_n);
             println!(
-                "epoch {epoch:3} | train loss {epoch_loss:.4} | EMA@K{} val: cell_acc {:.2}% solve {:.1}% ({}/{}) | raw: cell_acc {:.2}% solve {:.1}% [{:.0}s]",
+                "epoch {epoch:3} | train loss {epoch_loss:.4} | EMA@K{} val: cell_acc {:.2}% solve {:.1}% ({}/{}) | raw: cell_acc {:.2}% solve {:.1}% | rho {:.5} (EMA {:.5}) [{:.0}s]",
                 tc.k_eval,
                 100.0 * ev.cell_acc,
                 100.0 * ev.solve_rate,
@@ -676,14 +699,16 @@ pub fn fit_with(
                 ev.n,
                 100.0 * evr.cell_acc,
                 100.0 * evr.solve_rate,
+                rho_from_params(params, cfg),
+                rho_from_params(&ema.shadow, cfg),
                 t_start.elapsed().as_secs_f64()
             );
             report.vals.push((epoch, ev.cell_acc, ev.solve_rate));
             if ev.solve_rate > report.best_solve {
                 report.best_solve = ev.solve_rate;
                 report.best_epoch = epoch;
-                save_checkpoint(&format!("{out_dir}/sheaf_native_best.json"), params, rho_raw).expect("ckpt write");
-                save_checkpoint(&format!("{out_dir}/sheaf_native_best_ema.json"), &ema.shadow, rho_raw)
+                save_checkpoint(&format!("{out_dir}/sheaf_native_best.json"), params).expect("ckpt write");
+                save_checkpoint(&format!("{out_dir}/sheaf_native_best_ema.json"), &ema.shadow)
                     .expect("ckpt write");
             }
         } else {
@@ -692,11 +717,27 @@ pub fn fit_with(
                 t_start.elapsed().as_secs_f64()
             );
         }
-        save_checkpoint(&format!("{out_dir}/sheaf_native_last.json"), params, rho_raw).expect("ckpt write");
-        save_checkpoint(&format!("{out_dir}/sheaf_native_last_ema.json"), &ema.shadow, rho_raw).expect("ckpt write");
+        save_checkpoint(&format!("{out_dir}/sheaf_native_last.json"), params).expect("ckpt write");
+        save_checkpoint(&format!("{out_dir}/sheaf_native_last_ema.json"), &ema.shadow).expect("ckpt write");
         if capped {
             break;
         }
     }
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn k_schedule_reversed_range_does_not_underflow() {
+        let mut rng = Rng::new(1);
+        for _ in 0..1000 {
+            let k = KSchedule::Uniform { min: 40, max: 15 }.sample(&mut rng);
+            assert!((15..=40).contains(&k), "k={k}");
+            assert_eq!(KSchedule::Uniform { min: 7, max: 7 }.sample(&mut rng), 7);
+            assert!(KSchedule::Uniform { min: 0, max: 0 }.sample(&mut rng) >= 1);
+        }
+    }
 }

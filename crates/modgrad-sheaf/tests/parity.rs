@@ -67,7 +67,7 @@ fn maze_forward_parity() {
         m.insert(k.clone(), tensor(v));
     }
     let cfg = SheafConfig::default();
-    let w = SheafWeights::from_flat(&m, cfg);
+    let w = SheafWeights::from_flat(&m, cfg).expect("load sheaf weights");
 
     // inputs
     let patches = f32s(&j["inputs"]["patches"]);

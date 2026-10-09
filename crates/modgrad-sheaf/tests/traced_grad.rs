@@ -7,7 +7,6 @@ use std::collections::HashMap;
 
 use modgrad_autograd::{Tape, Tensor, Var};
 use modgrad_sheaf::config::SheafConfig;
-use modgrad_sheaf::ops::{inverse_softplus, softplus};
 use modgrad_sheaf::traced::{build_topo, loss_logits, param_tensors, value_and_grad_logits};
 use modgrad_sheaf::weights::{FlatTensor, SheafWeights};
 use serde_json::Value;
@@ -67,8 +66,7 @@ fn maze_traced_bptt_matches_finite_diff() {
         m.insert(k.clone(), tensor(v));
     }
     let cfg = SheafConfig::default();
-    let w = SheafWeights::from_flat(&m, cfg.clone());
-    let rho = softplus(w.rho_raw + inverse_softplus(cfg.rho_init));
+    let w = SheafWeights::from_flat(&m, cfg.clone()).expect("load sheaf weights");
 
     let patches = f32s(&j["inputs"]["patches"]);
     let ei: Vec<i64> = j["inputs"]["edge_indices"]["data"].as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect();
@@ -82,12 +80,12 @@ fn maze_traced_bptt_matches_finite_diff() {
     println!("flat param groups={} total scalars={}", params.len(), n_params);
 
     // analytic gradient (one BPTT pass)
-    let (loss0, grads) = value_and_grad_logits(&params, &patches, &topo, &cfg, rho, n_agents, batch, k_iters, linear_loss);
+    let (loss0, grads) = value_and_grad_logits(&params, &patches, &topo, &cfg, n_agents, batch, k_iters, linear_loss);
     println!("loss = {loss0:.5}");
     assert_eq!(grads.len(), params.len());
 
     let loss_at = |ps: &[Tensor]| -> f32 {
-        loss_logits(ps, &patches, &topo, &cfg, rho, n_agents, batch, k_iters, linear_loss)
+        loss_logits(ps, &patches, &topo, &cfg, n_agents, batch, k_iters, linear_loss)
     };
 
     // spread of param groups, each exercising a different backward path:
@@ -101,7 +99,7 @@ fn maze_traced_bptt_matches_finite_diff() {
         (17, 30, "enc.lora_a.w"),
         (24, 40, "dec.output_dense.w"),
         (26, 12, "rm[0]"),
-        (params.len() - 1, 12, "rm[last]"),
+        (modgrad_sheaf::traced::RM_PARAM0 + 7, 12, "rm[last]"),
     ];
     let eps = 1e-3f32;
     let mut worst = 0.0f32;

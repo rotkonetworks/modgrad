@@ -84,6 +84,16 @@ struct LWeights {
     dec: LDec,
     rm: Vec<Var>,   // 8 base maps [d_e, d_v]
     rm_t: Vec<Var>, // their transposes [d_v, d_e]
+    /// `[1,1]` raw ADMM penalty; `rho = softplus(rho_raw + invsp(rho_init))`.
+    rho_raw: Var,
+}
+
+/// The ADMM penalty as a `[1,1]` tape scalar: `softplus(rho_raw + invsp(rho_init))`
+/// (reference `_learned_scalar("rho_raw", rho_init, rho_learnable=True)`). Its
+/// value is bit-identical to the eager `ops::softplus` path.
+fn rho_var(t: &mut Tape, lw: &LWeights, cfg: &SheafConfig) -> Var {
+    let shifted = t.add_scalar(lw.rho_raw, inverse_softplus(cfg.rho_init));
+    t.softplus(shifted)
 }
 
 fn lift_weights(t: &mut Tape, w: &SheafWeights) -> LWeights {
@@ -115,7 +125,8 @@ fn lift_weights(t: &mut Tape, w: &SheafWeights) -> LWeights {
         .map(|m| t.leaf(Tensor::from_slice(m, w.cfg.d_e, w.cfg.d_v)))
         .collect();
     let rm_t: Vec<Var> = rm.iter().map(|&m| t.transpose(m)).collect();
-    LWeights { enc, dec, rm, rm_t }
+    let rho_raw = t.leaf(Tensor::from_slice(&[w.rho_raw], 1, 1));
+    LWeights { enc, dec, rm, rm_t, rho_raw }
 }
 
 // ---------- encoder ----------
@@ -287,20 +298,24 @@ fn laplacian_apply(t: &mut Tape, w: Var, topo: &EdgeTopoV, lora: &EdgeLora, scal
 }
 
 #[allow(clippy::too_many_arguments)]
-fn matvec(t: &mut Tape, w: Var, topo: &EdgeTopoV, lora: &EdgeLora, scale: f32, rho: f32, cfg: &SheafConfig, n_agents: usize) -> Var {
+fn matvec(t: &mut Tape, w: Var, topo: &EdgeTopoV, lora: &EdgeLora, scale: f32, rho: Var, cfg: &SheafConfig, n_agents: usize) -> Var {
     let lw_out = laplacian_apply(t, w, topo, lora, scale, n_agents, cfg);
     let g_lw = t.scalar_mul(lw_out, cfg.gamma);
-    let rho_w = t.scalar_mul(w, rho);
+    let rho_w = t.broadcast_scalar_mul(w, rho);
     t.add(g_lw, rho_w)
 }
 
 // ---------- x / z / y updates ----------
 
-fn x_update(t: &mut Tape, z: Var, y: Var, enc: &EncVars, rho: f32) -> Var {
+fn x_update(t: &mut Tape, z: Var, y: Var, enc: &EncVars, rho: Var) -> Var {
     let zmy = t.sub(z, y);
-    let rho_zmy = t.scalar_mul(zmy, rho);
+    let rho_zmy = t.broadcast_scalar_mul(zmy, rho);
     let num = t.sub(rho_zmy, enc.q);
-    let a_denom = t.add_scalar(enc.q_diag, rho);
+    // q_diag + rho (broadcast): 1·rho is exact, so this is bit-identical to add_scalar
+    let (qr, qc) = (t.val(enc.q_diag).rows, t.val(enc.q_diag).cols);
+    let ones = t.leaf(Tensor::from_slice(&vec![1.0f32; qr * qc], qr, qc));
+    let rho_b = t.broadcast_scalar_mul(ones, rho);
+    let a_denom = t.add(enc.q_diag, rho_b);
     let inv_a = t.recip(a_denom);
     let tt = t.mul(num, inv_a);
     if SMOOTH_X.with(|c| c.get()) {
@@ -326,11 +341,11 @@ fn cg_solve(
     topo: &EdgeTopoV,
     lora: &EdgeLora,
     scale: f32,
-    rho: f32,
+    rho: Var,
     cfg: &SheafConfig,
     n_agents: usize,
 ) -> Var {
-    let b_rhs = t.scalar_mul(z_target, rho);
+    let b_rhs = t.broadcast_scalar_mul(z_target, rho);
     let mut x = z_target; // warm start z0 = z_target
     let ax = matvec(t, x, topo, lora, scale, rho, cfg, n_agents);
     let mut r = t.sub(b_rhs, ax);
@@ -390,9 +405,30 @@ fn dense_wt(d: &Dense) -> Tensor {
     Tensor::from_slice(&wt, i, o)
 }
 
+/// Number of flat trainable parameter tensors (`param_tensors` order).
+pub const N_PARAMS: usize = 35;
+/// Index of the first of the `num_directions` restriction maps.
+pub const RM_PARAM0: usize = 26;
+/// Index of the `[1,1]` raw ADMM penalty `rho_raw` (always last).
+pub const RHO_PARAM: usize = 34;
+
+/// The ADMM penalty `rho = softplus(rho_raw + invsp(rho_init))` read from flat
+/// params (`params[RHO_PARAM]`).
+pub fn rho_from_params(params: &[Tensor], cfg: &SheafConfig) -> f32 {
+    softplus(params[RHO_PARAM].data[0] + inverse_softplus(cfg.rho_init))
+}
+
+/// `d rho / d rho_raw = sigmoid(rho_raw + invsp(rho_init))` — the softplus chain
+/// factor the hand-differentiated (fused / GPU) cores apply on the host.
+pub fn rho_raw_chain(params: &[Tensor], cfg: &SheafConfig) -> f32 {
+    let x = params[RHO_PARAM].data[0] + inverse_softplus(cfg.rho_init);
+    1.0 / (1.0 + (-x).exp())
+}
+
 /// Flat trainable parameters in a FIXED order (mirrored exactly by
-/// `rebuild_weights`). `rho_raw` is intentionally EXCLUDED — kept frozen as an
-/// f32 constant for now (one scalar of 181,859).
+/// `rebuild_weights`): encoder, decoder, the restriction maps (from
+/// `RM_PARAM0`), then the learnable ADMM penalty `rho_raw` as a `[1,1]` tensor
+/// at `RHO_PARAM` (reference `rho_learnable: True`).
 pub fn param_tensors(w: &SheafWeights) -> Vec<Tensor> {
     let e = &w.encoder;
     let d = &w.decoder;
@@ -421,6 +457,8 @@ pub fn param_tensors(w: &SheafWeights) -> Vec<Tensor> {
     for m in &w.rm {
         v.push(Tensor::from_slice(m, w.cfg.d_e, w.cfg.d_v));
     }
+    v.push(Tensor::from_slice(&[w.rho_raw], 1, 1));
+    debug_assert_eq!(v.len(), N_PARAMS);
     v
 }
 
@@ -456,8 +494,9 @@ fn rebuild_weights(t: &mut Tape, p: &[Var], cfg: &SheafConfig) -> LWeights {
     };
     let rm: Vec<Var> = (0..cfg.num_directions).map(|_| take(p, &mut i)).collect();
     let rm_t: Vec<Var> = rm.iter().map(|&m| t.transpose(m)).collect();
-    debug_assert_eq!(i, p.len(), "param count mismatch: consumed {i} of {}", p.len());
-    LWeights { enc, dec, rm, rm_t }
+    let rho_raw = take(p, &mut i);
+    assert_eq!(i, p.len(), "param count mismatch: consumed {i} of {} (expected {N_PARAMS}, rho_raw last)", p.len());
+    LWeights { enc, dec, rm, rm_t, rho_raw }
 }
 
 /// Decode one x-iterate to per-agent logits `[n_agents, patch_len]`:
@@ -484,7 +523,6 @@ fn forward_batch_logits_window(
     patches: &[f32],
     topo: &EdgeTopoV,
     cfg: &SheafConfig,
-    rho: f32,
     scale: f32,
     n_agents: usize,
     batch: usize,
@@ -492,6 +530,7 @@ fn forward_batch_logits_window(
     loss_window: usize,
 ) -> Vec<Vec<Var>> {
     let (dv, plen) = (cfg.d_v, cfg.patch_len());
+    let rho = rho_var(t, lw, cfg);
     // stacked restriction maps (once): [K, d_e·d_v] and [K, d_v·d_e]
     let stacked_rm = stack_maps(t, &lw.rm);
     let stacked_rmt = stack_maps(t, &lw.rm_t);
@@ -535,13 +574,12 @@ fn forward_batch_logits(
     patches: &[f32],
     topo: &EdgeTopoV,
     cfg: &SheafConfig,
-    rho: f32,
     scale: f32,
     n_agents: usize,
     batch: usize,
     k_iters: usize,
 ) -> Vec<Var> {
-    forward_batch_logits_window(t, lw, patches, topo, cfg, rho, scale, n_agents, batch, k_iters, 1)
+    forward_batch_logits_window(t, lw, patches, topo, cfg, scale, n_agents, batch, k_iters, 1)
         .into_iter()
         .map(|mut w| w.pop().expect("k_iters >= 1"))
         .collect()
@@ -551,14 +589,13 @@ fn forward_batch_logits(
 /// params (same order as `param_tensors`). `loss_fn` receives the per-batch
 /// logits Vars (`[n_agents, patch_len]` each) and returns a scalar loss Var.
 /// This is the BPTT training entry point: one reverse pass through the unrolled
-/// ADMM + CG. `rho` is passed in (frozen for now).
+/// ADMM + CG. The ADMM penalty is the learnable `params[RHO_PARAM]`.
 #[allow(clippy::too_many_arguments)]
 pub fn value_and_grad_logits<L>(
     params: &[Tensor],
     patches: &[f32],
     topo: &EdgeTopoV,
     cfg: &SheafConfig,
-    rho: f32,
     n_agents: usize,
     batch: usize,
     k_iters: usize,
@@ -570,7 +607,7 @@ where
     let scale = cfg.lora_alpha / cfg.lora_rank as f32;
     let f = move |t: &mut Tape, p: &[Var], _inp: &[Var]| -> Var {
         let lw = rebuild_weights(t, p, cfg);
-        let logits = forward_batch_logits(t, &lw, patches, topo, cfg, rho, scale, n_agents, batch, k_iters);
+        let logits = forward_batch_logits(t, &lw, patches, topo, cfg, scale, n_agents, batch, k_iters);
         loss_fn(t, &logits)
     };
     value_and_grad(params, &[], f)
@@ -587,7 +624,6 @@ pub fn value_and_grad_logits_window<L>(
     patches: &[f32],
     topo: &EdgeTopoV,
     cfg: &SheafConfig,
-    rho: f32,
     n_agents: usize,
     batch: usize,
     k_iters: usize,
@@ -601,7 +637,7 @@ where
     let f = move |t: &mut Tape, p: &[Var], _inp: &[Var]| -> Var {
         let lw = rebuild_weights(t, p, cfg);
         let logits =
-            forward_batch_logits_window(t, &lw, patches, topo, cfg, rho, scale, n_agents, batch, k_iters, loss_window);
+            forward_batch_logits_window(t, &lw, patches, topo, cfg, scale, n_agents, batch, k_iters, loss_window);
         loss_fn(t, &logits)
     };
     value_and_grad(params, &[], f)
@@ -620,7 +656,6 @@ fn forward_batch_logits_resid(
     patches: &[f32],
     topo: &EdgeTopoV,
     cfg: &SheafConfig,
-    rho: f32,
     scale: f32,
     n_agents: usize,
     batch: usize,
@@ -628,6 +663,7 @@ fn forward_batch_logits_resid(
     resid_tail: usize,
 ) -> (Vec<Var>, Var) {
     let (dv, plen) = (cfg.d_v, cfg.patch_len());
+    let rho = rho_var(t, lw, cfg);
     let stacked_rm = stack_maps(t, &lw.rm);
     let stacked_rmt = stack_maps(t, &lw.rm_t);
     let tail_start = k_iters.saturating_sub(resid_tail);
@@ -699,7 +735,6 @@ pub fn value_and_grad_logits_contractive<L>(
     patches: &[f32],
     topo: &EdgeTopoV,
     cfg: &SheafConfig,
-    rho: f32,
     n_agents: usize,
     batch: usize,
     k_iters: usize,
@@ -715,7 +750,7 @@ where
     let pv: Vec<Var> = params.iter().map(|x| t.leaf(x.clone())).collect();
     let lw = rebuild_weights(&mut t, &pv, cfg);
     let (logits, penalty) =
-        forward_batch_logits_resid(&mut t, &lw, patches, topo, cfg, rho, scale, n_agents, batch, k_iters, resid_tail);
+        forward_batch_logits_resid(&mut t, &lw, patches, topo, cfg, scale, n_agents, batch, k_iters, resid_tail);
     let task = loss_fn(&mut t, &logits);
     let task_v = t.val(task).data[0];
     let pen_v = t.val(penalty).data[0];
@@ -736,7 +771,6 @@ pub fn loss_logits<L>(
     patches: &[f32],
     topo: &EdgeTopoV,
     cfg: &SheafConfig,
-    rho: f32,
     n_agents: usize,
     batch: usize,
     k_iters: usize,
@@ -749,7 +783,7 @@ where
     let mut t = Tape::new();
     let pv: Vec<Var> = params.iter().map(|x| t.leaf(x.clone())).collect();
     let lw = rebuild_weights(&mut t, &pv, cfg);
-    let logits = forward_batch_logits(&mut t, &lw, patches, topo, cfg, rho, scale, n_agents, batch, k_iters);
+    let logits = forward_batch_logits(&mut t, &lw, patches, topo, cfg, scale, n_agents, batch, k_iters);
     let l = loss_fn(&mut t, &logits);
     t.val(l).data[0]
 }
@@ -766,7 +800,6 @@ pub fn forward_logits(
     patches: &[f32],
     topo: &EdgeTopoV,
     cfg: &SheafConfig,
-    rho: f32,
     n_agents: usize,
     batch: usize,
     k_iters: usize,
@@ -776,7 +809,7 @@ pub fn forward_logits(
     let mut t = Tape::new();
     let pv: Vec<Var> = params.iter().map(|x| t.leaf(x.clone())).collect();
     let lw = rebuild_weights(&mut t, &pv, cfg);
-    let logits = forward_batch_logits(&mut t, &lw, patches, topo, cfg, rho, scale, n_agents, batch, k_iters);
+    let logits = forward_batch_logits(&mut t, &lw, patches, topo, cfg, scale, n_agents, batch, k_iters);
     let mut out = vec![0.0f32; n_agents * batch * plen];
     for (bi, &lg) in logits.iter().enumerate() {
         let lv = &t.val(lg).data;
@@ -829,7 +862,7 @@ fn damped_sweep(
     topo: &EdgeTopoV,
     lora: &EdgeLora,
     scale: f32,
-    rho: f32,
+    rho: Var,
     cfg: &SheafConfig,
     n_agents: usize,
     damp: Damping,
@@ -908,25 +941,23 @@ pub fn admm_spectral_radius_damped(
     damp: Damping,
 ) -> ContractionReport {
     let cfg = &w.cfg;
-    let rho_base = softplus(w.rho_raw + inverse_softplus(cfg.rho_init));
     let topo = build_topo(edges, node_pos, cfg);
     spectral_core(
         |t| lift_weights(t, w),
-        patches, &topo, cfg, rho_base, n_agents, batch, bi, k_warm, power_iters, damp,
+        patches, &topo, cfg, n_agents, batch, bi, k_warm, power_iters, damp,
     )
 }
 
 /// As `admm_spectral_radius`, but driven from FLAT params (same order as
 /// `param_tensors`) instead of a `SheafWeights` — so a fine-tune loop can measure
-/// ρ(J) of the params it is currently updating, with no re-import. `rho_base` is
-/// the (frozen) ADMM penalty `softplus(rho_raw + invsp(rho_init))`.
+/// ρ(J) of the params it is currently updating, with no re-import. The ADMM
+/// penalty comes from `params[RHO_PARAM]`.
 #[allow(clippy::too_many_arguments)]
 pub fn admm_spectral_radius_params(
     params: &[Tensor],
     patches: &[f32],
     topo: &EdgeTopoV,
     cfg: &SheafConfig,
-    rho_base: f32,
     n_agents: usize,
     batch: usize,
     bi: usize,
@@ -938,20 +969,19 @@ pub fn admm_spectral_radius_params(
             let pv: Vec<Var> = params.iter().map(|x| t.leaf(x.clone())).collect();
             rebuild_weights(t, &pv, cfg)
         },
-        patches, topo, cfg, rho_base, n_agents, batch, bi, k_warm, power_iters, Damping::default(),
+        patches, topo, cfg, n_agents, batch, bi, k_warm, power_iters, Damping::default(),
     )
 }
 
 /// Shared spectral-radius core: `build` lifts the weights onto a tape (from a
-/// `SheafWeights` or from flat param leaves — called once per tape). `rho_base`
-/// is scaled by `damp.rho_scale` here.
+/// `SheafWeights` or from flat param leaves — called once per tape). The ADMM
+/// penalty (from the lifted weights) is scaled by `damp.rho_scale` here.
 #[allow(clippy::too_many_arguments)]
 fn spectral_core(
     build: impl Fn(&mut Tape) -> LWeights,
     patches: &[f32],
     topo: &EdgeTopoV,
     cfg: &SheafConfig,
-    rho_base: f32,
     n_agents: usize,
     batch: usize,
     bi: usize,
@@ -960,7 +990,6 @@ fn spectral_core(
     damp: Damping,
 ) -> ContractionReport {
     let (dv, plen) = (cfg.d_v, cfg.patch_len());
-    let rho = rho_base * damp.rho_scale;
     let scale = cfg.lora_alpha / cfg.lora_rank as f32;
     let sdim = n_agents * dv;
 
@@ -975,6 +1004,10 @@ fn spectral_core(
     let (x0, z0, y0, resid_ratios) = {
         let mut t = Tape::new();
         let lw = build(&mut t);
+        let rho = {
+            let r = rho_var(&mut t, &lw, cfg);
+            t.scalar_mul(r, damp.rho_scale)
+        };
         let patch_leaf = t.leaf(Tensor::from_slice(&pbuf, n_agents, plen));
         let stacked_rm = stack_maps(&mut t, &lw.rm);
         let stacked_rmt = stack_maps(&mut t, &lw.rm_t);
@@ -1010,6 +1043,10 @@ fn spectral_core(
     // ── measurement tape: ONE sweep from fresh state leaves x0,z0,y0 ──
     let mut t = Tape::new();
     let lw = build(&mut t);
+    let rho = {
+        let r = rho_var(&mut t, &lw, cfg);
+        t.scalar_mul(r, damp.rho_scale)
+    };
     let patch_leaf = t.leaf(Tensor::from_slice(&pbuf, n_agents, plen));
     let stacked_rm = stack_maps(&mut t, &lw.rm);
     let stacked_rmt = stack_maps(&mut t, &lw.rm_t);
@@ -1072,7 +1109,6 @@ pub fn traced_forward(
     let cfg = &w.cfg;
     let (dv, plen) = (cfg.d_v, cfg.patch_len());
     let out_len = plen;
-    let rho = softplus(w.rho_raw + inverse_softplus(cfg.rho_init));
     let scale = cfg.lora_alpha / cfg.lora_rank as f32;
 
     let topo = build_topo(edges, node_pos, cfg);
@@ -1083,6 +1119,7 @@ pub fn traced_forward(
     for bi in 0..batch {
         let mut t = Tape::new();
         let lw = lift_weights(&mut t, w);
+        let rho = rho_var(&mut t, &lw, cfg);
 
         // gather this batch element's patches into a contiguous [n_agents, plen] leaf
         let mut pbuf = vec![0.0f32; n_agents * plen];
@@ -1230,7 +1267,6 @@ pub fn value_and_grad_fused<C: AdmmCore>(
     patches: &[f32],
     targets: &[usize],
     cfg: &SheafConfig,
-    rho: f32,
     n_agents: usize,
     batch: usize,
     k_iters: usize,
@@ -1241,6 +1277,7 @@ pub fn value_and_grad_fused<C: AdmmCore>(
     let (dv, plen) = (cfg.d_v, cfg.patch_len());
     let (ps, nc) = (cfg.patch, cfg.num_classes);
     let window = loss_window.max(1).min(k_iters);
+    let rho = rho_from_params(params, cfg);
     let p = CoreParams::new(cfg, rho);
     let sv = n_agents * dv;
     let prof = std::env::var("MG_PROFILE").as_deref() == Ok("1");
@@ -1393,14 +1430,14 @@ pub fn value_and_grad_fused<C: AdmmCore>(
             }
         }
     }
-    let n_rm = cfg.num_directions;
-    let n_p = params.len();
     let blk = cfg.d_e * cfg.d_v;
-    for d in 0..n_rm {
-        for (a, b) in grads[n_p - n_rm + d].data.iter_mut().zip(&cg.rm[d * blk..(d + 1) * blk]) {
+    for d in 0..cfg.num_directions {
+        for (a, b) in grads[RM_PARAM0 + d].data.iter_mut().zip(&cg.rm[d * blk..(d + 1) * blk]) {
             *a += b;
         }
     }
+    // rho = softplus(rho_raw + c)  ⇒  d/d rho_raw = d/d rho · sigmoid(rho_raw + c)
+    grads[RHO_PARAM].data[0] += cg.rho * rho_raw_chain(params, cfg);
     lap("encoder bwd");
     (loss_v, grads)
 }

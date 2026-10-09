@@ -92,7 +92,7 @@ fn native_maze_solve_rate() {
         m.insert(k.clone(), tensor(v));
     }
     let cfg = SheafConfig::default();
-    let w = SheafWeights::from_flat(&m, cfg.clone());
+    let w = SheafWeights::from_flat(&m, cfg.clone()).expect("load sheaf weights");
 
     // K_eval sweep: bigger OOD mazes need more ADMM sweeps to propagate info across
     // the larger graph ("think longer"). MG_KS="32,64,128" overrides; default 32.
