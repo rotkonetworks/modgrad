@@ -1582,6 +1582,12 @@ impl Backend for RocmBackend {
                 | Op::SoftmaxBackwardResident { .. }
                 | Op::ActivationBackwardResident { .. }
                 | Op::GluBackwardResident { .. } => self.miopen.is_some(),
+                // Sheaf graph ops — runtime-loaded code object
+                // (`kernels/sheaf.hip`, see backend/sheaf_hip.rs).
+                Op::GatherRowsResident { .. }
+                | Op::ScatterAddRowsResident { .. }
+                | Op::BmvMmResident { .. }
+                | Op::BmvMmBackwardResident { .. } => super::sheaf_hip::kernels_present(),
                 _ => false,
             }
         }
@@ -1813,6 +1819,18 @@ impl Backend for RocmBackend {
                 } => self.per_neuron_glu_batched_resident_f32(
                     *x_dev, *y_dev, *n_neurons, *half_size,
                 ),
+                Op::GatherRowsResident { x_dev, idx_dev, out_dev, e, d } => unsafe {
+                    super::sheaf_hip::gather_rows(*x_dev, *idx_dev, *out_dev, *e, *d)
+                },
+                Op::ScatterAddRowsResident { src_dev, idx_dev, out_dev, e, d } => unsafe {
+                    super::sheaf_hip::scatter_add_rows(*src_dev, *idx_dev, *out_dev, *e, *d)
+                },
+                Op::BmvMmResident { x_dev, w_dev, out_dev, e, m, k } => unsafe {
+                    super::sheaf_hip::bmv(*x_dev, *w_dev, *out_dev, *e, *m, *k)
+                },
+                Op::BmvMmBackwardResident { x_dev, w_dev, g_dev, dx_dev, dw_dev, e, m, k } => unsafe {
+                    super::sheaf_hip::bmv_bwd(*x_dev, *w_dev, *g_dev, *dx_dev, *dw_dev, *e, *m, *k)
+                },
                 Op::OpTensorResident {
                     a_dev, b_dev, c_dev, n,
                     alpha1, alpha2, beta, op: kind,

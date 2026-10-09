@@ -31,6 +31,9 @@ pub mod cuda_be;
 pub mod vulkan;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod rocm;
+/// Sheaf-ADMM kernels (graph ops + fused ADMM core), runtime-loaded code object.
+#[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+pub mod sheaf_hip;
 /// Path C — JAX-style location-aware tensor (`Tensor<Cpu>`,
 /// `Tensor<Rocm>`). Type system enforces same-device ops, no
 /// hidden PCIe round-trips. v0 implements matvec only; cascade

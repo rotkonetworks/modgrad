@@ -1133,3 +1133,274 @@ pub fn traced_forward(
 
     (final_x, logits)
 }
+
+// ---------- fused-core training step (encoder/decoder on the tape) ----------
+
+/// The ADMM core of a training step, pluggable between the CPU reference
+/// (`fused::admm_forward/backward`) and a device-resident implementation.
+/// `forward` returns an opaque saved state plus the window x-iterates
+/// `[B, W, N, d_v]`; `backward` consumes it with their cotangent.
+#[cfg(not(target_arch = "wasm32"))]
+pub trait AdmmCore {
+    type Saved;
+    #[allow(clippy::too_many_arguments)]
+    fn forward(
+        &mut self,
+        p: &crate::fused::CoreParams,
+        rm: &[f32],
+        enc: &crate::fused::EncBatch,
+        batch: usize,
+        k_iters: usize,
+        window: usize,
+    ) -> (Self::Saved, Vec<f32>);
+    fn backward(
+        &mut self,
+        p: &crate::fused::CoreParams,
+        rm: &[f32],
+        enc: &crate::fused::EncBatch,
+        saved: Self::Saved,
+        gxw: &[f32],
+        batch: usize,
+    ) -> crate::fused::FusedGrads;
+}
+
+/// CPU reference core: the hand-differentiated batched sweep (`fused.rs`).
+#[cfg(not(target_arch = "wasm32"))]
+pub struct CpuCore {
+    pub topo: crate::fused::FusedTopo,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl AdmmCore for CpuCore {
+    type Saved = crate::fused::FusedFwd;
+    fn forward(
+        &mut self,
+        p: &crate::fused::CoreParams,
+        rm: &[f32],
+        enc: &crate::fused::EncBatch,
+        batch: usize,
+        k_iters: usize,
+        window: usize,
+    ) -> (Self::Saved, Vec<f32>) {
+        let f = crate::fused::admm_forward(p, &self.topo, rm, enc, batch, k_iters, window);
+        let xw = f.xw.clone();
+        (f, xw)
+    }
+    fn backward(
+        &mut self,
+        p: &crate::fused::CoreParams,
+        rm: &[f32],
+        enc: &crate::fused::EncBatch,
+        saved: Self::Saved,
+        gxw: &[f32],
+        batch: usize,
+    ) -> crate::fused::FusedGrads {
+        crate::fused::admm_backward(p, &self.topo, rm, enc, &saved, gxw, batch)
+    }
+}
+
+/// Encoder tape for one chunk of mazes, kept alive between the forward and the
+/// encoder VJP (step 5 of `value_and_grad_fused`).
+#[cfg(not(target_arch = "wasm32"))]
+struct EncChunk {
+    tape: Tape,
+    pv: Vec<Var>,
+    enc: EncVars,
+    rm: Vec<f32>,
+}
+
+/// Windowed-CE training step with the ADMM core run by `core` (no tape through
+/// the K sweeps). Same loss and gradient as `value_and_grad_logits_window` with
+/// the per-element CE used by `train::train_step`, up to f32 reassociation:
+///
+/// 1. encoder on tapes over chunks of mazes' agent rows (maze-major, rayon);
+/// 2. `core.forward` → window x-iterates;
+/// 3. decoder + CE on per-chunk tapes with the x-iterates as leaves;
+/// 4. `core.backward` with the x cotangents → encoder-output + `rm` grads;
+/// 5. encoder-tape VJP via the surrogate `Σ ⟨out, g_out⟩`.
+///
+/// `patches` is maze-major `[B·N, patch_len]`; `targets` maze-major
+/// `[B·N·ps·ps]` class indices. Returns `(mean loss, grads)` in
+/// `param_tensors` order.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub fn value_and_grad_fused<C: AdmmCore>(
+    core: &mut C,
+    params: &[Tensor],
+    patches: &[f32],
+    targets: &[usize],
+    cfg: &SheafConfig,
+    rho: f32,
+    n_agents: usize,
+    batch: usize,
+    k_iters: usize,
+    loss_window: usize,
+) -> (f32, Vec<Tensor>) {
+    use crate::fused::{CoreParams, EncBatch};
+    use rayon::prelude::*;
+    let (dv, plen) = (cfg.d_v, cfg.patch_len());
+    let (ps, nc) = (cfg.patch, cfg.num_classes);
+    let window = loss_window.max(1).min(k_iters);
+    let p = CoreParams::new(cfg, rho);
+    let sv = n_agents * dv;
+    let prof = std::env::var("MG_PROFILE").as_deref() == Ok("1");
+    let t0 = std::time::Instant::now();
+    let lap = |what: &str| {
+        if prof {
+            eprintln!("  [fused] {what:<14} {:8.1} ms", t0.elapsed().as_secs_f64() * 1e3);
+        }
+    };
+    // maze chunks: one tape each, run in parallel
+    let n_chunks = rayon::current_num_threads().clamp(1, batch);
+    let chunks: Vec<(usize, usize)> =
+        (0..n_chunks).map(|c| (c * batch / n_chunks, (c + 1) * batch / n_chunks)).filter(|(a, b)| b > a).collect();
+
+    // 1. encoder tapes
+    let mut enc_chunks: Vec<EncChunk> = chunks
+        .par_iter()
+        .map(|&(m0, m1)| {
+            let rows = (m1 - m0) * n_agents;
+            let mut t = Tape::new();
+            let pv: Vec<Var> = params.iter().map(|x| t.leaf(x.clone())).collect();
+            let lw = rebuild_weights(&mut t, &pv, cfg);
+            let pl = t.leaf(Tensor::from_slice(&patches[m0 * n_agents * plen..m1 * n_agents * plen], rows, plen));
+            let enc = encode(&mut t, &lw, pl, cfg);
+            let rm: Vec<f32> = lw.rm.iter().flat_map(|&m| t.val(m).data.clone()).collect();
+            EncChunk { tape: t, pv, enc, rm }
+        })
+        .collect();
+    let mut eb = EncBatch::default();
+    for ch in &enc_chunks {
+        let t = &ch.tape;
+        eb.h.extend_from_slice(&t.val(ch.enc.h).data);
+        eb.qd.extend_from_slice(&t.val(ch.enc.q_diag).data);
+        eb.q.extend_from_slice(&t.val(ch.enc.q).data);
+        eb.l1.extend_from_slice(&t.val(ch.enc.l1).data);
+        eb.up.extend_from_slice(&t.val(ch.enc.upper).data);
+        eb.la.extend_from_slice(&t.val(ch.enc.a).data);
+        eb.lb.extend_from_slice(&t.val(ch.enc.b).data);
+    }
+    let rm_flat = enc_chunks[0].rm.clone();
+    lap("encoder fwd");
+
+    // 2. core forward
+    let (saved, xw) = core.forward(&p, &rm_flat, &eb, batch, k_iters, window);
+    lap("core fwd");
+
+    // 3. decoder tapes: x-iterates as leaves, CE averaged over the window; each
+    // chunk's CE is weighted by its share of rows so the sum is the batch mean.
+    let rows_total = (batch * n_agents * ps * ps) as f32;
+    let dec: Vec<(f32, Vec<Tensor>, Vec<f32>)> = chunks
+        .par_iter()
+        .map(|&(m0, m1)| {
+            let nm = m1 - m0;
+            let rows = nm * n_agents;
+            let mut t = Tape::new();
+            let pv: Vec<Var> = params.iter().map(|x| t.leaf(x.clone())).collect();
+            let lw = rebuild_weights(&mut t, &pv, cfg);
+            let pl = t.leaf(Tensor::from_slice(&patches[m0 * n_agents * plen..m1 * n_agents * plen], rows, plen));
+            let tg = targets[m0 * n_agents * ps * ps..m1 * n_agents * ps * ps].to_vec();
+            let mut xls = Vec::with_capacity(window);
+            let mut acc: Option<Var> = None;
+            for w in 0..window {
+                let mut buf = vec![0.0f32; rows * dv];
+                for m in 0..nm {
+                    let src = ((m0 + m) * window + w) * sv;
+                    buf[m * sv..(m + 1) * sv].copy_from_slice(&xw[src..src + sv]);
+                }
+                let xl = t.leaf(Tensor::from_slice(&buf, rows, dv));
+                xls.push(xl);
+                let lg = decode_logits(&mut t, &lw, pl, xl, cfg);
+                let cells = t.reshape(lg, rows * ps * ps, nc);
+                let l = t.softmax_cross_entropy(cells, tg.clone());
+                acc = Some(match acc {
+                    None => l,
+                    Some(a) => t.add(a, l),
+                });
+            }
+            let share = (rows * ps * ps) as f32 / rows_total;
+            let loss = t.scalar_mul(acc.expect("window >= 1"), share / window as f32);
+            let lv = t.val(loss).data[0];
+            let g = t.backward(loss);
+            let pg: Vec<Tensor> = pv.iter().map(|v| g.get(*v).clone()).collect();
+            let mut gx = vec![0.0f32; nm * window * sv];
+            for (w, xl) in xls.iter().enumerate() {
+                let gl = &g.get(*xl).data;
+                for m in 0..nm {
+                    let dst = (m * window + w) * sv;
+                    gx[dst..dst + sv].copy_from_slice(&gl[m * sv..(m + 1) * sv]);
+                }
+            }
+            (lv, pg, gx)
+        })
+        .collect();
+    let mut loss_v = 0.0f32;
+    let mut gxw = Vec::with_capacity(batch * window * sv);
+    let mut grads: Vec<Tensor> = params.iter().map(|x| Tensor::zeros(x.rows, x.cols)).collect();
+    for (lv, pg, gx) in dec {
+        loss_v += lv;
+        gxw.extend(gx);
+        for (a, b) in grads.iter_mut().zip(&pg) {
+            for (x, y) in a.data.iter_mut().zip(&b.data) {
+                *x += y;
+            }
+        }
+    }
+    lap("decoder f+b");
+
+    // 4. core backward
+    let cg = core.backward(&p, &rm_flat, &eb, saved, &gxw, batch);
+    lap("core bwd");
+
+    // 5. encoder VJP per chunk: d/dθ Σ ⟨enc_out, g⟩
+    let la = cfg.num_directions * cfg.d_e * cfg.lora_rank * n_agents;
+    let lb = cfg.num_directions * cfg.d_v * cfg.lora_rank * n_agents;
+    let enc_grads: Vec<Vec<Tensor>> = enc_chunks
+        .par_iter_mut()
+        .zip(chunks.par_iter())
+        .map(|(ch, &(m0, m1))| {
+            let t = &mut ch.tape;
+            let e = &ch.enc;
+            let (a0, a1) = (m0 * sv, m1 * sv);
+            let pairs = [
+                (e.h, &cg.enc.h[a0..a1]),
+                (e.q_diag, &cg.enc.qd[a0..a1]),
+                (e.q, &cg.enc.q[a0..a1]),
+                (e.l1, &cg.enc.l1[a0..a1]),
+                (e.upper, &cg.enc.up[a0..a1]),
+                (e.a, &cg.enc.la[m0 * la..m1 * la]),
+                (e.b, &cg.enc.lb[m0 * lb..m1 * lb]),
+            ];
+            let mut sur: Option<Var> = None;
+            for (v, g) in pairs {
+                let (r, c) = (t.val(v).rows, t.val(v).cols);
+                let gl = t.leaf(Tensor::from_slice(g, r, c));
+                let m = t.mul(v, gl);
+                let s = t.sum(m);
+                sur = Some(match sur {
+                    None => s,
+                    Some(a) => t.add(a, s),
+                });
+            }
+            let g = t.backward(sur.expect("non-empty"));
+            ch.pv.iter().map(|v| g.get(*v).clone()).collect()
+        })
+        .collect();
+    for eg in enc_grads {
+        for (a, b) in grads.iter_mut().zip(&eg) {
+            for (x, y) in a.data.iter_mut().zip(&b.data) {
+                *x += y;
+            }
+        }
+    }
+    let n_rm = cfg.num_directions;
+    let n_p = params.len();
+    let blk = cfg.d_e * cfg.d_v;
+    for d in 0..n_rm {
+        for (a, b) in grads[n_p - n_rm + d].data.iter_mut().zip(&cg.rm[d * blk..(d + 1) * blk]) {
+            *a += b;
+        }
+    }
+    lap("encoder bwd");
+    (loss_v, grads)
+}

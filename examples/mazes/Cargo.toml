@@ -44,6 +44,10 @@ path = "src/bin/vin_finetune.rs"
 name = "vin_ripples"
 path = "src/bin/vin_ripples.rs"
 
+[[bin]]
+name = "vin_vs_sheaf"
+path = "src/bin/vin_vs_sheaf.rs"
+
 [features]
 # Opt-in GPU backends. ROCm is the supported path (rocBLAS SGEMM
 # dispatch). KFD has been retired — the hand-written gfx1102 ISA
@@ -63,6 +67,7 @@ modgrad-codec = { path = "../../crates/modgrad-codec" }
 modgrad-traits = { path = "../../crates/modgrad-traits" }
 modgrad-device = { path = "../../crates/modgrad-device" }
 modgrad-substrate = { path = "../../crates/modgrad-substrate" }
+modgrad-sheaf = { path = "../../crates/modgrad-sheaf" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rayon = "1"

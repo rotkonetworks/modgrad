@@ -86,6 +86,10 @@ impl Backend for CpuBackend {
             Op::SoftmaxBackwardResident { .. } => false,
             Op::ActivationBackwardResident { .. } => false,
             Op::GluBackwardResident { .. } => false,
+            Op::GatherRowsResident { .. }
+            | Op::ScatterAddRowsResident { .. }
+            | Op::BmvMmResident { .. }
+            | Op::BmvMmBackwardResident { .. } => false,
             _ => true,
         }
     }
@@ -314,8 +318,62 @@ impl Backend for CpuBackend {
                 layer_norm_inplace(x, *n_rows, *n_cols);
                 Ok(())
             }
+            Op::GatherRows { x, idx, out, e, d } => {
+                let d = *d;
+                for k in 0..*e {
+                    let t = idx[k] as usize;
+                    out[k * d..(k + 1) * d].copy_from_slice(&x[t * d..(t + 1) * d]);
+                }
+                Ok(())
+            }
+            Op::ScatterAddRows { src, idx, out, e, d } => {
+                let d = *d;
+                for k in 0..*e {
+                    let t = idx[k] as usize;
+                    for i in 0..d {
+                        out[t * d + i] += src[k * d + i];
+                    }
+                }
+                Ok(())
+            }
+            Op::BmvMm { x, w, out, e, m, k } => {
+                let (m, k) = (*m, *k);
+                for b in 0..*e {
+                    let xb = &x[b * k..(b + 1) * k];
+                    for i in 0..m {
+                        let wr = &w[(b * m + i) * k..(b * m + i + 1) * k];
+                        out[b * m + i] = xb.iter().zip(wr).map(|(a, c)| a * c).sum();
+                    }
+                }
+                Ok(())
+            }
+            Op::BmvMmBackward { x, w, g, dx, dw, e, m, k } => {
+                let (m, k) = (*m, *k);
+                for b in 0..*e {
+                    for i in 0..m {
+                        let gi = g[b * m + i];
+                        let wrow = (b * m + i) * k;
+                        for j in 0..k {
+                            dx[b * k + j] += gi * w[wrow + j];
+                            dw[wrow + j] += gi * x[b * k + j];
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Op::GatherRowsResident { .. }
+            | Op::ScatterAddRowsResident { .. }
+            | Op::BmvMmResident { .. }
+            | Op::BmvMmBackwardResident { .. } => Err(BackendError::Unsupported {
+                op: op_name_static(op),
+                backend: "cpu",
+            }),
         }
     }
+}
+
+fn op_name_static(op: &Op) -> &'static str {
+    op.name()
 }
 
 /// CPU backend's device-resident "Buffer" is just host memory — a

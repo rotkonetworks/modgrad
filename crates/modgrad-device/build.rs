@@ -45,9 +45,11 @@ fn main() {
     println!("cargo:rerun-if-changed=kernels/sdpa_decode_flash.hip");
     println!("cargo:rerun-if-changed=kernels/per_neuron_glu_batched.hip");
     println!("cargo:rerun-if-changed=kernels/rope_backward.hip");
+    println!("cargo:rerun-if-changed=kernels/sheaf.hip");
 
     // Declare the custom cfg so rustc (1.80+ checking) doesn't warn.
     println!("cargo:rustc-check-cfg=cfg(modgrad_hipcc_kernels)");
+    println!("cargo:rustc-check-cfg=cfg(modgrad_sheaf_co)");
 
     if std::env::var("CARGO_FEATURE_ROCM").is_ok() {
         let rocm = std::env::var("ROCM_PATH").unwrap_or_else(|_| "/opt/rocm".to_string());
@@ -68,7 +70,33 @@ fn main() {
         // `BackendError::Unsupported`). We log the reason via
         // `cargo:warning=` so anyone *expecting* the kernels to
         // build sees why they didn't.
+        compile_sheaf_code_object(&rocm);
         compile_hipcc_kernels(&rocm);
+    }
+}
+
+/// Compile `kernels/sheaf.hip` to a standalone code object (`--genco`) that
+/// `backend/sheaf_hip.rs` embeds and loads at runtime via `hipModuleLoadData`.
+/// Kept OUT of the static kernel archive on purpose: linking many hipcc
+/// objects into one archive has been seen to drop a kernel's fatbin
+/// registration (adamw.hip, ROCm 7.2.4/gfx1102); runtime module loading has no
+/// registration step at all. Sets `cfg(modgrad_sheaf_co)` on success.
+fn compile_sheaf_code_object(rocm: &str) {
+    let hipcc = format!("{rocm}/bin/hipcc");
+    let src = "kernels/sheaf.hip";
+    if !Path::new(&hipcc).exists() || !Path::new(src).exists() {
+        println!("cargo:warning=modgrad-device: hipcc or {src} missing; sheaf kernels unavailable.");
+        return;
+    }
+    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set by cargo");
+    let co = format!("{out_dir}/sheaf.co");
+    let status = Command::new(&hipcc)
+        .args(["--genco", "--offload-arch=gfx1102", "-O3", src, "-o", &co])
+        .status();
+    match status {
+        Ok(s) if s.success() => println!("cargo:rustc-cfg=modgrad_sheaf_co"),
+        Ok(s) => println!("cargo:warning=modgrad-device: hipcc --genco {src} exited {s}; sheaf kernels unavailable."),
+        Err(e) => println!("cargo:warning=modgrad-device: hipcc --genco {src} failed ({e}); sheaf kernels unavailable."),
     }
 }
 
@@ -122,6 +150,16 @@ fn compile_hipcc_kernels(rocm: &str) {
             .and_then(|s| s.to_str())
             .expect("kernel src has utf-8 file stem");
         let obj = format!("{out_dir}/{stem}.o");
+        // Skip objects that are newer than their source (build.rs reruns for
+        // ANY kernel edit; recompiling all of them costs minutes).
+        let fresh = match (std::fs::metadata(src), std::fs::metadata(&obj)) {
+            (Ok(s), Ok(o)) => matches!((s.modified(), o.modified()), (Ok(sm), Ok(om)) if om > sm),
+            _ => false,
+        };
+        if fresh {
+            object_files.push(obj);
+            continue;
+        }
         // Pass --rocm-path explicitly: on some ROCm 7.x packagings
         // (e.g. Arch hip-runtime-amd 7.2) hipcc's clang does not infer
         // the HIP include dir and fails with "hip/hip_runtime.h file

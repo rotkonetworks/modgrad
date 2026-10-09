@@ -14,7 +14,14 @@
 
 pub mod config;
 pub mod forward;
+// Hand-differentiated batched ADMM core (CPU reference for the GPU kernel);
+// rayon-parallel, so native-only like `train`.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod fused;
 pub mod geometry;
+// ROCm training path (fused ADMM core + device-resident encoder/decoder).
+#[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+pub mod gpu;
 pub mod maze;
 pub mod multigrid;
 pub mod ops;

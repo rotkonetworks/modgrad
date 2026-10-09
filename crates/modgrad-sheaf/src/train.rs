@@ -180,6 +180,9 @@ pub struct TrainConfig {
     pub val_every: usize,
     /// Cap on eval mazes per validation pass (0 = all).
     pub eval_n: usize,
+    /// Stop after this many optimizer steps (0 = run all epochs). The
+    /// truncated epoch is validated + checkpointed like a final epoch.
+    pub max_steps: usize,
 }
 
 impl Default for TrainConfig {
@@ -198,6 +201,7 @@ impl Default for TrainConfig {
             seed: 42,
             val_every: 5,
             eval_n: 0,
+            max_steps: 0,
         }
     }
 }
@@ -538,8 +542,29 @@ pub struct FitReport {
     pub best_epoch: usize,
 }
 
+/// Maze-major patches `[B·N, patch_len]` and label targets `[B·N·ps·ps]` for a
+/// minibatch — the input layout of the fused / GPU training steps.
+pub fn batch_inputs(split: &MazeSplit, graph: &MazeGraph, cfg: &SheafConfig, idx: &[usize]) -> (Vec<f32>, Vec<usize>) {
+    let cells = split.h * split.w;
+    let mut patches = Vec::with_capacity(idx.len() * graph.n_agents * cfg.patch_len());
+    let mut targets = Vec::with_capacity(idx.len() * graph.n_agents * cfg.patch * cfg.patch);
+    for &mi in idx {
+        let toks: Vec<usize> = split.tokens[mi * cells..(mi + 1) * cells].iter().map(|&t| t as usize).collect();
+        let labs: Vec<usize> = split.labels[mi * cells..(mi + 1) * cells].iter().map(|&t| t as usize).collect();
+        patches.extend(patchify(cfg, &toks, 1, split.h, split.w, &graph.centers));
+        targets.extend(label_patches(cfg, &labs, 1, split.h, split.w, &graph.centers));
+    }
+    (patches, targets)
+}
+
+/// One training step's gradient: `(params, minibatch maze indices, K) ->
+/// (mean loss, grads)`. The default is the CPU tape (`train_step`);
+/// `gpu::GpuTrainer` provides a ROCm one (see `examples/train_maze.rs`).
+pub type StepFn<'a> = dyn FnMut(&[Tensor], &[usize], usize) -> (f32, Vec<Tensor>) + 'a;
+
 /// The epoch loop. Trains `params` in place; checkpoints best-by-solve-rate
 /// (raw + EMA) under `out_dir` and always leaves `..._last` checkpoints.
+/// Gradients come from the validated CPU tape (`train_step`).
 #[allow(clippy::too_many_arguments)]
 pub fn fit(
     params: &mut Vec<Tensor>,
@@ -551,6 +576,24 @@ pub fn fit(
     out_dir: &str,
 ) -> FitReport {
     let rho = crate::ops::softplus(rho_raw + inverse_softplus(cfg.rho_init));
+    let graph = MazeGraph::build(cfg, train.h, train.w, train.stride, train.connectivity);
+    let mut step = |p: &[Tensor], idx: &[usize], k: usize| train_step(p, train, &graph, cfg, rho, idx, k, tc.loss_window);
+    fit_with(params, rho_raw, train, val, cfg, tc, out_dir, &mut step)
+}
+
+/// `fit` with a caller-supplied gradient step (e.g. the GPU trainer). The
+/// step must compute the same loss as `train_step` (windowed CE, batch mean).
+#[allow(clippy::too_many_arguments)]
+pub fn fit_with(
+    params: &mut Vec<Tensor>,
+    rho_raw: f32,
+    train: &MazeSplit,
+    val: &MazeSplit,
+    cfg: &SheafConfig,
+    tc: &TrainConfig,
+    out_dir: &str,
+    step_fn: &mut StepFn,
+) -> FitReport {
     let graph = MazeGraph::build(cfg, train.h, train.w, train.stride, train.connectivity);
     assert!(
         graph.full_coverage,
@@ -584,10 +627,14 @@ pub fn fit(
     for epoch in 0..tc.epochs {
         rng.shuffle(&mut order);
         let mut epoch_loss = 0.0f32;
+        let mut done_steps = 0usize;
         for b in 0..steps_per_epoch {
+            if tc.max_steps > 0 && step >= tc.max_steps {
+                break;
+            }
             let idx = &order[b * tc.batch_size..(b + 1) * tc.batch_size];
             let k = tc.k_schedule.sample(&mut rng);
-            let (loss, mut grads) = train_step(params, train, &graph, cfg, rho, idx, k, tc.loss_window);
+            let (loss, mut grads) = step_fn(params, idx, k);
             let gnorm = clip_global_norm(&mut grads, tc.grad_clip);
             // linear warmup 0 -> lr over warmup_steps, then constant
             let lr = if step < tc.warmup_steps {
@@ -601,6 +648,7 @@ pub fn fit(
             }
             ema.update(params);
             epoch_loss += loss;
+            done_steps += 1;
             step += 1;
             if step <= 3 || step % 50 == 0 {
                 println!(
@@ -609,10 +657,11 @@ pub fn fit(
                 );
             }
         }
-        epoch_loss /= steps_per_epoch as f32;
+        epoch_loss /= done_steps.max(1) as f32;
         report.epoch_losses.push(epoch_loss);
 
-        let last = epoch + 1 == tc.epochs;
+        let capped = tc.max_steps > 0 && step >= tc.max_steps;
+        let last = epoch + 1 == tc.epochs || capped;
         if (epoch + 1) % tc.val_every == 0 || last {
             let ev = evaluate(&ema.shadow, rho_raw, val, cfg, tc.k_eval, tc.eval_n);
             // raw-params read too: EMA@0.999 lags ~1k steps, so short runs would
@@ -645,6 +694,9 @@ pub fn fit(
         }
         save_checkpoint(&format!("{out_dir}/sheaf_native_last.json"), params, rho_raw).expect("ckpt write");
         save_checkpoint(&format!("{out_dir}/sheaf_native_last_ema.json"), &ema.shadow, rho_raw).expect("ckpt write");
+        if capped {
+            break;
+        }
     }
     report
 }

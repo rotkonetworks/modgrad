@@ -1159,3 +1159,96 @@ pub fn layer_norm_inplace(x: &mut [f32], n_rows: usize, n_cols: usize) -> Result
     super::registry().dispatch(&mut op)?;
     Ok(())
 }
+
+// ─── graph ops (sheaf Laplacian) ─────────────────────────
+
+/// `out[k,:] = x[idx[k],:]`. See [`Op::GatherRows`](super::Op::GatherRows).
+#[inline]
+pub fn gather_rows(x: &[f32], idx: &[u32], out: &mut [f32], e: usize, d: usize) -> Result<(), BackendError> {
+    let mut op = Op::GatherRows { x, idx, out, e, d };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
+/// Accumulating `out[idx[k],:] += src[k,:]`. See [`Op::ScatterAddRows`](super::Op::ScatterAddRows).
+#[inline]
+pub fn scatter_add_rows(src: &[f32], idx: &[u32], out: &mut [f32], e: usize, d: usize) -> Result<(), BackendError> {
+    let mut op = Op::ScatterAddRows { src, idx, out, e, d };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
+/// `out[b,i] = Σ_j x[b,j] w[b,i,j]`. See [`Op::BmvMm`](super::Op::BmvMm).
+#[inline]
+pub fn bmv_mm(x: &[f32], w: &[f32], out: &mut [f32], e: usize, m: usize, k: usize) -> Result<(), BackendError> {
+    let mut op = Op::BmvMm { x, w, out, e, m, k };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
+/// Accumulating backward of [`bmv_mm`]. See [`Op::BmvMmBackward`](super::Op::BmvMmBackward).
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn bmv_mm_backward(
+    x: &[f32], w: &[f32], g: &[f32], dx: &mut [f32], dw: &mut [f32],
+    e: usize, m: usize, k: usize,
+) -> Result<(), BackendError> {
+    let mut op = Op::BmvMmBackward { x, w, g, dx, dw, e, m, k };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
+/// Device-resident [`gather_rows`].
+///
+/// # Safety
+/// Valid hip-device pointers: `x_dev` ≥ `max(idx)+1` rows of `d`, `idx_dev` `e`
+/// u32s, `out_dev` `e·d` floats.
+#[inline]
+pub unsafe fn gather_rows_resident(
+    x_dev: *const f32, idx_dev: *const u32, out_dev: *mut f32, e: usize, d: usize,
+) -> Result<(), BackendError> {
+    let mut op = Op::GatherRowsResident { x_dev, idx_dev, out_dev, e, d };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
+/// Device-resident accumulating [`scatter_add_rows`] (float atomics).
+///
+/// # Safety
+/// Valid hip-device pointers of the documented sizes.
+#[inline]
+pub unsafe fn scatter_add_rows_resident(
+    src_dev: *const f32, idx_dev: *const u32, out_dev: *mut f32, e: usize, d: usize,
+) -> Result<(), BackendError> {
+    let mut op = Op::ScatterAddRowsResident { src_dev, idx_dev, out_dev, e, d };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
+/// Device-resident [`bmv_mm`].
+///
+/// # Safety
+/// Valid hip-device pointers: `x_dev` `e·k`, `w_dev` `e·m·k`, `out_dev` `e·m`.
+#[inline]
+pub unsafe fn bmv_mm_resident(
+    x_dev: *const f32, w_dev: *const f32, out_dev: *mut f32, e: usize, m: usize, k: usize,
+) -> Result<(), BackendError> {
+    let mut op = Op::BmvMmResident { x_dev, w_dev, out_dev, e, m, k };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
+/// Device-resident accumulating [`bmv_mm_backward`].
+///
+/// # Safety
+/// Valid hip-device pointers of the documented sizes.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn bmv_mm_backward_resident(
+    x_dev: *const f32, w_dev: *const f32, g_dev: *const f32, dx_dev: *mut f32, dw_dev: *mut f32,
+    e: usize, m: usize, k: usize,
+) -> Result<(), BackendError> {
+    let mut op = Op::BmvMmBackwardResident { x_dev, w_dev, g_dev, dx_dev, dw_dev, e, m, k };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
