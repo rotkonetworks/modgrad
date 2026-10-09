@@ -10,6 +10,7 @@ modgrad-transformer = { path = "../modgrad-transformer" }
 modgrad-compute     = { path = "../modgrad-compute", features = ["rocm"] }
 modgrad-device      = { path = "../modgrad-device", features = ["rocm"] }
 modgrad-blt         = { path = "../modgrad-blt", features = ["rocm"] }
+modgrad-memory      = { path = "../modgrad-memory" }
 
 [dev-dependencies]
 modgrad-io = { path = "../modgrad-io" }

@@ -26,6 +26,8 @@
 //! Pairing (`Bridge::pairs`) is configurable; [`queen_pairs`] gives Queen's
 //! "block i before decoder layer 2i, reading encoder layer i".
 
+pub mod facet;
+
 use modgrad_blt::cross_attn::{
     cross_attn_decoder_backward, CrossAttention, CrossAttnBwdCache, CrossAttnConfig,
     CrossAttnDirection, CrossAttnGrads, CrossAttnScratch,
