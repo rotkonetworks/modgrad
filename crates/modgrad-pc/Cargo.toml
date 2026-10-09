@@ -1,0 +1,11 @@
+[package]
+name = "modgrad-pc"
+version = "0.1.0"
+edition = "2024"
+description = "Predictive coding (PC) and Augmented-Lagrangian PC (PC-ALM, Seely & Gould 2026) for residual MLPs; standalone reproduction vs backprop."
+license = "MIT"
+
+# Standalone on purpose: reproduce-before-integrate. No dependency on the
+# brain / compute stack; plain CPU f32.
+[dependencies]
+rayon = "1"
