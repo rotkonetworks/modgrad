@@ -2180,13 +2180,38 @@ pub struct RegionalState {
 }
 
 impl RegionalState {
+    /// Fresh state for the deployed forward. Every region — the
+    /// hippocampus included — runs WITHOUT an episodic KV buffer, because
+    /// no training path (`Brain::forward_cached`, `regional_train_step_*`,
+    /// the typed batched path) has one: the hippocampus is trained
+    /// attending over its current input only, so that is what it must see
+    /// at inference (train == deploy). It used to get
+    /// `CtmState::with_episodic(rw, 4, 16, 64)` here, which made every outer
+    /// tick after the first attend over KV the weights were never trained
+    /// against. For the untrained, inference-only memory experiment use
+    /// [`Self::with_episodic_hippocampus`].
     pub fn new(w: &RegionalWeights) -> Self {
+        Self::build(w, false)
+    }
+
+    /// Like [`Self::new`] but gives the hippocampus an episodic KV buffer
+    /// (4 short / 16 mid / 64 long entries) that `ctm_forward` prepends to
+    /// its attention and appends to on every call (= every outer tick).
+    ///
+    /// **Inference-only and untrained**: no training forward models this
+    /// buffer, so weights trained by this crate never learned to use it,
+    /// and outputs diverge from the training forward from the second
+    /// outer tick on. Kept for memory experiments (NeuralComputer).
+    pub fn with_episodic_hippocampus(w: &RegionalWeights) -> Self {
+        Self::build(w, true)
+    }
+
+    fn build(w: &RegionalWeights, episodic_hippocampus: bool) -> Self {
         let region_states: Vec<CtmState> = w.regions.iter().enumerate()
             .map(|(i, rw)| {
                 let is_hippocampus = w.config.region_names.get(i)
                     .map_or(false, |n| n.contains("hippocampus"));
-                if is_hippocampus {
-                    // Hippocampus gets episodic memory: 4 short, 16 mid, 64 long
+                if episodic_hippocampus && is_hippocampus {
                     CtmState::with_episodic(rw, 4, 16, 64)
                 } else {
                     CtmState::new(rw)
@@ -2210,6 +2235,76 @@ impl RegionalState {
                 .map(|rw| Ctm::init_state(rw))
                 .collect(),
             last_output_local_sync: None,
+        }
+    }
+}
+
+// ─── Outer halting gate ────────────────────────────────────
+//
+// The outer exit gate λ_t = σ(gate(global_sync_t)) is a halting head:
+// λ_t estimates P(stopping after outer tick t gives a good answer). It is
+// trained (detached from the main BPTT) with per-tick binary cross-entropy
+// against `outer_halt_labels`, and deployment halts at the first tick where
+// `outer_should_halt` says so. Both sides go through these functions so the
+// semantics cannot drift apart.
+
+/// Per-tick halting labels: tick `t` is "safe to halt" iff its argmax
+/// equals `target` when a class target is known, otherwise iff it equals
+/// the final tick's argmax (halting early would not change the answer
+/// full compute gives).
+pub fn outer_halt_labels(predictions: &[Vec<f32>], target: Option<usize>) -> Vec<f32> {
+    fn argmax(v: &[f32]) -> usize {
+        v.iter().enumerate().fold(0, |b, (i, x)| if *x > v[b] { i } else { b })
+    }
+    let reference = match (target, predictions.last()) {
+        (Some(t), _) => t,
+        (None, Some(last)) => argmax(last),
+        (None, None) => return Vec::new(),
+    };
+    predictions.iter().map(|p| if argmax(p) == reference { 1.0 } else { 0.0 }).collect()
+}
+
+/// Gradient of Σ_t BCE(λ_t, y_t) w.r.t. each gate LOGIT: `λ_t − y_t`.
+/// Returns (loss, d_logits).
+pub fn outer_halt_loss(lambdas: &[f32], labels: &[f32]) -> (f32, Vec<f32>) {
+    assert_eq!(lambdas.len(), labels.len());
+    let mut loss = 0.0f32;
+    let d = lambdas.iter().zip(labels).map(|(&l, &y)| {
+        let lc = l.clamp(1e-7, 1.0 - 1e-7);
+        loss -= y * lc.ln() + (1.0 - y) * (1.0 - lc).ln();
+        l - y
+    }).collect();
+    (loss, d)
+}
+
+/// Deployment halting rule matching the training objective: stop after
+/// this outer tick when the gate's estimate that the current answer is
+/// already right exceeds `threshold`.
+#[inline]
+pub fn outer_should_halt(lambda: f32, threshold: f32) -> bool {
+    lambda > threshold
+}
+
+/// Accumulate the outer-gate gradient for one sample into `grads`
+/// (detached: nothing flows back into global sync).
+fn accumulate_outer_halt_grads(
+    w: &RegionalWeights,
+    tick_caches: &[OuterTickCache],
+    predictions: &[Vec<f32>],
+    target: Option<usize>,
+    grads: &mut RegionalGradients,
+) {
+    let Some(ref gate) = w.outer_exit_gate else { return };
+    let lambdas: Vec<f32> = tick_caches.iter().map(|tc| tc.exit_lambda).collect();
+    let labels = outer_halt_labels(predictions, target);
+    if labels.len() != lambdas.len() { return; }
+    let (_loss, d_logits) = outer_halt_loss(&lambdas, &labels);
+    let mut d_gate_in_scratch = vec![0.0f32; gate.in_dim];
+    for (t, d) in d_logits.iter().enumerate() {
+        if let Some(ref cache) = tick_caches[t].exit_gate_cache {
+            let gw = grads.outer_exit_gate_dw.as_mut().unwrap();
+            let gb = grads.outer_exit_gate_db.as_mut().unwrap();
+            crate::train::linear_backward(gate, &[*d], cache, gw, gb, &mut d_gate_in_scratch);
         }
     }
 }
@@ -2287,8 +2382,6 @@ fn regional_forward_inner(
     let n_regions = cfg.regions.len();
     let mut predictions = Vec::with_capacity(cfg.outer_ticks);
     let mut exit_lambdas: Vec<f32> = Vec::new();
-    let mut exit_cdf = 0.0f32;
-    let mut survival = 1.0f32;
 
     // Pre-allocated buffers for the hot loop
     let mut obs_projected = vec![0.0f32; w.obs_proj.out_dim];
@@ -2458,10 +2551,7 @@ fn regional_forward_inner(
                     let lambda = 1.0 / (1.0 + (-gate_logit[0]).exp());
                     exit_lambdas.push(lambda);
                     this_lambda = Some(lambda);
-                    let p_exit = lambda * survival;
-                    exit_cdf += p_exit;
-                    survival *= 1.0 - lambda;
-                    if exit_cdf > *threshold { do_break = true; }
+                    if outer_should_halt(lambda, *threshold) { do_break = true; }
                 }
             }
             _ => {}
@@ -2533,8 +2623,6 @@ pub fn regional_forward_with_service(
     let n_regions = cfg.regions.len();
     let mut predictions = Vec::with_capacity(cfg.outer_ticks);
     let mut exit_lambdas: Vec<f32> = Vec::new();
-    let mut exit_cdf = 0.0f32;
-    let mut survival = 1.0f32;
 
     let mut obs_projected = vec![0.0f32; w.obs_proj.out_dim];
     w.obs_proj.forward_into(observation, &mut obs_projected);
@@ -2688,10 +2776,7 @@ pub fn regional_forward_with_service(
                 let gate_logit = gate.forward(&gs_buf);
                 let lambda = 1.0 / (1.0 + (-gate_logit[0]).exp());
                 exit_lambdas.push(lambda);
-                let p_exit = lambda * survival;
-                exit_cdf += p_exit;
-                survival *= 1.0 - lambda;
-                if exit_cdf > *threshold { break; }
+                if outer_should_halt(lambda, *threshold) { break; }
             }
         }
     }
@@ -4145,23 +4230,13 @@ fn regional_train_step_inner(
     let (loss, d_per_tick) = {
         let (loss, d_preds) = lf.compute(&predictions, &certainties, &target);
 
-        // Exit gate gradients still flow regardless of which loss is used
-        if let Some(ref gate) = w.outer_exit_gate {
-            let lambdas: Vec<f32> = tick_caches.iter().map(|tc| tc.exit_lambda).collect();
-            let beta = cfg.exit_strategy.beta();
-            let (_exit_loss, _exit_d_preds, d_lambdas) = crate::train::adaptive_exit_loss(
-                &predictions, &lambdas, target, beta);
-            let mut d_gate_in_scratch = vec![0.0f32; gate.in_dim];
-            for (t, d_lambda) in d_lambdas.iter().enumerate() {
-                if let Some(ref cache) = tick_caches[t].exit_gate_cache {
-                    let gw = grads.outer_exit_gate_dw.as_mut().unwrap();
-                    let gb = grads.outer_exit_gate_db.as_mut().unwrap();
-                    crate::train::linear_backward(
-                        gate, &[*d_lambda], cache, gw, gb,
-                        &mut d_gate_in_scratch);
-                }
-            }
-        }
+        // Halting-gate gradients (detached), whichever task loss is used.
+        // With the built-in class loss the target is real, so "safe to
+        // halt" = already correct. A custom loss (e.g. the generic closure,
+        // which passes a dummy target 0) has no class target: there the
+        // label is agreement with the final tick.
+        let halt_target = if loss_fn.is_none() { Some(target) } else { None };
+        accumulate_outer_halt_grads(w, &tick_caches, &predictions, halt_target, grads);
 
         (loss, d_preds)
     };
@@ -4340,6 +4415,58 @@ pub struct RegionalAdamW {
     /// clip-SGD). One entry per `weights.regions[r]`.
     #[serde(default)]
     region_inner_adams: Vec<RegionInnerAdamW>,
+    /// Outer exit gate — AdamW, lazily created on the first step that
+    /// carries a gate gradient (older optimiser states deserialise `None`).
+    #[serde(default)]
+    outer_exit_gate_w: Option<AdamWBuf>,
+    #[serde(default)]
+    outer_exit_gate_b: Option<AdamWBuf>,
+    /// Thalamic router — AdamW, lazily created (None when router is off).
+    #[serde(default)]
+    router: Option<RouterAdamW>,
+}
+
+/// AdamW state for every [`RegionalRouter`] tensor.
+#[derive(Debug, Clone, Serialize, Deserialize, SchemaRead, SchemaWrite)]
+pub struct RouterAdamW {
+    to_route_w: Vec<AdamWBuf>,
+    to_route_b: Vec<AdamWBuf>,
+    from_route_w: Vec<AdamWBuf>,
+    from_route_b: Vec<AdamWBuf>,
+    tick_embed: AdamWBuf,
+    route_proj_w: AdamWBuf,
+    route_proj_b: AdamWBuf,
+}
+
+impl RouterAdamW {
+    pub fn zeros(r: &RegionalRouter) -> Self {
+        Self {
+            to_route_w: r.to_route.iter().map(|l| AdamWBuf::zeros(l.weight.len())).collect(),
+            to_route_b: r.to_route.iter().map(|l| AdamWBuf::zeros(l.bias.len())).collect(),
+            from_route_w: r.from_route.iter().map(|l| AdamWBuf::zeros(l.weight.len())).collect(),
+            from_route_b: r.from_route.iter().map(|l| AdamWBuf::zeros(l.bias.len())).collect(),
+            tick_embed: AdamWBuf::zeros(r.tick_embed.len()),
+            route_proj_w: AdamWBuf::zeros(r.route_proj.weight.len()),
+            route_proj_b: AdamWBuf::zeros(r.route_proj.bias.len()),
+        }
+    }
+
+    /// AdamW on every router tensor; weight decay on weight matrices only.
+    #[allow(clippy::too_many_arguments)]
+    fn step(&mut self, r: &mut RegionalRouter, g: &mut RouterGradients,
+            lr: f32, wd: f32, b1: f32, b2: f32, eps: f32, bc1: f32, bc2: f32) {
+        for (i, l) in r.to_route.iter_mut().enumerate() {
+            self.to_route_w[i].step(&mut l.weight, &mut g.to_route_dw[i], lr, wd, b1, b2, eps, bc1, bc2);
+            self.to_route_b[i].step(&mut l.bias, &mut g.to_route_db[i], lr, 0.0, b1, b2, eps, bc1, bc2);
+        }
+        for (i, l) in r.from_route.iter_mut().enumerate() {
+            self.from_route_w[i].step(&mut l.weight, &mut g.from_route_dw[i], lr, wd, b1, b2, eps, bc1, bc2);
+            self.from_route_b[i].step(&mut l.bias, &mut g.from_route_db[i], lr, 0.0, b1, b2, eps, bc1, bc2);
+        }
+        self.tick_embed.step(&mut r.tick_embed, &mut g.tick_embed_grad, lr, 0.0, b1, b2, eps, bc1, bc2);
+        self.route_proj_w.step(&mut r.route_proj.weight, &mut g.route_proj_dw, lr, wd, b1, b2, eps, bc1, bc2);
+        self.route_proj_b.step(&mut r.route_proj.bias, &mut g.route_proj_db, lr, 0.0, b1, b2, eps, bc1, bc2);
+    }
 }
 
 impl RegionalAdamW {
@@ -4370,6 +4497,9 @@ impl RegionalAdamW {
             cereb_proj_out_b: w.cereb_projection.as_ref().map(|p| AdamWBuf::zeros(p.proj_out_b.len())),
             cereb_blend_logit: w.cereb_blend_logit.map(|_| AdamWBuf::zeros(1)),
             region_inner_adams: w.regions.iter().map(RegionInnerAdamW::zeros).collect(),
+            outer_exit_gate_w: w.outer_exit_gate.as_ref().map(|g| AdamWBuf::zeros(g.weight.len())),
+            outer_exit_gate_b: w.outer_exit_gate.as_ref().map(|g| AdamWBuf::zeros(g.bias.len())),
+            router: w.router.as_ref().map(RouterAdamW::zeros),
         }
     }
 
@@ -4410,7 +4540,7 @@ impl RegionalAdamW {
 
         // Per-region CTM weights:
         //   - Major tensors (NLM, kv/q/mha/out projections) — AdamW via region_inner_adams.
-        //   - U-Net synapse + start-state + LN + exit-gate — SGD via apply_minor
+        //   - U-Net synapse + start-state + LN + decay + exit-gate — SGD via apply_minor
         //     on the (already clipped) gradients.
         // Backfill region_inner_adams when missing (deserialised from older RegionalAdamW
         // checkpoints that pre-date Phase 4 — `#[serde(default)]` gives an empty Vec).
@@ -4481,6 +4611,31 @@ impl RegionalAdamW {
         ) {
             opt_w.step(&mut proj.proj_out_w, dw, lr, wd, b1, b2, eps, bc1, bc2);
             opt_b.step(&mut proj.proj_out_b, db, lr, 0.0, b1, b2, eps, bc1, bc2);
+        }
+
+        // Outer exit gate — AdamW, matching `RegionalAdamWTyped::step`
+        // (including its skip when the gate got no gradient this step:
+        // stepping AdamW on exact zeros would still apply decoupled weight
+        // decay and shrink the gate toward λ ≡ σ(0)).
+        if let (Some(gate), Some(dw), Some(db)) = (
+            w.outer_exit_gate.as_mut(),
+            grads.outer_exit_gate_dw.as_mut(), grads.outer_exit_gate_db.as_mut(),
+        ) {
+            if dw.iter().chain(db.iter()).any(|&x| x != 0.0) {
+                let ow = self.outer_exit_gate_w
+                    .get_or_insert_with(|| AdamWBuf::zeros(gate.weight.len()));
+                ow.step(&mut gate.weight, dw, lr, wd, b1, b2, eps, bc1, bc2);
+                let ob = self.outer_exit_gate_b
+                    .get_or_insert_with(|| AdamWBuf::zeros(gate.bias.len()));
+                ob.step(&mut gate.bias, db, lr, 0.0, b1, b2, eps, bc1, bc2);
+            }
+        }
+
+        // Router — AdamW on every routing tensor (the typed optimiser has
+        // no router; the typed weights do not carry one).
+        if let (Some(router), Some(rg)) = (w.router.as_mut(), grads.router_grads.as_mut()) {
+            let opt = self.router.get_or_insert_with(|| RouterAdamW::zeros(router));
+            opt.step(router, rg, lr, wd, b1, b2, eps, bc1, bc2);
         }
 
         // Cerebellum blend scale — AdamW on the logit
@@ -4750,7 +4905,7 @@ impl<D: TensorDeviceG> RegionalAdamWTyped<D> {
         // no outer-gate grads, and stepping AdamW against exact zeros
         // still applies decoupled weight decay — silently shrinking the
         // gate toward λ≡σ(0) and drifting the supervised-tick signal.
-        // The untyped optimizer never steps the gate at all; match it.
+        // The untyped optimizer applies the same skip.
         if let (Some(gate), Some(opt_w), Some(opt_b), Some(g)) = (
             w.outer_exit_gate.as_mut(),
             self.outer_exit_gate_w.as_mut(),
@@ -7969,27 +8124,13 @@ impl RegionalBrain {
         let cfg = &weights.config;
         let mut grads = RegionalGradients::zeros(weights);
 
-        // Exit gate gradients (internal adaptive-exit loss; its gradient is
-        // not propagated into global sync).
-        if let Some(ref gate) = weights.outer_exit_gate {
+        // Outer halting-gate gradients (detached from global sync). The caller owns the task loss, so there is no class target: the
+        // halting label is agreement with the final tick's answer.
+        if weights.outer_exit_gate.is_some() {
             let predictions: Vec<Vec<f32>> = cache.tick_caches.iter()
                 .map(|tc| weights.output_proj.forward(&tc.global_sync))
                 .collect();
-            let lambdas: Vec<f32> = cache.tick_caches.iter()
-                .map(|tc| tc.exit_lambda).collect();
-            let beta = cfg.exit_strategy.beta();
-            let (_exit_loss, _exit_d_preds, d_lambdas) =
-                crate::train::adaptive_exit_loss(&predictions, &lambdas, 0, beta);
-            let mut d_gate_in_scratch = vec![0.0f32; gate.in_dim];
-            for (t, d_lambda) in d_lambdas.iter().enumerate() {
-                if let Some(ref ec) = cache.tick_caches[t].exit_gate_cache {
-                    let gw = grads.outer_exit_gate_dw.as_mut().unwrap();
-                    let gb = grads.outer_exit_gate_db.as_mut().unwrap();
-                    crate::train::linear_backward(
-                        gate, &[*d_lambda], ec, gw, gb,
-                        &mut d_gate_in_scratch);
-                }
-            }
+            accumulate_outer_halt_grads(weights, &cache.tick_caches, &predictions, None, &mut grads);
         }
 
         let RegionalCache {
@@ -8429,6 +8570,8 @@ mod tests {
         let cfg = RegionalConfig::eight_region(16, 256, 2);
         let w = RegionalWeights::new(cfg);
         let mut nc = NeuralComputer::new(w);
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+        nc.state = RegionalState::with_episodic_hippocampus(&nc.weights);
 
         // Find hippocampus
         let idx = nc.weights.config.region_names.iter()
@@ -8470,11 +8613,19 @@ mod tests {
             .expect("eight_region should have hippocampus");
 
         let mut nc_a = NeuralComputer::new(w.clone());
+
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+
+        nc_a.state = RegionalState::with_episodic_hippocampus(&nc_a.weights);
         for i in 1..=19usize { let _ = nc_a.step(i); }
         let kv_a: Vec<f32> = nc_a.state.region_states[hippo_idx]
             .episodic.as_ref().unwrap().as_kv();
 
         let mut nc_b = NeuralComputer::new(w);
+
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+
+        nc_b.state = RegionalState::with_episodic_hippocampus(&nc_b.weights);
         for i in 200..=218usize { let _ = nc_b.step(i); }
         let kv_b: Vec<f32> = nc_b.state.region_states[hippo_idx]
             .episodic.as_ref().unwrap().as_kv();
@@ -8529,11 +8680,15 @@ mod tests {
 
         // Path A.
         let mut nc_a = NeuralComputer::new(w.clone());
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+        nc_a.state = RegionalState::with_episodic_hippocampus(&nc_a.weights);
         for i in 1..=19usize { let _ = nc_a.step(i); }
         let brain_out_a = nc_a.step(42);
 
         // Path B.
         let mut nc_b = NeuralComputer::new(w);
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+        nc_b.state = RegionalState::with_episodic_hippocampus(&nc_b.weights);
         for i in 200..=218usize { let _ = nc_b.step(i); }
         let brain_out_b = nc_b.step(42);
 
@@ -8725,10 +8880,18 @@ mod tests {
         let w = RegionalWeights::new(cfg);
 
         let mut nc_a = NeuralComputer::new(w.clone());
+
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+
+        nc_a.state = RegionalState::with_episodic_hippocampus(&nc_a.weights);
         for i in 1..=19usize { let _ = nc_a.step(i); }
         let logits_a = nc_a.step(42);
 
         let mut nc_b = NeuralComputer::new(w);
+
+        // Opt-in, inference-only episodic buffer (see RegionalState::new).
+
+        nc_b.state = RegionalState::with_episodic_hippocampus(&nc_b.weights);
         for i in 200..=218usize { let _ = nc_b.step(i); }
         let logits_b = nc_b.step(42);
 

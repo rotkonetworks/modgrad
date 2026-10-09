@@ -79,10 +79,16 @@ pub enum ExitStrategy {
         /// 0.0–1.0. Higher = more thinking. Default 0.95.
         threshold: f32,
     },
-    /// Learned exit gate (Ouro/LoopLM-style).
-    /// A Linear(sync_out → 1 → sigmoid) produces per-tick halting probability.
-    /// Training uses entropy-regularized weighted loss across all ticks.
-    /// Inference exits when cumulative exit probability exceeds `threshold`.
+    /// Learned exit gate. A Linear(sync → 1 → sigmoid) produces a per-tick λ.
+    ///
+    /// - Per-region (inner) gates, single-CTM training: Ouro/LoopLM-style
+    ///   entropy-regularised exit distribution; inference exits when the
+    ///   cumulative exit probability exceeds `threshold`.
+    /// - The regional brain's OUTER gate is a halting head: λ_t estimates
+    ///   "stopping after tick t already gives the right answer", trained by
+    ///   per-tick BCE (`graph::outer_halt_labels` / `outer_halt_loss`), and
+    ///   inference stops at the first tick with λ_t > `threshold`
+    ///   (`graph::outer_should_halt`). `beta` is unused there.
     AdaptiveGate {
         /// KL coefficient (β). Larger = more exploration across tick depths.
         /// Ouro uses 0.1 early, 0.05 later.

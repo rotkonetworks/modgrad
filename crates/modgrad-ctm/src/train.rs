@@ -1004,7 +1004,8 @@ impl CtmGradients {
     /// GPU-accelerated for large parameter arrays.
     /// Apply ONLY the tensors that stay on raw clip-SGD: U-Net synapse,
     /// the small init params (`start_activated`, `start_trace`), the
-    /// kv-LayerNorm gamma/beta, and the optional exit gate. The
+    /// kv-LayerNorm gamma/beta, the sync decay rates, and the optional
+    /// exit gate. The
     /// caller (`RegionalAdamW::step`) handles the major tensors via
     /// `RegionInnerAdamW::step`.
     ///
@@ -1020,12 +1021,43 @@ impl CtmGradients {
         sgd(&mut w.start_trace, &mut self.d_start_trace);
         sgd(&mut w.kv_ln_gamma, &mut self.kv_ln_d_gamma);
         sgd(&mut w.kv_ln_beta, &mut self.kv_ln_d_beta);
+        // Sync decay rates: the backward computes these gradients and the
+        // typed optimizer (`apply_minor_typed`) applies them; this path
+        // used to drop them, leaving the decay parameters frozen.
+        sgd(&mut w.decay_params_out, &mut self.d_decay_out);
+        sgd(&mut w.decay_params_action, &mut self.d_decay_action);
         if let Some(gate) = &mut w.exit_gate {
             if let (Some(gw), Some(gb)) = (&mut self.exit_gate_w, &mut self.exit_gate_b) {
                 sgd(&mut gate.weight, gw);
                 sgd(&mut gate.bias, gb);
             }
         }
+    }
+
+    /// Visit every gradient tensor, U-Net included, in the same order as
+    /// [`Self::flatten_into`]. Lets callers (tests, attribution, custom
+    /// optimisers) read or write each tensor without access to the
+    /// private U-Net gradient blocks.
+    pub fn for_each_tensor_mut(&mut self, f: &mut dyn FnMut(&mut [f32])) {
+        let u = &mut self.unet;
+        for b in std::iter::once(&mut u.first).chain(u.downs.iter_mut()).chain(u.ups.iter_mut()) {
+            f(&mut b.d_weight); f(&mut b.d_bias); f(&mut b.d_gamma); f(&mut b.d_beta);
+        }
+        for g in u.skip_d_gamma.iter_mut() { f(g); }
+        for g in u.skip_d_beta.iter_mut() { f(g); }
+        f(&mut self.nlm_s1_w); f(&mut self.nlm_s1_b);
+        if let Some(v) = &mut self.nlm_s2_w { f(v); }
+        if let Some(v) = &mut self.nlm_s2_b { f(v); }
+        f(&mut self.d_start_activated); f(&mut self.d_start_trace);
+        f(&mut self.kv_proj_w); f(&mut self.kv_proj_b);
+        f(&mut self.kv_ln_d_gamma); f(&mut self.kv_ln_d_beta);
+        f(&mut self.q_proj_w); f(&mut self.q_proj_b);
+        f(&mut self.mha_in_w); f(&mut self.mha_in_b);
+        f(&mut self.mha_out_w); f(&mut self.mha_out_b);
+        f(&mut self.d_decay_out); f(&mut self.d_decay_action);
+        f(&mut self.out_proj_w); f(&mut self.out_proj_b);
+        if let Some(v) = &mut self.exit_gate_w { f(v); }
+        if let Some(v) = &mut self.exit_gate_b { f(v); }
     }
 
     pub fn apply(&mut self, w: &mut CtmWeights, lr: f32, clip_norm: f32) {
@@ -1072,6 +1104,8 @@ impl CtmGradients {
         sgd(&mut w.mha_out_proj.bias, &mut self.mha_out_b);
         sgd(&mut w.output_proj.weight, &mut self.out_proj_w);
         sgd(&mut w.output_proj.bias, &mut self.out_proj_b);
+        sgd(&mut w.decay_params_out, &mut self.d_decay_out);
+        sgd(&mut w.decay_params_action, &mut self.d_decay_action);
         if let Some(gate) = &mut w.exit_gate {
             if let (Some(gw), Some(gb)) = (&mut self.exit_gate_w, &mut self.exit_gate_b) {
                 sgd(&mut gate.weight, gw);
