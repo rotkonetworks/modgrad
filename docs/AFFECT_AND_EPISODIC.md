@@ -218,3 +218,26 @@ trait Refine {
 ```
 
 **Test (continual benchmark):** tasks arrive in sequence; measure forgetting, forward transfer and backward transfer, with plasticity on vs off, pre-registered as in §7.
+
+## 11. Working memory tier: CMM-style long-term tokens (arXiv 2610.07907)
+
+CMM gives the CTM a matrix long-term memory (LTM) updated jointly with its short-term window (STM) by a small transformer. Its LTM resets per sequence, so in our tiers it is **episode-scale working memory**, between gated-delta fast weights (one thought) and the `EpisodeStore` (across sessions). It replaces the removed hippocampal KV buffer (§3), this time trained.
+
+```rust
+struct WorkingMemory { b: Mat /* M_L × d_mem, learned init B0 */, sink: Vec<f32> /* value zeroed */ }
+// One update, every k inner ticks (not every tick: CMM's own cost note):
+//   X = [sink ; B ; P_r(STM_r) for each region r]   (P_r: region width → d_mem)
+//   X' = Block(X)   (J=1, pre-norm, bias-free, zero-init residual scalar γ, sink value = 0)
+//   B ← LN(X'[LTM]);  each region's NLM reads its updated STM slice (P_r^T back)
+```
+
+- **Owner: the Hippocampus role.** One shared bank for the brain, not one per region. This is the earned-name test for the hippocampus: deleting it must hurt a task that needs memory (copy / recall / sort).
+- **Tier links:** episode start: B0 = learned init + facets recalled from `EpisodeStore` (gated, α=0 init). Episode end: final B is written as a facet ("what was held in mind").
+- **Budget (8 GB / CPU / wasm):** M_L 8–32, d_mem 64, J=1, update every k ticks and skipped when exit gates say settled. 8 regions × M_S 4 + M_L 16 + 1 sink ≈ 49 tokens of 64 dims per update, negligible next to the NLMs. CMM's 35× peak-memory cost came from updating every step at M_L=128.
+- **Gates:** report the attention share on LTM vs the sink (CMM Fig. 6); if the sink takes everything, the LTM is unused and gets cut. Run an M_L=0 ablation. Pre-registered seeds (CMM's own maze seeds swing 23–91%).
+
+**Two cheap fixes from CMM that come first, needing nothing else:**
+1. **Sync normalisation (CMM App. A.3):** S = Σ e^{-r(t-τ)} z_i z_j / Σ e^{-r(t-τ)} (linear sum), not ÷ √Σ. Our `α/√β` makes sync magnitude grow with tick count, which breaks run-longer. Keep a `legacy_sync_norm` flag for old checkpoints; test the same weights at K ∈ {train range, 2×, 4×}.
+2. **Sink token in CTM attention and the bridge:** an extra key with zero value. Attention can then pick "nothing", and single-token attention stops being a no-op with zero query gradient.
+
+**Order:** sync norm → sink → multi-token CTM path (prerequisite) → reproduce CMM on its cheap tasks in the single-CTM core (parity and sort length generalisation at 60K params, copy/recall at 500K) as the gate → move into the regional brain as the Hippocampus bank → link to `EpisodeStore`.
