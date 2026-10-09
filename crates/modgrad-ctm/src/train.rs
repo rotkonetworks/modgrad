@@ -344,6 +344,11 @@ impl UNetGrads {
     /// regression test guard against the "U-Net grads regress to
     /// zero" bug.
     pub fn l2_norm(&self) -> f32 {
+        (self.sq_norm() as f32).sqrt()
+    }
+
+    /// Sum of squares over every U-Net gradient tensor (f64, no allocation).
+    pub fn sq_norm(&self) -> f64 {
         let mut sumsq: f64 = 0.0;
         let mut acc = |s: &[f32]| {
             for &x in s { sumsq += (x as f64) * (x as f64); }
@@ -360,7 +365,7 @@ impl UNetGrads {
         }
         for g in &self.skip_d_gamma { acc(g); }
         for b in &self.skip_d_beta { acc(b); }
-        (sumsq as f32).sqrt()
+        sumsq
     }
 
     /// Diagnostic: per-block weight gradient slices, in the order
@@ -965,6 +970,16 @@ impl CtmGradients {
     /// Diagnostic: L2 norm across all public weight gradient fields of this region.
     /// Used for vanishing-gradient diagnostics; not on the hot path.
     pub fn l2_norm(&self) -> f32 {
+        (self.sq_norm_excluding_unet() as f32).sqrt()
+    }
+
+    /// Sum of squares over EVERY tensor in this region's gradients,
+    /// including the U-Net (f64, no allocation).
+    pub fn sq_norm(&self) -> f64 {
+        self.sq_norm_excluding_unet() + self.unet.sq_norm()
+    }
+
+    fn sq_norm_excluding_unet(&self) -> f64 {
         let mut sumsq: f64 = 0.0;
         let mut acc = |s: &[f32]| {
             for &x in s { sumsq += (x as f64) * (x as f64); }
@@ -982,7 +997,7 @@ impl CtmGradients {
         acc(&self.out_proj_w); acc(&self.out_proj_b);
         if let Some(w) = &self.exit_gate_w { acc(w); }
         if let Some(b) = &self.exit_gate_b { acc(b); }
-        (sumsq as f32).sqrt()
+        sumsq
     }
 
     /// SGD update: w -= lr * grad. Clips gradients by norm.
@@ -993,8 +1008,8 @@ impl CtmGradients {
     /// caller (`RegionalAdamW::step`) handles the major tensors via
     /// `RegionInnerAdamW::step`.
     ///
-    /// Caller passes the already-globally-clipped `lr`. We don't
-    /// recompute clip norm here — that scale was already folded in.
+    /// The caller (`RegionalAdamW::step`) has already clipped the
+    /// gradients to the global norm; no clipping here.
     pub fn apply_minor(&mut self, w: &mut CtmWeights, lr: f32) {
         use modgrad_device::backend::ops;
         let sgd = |w: &mut [f32], g: &mut [f32]| {
@@ -1603,6 +1618,22 @@ pub struct CtmCache {
     /// Per-token LayerNorm cache (normalized values + inv_std) for the
     /// post-kv_proj LN. Needed for LN-backward → kv_proj-backward.
     kv_ln_caches: Vec<LnCache>,
+    /// Sync accumulators as they were when this call STARTED (before tick 0).
+    /// Needed for the decay-parameter gradient at tick 0 and, when the
+    /// accumulators were derived from the incoming `activated`, for the
+    /// gradient into that state.
+    alpha_out_in: Vec<f32>,
+    beta_out_in: Vec<f32>,
+    alpha_action_in: Vec<f32>,
+    beta_action_in: Vec<f32>,
+    /// `true` when the action sync was (re)initialised at tick 0 of this
+    /// call (`alpha = pw(activated_in)`, `beta = 1`), i.e. no recurrence
+    /// on an incoming accumulator.
+    action_init_tick0: bool,
+    /// `true` when `alpha_out_in = pw(activated_in)` and `beta_out_in = 1`
+    /// (fresh `init_state` or `reset_sync`), so `alpha_out_in` is a function
+    /// of the incoming activated state rather than a carried value.
+    sync_out_from_activated_in: bool,
 }
 
 impl CtmCache {
@@ -1676,6 +1707,25 @@ pub struct CtmStateExplicit {
     pub action_initialized: bool,
 }
 
+impl CtmStateExplicit {
+    /// Re-initialise both sync accumulators from the current `activated`,
+    /// keeping `activated` and `trace`. The inference forward (`ctm_forward`)
+    /// and the typed forwards do exactly this at the start of every call, so
+    /// a caller that threads this state across calls (the regional brain's
+    /// outer ticks) must call it before each `forward_cached` to train the
+    /// same function it deploys.
+    pub fn reset_sync(&mut self, w: &CtmWeights) {
+        let cfg = &w.config;
+        self.alpha_out = (0..cfg.n_synch_out).map(|i|
+            self.activated[w.sync_out_left[i]] * self.activated[w.sync_out_right[i]])
+            .collect();
+        self.beta_out = vec![1.0f32; cfg.n_synch_out];
+        self.alpha_action.clear();
+        self.beta_action.clear();
+        self.action_initialized = false;
+    }
+}
+
 impl Brain for Ctm {
     type Input = TokenInput;
     type Weights = CtmWeights;
@@ -1741,6 +1791,16 @@ impl Brain for Ctm {
         let mut tick_caches = Vec::with_capacity(cfg.iterations);
         let mut predictions = Vec::with_capacity(cfg.iterations);
         let mut certainties = Vec::with_capacity(cfg.iterations);
+
+        let alpha_out_in = state.alpha_out.clone();
+        let beta_out_in = state.beta_out.clone();
+        let alpha_action_in = state.alpha_action.clone();
+        let beta_action_in = state.beta_action.clone();
+        let action_init_tick0 = !state.action_initialized;
+        let sync_out_from_activated_in = alpha_out_in.len() == cfg.n_synch_out
+            && beta_out_in.iter().all(|&b| b == 1.0)
+            && (0..cfg.n_synch_out).all(|i| alpha_out_in[i]
+                == state.activated[w.sync_out_left[i]] * state.activated[w.sync_out_right[i]]);
 
         for _tick in 0..cfg.iterations {
             let activated_prev = state.activated.clone();
@@ -1831,6 +1891,8 @@ impl Brain for Ctm {
             tick_caches, kv, n_tokens, d_input: d_in,
             r_out, r_action,
             kv_proj_inputs, kv_ln_caches,
+            alpha_out_in, beta_out_in, alpha_action_in, beta_action_in,
+            action_init_tick0, sync_out_from_activated_in,
         };
 
         (output, state, cache)
@@ -1955,34 +2017,71 @@ pub struct RegionBackwardResult {
     /// Accumulated across all ticks, backpropped through kv_proj.
     /// Length = n_tokens * raw_obs_dim (same shape as the observation input).
     pub d_observation: Vec<f32>,
+    /// dL/d(`activated` at the START of this call), i.e. the incoming state.
+    /// [`backward_from_activated`] credits it to `d_start_activated`;
+    /// [`backward_from_activated_bptt`] leaves it to the caller (it is the
+    /// previous outer tick's region state in the regional brain).
+    pub d_activated_in: Vec<f32>,
+    /// dL/d(`trace` at the START of this call). Same crediting rule.
+    pub d_trace_in: Vec<f32>,
 }
 
-/// Backward from external gradient on final activated state.
+/// Backward from external gradient on final activated state, for ONE call
+/// that started from `Ctm::init_state` (so the incoming state IS
+/// `start_activated` / `start_trace`, and their gradients are credited there).
 ///
-/// For hierarchical CTM: the outer region graph computes d_loss/d_region_activated.
-/// This injects that gradient and runs full inner-tick BPTT through the region's
-/// NLM, synapse, and MHA — training all internal weights.
-///
-/// Returns weight gradients AND d_observation (for connection synapse backward).
+/// See [`backward_from_activated_bptt`] for the general form used when the
+/// state is threaded through several calls.
 pub fn backward_from_activated(
     w: &CtmWeights, cache: &CtmCache, d_external: &[f32],
+) -> RegionBackwardResult {
+    let mut res = backward_from_activated_bptt(w, cache, d_external, None, None);
+    for (g, d) in res.grads.d_start_activated.iter_mut().zip(&res.d_activated_in) { *g += d; }
+    for (g, d) in res.grads.d_start_trace.iter_mut().zip(&res.d_trace_in) { *g += d; }
+    res
+}
+
+/// Full region BPTT for one `Ctm::forward_cached` call.
+///
+/// Inputs (all gradients w.r.t. the state at the END of the call):
+/// - `d_external`: dL/d(final `activated`).
+/// - `d_trace_out`: dL/d(final `trace`) — nonzero when a later call
+///   continues from this state (the regional brain's next outer tick).
+/// - `d_sync_out_final`: dL/d(final-tick `sync_out`) — the OUTPUT-local
+///   move head reads it. Backpropagated exactly through the out-sync
+///   recurrence (every inner tick's `activated`, and `decay_params_out`).
+///
+/// Returns the weight gradients (including `d_decay_action` /
+/// `d_decay_out`), `d_observation`, and the gradients w.r.t. the INCOMING
+/// `activated` / `trace` (NOT credited to `d_start_*` here).
+///
+/// Action sync: `alpha_t = r·alpha_{t-1} + pw_t`, `beta_t = r·beta_{t-1} + 1`
+/// (or `alpha_0 = pw_0, beta_0 = 1` on an initialising tick),
+/// `sync = alpha/sqrt(beta)`. The reverse carries both `dalpha` and `dbeta`;
+/// `beta` does not depend on activations but does on the decay parameter.
+pub fn backward_from_activated_bptt(
+    w: &CtmWeights,
+    cache: &CtmCache,
+    d_external: &[f32],
+    d_trace_out: Option<&[f32]>,
+    d_sync_out_final: Option<&[f32]>,
 ) -> RegionBackwardResult {
     let cfg = &w.config;
     let d = cfg.d_model;
     let d_in = cache.d_input;
     let m = cfg.memory_length;
-    let k = cfg.iterations;
+    let k = cache.tick_caches.len();
+    let n_a = cfg.n_synch_action;
+    let n_o = cfg.n_synch_out;
 
     let mut grads = CtmGradients::zeros(w);
 
-    use crate::forward::{sync_update_reverse_host, trace_shift_adjoint_host};
+    use crate::forward::trace_shift_adjoint_host;
 
     // The region output IS the final-tick `activated`, so `d_external` is
     // dL/d(final activated). It seeds ONLY the last tick directly; the
-    // per-region `sync_out` readout feeds the (discarded) per-region
-    // predictions, NOT the activated recurrence, so it must NOT be routed
-    // here. (This was Bug-2 in the old code: it ran `sync_backward` on
-    // d_activated every tick and double-injected d_external.)
+    // per-region `sync_out` readout feeds the per-region predictions, which
+    // the regional brain discards, unless `d_sync_out_final` is given.
     let d_act_seed: Vec<f32> = d_external.iter().copied()
         .chain(std::iter::repeat(0.0))
         .take(d)
@@ -1992,19 +2091,34 @@ pub fn backward_from_activated(
     let mut d_kv_accumulated = vec![0.0f32; cache.n_tokens * d_in];
 
     // Cross-tick carries (reverse-tick walk):
-    //   d_activated_carry — the synapse-input activated half emitted by
-    //     tick T's U-Net backward equals d(activated_post[T-1]); it also
-    //     receives the sync_action contribution. Threaded into the earlier
-    //     tick's d_activated. (Bug-2 carry.)
-    //   d_trace_carry — trace is persistent state; the shift-adjoint's
-    //     `d_trace_old` must be threaded across ticks or NLM(T)→older trace
-    //     slots→pre_act(T-1) is severed. (Bug-3 cross-tick trace.)
-    //   d_alpha_action_carry — A_t recurrence trail for the action sync
-    //     accumulator (Bug-1 sync recurrence): A_t = d_sync/sqrt(beta) +
-    //     r·A_{t+1}, dropping the r·A_{t+1} term loses ~37%/tick at r=e⁻¹.
+    //   d_activated_carry — d(activated_post[T-1]) from tick T's synapse
+    //     input and action-sync scatter.
+    //   d_trace_carry — d(trace after tick T-1); seeded from `d_trace_out`.
+    //   d_alpha/beta_action_carry — dL/d(alpha|beta_action at tick T+1).
+    //   d_alpha/beta_out_carry — same for the out sync.
     let mut d_activated_carry = vec![0.0f32; d];
-    let mut d_trace_carry = vec![0.0f32; d * m];
-    let mut d_alpha_action_carry = vec![0.0f32; cfg.n_synch_action];
+    let mut d_trace_carry = match d_trace_out {
+        Some(t) => t.to_vec(),
+        None => vec![0.0f32; d * m],
+    };
+    let mut d_alpha_action_carry = vec![0.0f32; n_a];
+    let mut d_beta_action_carry = vec![0.0f32; n_a];
+    let mut d_r_action = vec![0.0f32; n_a];
+    let mut d_alpha_out_carry = vec![0.0f32; n_o];
+    let mut d_beta_out_carry = vec![0.0f32; n_o];
+    let mut d_r_out = vec![0.0f32; n_o];
+
+    // Seed the out-sync recurrence from the final-tick readout gradient.
+    if let (Some(ds), true) = (d_sync_out_final, k > 0) {
+        let tc = &cache.tick_caches[k - 1];
+        for i in 0..n_o.min(ds.len()) {
+            let beta = tc.beta_out[i].max(1e-8);
+            let alpha = tc.sync_out[i] * beta.sqrt();
+            d_alpha_out_carry[i] = ds[i] / beta.sqrt();
+            d_beta_out_carry[i] = -0.5 * ds[i] * alpha / (beta * beta.sqrt());
+        }
+    }
+    let has_out_grad = d_sync_out_final.is_some();
 
     // Hot-loop scratch — q_proj.in_dim is constant across ticks.
     let mut d_sync_action_scratch = vec![0.0f32; w.q_proj.in_dim];
@@ -2012,16 +2126,32 @@ pub fn backward_from_activated(
     for tick in (0..k).rev() {
         let tc = &cache.tick_caches[tick];
 
-        // d_activated for this tick: at the LAST tick, seed from the
-        // external gradient on final activated; at earlier ticks it starts
-        // at zero. Then add the cross-tick carry (synapse-input activated
-        // half + action-sync contribution from the next-later tick).
         let mut d_act_total = if tick == k - 1 {
             d_act_seed.clone()
         } else {
             vec![0.0f32; d]
         };
         for i in 0..d { d_act_total[i] += d_activated_carry[i]; }
+
+        // Out-sync: alpha_out[tick] = r·alpha_out[tick-1] + pw(activated_post).
+        if has_out_grad {
+            for i in 0..n_o {
+                let a = d_alpha_out_carry[i];
+                let (l, r) = (w.sync_out_left[i], w.sync_out_right[i]);
+                d_act_total[l] += a * tc.activated_post[r];
+                d_act_total[r] += a * tc.activated_post[l];
+                let (alpha_prev, beta_prev) = if tick > 0 {
+                    let p = &cache.tick_caches[tick - 1];
+                    let b = p.beta_out[i].max(1e-8);
+                    (p.sync_out[i] * b.sqrt(), p.beta_out[i])
+                } else {
+                    (cache.alpha_out_in[i], cache.beta_out_in[i])
+                };
+                d_r_out[i] += a * alpha_prev + d_beta_out_carry[i] * beta_prev;
+                d_alpha_out_carry[i] *= cache.r_out[i];
+                d_beta_out_carry[i] *= cache.r_out[i];
+            }
+        }
 
         // NLM backward → d_trace.
         let mut d_trace = nlm_backward(&d_act_total, &tc.nlm_cache,
@@ -2041,8 +2171,6 @@ pub fn backward_from_activated(
         let d_pre_syn = unet_backward(&w.synapse, &d_pre_act, &tc.unet_cache, &mut grads.unet);
 
         let d_attn_out = &d_pre_syn[..d_in];
-        // The activated half feeds the previous tick's activated_post:
-        // reset the carry to it, then the action-sync reverse adds into it.
         d_activated_carry.clear();
         d_activated_carry.extend_from_slice(&d_pre_syn[d_in..]);
 
@@ -2052,7 +2180,6 @@ pub fn backward_from_activated(
             &mut grads.mha_in_w, &mut grads.mha_in_b,
             &mut grads.mha_out_w, &mut grads.mha_out_b);
 
-        // Accumulate d_kv across ticks (each tick attends over the same KV)
         for (t, d_tok) in d_kv_tokens.iter().enumerate() {
             let offset = t * d_in;
             for j in 0..d_in.min(d_tok.len()) {
@@ -2065,43 +2192,70 @@ pub fn backward_from_activated(
         linear_backward(&w.q_proj, &d_q, &tc.q_lin,
             &mut grads.q_proj_w, &mut grads.q_proj_b,
             &mut d_sync_action_scratch);
-        let d_sync_action: &[f32] = &d_sync_action_scratch;
 
-        // Action-sync reverse (Bug-1): scatters A_t into activated_prev
-        // (= activated_post[T-1]) via the recurrence carry, adding into
-        // d_activated_carry for the earlier tick.
-        sync_update_reverse_host(
-            d_sync_action,
-            &tc.activated_prev,
-            // alpha is unused by the dominant-term reverse; pass beta as a
-            // placeholder slice of the right length.
-            &tc.beta_action,
-            &tc.beta_action,
-            &cache.r_action,
-            &w.sync_action_left, &w.sync_action_right,
-            &mut d_activated_carry,
-            &mut d_alpha_action_carry,
-        );
+        // Action-sync reverse.
+        let init_tick = tick == 0 && cache.action_init_tick0;
+        for i in 0..n_a {
+            let ds = d_sync_action_scratch[i];
+            let beta = tc.beta_action[i].max(1e-8);
+            let sqrt_b = beta.sqrt();
+            let alpha = tc.sync_action[i] * sqrt_b;
+            let a = ds / sqrt_b + cache.r_action[i] * d_alpha_action_carry[i];
+            let (l, r) = (w.sync_action_left[i], w.sync_action_right[i]);
+            d_activated_carry[l] += a * tc.activated_prev[r];
+            d_activated_carry[r] += a * tc.activated_prev[l];
+            if init_tick {
+                // alpha_0 = pw(activated_in), beta_0 = 1: nothing older.
+                d_alpha_action_carry[i] = 0.0;
+                d_beta_action_carry[i] = 0.0;
+            } else {
+                let b = -0.5 * ds * alpha / (beta * sqrt_b)
+                    + cache.r_action[i] * d_beta_action_carry[i];
+                let (alpha_prev, beta_prev) = if tick > 0 {
+                    let p = &cache.tick_caches[tick - 1];
+                    let bp = p.beta_action[i].max(1e-8);
+                    (p.sync_action[i] * bp.sqrt(), p.beta_action[i])
+                } else {
+                    (cache.alpha_action_in.get(i).copied().unwrap_or(0.0),
+                     cache.beta_action_in.get(i).copied().unwrap_or(0.0))
+                };
+                d_r_action[i] += a * alpha_prev + b * beta_prev;
+                d_alpha_action_carry[i] = a;
+                d_beta_action_carry[i] = b;
+            }
+        }
     }
 
-    // Residual carry after tick 0 flows into the start activated state.
-    for i in 0..d { grads.d_start_activated[i] += d_activated_carry[i]; }
+    // Out-sync initial accumulator: alpha_out_in = pw(activated_in) when it
+    // was (re)initialised from the incoming state.
+    if has_out_grad && cache.sync_out_from_activated_in && k > 0 {
+        let act_in = &cache.tick_caches[0].activated_prev;
+        for i in 0..n_o {
+            let a = d_alpha_out_carry[i];
+            let (l, r) = (w.sync_out_left[i], w.sync_out_right[i]);
+            d_activated_carry[l] += a * act_in[r];
+            d_activated_carry[r] += a * act_in[l];
+        }
+    }
+
+    // decay = exp(-clamp(p, 0, 15)) → dp = -decay · dr inside the interval.
+    for (i, &p) in w.decay_params_action.iter().enumerate() {
+        if p > 0.0 && p < 15.0 { grads.d_decay_action[i] += -cache.r_action[i] * d_r_action[i]; }
+    }
+    for (i, &p) in w.decay_params_out.iter().enumerate() {
+        if p > 0.0 && p < 15.0 { grads.d_decay_out[i] += -cache.r_out[i] * d_r_out[i]; }
+    }
 
     // ── kv backward: d_kv (post-LN) → LN backward → kv_proj backward ──
-    // Per token: backprop through the affine LayerNorm (accumulating
-    // kv_ln gamma/beta grads), then through kv_proj (accumulating the
-    // full kv_proj weight/bias grads), producing d_observation.
     let raw_dim = w.kv_proj.in_dim;
     let mut d_observation = vec![0.0f32; cache.n_tokens * raw_dim];
     let mut d_proj_input_scratch = vec![0.0f32; raw_dim];
     for t in 0..cache.n_tokens {
         let d_kv_t = &d_kv_accumulated[t * d_in..(t + 1) * d_in];
-        // LN backward → d(pre-LN projected).
         let d_projected = affine_ln_backward(
             d_kv_t, &cache.kv_ln_caches[t], &w.kv_ln_gamma,
             &mut grads.kv_ln_d_gamma, &mut grads.kv_ln_d_beta,
         );
-        // kv_proj (Linear) backward → kv_proj weight/bias grads + d_observation.
         let ln_cache = LinearCache { input: cache.kv_proj_inputs[t].clone() };
         for v in d_proj_input_scratch.iter_mut() { *v = 0.0; }
         linear_backward(&w.kv_proj, &d_projected, &ln_cache,
@@ -2111,50 +2265,18 @@ pub fn backward_from_activated(
             .copy_from_slice(&d_proj_input_scratch);
     }
 
-    RegionBackwardResult { grads, d_observation }
+    RegionBackwardResult {
+        grads, d_observation,
+        d_activated_in: d_activated_carry,
+        d_trace_in: d_trace_carry,
+    }
 }
 
-/// Accumulate sample gradients into batch gradients.
+/// Accumulate sample gradients into batch gradients — every field
+/// (delegates to [`CtmGradients::add_from`]; the old hand-written list here
+/// dropped the decay-parameter gradients).
 pub fn accumulate_gradients(dst: &mut CtmGradients, src: &CtmGradients) {
-    let add = |d: &mut [f32], s: &[f32]| { for (d, s) in d.iter_mut().zip(s) { *d += s; } };
-    // UNet grads
-    add(&mut dst.unet.first.d_weight, &src.unet.first.d_weight);
-    add(&mut dst.unet.first.d_bias, &src.unet.first.d_bias);
-    add(&mut dst.unet.first.d_gamma, &src.unet.first.d_gamma);
-    add(&mut dst.unet.first.d_beta, &src.unet.first.d_beta);
-    for i in 0..dst.unet.downs.len() {
-        add(&mut dst.unet.downs[i].d_weight, &src.unet.downs[i].d_weight);
-        add(&mut dst.unet.downs[i].d_bias, &src.unet.downs[i].d_bias);
-        add(&mut dst.unet.downs[i].d_gamma, &src.unet.downs[i].d_gamma);
-        add(&mut dst.unet.downs[i].d_beta, &src.unet.downs[i].d_beta);
-        add(&mut dst.unet.ups[i].d_weight, &src.unet.ups[i].d_weight);
-        add(&mut dst.unet.ups[i].d_bias, &src.unet.ups[i].d_bias);
-        add(&mut dst.unet.ups[i].d_gamma, &src.unet.ups[i].d_gamma);
-        add(&mut dst.unet.ups[i].d_beta, &src.unet.ups[i].d_beta);
-        add(&mut dst.unet.skip_d_gamma[i], &src.unet.skip_d_gamma[i]);
-        add(&mut dst.unet.skip_d_beta[i], &src.unet.skip_d_beta[i]);
-    }
-    // Flat grads
-    add(&mut dst.nlm_s1_w, &src.nlm_s1_w);
-    add(&mut dst.nlm_s1_b, &src.nlm_s1_b);
-    if let (Some(dw), Some(sw)) = (&mut dst.nlm_s2_w, &src.nlm_s2_w) { add(dw, sw); }
-    if let (Some(db), Some(sb)) = (&mut dst.nlm_s2_b, &src.nlm_s2_b) { add(db, sb); }
-    add(&mut dst.d_start_activated, &src.d_start_activated);
-    add(&mut dst.d_start_trace, &src.d_start_trace);
-    add(&mut dst.kv_proj_w, &src.kv_proj_w);
-    add(&mut dst.kv_proj_b, &src.kv_proj_b);
-    add(&mut dst.kv_ln_d_gamma, &src.kv_ln_d_gamma);
-    add(&mut dst.kv_ln_d_beta, &src.kv_ln_d_beta);
-    add(&mut dst.q_proj_w, &src.q_proj_w);
-    add(&mut dst.q_proj_b, &src.q_proj_b);
-    add(&mut dst.mha_in_w, &src.mha_in_w);
-    add(&mut dst.mha_in_b, &src.mha_in_b);
-    add(&mut dst.mha_out_w, &src.mha_out_w);
-    add(&mut dst.mha_out_b, &src.mha_out_b);
-    add(&mut dst.out_proj_w, &src.out_proj_w);
-    add(&mut dst.out_proj_b, &src.out_proj_b);
-    if let (Some(dw), Some(sw)) = (&mut dst.exit_gate_w, &src.exit_gate_w) { add(dw, sw); }
-    if let (Some(db), Some(sb)) = (&mut dst.exit_gate_b, &src.exit_gate_b) { add(db, sb); }
+    dst.add_from(src);
 }
 
 #[cfg(test)]
@@ -2241,6 +2363,72 @@ mod backward_from_activated_gradcheck {
         assert!(failures.is_empty(),
             "backward_from_activated disagrees with finite differences:\n  {}",
             failures.join("\n  "));
+    }
+    /// Full-state region BPTT: start state, kv LayerNorm, both decay
+    /// parameter sets, and an incoming final-trace gradient plus a
+    /// final-tick `sync_out` gradient (the OUTPUT-local head's input).
+    /// Loss: `½‖activated_K‖² + <c_t, trace_K> + <c_s, sync_out_K>`.
+    /// Every probed group is checked as a directional derivative.
+    #[test]
+    fn cpu_backward_from_activated_bptt_full_state_fd() {
+        let mut cfg = gc_cfg();
+        cfg.iterations = 3;
+        let raw_input_dim = 6;
+        let n_tokens = 3;
+        let mut w = CtmWeights::new(cfg.clone(), raw_input_dim);
+        for (i, p) in w.decay_params_action.iter_mut().enumerate() { *p = 0.3 + 0.2 * i as f32; }
+        for (i, p) in w.decay_params_out.iter_mut().enumerate() { *p = 0.4 + 0.15 * i as f32; }
+        for (i, t) in w.start_trace.iter_mut().enumerate() { *t = ((i as f32) * 0.77).sin() * 0.3; }
+        for (i, g) in w.kv_ln_gamma.iter_mut().enumerate() { *g = 0.7 + 0.1 * i as f32; }
+        let tokens: Vec<f32> = (0..n_tokens * raw_input_dim)
+            .map(|i| ((i * 7 % 11) as f32 - 5.0) * 0.21).collect();
+        let input = TokenInput { tokens, n_tokens, token_dim: raw_input_dim };
+        let d = cfg.d_model;
+        let c_t: Vec<f32> = (0..d * cfg.memory_length).map(|i| ((i as f32) * 0.31).cos() * 0.5).collect();
+        let c_s: Vec<f32> = (0..cfg.n_synch_out).map(|i| ((i as f32) * 1.1 + 0.2).sin()).collect();
+
+        let loss_of = |w: &CtmWeights| -> f64 {
+            let (out, st, _c) = Ctm::forward_cached(w, Ctm::init_state(w), &input);
+            let a: f64 = st.activated.iter().map(|&a| 0.5 * (a as f64).powi(2)).sum();
+            let t: f64 = st.trace.iter().zip(&c_t).map(|(x, c)| *x as f64 * *c as f64).sum();
+            let s: f64 = out.sync.iter().zip(&c_s).map(|(x, c)| *x as f64 * *c as f64).sum();
+            a + t + s
+        };
+        let (_o, st, cache) = Ctm::forward_cached(&w, Ctm::init_state(&w), &input);
+        let res = backward_from_activated_bptt(&w, &cache, &st.activated, Some(&c_t), Some(&c_s));
+        // Fresh state: the incoming-state gradient belongs to start_*.
+        let mut g = res.grads;
+        for (x, y) in g.d_start_activated.iter_mut().zip(&res.d_activated_in) { *x += y; }
+        for (x, y) in g.d_start_trace.iter_mut().zip(&res.d_trace_in) { *x += y; }
+
+        type Acc = fn(&mut CtmWeights) -> &mut Vec<f32>;
+        let probes: Vec<(&str, Vec<f32>, Acc)> = vec![
+            ("start_activated", g.d_start_activated.clone(), |w| &mut w.start_activated),
+            ("start_trace", g.d_start_trace.clone(), |w| &mut w.start_trace),
+            ("kv_ln_gamma", g.kv_ln_d_gamma.clone(), |w| &mut w.kv_ln_gamma),
+            ("kv_ln_beta", g.kv_ln_d_beta.clone(), |w| &mut w.kv_ln_beta),
+            ("decay_action", g.d_decay_action.clone(), |w| &mut w.decay_params_action),
+            ("decay_out", g.d_decay_out.clone(), |w| &mut w.decay_params_out),
+            ("q_proj_w", g.q_proj_w.clone(), |w| &mut w.q_proj.weight),
+            ("nlm_s1_w", g.nlm_s1_w.clone(), |w| &mut w.nlm_stage1.weights),
+        ];
+        let eps = 1e-3f32;
+        let mut failures = Vec::new();
+        for (pi, (name, an, acc)) in probes.iter().enumerate() {
+            let dir: Vec<f32> = (0..an.len()).map(|i| (((i + 31 * pi) as f32) * 2.399).sin()).collect();
+            let a: f64 = an.iter().zip(&dir).map(|(x, v)| *x as f64 * *v as f64).sum();
+            let mut wp = w.clone();
+            for (x, v) in acc(&mut wp).iter_mut().zip(&dir) { *x += eps * v; }
+            let lp = loss_of(&wp);
+            let mut wm = w.clone();
+            for (x, v) in acc(&mut wm).iter_mut().zip(&dir) { *x -= eps * v; }
+            let lm = loss_of(&wm);
+            let fd = (lp - lm) / (2.0 * eps as f64);
+            let rel = (a - fd).abs() / a.abs().max(fd.abs()).max(1e-3);
+            eprintln!("bptt-gradcheck: {name} analytic={a:+.6e} fd={fd:+.6e} rel={rel:.2e}");
+            if rel > 2e-2 { failures.push(format!("{name}: analytic {a} fd {fd} rel {rel}")); }
+        }
+        assert!(failures.is_empty(), "region BPTT disagrees with FD:\n  {}", failures.join("\n  "));
     }
 }
 

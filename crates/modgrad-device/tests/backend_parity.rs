@@ -435,3 +435,89 @@ fn rocm_weight_cache_hit_matches_first_dispatch() {
     assert_eq!(out1, out3,
         "post-invalidate dispatch must match the original output");
 }
+
+/// f64 reference LayerNorm forward for finite differences.
+fn ln_fwd_f64(x: &[f64], gamma: &[f64], beta: &[f64], n_rows: usize, n_cols: usize) -> Vec<f64> {
+    let mut out = vec![0.0; x.len()];
+    for r in 0..n_rows {
+        let row = &x[r * n_cols..(r + 1) * n_cols];
+        let mean = row.iter().sum::<f64>() / n_cols as f64;
+        let var = row.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n_cols as f64;
+        let rstd = 1.0 / (var + 1e-5).sqrt();
+        for c in 0..n_cols {
+            out[r * n_cols + c] = (row[c] - mean) * rstd * gamma[c] + beta[c];
+        }
+    }
+    out
+}
+
+/// `LayerNormBwd` with NON-UNIFORM gamma against central finite
+/// differences of `L = Σ d_out · LN(x)`, on every backend that supports
+/// the op. The pre-2026-10 formula scaled the whole centred bracket by
+/// gamma (`gamma·rstd·(d − mean(gamma·d) − …)`), which is only correct
+/// at gamma = 1 — the only value the older tests used.
+#[test]
+fn fd_layernorm_bwd_nonuniform_gamma() {
+    let (n_rows, n_cols) = (3usize, 5usize);
+    let x: Vec<f32> = (0..n_rows * n_cols).map(|i| ((i as f32) * 0.71).sin() * 1.5 + 0.1 * i as f32).collect();
+    let gamma: Vec<f32> = (0..n_cols).map(|i| 0.3 + 0.45 * i as f32).collect();
+    let beta: Vec<f32> = (0..n_cols).map(|i| 0.05 * i as f32 - 0.1).collect();
+    let dy: Vec<f32> = (0..n_rows * n_cols).map(|i| ((i as f32) * 1.37).cos()).collect();
+
+    let xd: Vec<f64> = x.iter().map(|&v| v as f64).collect();
+    let gd: Vec<f64> = gamma.iter().map(|&v| v as f64).collect();
+    let bd: Vec<f64> = beta.iter().map(|&v| v as f64).collect();
+    let dyd: Vec<f64> = dy.iter().map(|&v| v as f64).collect();
+    let loss = |x: &[f64], g: &[f64], b: &[f64]| -> f64 {
+        ln_fwd_f64(x, g, b, n_rows, n_cols).iter().zip(&dyd).map(|(o, d)| o * d).sum()
+    };
+    let h = 1e-5;
+    let fd_x: Vec<f64> = (0..x.len()).map(|i| {
+        let (mut p, mut m) = (xd.clone(), xd.clone());
+        p[i] += h; m[i] -= h;
+        (loss(&p, &gd, &bd) - loss(&m, &gd, &bd)) / (2.0 * h)
+    }).collect();
+    let fd_g: Vec<f64> = (0..n_cols).map(|i| {
+        let (mut p, mut m) = (gd.clone(), gd.clone());
+        p[i] += h; m[i] -= h;
+        (loss(&xd, &p, &bd) - loss(&xd, &m, &bd)) / (2.0 * h)
+    }).collect();
+    let fd_b: Vec<f64> = (0..n_cols).map(|i| {
+        let (mut p, mut m) = (bd.clone(), bd.clone());
+        p[i] += h; m[i] -= h;
+        (loss(&xd, &gd, &p) - loss(&xd, &gd, &m)) / (2.0 * h)
+    }).collect();
+
+    let cmp = |got: &[f32], want: &[f64], what: &str| {
+        for (i, (g, w)) in got.iter().zip(want).enumerate() {
+            let diff = (*g as f64 - w).abs();
+            assert!(diff < 2e-3 * w.abs().max(1.0), "{what}[{i}]: analytic {g} vs FD {w}");
+        }
+    };
+
+    let mut tested = 0;
+    for b in backends() {
+        let mut out = vec![0.0f32; n_rows * n_cols];
+        let mut cache = vec![0.0f32; 2 * n_rows];
+        let mut fwd = Op::LayerNormFwd {
+            x: &x, gamma: &gamma, beta: &beta, out: &mut out,
+            cache: Some(&mut cache), n_rows, n_cols,
+        };
+        if !b.supports(&fwd) { continue; }
+        b.dispatch(&mut fwd).unwrap();
+        let mut dx = vec![0.0f32; n_rows * n_cols];
+        let mut dg = vec![0.0f32; n_cols];
+        let mut db = vec![0.0f32; n_cols];
+        let mut bwd = Op::LayerNormBwd {
+            d_out: &dy, x: &x, gamma: &gamma, cache: &cache,
+            d_x: &mut dx, d_gamma: &mut dg, d_beta: &mut db, n_rows, n_cols,
+        };
+        if !b.supports(&bwd) { continue; }
+        b.dispatch(&mut bwd).unwrap();
+        cmp(&dx, &fd_x, &format!("d_x on '{}'", b.name()));
+        cmp(&dg, &fd_g, &format!("d_gamma on '{}'", b.name()));
+        cmp(&db, &fd_b, &format!("d_beta on '{}'", b.name()));
+        tested += 1;
+    }
+    assert!(tested >= 1, "CPU backend must support LayerNormBwd");
+}

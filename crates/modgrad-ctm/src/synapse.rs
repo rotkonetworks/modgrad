@@ -1095,19 +1095,12 @@ impl<D: Device> SynapseBlockTyped<D> {
         tensor_api::silu_bwd(d_out, &cache.silu_in, &mut d_post_ln)?;
 
         let mut d_pre_ln = Tensor::<D>::zeros(batch * self.out_dim)?;
-        // `layer_norm_bwd` ZEROS d_gamma/d_beta internally (overwrite),
-        // unlike the Linear grads which accumulate. Run it into temps and
-        // add, so d_gamma/d_beta follow the same accumulate convention as
-        // d_w/d_b (caller zeros once per batch; this batch's row-sum adds in).
-        let mut dg_tmp = Tensor::<D>::zeros(self.out_dim)?;
-        let mut dbe_tmp = Tensor::<D>::zeros(self.out_dim)?;
+        // `layer_norm_bwd` accumulates the batch row-sum into d_gamma/d_beta.
         tensor_api::layer_norm_bwd(
             &d_post_ln, &cache.ln_in, &self.ln_gamma, &cache.ln_cache,
-            &mut d_pre_ln, &mut dg_tmp, &mut dbe_tmp,
+            &mut d_pre_ln, d_gamma, d_beta,
             batch, self.out_dim,
         )?;
-        tensor_api::add_assign(d_gamma, &dg_tmp, self.out_dim)?;
-        tensor_api::add_assign(d_beta, &dbe_tmp, self.out_dim)?;
 
         self.linear.backward_batched(&d_pre_ln, &cache.linear_in, d_w, d_b, d_input, batch)?;
         Ok(())
@@ -1513,16 +1506,13 @@ impl<D: Device> SynapseUNetTyped<D> {
 
             let pre_skip_ln = Tensor::<D>::from_slice(&cache.skip_pre_ln_host[cache_idx])?;
             let mut d_pre_skip = Tensor::<D>::zeros(batch * n)?;
-            let mut dg_tmp = Tensor::<D>::zeros(n)?;
-            let mut dbe_tmp = Tensor::<D>::zeros(n)?;
             tensor_api::layer_norm_bwd(
                 &current_grad, &pre_skip_ln, &self.skip_ln_gamma[down_level],
                 &cache.skip_ln_caches[cache_idx],
-                &mut d_pre_skip, &mut dg_tmp, &mut dbe_tmp,
+                &mut d_pre_skip,
+                &mut grads.skip_d_gamma[down_level], &mut grads.skip_d_beta[down_level],
                 batch, n,
             )?;
-            tensor_api::add_assign(&mut grads.skip_d_gamma[down_level], &dg_tmp, n)?;
-            tensor_api::add_assign(&mut grads.skip_d_beta[down_level], &dbe_tmp, n)?;
 
             let d_skip = Tensor::<D>::from_slice(&d_pre_skip.to_vec()?)?;
             tensor_api::add_assign(&mut d_outs_down[down_level], &d_skip, batch * n)?;
@@ -1640,6 +1630,68 @@ mod typed_synapse_tests {
     use modgrad_device::backend::tensor::Cpu;
     #[cfg(feature = "rocm")]
     use modgrad_device::backend::tensor::Rocm;
+
+    /// Multi-tick BPTT through ONE shared `SynapseBlockTyped` applied
+    /// recurrently: `x_{t+1} = block(x_t)` for T ticks, loss `Σ dy·x_T`.
+    /// The LayerNorm gamma/beta gradient must be the SUM of every tick's
+    /// contribution. Before the `Op::LayerNormBwd` accumulate contract,
+    /// each per-tick `backward` call zeroed d_gamma/d_beta, leaving only
+    /// the last-processed (tick 0) term.
+    #[test]
+    fn cpu_synapse_block_multi_tick_ln_grads_accumulate_fd() {
+        let d = 6usize;
+        let ticks = 3usize;
+        let weight: Vec<f32> = (0..d * d).map(|i| ((i as f32) * 0.37).sin() * 0.6).collect();
+        let bias: Vec<f32> = (0..d).map(|i| 0.1 * i as f32 - 0.2).collect();
+        let gamma: Vec<f32> = (0..d).map(|i| 0.6 + 0.2 * i as f32).collect();
+        let beta: Vec<f32> = (0..d).map(|i| 0.05 * i as f32 - 0.1).collect();
+        let x0: Vec<f32> = (0..d).map(|i| ((i as f32) * 0.9).cos()).collect();
+        let dy: Vec<f32> = (0..d).map(|i| ((i as f32) * 1.3 + 0.2).sin()).collect();
+
+        let run = |g: &[f32], b: &[f32]| -> f64 {
+            let blk = SynapseBlockTyped::<Cpu>::from_host(&weight, &bias, g, b, d, d).unwrap();
+            let mut x = Tensor::<Cpu>::from_slice(&x0).unwrap();
+            for _ in 0..ticks { x = blk.forward(&x).unwrap(); }
+            x.to_vec().unwrap().iter().zip(&dy).map(|(a, w)| (*a as f64) * (*w as f64)).sum()
+        };
+
+        // Analytic: forward with caches, then T backward calls into the
+        // SAME d_gamma / d_beta buffers.
+        let blk = SynapseBlockTyped::<Cpu>::from_host(&weight, &bias, &gamma, &beta, d, d).unwrap();
+        let mut caches = Vec::new();
+        let mut x = Tensor::<Cpu>::from_slice(&x0).unwrap();
+        for _ in 0..ticks {
+            let (y, c) = blk.forward_with_cache(&x).unwrap();
+            caches.push(c);
+            x = y;
+        }
+        let mut dw = Tensor::<Cpu>::zeros(d * d).unwrap();
+        let mut db = Tensor::<Cpu>::zeros(d).unwrap();
+        let mut dg = Tensor::<Cpu>::zeros(d).unwrap();
+        let mut dbe = Tensor::<Cpu>::zeros(d).unwrap();
+        let mut d_x = Tensor::<Cpu>::from_slice(&dy).unwrap();
+        for c in caches.iter().rev() {
+            let mut d_in = Tensor::<Cpu>::zeros(d).unwrap();
+            blk.backward(&d_x, c, &mut dw, &mut db, &mut dg, &mut dbe, &mut d_in).unwrap();
+            d_x = d_in;
+        }
+        let dg = dg.to_vec().unwrap();
+        let dbe = dbe.to_vec().unwrap();
+
+        let h = 1e-2f32;
+        for i in 0..d {
+            let (mut gp, mut gm) = (gamma.clone(), gamma.clone());
+            gp[i] += h; gm[i] -= h;
+            let fd = (run(&gp, &beta) - run(&gm, &beta)) / (2.0 * h as f64);
+            assert!((dg[i] as f64 - fd).abs() < 5e-3 * fd.abs().max(1.0),
+                "d_gamma[{i}]: analytic {} vs FD {fd}", dg[i]);
+            let (mut bp, mut bm) = (beta.clone(), beta.clone());
+            bp[i] += h; bm[i] -= h;
+            let fd = (run(&gamma, &bp) - run(&gamma, &bm)) / (2.0 * h as f64);
+            assert!((dbe[i] as f64 - fd).abs() < 5e-3 * fd.abs().max(1.0),
+                "d_beta[{i}]: analytic {} vs FD {fd}", dbe[i]);
+        }
+    }
 
     /// Build a small untyped SynapseUNet, run untyped forward + typed
     /// forward through it, assert outputs match within float tolerance.

@@ -846,6 +846,14 @@ pub enum Op<'a> {
 
     /// LayerNorm backward: returns d_x, d_gamma, d_beta from d_out and
     /// the cached mean/rstd from forward.
+    ///
+    /// **Output contract** (same as every Linear / SuperLinear weight
+    /// gradient in this crate):
+    ///   - `d_x` is **overwritten**.
+    ///   - `d_gamma` and `d_beta` are **accumulated** (`+=`, summed over
+    ///     rows). The caller zeroes them once per optimiser step; repeated
+    ///     calls across ticks / samples / batches then sum, which is what
+    ///     BPTT through a per-tick LayerNorm requires.
     LayerNormBwd {
         d_out: &'a [f32],
         x: &'a [f32],

@@ -690,10 +690,8 @@ mod tests {
     }
 
     /// Build a SwiGLU block with **uncorrelated** gate/up/down weights.
-    /// `FfnBlock::new` uses `SimpleRng::new(in ^ out)` for each `Linear`,
-    /// which yields identical gate and up weights — fine for training
-    /// where rotation breaks the symmetry, but we want each test
-    /// dispatch to actually exercise the gate ≠ up code path.
+    /// Also perturbs gamma/beta away from 1/0 so the test exercises the
+    /// full affine LayerNorm, not just the default init.
     fn fresh_block(d: usize, h: usize, seed: u64) -> FfnBlock {
         let mut rng = modgrad_compute::neuron::SimpleRng::new(seed);
         let scale_d = (2.0 / d as f32).sqrt();

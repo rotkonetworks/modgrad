@@ -1755,12 +1755,51 @@ pub fn ctm_backward_typed_batched<D: TensorDevice>(
     Ok(())
 }
 
-/// BATCHED variant of [`ctm_backward_from_d_activated`] (M1 increment 4b prereq)
-/// — the regional cascade seeds each region's backward via its output
-/// activation, not predictions. Same as [`ctm_backward_typed_batched`] minus
-/// the output_proj/sync-out steps, seeded from `d_activated_post_last_tick`
-/// (`[batch × d_model]`) at the last tick; no cross-tick trace carry (mirrors
-/// the per-sample entry).
+/// Exact reverse of the action-sync recurrence for one tick of ONE example
+/// (host). Forward: `alpha = r·alpha_prev + pw(act_prev)`, `beta = r·beta_prev
+/// + 1` (or `alpha = pw, beta = 1` on the initialising tick, `prev = None`),
+/// `sync = alpha / sqrt(beta)`. Scatters dalpha into `d_act` (gradient on
+/// `act_prev`), updates the alpha/beta carries for the earlier tick, and
+/// accumulates `dL/dr` into `d_r`.
+#[allow(clippy::too_many_arguments)]
+fn action_sync_reverse_host(
+    d_sync: &[f32], act_prev: &[f32], alpha: &[f32], beta: &[f32],
+    prev: Option<(&[f32], &[f32])>, r: &[f32],
+    left: &[usize], right: &[usize],
+    d_act: &mut [f32], d_alpha_carry: &mut [f32], d_beta_carry: &mut [f32],
+    d_r: &mut [f32],
+) {
+    for i in 0..left.len() {
+        let b = beta[i].max(1e-8);
+        let sb = b.sqrt();
+        let a = d_sync[i] / sb + r[i] * d_alpha_carry[i];
+        d_act[left[i]] += a * act_prev[right[i]];
+        d_act[right[i]] += a * act_prev[left[i]];
+        match prev {
+            None => { d_alpha_carry[i] = 0.0; d_beta_carry[i] = 0.0; }
+            Some((ap, bp)) => {
+                let db = -0.5 * d_sync[i] * alpha[i] / (b * sb) + r[i] * d_beta_carry[i];
+                d_r[i] += a * ap[i] + db * bp[i];
+                d_alpha_carry[i] = a;
+                d_beta_carry[i] = db;
+            }
+        }
+    }
+}
+
+/// `decay = exp(-clamp(p, 0, 15))` → `dp = -decay · dr` inside the interval.
+fn decay_param_grad(params: &[f32], r: &[f32], d_r: &[f32]) -> Vec<f32> {
+    params.iter().enumerate()
+        .map(|(i, &p)| if p > 0.0 && p < 15.0 { -r[i] * d_r[i] } else { 0.0 })
+        .collect()
+}
+
+/// BATCHED variant of [`ctm_backward_from_d_activated`]: seeds the region
+/// backward from `d_activated_post_last_tick` (`[batch × d_model]`) and
+/// credits the incoming-state gradient to `d_start_activated` /
+/// `d_start_trace` (summed over the batch). Use
+/// [`ctm_backward_from_d_activated_batched_bptt`] when the incoming state is
+/// not the start state.
 #[allow(clippy::too_many_arguments)]
 pub fn ctm_backward_from_d_activated_batched<D: TensorDevice>(
     w: &CtmWeightsTyped<D>,
@@ -1770,16 +1809,65 @@ pub fn ctm_backward_from_d_activated_batched<D: TensorDevice>(
     unet_grads: &mut crate::synapse::UNetGradsTyped<D>,
     d_obs: &mut Tensor<D>,
 ) -> Result<(), BackendError> {
+    let (d_act_in, d_trace_in) = ctm_backward_from_d_activated_batched_bptt(
+        w, cache, d_activated_post_last_tick, None, grads, unet_grads, d_obs)?;
+    credit_start_state::<D>(grads, &d_act_in, &d_trace_in, cache.batch)
+}
+
+/// Sum `[batch × n]` incoming-state gradients over the batch into
+/// `d_start_activated` / `d_start_trace`.
+fn credit_start_state<D: TensorDevice>(
+    grads: &mut crate::weights::CtmGradientsTyped<D>,
+    d_act_in: &[f32], d_trace_in: &[f32], batch: usize,
+) -> Result<(), BackendError> {
+    let fold = |v: &[f32]| -> Vec<f32> {
+        let n = v.len() / batch.max(1);
+        let mut out = vec![0.0f32; n];
+        for b in 0..batch { for i in 0..n { out[i] += v[b * n + i]; } }
+        out
+    };
+    let da = fold(d_act_in);
+    let dt = fold(d_trace_in);
+    tensor_typed::add_assign(&mut grads.d_start_activated, &Tensor::<D>::from_slice(&da)?, da.len())?;
+    tensor_typed::add_assign(&mut grads.d_start_trace, &Tensor::<D>::from_slice(&dt)?, dt.len())?;
+    Ok(())
+}
+
+/// Full BATCHED region BPTT for one call. Gradients w.r.t. the state at the
+/// END of the call come in (`d_activated_post_last_tick`, optional
+/// `d_trace_out`, both `[batch × …]`); gradients w.r.t. the state at the
+/// START come out as `(d_activated_in, d_trace_in)` and are NOT credited
+/// anywhere. Inner ticks carry `activated`, `trace` and the action-sync
+/// alpha/beta (exact, including `d_decay_action`). Weight grads ACCUMULATE;
+/// `d_obs` is OVERWRITTEN.
+#[allow(clippy::too_many_arguments)]
+pub fn ctm_backward_from_d_activated_batched_bptt<D: TensorDevice>(
+    w: &CtmWeightsTyped<D>,
+    cache: &BatchedCtmCacheTyped<D>,
+    d_activated_post_last_tick: &[f32],
+    d_trace_out: Option<&[f32]>,
+    grads: &mut crate::weights::CtmGradientsTyped<D>,
+    unet_grads: &mut crate::synapse::UNetGradsTyped<D>,
+    d_obs: &mut Tensor<D>,
+) -> Result<(Vec<f32>, Vec<f32>), BackendError> {
     let cfg = &w.config;
     let (d, d_in, m) = (cfg.d_model, cfg.d_input, cfg.memory_length);
     let batch = cache.batch;
+    let n_a = cfg.n_synch_action;
 
     let mut d_kv = Tensor::<D>::zeros(batch * d_in)?;
     let n_ticks = cache.ticks.len();
     let last_tick = n_ticks.saturating_sub(1);
     let mut d_activated_carry = vec![0.0f32; batch * d];
-    let r_action: Vec<f32> = w.decay_params_action.to_vec()?.iter().map(|&p| (-p.clamp(0.0, 15.0)).exp()).collect();
-    let mut d_alpha_action_carry = vec![0.0f32; batch * cfg.n_synch_action];
+    let mut d_trace_carry = match d_trace_out {
+        Some(t) => t.to_vec(),
+        None => vec![0.0f32; batch * d * m],
+    };
+    let decay_action_h = w.decay_params_action.to_vec()?;
+    let r_action: Vec<f32> = decay_action_h.iter().map(|&p| (-p.clamp(0.0, 15.0)).exp()).collect();
+    let mut d_alpha_action_carry = vec![0.0f32; batch * n_a];
+    let mut d_beta_action_carry = vec![0.0f32; batch * n_a];
+    let mut d_r_action = vec![0.0f32; n_a];
 
     for tick_idx in (0..n_ticks).rev() {
         let tc = &cache.ticks[tick_idx];
@@ -1790,7 +1878,7 @@ pub fn ctm_backward_from_d_activated_batched<D: TensorDevice>(
         };
         for i in 0..batch * d { d_activated[i] += d_activated_carry[i]; }
 
-        // 3. NLM backward → d_trace.
+        // NLM backward → d_trace.
         let d_activated_t = Tensor::<D>::from_slice(&d_activated)?;
         let mut d_trace = Tensor::<D>::zeros(batch * d * m)?;
         let (s2w, s2b) = match (grads.nlm_s2_w.as_mut(), grads.nlm_s2_b.as_mut()) {
@@ -1800,17 +1888,19 @@ pub fn ctm_backward_from_d_activated_batched<D: TensorDevice>(
         nlm_backward_batched::<D>(&d_activated_t, &tc.nlm, &w.nlm_stage1, w.nlm_stage2.as_ref(),
             &mut grads.nlm_s1_w, &mut grads.nlm_s1_b, s2w, s2b, &mut d_trace, batch)?;
 
-        // 4. trace-shift adjoint (B-loop) — no cross-tick carry in this entry.
-        let d_trace_h: Vec<f32> = d_trace.to_vec()?;
+        // Trace-shift adjoint with the cross-tick trace carry.
+        let mut d_trace_h: Vec<f32> = d_trace.to_vec()?;
+        for i in 0..batch * d * m { d_trace_h[i] += d_trace_carry[i]; }
         let mut d_pre_act = vec![0.0f32; batch * d];
         for b in 0..batch {
             let mut dpa = vec![0.0f32; d];
             let mut dto = vec![0.0f32; d * m];
             trace_shift_adjoint_host(&d_trace_h[b * d * m..(b + 1) * d * m], &mut dpa, &mut dto, d, m);
             d_pre_act[b * d..(b + 1) * d].copy_from_slice(&dpa);
+            d_trace_carry[b * d * m..(b + 1) * d * m].copy_from_slice(&dto);
         }
 
-        // 5. synapse backward → split [d_in | d].
+        // Synapse backward → split [d_in | d].
         let d_pre_act_t = Tensor::<D>::from_slice(&d_pre_act)?;
         let mut d_synapse_input = Tensor::<D>::zeros(batch * (d_in + d))?;
         w.synapse.backward_batched(&d_pre_act_t, &tc.synapse_cache, unet_grads, &mut d_synapse_input, batch)?;
@@ -1822,7 +1912,7 @@ pub fn ctm_backward_from_d_activated_batched<D: TensorDevice>(
             d_activated_carry[b * d..(b + 1) * d].copy_from_slice(&d_syn_h[o + d_in..o + d_in + d]);
         }
 
-        // 6. Batched single-token MHA backward → accumulate d_kv.
+        // Batched single-token MHA backward → accumulate d_kv.
         // d_q_in is exactly zero for n_tokens=1, so the q path stays zero.
         let mut d_kv_h = d_kv.to_vec()?;
         let d_kv_batched = mha_single_token_backward_batched::<D>(
@@ -1831,23 +1921,34 @@ pub fn ctm_backward_from_d_activated_batched<D: TensorDevice>(
         for i in 0..batch * d_in { d_kv_h[i] += d_kv_batched[i]; }
         d_kv = Tensor::<D>::from_slice(&d_kv_h)?;
 
-        // 7. q_proj backward → d_sync_action; sync reverse (action) → carry.
+        // q_proj backward → d_sync_action; exact action-sync reverse.
         let d_q_in_all = vec![0.0f32; batch * d_in];
         let d_q_t = Tensor::<D>::from_slice(&d_q_in_all)?;
         let sa_t = Tensor::<D>::from_slice(&tc.sync_action)?;
-        let mut d_sync_action = Tensor::<D>::zeros(batch * cfg.n_synch_action)?;
+        let mut d_sync_action = Tensor::<D>::zeros(batch * n_a)?;
         grads.backward_q_proj_batched(w, &d_q_t, &sa_t, &mut d_sync_action, batch)?;
         let d_sync_action_h: Vec<f32> = d_sync_action.to_vec()?;
-        sync_update_reverse_host_batched(
-            &d_sync_action_h, &tc.activated_pre_tick, &tc.alpha_action_post, &tc.beta_action_post,
-            &r_action, &w.sync_action_left, &w.sync_action_right,
-            &mut d_activated_carry, &mut d_alpha_action_carry, batch, d);
+        let prev_tc = if tick_idx > 0 { Some(&cache.ticks[tick_idx - 1]) } else { None };
+        for b in 0..batch {
+            let (so, ao) = (b * n_a, b * d);
+            let prev = prev_tc.map(|p| (&p.alpha_action_post[so..so + n_a], &p.beta_action_post[so..so + n_a]));
+            action_sync_reverse_host(
+                &d_sync_action_h[so..so + n_a], &tc.activated_pre_tick[ao..ao + d],
+                &tc.alpha_action_post[so..so + n_a], &tc.beta_action_post[so..so + n_a],
+                prev, &r_action, &w.sync_action_left, &w.sync_action_right,
+                &mut d_activated_carry[ao..ao + d],
+                &mut d_alpha_action_carry[so..so + n_a], &mut d_beta_action_carry[so..so + n_a],
+                &mut d_r_action);
+        }
     }
+
+    let dd = decay_param_grad(&decay_action_h, &r_action, &d_r_action);
+    tensor_typed::add_assign(&mut grads.d_decay_action, &Tensor::<D>::from_slice(&dd)?, n_a)?;
 
     let mut d_kv_pre_ln = Tensor::<D>::zeros(batch * d_in)?;
     grads.backward_kv_ln_batched(w, &d_kv, &cache.kv_pre_ln, &cache.kv_ln_cache, &mut d_kv_pre_ln, d_in, batch)?;
     grads.backward_kv_proj_batched(w, &d_kv_pre_ln, &cache.obs, d_obs, batch)?;
-    Ok(())
+    Ok((d_activated_carry, d_trace_carry))
 }
 
 /// Alternate CTM backward entry point: gradient enters via the
@@ -1859,18 +1960,9 @@ pub fn ctm_backward_from_d_activated_batched<D: TensorDevice>(
 /// backward must accept `d_activated_post_last_tick` as the seed
 /// instead of synthesising fake `d_predictions`.
 ///
-/// **Semantics relative to `ctm_backward_typed`:**
-/// - Skips Step 1 (output_proj backward) — no per-region prediction loss.
-/// - Skips Step 2 (sync_update reverse) — no per-region sync produces
-///   loss at the regional level.
-/// - At the last tick: `d_activated` is seeded from
-///   `d_activated_post_last_tick`.
-/// - At earlier ticks: `d_activated` is zero (cross-tick carry through
-///   activated_pre_tick is currently dropped — same v0 limitation as
-///   `ctm_backward_typed`).
-/// - Walks Step 3 (NLM) → 4 (trace shift) → 5 (synapse) → 6 (MHA)
-///   → 7 (q_proj) for every tick.
-/// - After tick loop: kv_ln backward → kv_proj backward → `d_obs`.
+/// Assumes the call started from the start state: the incoming-state
+/// gradient is credited to `d_start_activated` / `d_start_trace`. See
+/// [`ctm_backward_from_d_activated_bptt`] for the general form.
 ///
 /// **Output convention:** all weight grads ACCUMULATE; `d_obs`
 /// OVERWRITTEN.
@@ -1883,51 +1975,64 @@ pub fn ctm_backward_from_d_activated<D: TensorDevice>(
     unet_grads: &mut crate::synapse::UNetGradsTyped<D>,
     d_obs: &mut Tensor<D>,
 ) -> Result<(), BackendError> {
+    let seed = d_activated_post_last_tick.to_vec()?;
+    let (d_act_in, d_trace_in) = ctm_backward_from_d_activated_bptt(
+        w, cache, &seed, None, grads, unet_grads, d_obs)?;
+    credit_start_state::<D>(grads, &d_act_in, &d_trace_in, 1)
+}
+
+/// Full region BPTT for one typed call (per-sample). Same contract as
+/// [`ctm_backward_from_d_activated_batched_bptt`] with batch = 1: takes
+/// dL/d(final activated) and optionally dL/d(final trace), returns
+/// `(d_activated_in, d_trace_in)` for the state the call started from.
+#[allow(clippy::too_many_arguments)]
+pub fn ctm_backward_from_d_activated_bptt<D: TensorDevice>(
+    w: &CtmWeightsTyped<D>,
+    cache: &CtmCacheTyped<D>,
+    d_activated_post_last_tick: &[f32],
+    d_trace_out: Option<&[f32]>,
+    grads: &mut crate::weights::CtmGradientsTyped<D>,
+    unet_grads: &mut crate::synapse::UNetGradsTyped<D>,
+    d_obs: &mut Tensor<D>,
+) -> Result<(Vec<f32>, Vec<f32>), BackendError> {
     let cfg = &w.config;
     let d = cfg.d_model;
     let d_in = cfg.d_input;
     let m = cfg.memory_length;
+    let n_a = cfg.n_synch_action;
 
-    // Carries across ticks:
-    //   d_kv             — per-MHA-tick gradient sums (every tick reads same kv).
-    //   d_activated_carry — synapse U-Net backward at tick T emits
-    //     d_synapse_input[d_in..] = d activated_pre_tick[T] = d activated_post_tick[T-1].
-    //     Threaded back into the next iteration's d_activated. At the last tick
-    //     the carry is seeded from `d_activated_post_last_tick` (the regional
-    //     gradient flowing in via global sync).
     let mut d_kv = Tensor::<D>::zeros(d_in)?;
-
     let n_ticks = cache.ticks.len();
     let last_tick = n_ticks.saturating_sub(1);
 
-    let d_act_seed_host: Vec<f32> = d_activated_post_last_tick.to_vec()?;
-    if d_act_seed_host.len() != d {
+    if d_activated_post_last_tick.len() != d {
         return Err(BackendError::Runtime(format!(
             "ctm_backward_from_d_activated: d_activated len {} != d_model {}",
-            d_act_seed_host.len(), d,
+            d_activated_post_last_tick.len(), d,
         )));
     }
     let mut d_activated_carry: Vec<f32> = vec![0.0f32; d];
-    // Bug-3: sync-action recurrence trail (this entry-point reverses only
-    // the action sync; gradient enters via activated, not predictions).
-    let r_action: Vec<f32> = w.decay_params_action.to_vec()?
-        .iter().map(|&p| (-p.clamp(0.0, 15.0)).exp()).collect();
-    let mut d_alpha_action_carry: Vec<f32> = vec![0.0f32; cfg.n_synch_action];
+    let mut d_trace_carry: Vec<f32> = match d_trace_out {
+        Some(t) => t.to_vec(),
+        None => vec![0.0f32; d * m],
+    };
+    let decay_action_h = w.decay_params_action.to_vec()?;
+    let r_action: Vec<f32> = decay_action_h.iter().map(|&p| (-p.clamp(0.0, 15.0)).exp()).collect();
+    let mut d_alpha_action_carry = vec![0.0f32; n_a];
+    let mut d_beta_action_carry = vec![0.0f32; n_a];
+    let mut d_r_action = vec![0.0f32; n_a];
 
     for tick_idx in (0..n_ticks).rev() {
         let tick_cache = &cache.ticks[tick_idx];
 
-        // d_activated for this tick: at the LAST tick, seed from the
-        // external `d_activated_post_last_tick`. At earlier ticks,
-        // seed from the synapse-input carry of the next-later tick.
         let mut d_activated: Vec<f32> = if tick_idx == last_tick {
-            d_act_seed_host.clone()
+            d_activated_post_last_tick.to_vec()
         } else {
             vec![0.0f32; d]
         };
         for i in 0..d { d_activated[i] += d_activated_carry[i]; }
 
-        // Step 3: NLM backward → d_trace.
+        // NLM backward → d_trace.
         let d_activated_t = Tensor::<D>::from_slice(&d_activated)?;
         let mut d_trace = Tensor::<D>::zeros(d * m)?;
         let (s2_w, s2_b) = match (
@@ -1945,14 +2050,15 @@ pub fn ctm_backward_from_d_activated<D: TensorDevice>(
             &mut d_trace,
         )?;
 
-        // Step 4: trace shift adjoint → d_pre_act + d_trace_old.
-        let d_trace_h: Vec<f32> = d_trace.to_vec()?;
+        // Trace shift adjoint with the cross-tick trace carry.
+        let mut d_trace_h: Vec<f32> = d_trace.to_vec()?;
+        for i in 0..d * m { d_trace_h[i] += d_trace_carry[i]; }
         let mut d_pre_act = vec![0.0f32; d];
         let mut d_trace_old = vec![0.0f32; d * m];
         trace_shift_adjoint_host(&d_trace_h, &mut d_pre_act, &mut d_trace_old, d, m);
+        d_trace_carry.copy_from_slice(&d_trace_old);
 
-        // Step 5: synapse U-Net backward → d_synapse_input
-        // (= d concat(attn_out, activated)).
+        // Synapse U-Net backward → d concat(attn_out, activated).
         let d_pre_act_t = Tensor::<D>::from_slice(&d_pre_act)?;
         let mut d_synapse_input = Tensor::<D>::zeros(d_in + d)?;
         w.synapse.backward(
@@ -1960,12 +2066,10 @@ pub fn ctm_backward_from_d_activated<D: TensorDevice>(
         )?;
         let d_synapse_input_h: Vec<f32> = d_synapse_input.to_vec()?;
         let d_attn_out = &d_synapse_input_h[..d_in];
-        // Save the activated half as carry for the next iteration
-        // (= the earlier tick) of this reverse-tick walk.
         d_activated_carry.clear();
         d_activated_carry.extend_from_slice(&d_synapse_input_h[d_in..]);
 
-        // Step 6: MHA backward → d_q_in + d_kv_tokens.
+        // MHA backward → d_q_in + d_kv_tokens.
         let d_attn_out_t = Tensor::<D>::from_slice(d_attn_out)?;
         let (d_q_in, d_kv_tokens) = multihead_attention_backward_typed::<D>(
             &d_attn_out_t, &tick_cache.mha, 1, d_in, cfg.heads,
@@ -1973,34 +2077,37 @@ pub fn ctm_backward_from_d_activated<D: TensorDevice>(
             &mut grads.mha_in_w, &mut grads.mha_in_b,
             &mut grads.mha_out_w, &mut grads.mha_out_b,
         )?;
-
         let d_kv_t0 = Tensor::<D>::from_slice(&d_kv_tokens[0])?;
         tensor_typed::add_assign(&mut d_kv, &d_kv_t0, d_in)?;
 
-        // Step 7: q_proj backward → d_sync_action. sync_action[T] uses
-        // activated_pre_tick[T] = activated_post_tick[T-1]; reverse the
-        // sync_action update to add a contribution to the cross-tick carry.
+        // q_proj backward → d_sync_action; exact action-sync reverse.
         let d_q_t = Tensor::<D>::from_slice(&d_q_in)?;
-        let mut d_sync_action = Tensor::<D>::zeros(cfg.n_synch_action)?;
+        let mut d_sync_action = Tensor::<D>::zeros(n_a)?;
         grads.backward_q_proj(
             w, &d_q_t,
             &Tensor::<D>::from_slice(&tick_cache.sync_action)?,
             &mut d_sync_action,
         )?;
         let d_sync_action_h: Vec<f32> = d_sync_action.to_vec()?;
-        sync_update_reverse_host(
-            &d_sync_action_h,
-            &tick_cache.activated_pre_tick,
-            &tick_cache.alpha_action_post,
-            &tick_cache.beta_action_post,
-            &r_action,
-            &w.sync_action_left, &w.sync_action_right,
-            &mut d_activated_carry,
-            &mut d_alpha_action_carry,
+        let prev = if tick_idx > 0 {
+            let p = &cache.ticks[tick_idx - 1];
+            Some((p.alpha_action_post.as_slice(), p.beta_action_post.as_slice()))
+        } else {
+            None
+        };
+        action_sync_reverse_host(
+            &d_sync_action_h, &tick_cache.activated_pre_tick,
+            &tick_cache.alpha_action_post, &tick_cache.beta_action_post,
+            prev, &r_action, &w.sync_action_left, &w.sync_action_right,
+            &mut d_activated_carry, &mut d_alpha_action_carry, &mut d_beta_action_carry,
+            &mut d_r_action,
         );
     }
 
-    // After tick loop: kv_ln backward → d_kv_pre_ln, then kv_proj backward → d_obs.
+    let dd = decay_param_grad(&decay_action_h, &r_action, &d_r_action);
+    tensor_typed::add_assign(&mut grads.d_decay_action, &Tensor::<D>::from_slice(&dd)?, n_a)?;
+
+    // kv_ln backward → d_kv_pre_ln, then kv_proj backward → d_obs.
     let mut d_kv_pre_ln = Tensor::<D>::zeros(d_in)?;
     grads.backward_kv_ln(
         w, &d_kv, &cache.kv_pre_ln, &cache.kv_ln_cache,
@@ -2008,7 +2115,7 @@ pub fn ctm_backward_from_d_activated<D: TensorDevice>(
     )?;
     grads.backward_kv_proj(w, &d_kv_pre_ln, &cache.obs, d_obs)?;
 
-    Ok(())
+    Ok((d_activated_carry, d_trace_carry))
 }
 
 /// Per-neuron NLM forward via typed SuperLinear<D>. v0 does the GLU

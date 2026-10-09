@@ -898,43 +898,6 @@ impl Device for Cpu {
     }
 }
 
-/// Host-side LayerNorm backward formula, kept here so the Rocm path
-/// can call it as a correctness-first fallback while MIOpen
-/// `layer_norm_backward` parity is still being chased. Matches
-/// `cpu.rs::layer_norm_bwd` line-for-line. Move to a shared helper
-/// once MIOpen parity lands.
-#[cfg(feature = "rocm")]
-fn host_layer_norm_bwd(
-    d_out: &[f32], x: &[f32], gamma: &[f32], cache: &[f32],
-    d_x: &mut [f32], d_gamma: &mut [f32], d_beta: &mut [f32],
-    n_rows: usize, n_cols: usize,
-) {
-    for v in d_gamma.iter_mut() { *v = 0.0; }
-    for v in d_beta.iter_mut() { *v = 0.0; }
-    for r in 0..n_rows {
-        let mean = cache[r * 2];
-        let rstd = cache[r * 2 + 1];
-        let row = &x[r * n_cols..(r + 1) * n_cols];
-        let d_row_in = &d_out[r * n_cols..(r + 1) * n_cols];
-        let d_row_out = &mut d_x[r * n_cols..(r + 1) * n_cols];
-        for c in 0..n_cols {
-            let x_hat = (row[c] - mean) * rstd;
-            d_gamma[c] += d_row_in[c] * x_hat;
-            d_beta[c] += d_row_in[c];
-        }
-        let n = n_cols as f32;
-        let sum_d: f32 = (0..n_cols).map(|c| d_row_in[c] * gamma[c]).sum();
-        let sum_dx: f32 = (0..n_cols).map(|c| {
-            let x_hat = (row[c] - mean) * rstd;
-            d_row_in[c] * gamma[c] * x_hat
-        }).sum();
-        for c in 0..n_cols {
-            let x_hat = (row[c] - mean) * rstd;
-            d_row_out[c] = gamma[c] * rstd * (d_row_in[c] - (sum_d + x_hat * sum_dx) / n);
-        }
-    }
-}
-
 /// Inline rayon matvec, mirrors `cpu.rs::matvec` (private there).
 /// Same threshold, same algorithm. When the cascade ports `Linear`
 /// to `Tensor`, this duplication will collapse — only one matvec
@@ -1463,7 +1426,7 @@ mod rocm_impl {
             // `cpu.rs::adamw` formula, upload w/m/v. Three DtoH + three HtoD
             // per call. AdamW is memory-bound and elementwise — the GPU wins
             // nothing here; the heavy GEMMs in forward/backward stay resident.
-            // Same idiom as `host_layer_norm_bwd` above. Correctness-first;
+            // Same idiom as the LayerNorm-backward host fallback above. Correctness-first;
             // if the kernel build is ever unified into a single fatbin this
             // can go back to `ops::adamw_resident`.
             let mut w_h = vec![0.0f32; n];
@@ -1506,7 +1469,7 @@ mod rocm_impl {
             // step, and the matmul/super_linear backward dwarfs it.
             // Cost is acceptable until MIOpen parity lands. Tracked as
             // a Path-C-policy violation; this comment + the
-            // `host_layer_norm_bwd` helper name make it discoverable.
+            // shared `cpu::layer_norm_bwd` call make it discoverable.
             let total = n_rows * n_cols;
             let mut x_h = vec![0.0f32; total];
             let mut dy_h = vec![0.0f32; total];
@@ -1518,9 +1481,13 @@ mod rocm_impl {
             cache.copy_to_host(&mut cache_h)?;
 
             let mut dx_h = vec![0.0f32; total];
+            // d_gamma / d_beta ACCUMULATE (Op::LayerNormBwd contract):
+            // seed the host copies with the current device contents.
             let mut dg_h = vec![0.0f32; n_cols];
             let mut db_h = vec![0.0f32; n_cols];
-            host_layer_norm_bwd(
+            d_gamma.copy_to_host(&mut dg_h)?;
+            d_beta.copy_to_host(&mut db_h)?;
+            crate::backend::cpu::layer_norm_bwd(
                 &dy_h, &x_h, &g_h, &cache_h,
                 &mut dx_h, &mut dg_h, &mut db_h,
                 n_rows, n_cols,
