@@ -747,29 +747,17 @@ impl Device for Cpu {
         super::CpuBackend::new().dispatch(&mut op)
     }
 
-    // Batched CPU overrides (increment 3): slice the big [batch × …] host
-    // buffers directly and dispatch the per-example op — NO per-example
-    // Tensor/HostBuffer allocation, which was the dominant NLM cost.
+    // Batched CPU overrides: whole-batch per-neuron kernels (cpu.rs), so a
+    // neuron's weights are read once per batch, not once per example.
+    // Bit-identical to the per-example loop.
     fn super_linear_fwd_batched(
         x: &HostBuffer, weight: &HostBuffer, bias: &HostBuffer,
         out: &mut HostBuffer, batch: usize,
         n_neurons: usize, in_per: usize, out_per: usize,
     ) -> Result<(), BackendError> {
-        use super::Backend;
-        let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
-        let (xs, ws, bs) = (x.as_slice(), weight.as_slice(), bias.as_slice());
-        let os = out.as_mut_slice();
-        let backend = super::CpuBackend::new();
-        for b in 0..batch {
-            let mut op = super::Op::SuperLinearFwd {
-                trace: &xs[b * in_sz..(b + 1) * in_sz],
-                weights: ws, biases: bs,
-                out: &mut os[b * out_sz..(b + 1) * out_sz],
-                cache: None,
-                d_model: n_neurons, memory_length: in_per, out_per,
-            };
-            backend.dispatch(&mut op)?;
-        }
+        super::cpu::super_linear_fwd_batched(
+            x.as_slice(), weight.as_slice(), bias.as_slice(), out.as_mut_slice(),
+            batch, n_neurons, in_per, out_per);
         Ok(())
     }
 
@@ -777,20 +765,9 @@ impl Device for Cpu {
         d_out: &HostBuffer, trace: &HostBuffer, d_weights: &mut HostBuffer,
         batch: usize, n_neurons: usize, in_per: usize, out_per: usize,
     ) -> Result<(), BackendError> {
-        use super::Backend;
-        let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
-        let (dos, trs) = (d_out.as_slice(), trace.as_slice());
-        let dws = d_weights.as_mut_slice();
-        let backend = super::CpuBackend::new();
-        for b in 0..batch {
-            let mut op = super::Op::SuperLinearBwdDw {
-                d_out: &dos[b * out_sz..(b + 1) * out_sz],
-                trace: &trs[b * in_sz..(b + 1) * in_sz],
-                d_weights: dws, // accumulates across the batch
-                d_model: n_neurons, memory_length: in_per, out_per,
-            };
-            backend.dispatch(&mut op)?;
-        }
+        super::cpu::super_linear_bwd_dw_batched(
+            d_out.as_slice(), trace.as_slice(), d_weights.as_mut_slice(),
+            batch, n_neurons, in_per, out_per);
         Ok(())
     }
 
@@ -798,20 +775,9 @@ impl Device for Cpu {
         d_out: &HostBuffer, weights: &HostBuffer, d_trace: &mut HostBuffer,
         batch: usize, n_neurons: usize, in_per: usize, out_per: usize,
     ) -> Result<(), BackendError> {
-        use super::Backend;
-        let (in_sz, out_sz) = (n_neurons * in_per, n_neurons * out_per);
-        let (dos, ws) = (d_out.as_slice(), weights.as_slice());
-        let dts = d_trace.as_mut_slice();
-        let backend = super::CpuBackend::new();
-        for b in 0..batch {
-            let mut op = super::Op::SuperLinearBwdDx {
-                d_out: &dos[b * out_sz..(b + 1) * out_sz],
-                weights: ws,
-                d_trace: &mut dts[b * in_sz..(b + 1) * in_sz],
-                d_model: n_neurons, memory_length: in_per, out_per,
-            };
-            backend.dispatch(&mut op)?;
-        }
+        super::cpu::super_linear_bwd_dx_batched(
+            d_out.as_slice(), weights.as_slice(), d_trace.as_mut_slice(),
+            batch, n_neurons, in_per, out_per);
         Ok(())
     }
 

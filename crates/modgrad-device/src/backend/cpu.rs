@@ -741,6 +741,133 @@ fn super_linear_bwd_dx(
     }
 }
 
+// ─── Batched per-neuron linear (NLM) ───────────────────────────
+//
+// `x`/`trace` is `[batch × n × in_per]`, `out`/`d_out` is `[batch × n × out_per]`,
+// weights are `[n × out_per × in_per]` (shared across the batch). The
+// per-example kernels above re-read every neuron's weights once per example;
+// these loop the batch INSIDE each neuron so a neuron's weight block is loaded
+// once and stays in cache, and run neurons in parallel. Every output element
+// accumulates in exactly the same order as the per-example loop, so results
+// are bit-identical to it (tested below).
+
+/// Below this many multiply-adds, stay serial (rayon overhead dominates).
+const SUPER_LINEAR_PAR_MIN: usize = 1 << 15;
+
+pub(crate) fn super_linear_fwd_batched(
+    x: &[f32], weights: &[f32], biases: &[f32], out: &mut [f32],
+    batch: usize, n: usize, in_per: usize, out_per: usize,
+) {
+    let (in_sz, out_sz) = (n * in_per, n * out_per);
+    let op = SyncPtr(out.as_mut_ptr());
+    // LANES examples at a time: their traces are transposed into a
+    // [in_per × LANES] tile so the inner update is a contiguous LANES-wide
+    // vector op. Each example's dot product still sums k in ascending order
+    // (lanes are independent), so the result stays bit-identical.
+    const LANES: usize = 8;
+    let neuron = |j: usize| {
+        let op = op;
+        let w = &weights[j * out_per * in_per..(j + 1) * out_per * in_per];
+        let bias = &biases[j * out_per..(j + 1) * out_per];
+        let mut tile = vec![0.0f32; in_per * LANES];
+        let mut b0 = 0;
+        while b0 + LANES <= batch {
+            for l in 0..LANES {
+                let t = &x[(b0 + l) * in_sz + j * in_per..(b0 + l) * in_sz + (j + 1) * in_per];
+                for k in 0..in_per { tile[k * LANES + l] = t[k]; }
+            }
+            for i in 0..out_per {
+                let row = &w[i * in_per..(i + 1) * in_per];
+                let mut acc = [bias[i]; LANES];
+                for k in 0..in_per {
+                    let rk = row[k];
+                    let tk = &tile[k * LANES..(k + 1) * LANES];
+                    for l in 0..LANES { acc[l] += rk * tk[l]; }
+                }
+                for l in 0..LANES {
+                    // SAFETY: element (b, j, i) is written by neuron j only.
+                    unsafe { *op.0.add((b0 + l) * out_sz + j * out_per + i) = acc[l]; }
+                }
+            }
+            b0 += LANES;
+        }
+        for b in b0..batch {
+            let t = &x[b * in_sz + j * in_per..b * in_sz + (j + 1) * in_per];
+            for i in 0..out_per {
+                let row = &w[i * in_per..(i + 1) * in_per];
+                let mut acc = bias[i];
+                for k in 0..in_per { acc += row[k] * t[k]; }
+                // SAFETY: as above.
+                unsafe { *op.0.add(b * out_sz + j * out_per + i) = acc; }
+            }
+        }
+    };
+    if batch * n * in_per * out_per < SUPER_LINEAR_PAR_MIN {
+        (0..n).for_each(neuron);
+    } else {
+        (0..n).into_par_iter().for_each(neuron);
+    }
+}
+
+/// `d_weights += Σ_b d_out[b] ⊗ trace[b]` per neuron (accumulates).
+pub(crate) fn super_linear_bwd_dw_batched(
+    d_out: &[f32], trace: &[f32], d_weights: &mut [f32],
+    batch: usize, n: usize, in_per: usize, out_per: usize,
+) {
+    let (in_sz, out_sz) = (n * in_per, n * out_per);
+    let neuron = |(j, dw): (usize, &mut [f32])| {
+        for b in 0..batch {
+            let t = &trace[b * in_sz + j * in_per..b * in_sz + (j + 1) * in_per];
+            let d = &d_out[b * out_sz + j * out_per..b * out_sz + (j + 1) * out_per];
+            for i in 0..out_per {
+                let di = d[i];
+                let row = &mut dw[i * in_per..(i + 1) * in_per];
+                for k in 0..in_per { row[k] += di * t[k]; }
+            }
+        }
+    };
+    let chunks = &mut d_weights[..n * out_per * in_per];
+    if batch * n * in_per * out_per < SUPER_LINEAR_PAR_MIN {
+        chunks.chunks_mut(out_per * in_per).enumerate().for_each(neuron);
+    } else {
+        chunks.par_chunks_mut(out_per * in_per).enumerate().for_each(neuron);
+    }
+}
+
+/// `d_trace[b] = W^T · d_out[b]` per neuron (overwrites).
+pub(crate) fn super_linear_bwd_dx_batched(
+    d_out: &[f32], weights: &[f32], d_trace: &mut [f32],
+    batch: usize, n: usize, in_per: usize, out_per: usize,
+) {
+    let (in_sz, out_sz) = (n * in_per, n * out_per);
+    let tp = SyncPtr(d_trace.as_mut_ptr());
+    let neuron = |j: usize| {
+        let tp = tp;
+        let w = &weights[j * out_per * in_per..(j + 1) * out_per * in_per];
+        let mut acc = vec![0.0f32; in_per];
+        for b in 0..batch {
+            let d = &d_out[b * out_sz + j * out_per..b * out_sz + (j + 1) * out_per];
+            acc.iter_mut().for_each(|a| *a = 0.0);
+            // Row-major over W (contiguous); per element k the sum still
+            // runs over i in ascending order, as in the per-example kernel.
+            for i in 0..out_per {
+                let di = d[i];
+                let row = &w[i * in_per..(i + 1) * in_per];
+                for k in 0..in_per { acc[k] += row[k] * di; }
+            }
+            // SAFETY: elements (b, j, ..) are written by neuron j only.
+            unsafe {
+                std::ptr::copy_nonoverlapping(acc.as_ptr(), tp.0.add(b * in_sz + j * in_per), in_per);
+            }
+        }
+    };
+    if batch * n * in_per * out_per < SUPER_LINEAR_PAR_MIN {
+        (0..n).for_each(neuron);
+    } else {
+        (0..n).into_par_iter().for_each(neuron);
+    }
+}
+
 fn sync_update_fwd(
     h: &[f32], pairs_left: &[u32], pairs_right: &[u32], decay: &[f32],
     sync_state: &mut [f32], sync_out: &mut [f32], n_pairs: usize,
@@ -834,6 +961,41 @@ fn sigmoid(x: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::backend::{BackendRegistry, Op};
+
+    /// Batched per-neuron linear kernels are bit-identical to running the
+    /// per-example kernels over the batch, for sizes on both sides of the
+    /// parallel threshold.
+    #[test]
+    fn super_linear_batched_bit_identical_to_per_example() {
+        let mut seed = 0x9E37_79B9u32;
+        let mut r = || { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed >> 8) as f32 / (1 << 24) as f32 - 0.5 };
+        for &(batch, n, ip, op) in &[(3usize, 5usize, 7usize, 4usize), (16, 64, 16, 32), (33, 40, 9, 6)] {
+            let x: Vec<f32> = (0..batch * n * ip).map(|_| r()).collect();
+            let w: Vec<f32> = (0..n * op * ip).map(|_| r()).collect();
+            let bias: Vec<f32> = (0..n * op).map(|_| r()).collect();
+            let d: Vec<f32> = (0..batch * n * op).map(|_| r()).collect();
+            let (isz, osz) = (n * ip, n * op);
+
+            let mut out_ref = vec![0.0f32; batch * osz];
+            let mut dw_ref: Vec<f32> = (0..n * op * ip).map(|_| r()).collect();
+            let mut dx_ref = vec![0.0f32; batch * isz];
+            let mut dw_new = dw_ref.clone();
+            for b in 0..batch {
+                super_linear_fwd(&x[b * isz..(b + 1) * isz], &w, &bias, &mut out_ref[b * osz..(b + 1) * osz], None, n, ip, op);
+                super_linear_bwd_dw(&d[b * osz..(b + 1) * osz], &x[b * isz..(b + 1) * isz], &mut dw_ref, n, ip, op);
+                super_linear_bwd_dx(&d[b * osz..(b + 1) * osz], &w, &mut dx_ref[b * isz..(b + 1) * isz], n, ip, op);
+            }
+            let mut out_new = vec![0.0f32; batch * osz];
+            let mut dx_new = vec![7.0f32; batch * isz]; // overwritten
+            super_linear_fwd_batched(&x, &w, &bias, &mut out_new, batch, n, ip, op);
+            super_linear_bwd_dw_batched(&d, &x, &mut dw_new, batch, n, ip, op);
+            super_linear_bwd_dx_batched(&d, &w, &mut dx_new, batch, n, ip, op);
+            let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&out_new), bits(&out_ref), "fwd {batch}x{n}x{ip}x{op}");
+            assert_eq!(bits(&dw_new), bits(&dw_ref), "dw {batch}x{n}x{ip}x{op}");
+            assert_eq!(bits(&dx_new), bits(&dx_ref), "dx {batch}x{n}x{ip}x{op}");
+        }
+    }
 
     #[test]
     fn matmul_nn_2x2() {
