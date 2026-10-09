@@ -68,12 +68,12 @@ Affect is not a report. It is an input to exactly these consumers, each one a fu
 
 ```rust
 enum RegionRole { Input, Attention, Output, Motor, Cerebellum, BasalGanglia, Insula, Hippocampus }
-enum Organ { Mouth /* frozen language expert, e.g. SmolLM3 */, Reflexes /* CRI */ }
+enum Organ { Reflexes /* CRI */ }
 ```
 
 This replaces `name.contains("hippocampus")` and the `cereb_idx` string search with `unwrap_or(4)`.
 
-**Naming decision:** `Cerebellum` means the forward model (next-state predictor), because that is what the cerebellum does. The frozen language model is the **Mouth**, not a cerebellum. `modgrad-traits::cerebellum::FrozenCerebellum` (the frozen-LM mount) is renamed `FrozenExpert` in the migration. One name, one job.
+**Naming decision (2026-10-09):** the frozen expert model (SmolLM3 via `FrozenCerebellum`) **is** the Cerebellum. That is consistent with the biology: a language model is a next-token forward model, and its prediction error is the `prediction_error` input to `Interoception`. Through the bridge it also verbalises (the "mouth" job). For non-language domains the Cerebellum role is held by that domain's frozen predictor. One name, one job: predict, and report the miss.
 
 | Role | Wired to | Earned-name test (delete the wiring → behaviour changes) |
 |---|---|---|
@@ -146,9 +146,9 @@ Each runs with memory on and memory off, on held-out material, across restarts.
 
 | Component | Status | Action |
 |---|---|---|
-| `SurpriseModel` + `LinearSurprise` (`traits/surprise.rs`, `ctm/latent.rs`) | exists, unused in the brain | wire to Cerebellum role; feeds `prediction_error` |
+| `SurpriseModel` + `LinearSurprise` (`traits/surprise.rs`, `ctm/latent.rs`) | exists, unused in the brain | implemented BY the Cerebellum (frozen expert next-token/state surprise); feeds `prediction_error` |
 | BG critic V(s) | **does not exist** in the brain (BG binding is a label; VIN value is a standalone planner) | new; `rpe = None` until then |
-| `FrozenCerebellum` trait | frozen-LM mount | rename `FrozenExpert`; SmolLM3 is the Mouth |
+| `FrozenCerebellum` trait | frozen-LM mount | keep the name; SmolLM3 is the Cerebellum (predicts + verbalises) |
 | `Neuromodulators`, `pain`, `Homeostasis` | exist, loss-driven | re-source from `Interoception`; keep the invariants |
 | `surprise_tick_budget` | test-only | consumer of `arousal` |
 | `episodic.rs` | being fixed on `fix/episodic-recall` | becomes `EpisodeStore`; facets, `Index`, `Recall` |
