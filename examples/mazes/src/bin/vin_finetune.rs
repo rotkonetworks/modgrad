@@ -33,7 +33,7 @@ use rayon::prelude::*;
 
 #[path = "../maze_gen.rs"]
 mod maze_gen;
-use maze_gen::{generate_maze, Maze, MazeRng};
+use maze_gen::{generate_maze_legacy, Maze, MazeRng};
 
 // ── BFS distance-to-goal over OPEN cells (true = wall). u32::MAX = unreachable.
 fn bfs_dist_to_goal(maze: &Maze) -> Vec<u32> {
@@ -291,7 +291,7 @@ fn evaluate(vin: &VinReadout, size: usize, raw_dim: usize, n_mazes: usize, seed_
     let (mut solved, mut wall_hits, mut correct, mut sampled) = (0usize, 0u32, 0usize, 0usize);
     for i in 0..n_mazes {
         let mut rng = MazeRng::new(seed_base.wrapping_add(i as u64));
-        let maze = generate_maze(size, &mut rng);
+        let maze = generate_maze_legacy(size, &mut rng);
         let dist = bfs_dist_to_goal(&maze);
         let toks = encode_tokens(&maze, raw_dim);
         for &cell in &reachable_cells(&maze, &dist) {
@@ -357,7 +357,7 @@ fn process_maze(
     per_maze: usize,
 ) -> Option<(f32, usize, usize, VinGradients)> {
     let mut rng = MazeRng::new(seed);
-    let maze = generate_maze(size, &mut rng);
+    let maze = generate_maze_legacy(size, &mut rng);
     let dist = bfs_dist_to_goal(&maze);
     if reachable_cells(&maze, &dist).is_empty() {
         return None;

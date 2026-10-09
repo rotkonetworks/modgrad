@@ -28,7 +28,7 @@ use modgrad_ctm::vin::{VinConfig, VinGradients, VinReadout, DIR_OFFSETS};
 
 #[path = "../maze_gen.rs"]
 mod maze_gen;
-use maze_gen::{generate_maze, Maze, MazeRng};
+use maze_gen::{generate_maze_legacy, Maze, MazeRng};
 
 // ── BFS distance-to-goal over OPEN cells (true=wall). u32::MAX = unreachable.
 fn bfs_dist_to_goal(maze: &Maze) -> Vec<u32> {
@@ -234,7 +234,7 @@ fn evaluate(
     let mut sampled = 0usize;
     for i in 0..n_mazes {
         let mut rng = MazeRng::new(seed_base.wrapping_add(i as u64));
-        let maze = generate_maze(size, &mut rng);
+        let maze = generate_maze_legacy(size, &mut rng);
         let dist = bfs_dist_to_goal(&maze);
         let toks = encode_tokens(&maze, raw_dim);
         // per-move accuracy over all reachable cells
@@ -312,7 +312,7 @@ fn train(cfg: &TrainCfg) -> VinReadout {
         while filled < cfg.batch {
             let mut rng = MazeRng::new(train_seed);
             train_seed = train_seed.wrapping_add(1);
-            let maze = generate_maze(cfg.size, &mut rng);
+            let maze = generate_maze_legacy(cfg.size, &mut rng);
             let dist = bfs_dist_to_goal(&maze);
             let cells = reachable_cells(&maze, &dist);
             if cells.is_empty() {

@@ -11,6 +11,7 @@
 
 mod maze_gen;
 mod wall_probe;
+mod hygiene;
 
 use maze_gen::*;
 use modgrad_ctm::config::{CtmConfig, ExitStrategy};
@@ -394,7 +395,7 @@ fn main() {
         let mut pretrain_rng = MazeRng::new(seed ^ 0xA5A5);
         let mut bank: Vec<Vec<f32>> = Vec::with_capacity(hebbian_samples);
         while bank.len() < hebbian_samples {
-            let m = generate_maze(maze_size, &mut pretrain_rng);
+            let m = generate_maze_legacy(maze_size, &mut pretrain_rng);
             if m.path_length < 3 { continue; }
             bank.push(render_input(&m));
         }
@@ -518,7 +519,7 @@ fn main() {
         std::fs::create_dir_all(dir).expect("live-viz out dir");
         let mut probe_rng = MazeRng::new(seed ^ 0xC0FFEE);
         let probe = loop {
-            let m = generate_maze(maze_size, &mut probe_rng);
+            let m = generate_maze_legacy(maze_size, &mut probe_rng);
             if m.path_length >= 3 { break m; }
         };
         let px = render_input(&probe);
@@ -543,7 +544,7 @@ fn main() {
         let mut batch_valid = 0usize;
 
         for _ in 0..batch_size {
-            let maze = generate_maze(maze_size, &mut rng);
+            let maze = generate_maze_legacy(maze_size, &mut rng);
             if maze.path_length < 3 { continue; }
 
             // Encode: pixels → TokenInput (bypasses retina if --no-retina)
@@ -850,7 +851,7 @@ fn eval(
     let mut n_valid = 0usize;
 
     for _ in 0..n_eval {
-        let maze = generate_maze(maze_size, &mut rng);
+        let maze = generate_maze_legacy(maze_size, &mut rng);
         if maze.path_length < 3 { continue; }
 
         let pixels = render_input(&maze);
@@ -1090,7 +1091,7 @@ fn run_rl(
     eprintln!("RL: closed-loop REINFORCE — {maze_size}x{maze_size}, ticks={ticks}, lr={lr}, steps={steps}");
 
     for step in 1..=steps {
-        let maze = generate_maze(maze_size, &mut rng);
+        let maze = generate_maze_legacy(maze_size, &mut rng);
         if maze.path_length < 3 { continue; }
         let goal = maze.end;
         let dist = rl_dist(&maze);
@@ -1349,7 +1350,7 @@ fn train_brain_batched(
         let mut obs_flat: Vec<f32> = Vec::with_capacity(batch_size * raw_obs_dim);
         let mut routes: Vec<Vec<usize>> = Vec::with_capacity(batch_size);
         while routes.len() < batch_size {
-            let maze = generate_maze(maze_size, &mut rng);
+            let maze = generate_maze_legacy(maze_size, &mut rng);
             if maze.path_length < 3 { continue; }
             let input = encoder.encode(&render_input(&maze));
             // The flat regional brain consumes obs via `obs_proj` (in_dim =
@@ -1623,7 +1624,7 @@ fn run_brain(
     // The episodic store sizes values as `max_ticks * d_model`; size it to
     // fit the record. (Pixel count is the same for every maze in a run.)
     let n_pixels = {
-        let m = generate_maze(maze_size, &mut MazeRng::new(0));
+        let m = generate_maze_legacy(maze_size, &mut MazeRng::new(0));
         // Same switch as `navigator` below (NAV_TRAIN), which picks the renderer.
         if std::env::var("NAV_TRAIN").is_ok() {
             render_maze_with_agent(&m, m.start).len()
@@ -1739,7 +1740,7 @@ fn run_brain(
             let maze: Maze = if let Some(ref bank) = train_bank {
                 bank[rng.range(bank.len())].clone()
             } else {
-                generate_maze(maze_size, &mut rng)
+                generate_maze_legacy(maze_size, &mut rng)
             };
             if maze.path_length < 3 { continue; }
 
@@ -2033,7 +2034,7 @@ fn run_brain(
                 }
                 let replayed = n;
                 for _ in 0..dream_fresh {
-                    let maze = generate_maze(maze_size, &mut rng);
+                    let maze = generate_maze_legacy(maze_size, &mut rng);
                     if maze.path_length < 3 { continue; }
                     let pixels = render_input(&maze);
                     let input = encoder.encode(&pixels);
@@ -2114,7 +2115,7 @@ fn run_brain(
         let maze: Maze = if let Some(bank) = eval_source {
             bank[eval_i % bank.len()].clone()
         } else {
-            generate_maze(maze_size, &mut eval_rng)
+            generate_maze_legacy(maze_size, &mut eval_rng)
         };
         if maze.path_length < 3 { continue; }
 

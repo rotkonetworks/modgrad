@@ -25,7 +25,7 @@
 
 #[path = "../maze_gen.rs"]
 mod maze_gen;
-use maze_gen::{Maze, MazeRng, generate_maze, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT};
+use maze_gen::{Maze, MazeRng, generate_maze_legacy, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT};
 
 use modgrad_codec::genome::{Genome, ExpressedBrain};
 use modgrad_ctm::graph::{
@@ -187,7 +187,7 @@ fn quick_eval(w: &RegionalWeights, n_mazes: usize, seed: u64) -> (f32, f32) {
     let (mut mv_c, mut mv_t) = (0usize, 0usize);
     let mut solved = 0usize;
     for _ in 0..n_mazes {
-        let maze = generate_maze(SIZE, &mut erng);
+        let maze = generate_maze_legacy(SIZE, &mut erng);
         let dist = dist_to_goal(&maze.grid, SIZE, maze.end);
         for _ in 0..4 {
             if let Some(cell) = random_open_cell(&maze, &dist, &mut erng) {
@@ -484,7 +484,7 @@ fn main() {
 
     // Post-fix invariant: obs_proj reads the full 729-dim flat observation.
     {
-        let probe = generate_maze(SIZE, &mut MazeRng::new(1));
+        let probe = generate_maze_legacy(SIZE, &mut MazeRng::new(1));
         let obs = encode(&probe, probe.start);
         assert_eq!(obs.len(), od, "flat encode len {} != obs_dim {od}", obs.len());
         assert_eq!(w.obs_proj.in_dim, od,
@@ -504,7 +504,7 @@ fn main() {
         let mut filled = 0;
         let mut batch_loss = 0.0f32;
         while filled < BATCH {
-            let maze = generate_maze(SIZE, &mut rng);
+            let maze = generate_maze_legacy(SIZE, &mut rng);
             let dist = dist_to_goal(&maze.grid, SIZE, maze.end);
             let Some(cell) = random_open_cell(&maze, &dist, &mut rng) else { continue };
             let Some(target) = optimal_move(&dist, &maze.grid, SIZE, cell) else { continue };
@@ -539,7 +539,7 @@ fn main() {
     let mut tries = 0;
     while demo_mazes.len() < 16 && tries < 40000 {
         tries += 1;
-        let maze = generate_maze(SIZE, &mut crng);
+        let maze = generate_maze_legacy(SIZE, &mut crng);
         if maze.path_length < 3 { continue; }
         if !solves(&w, &maze) { continue; }
         let grid: Vec<u8> = maze.grid.iter().map(|&b| b as u8).collect();

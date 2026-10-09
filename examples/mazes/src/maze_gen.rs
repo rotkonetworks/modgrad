@@ -46,11 +46,17 @@ impl MazeRng {
 
 }
 
-/// Generate a random solvable maze using randomized DFS (recursive backtracker).
+/// LEGACY generator — randomized DFS (recursive backtracker) with the start
+/// fixed at (1,1) and the goal fixed at the far corner.
+///
+/// Kept byte-identical so old checkpoints / results can be reproduced, but
+/// DO NOT use it for new held-out evaluation: its output space is tiny. At
+/// 9×9 (a 4×4 cell lattice) it produces only 322 distinct mazes, so any 9×9
+/// "held-out" set drawn from it is contained in a training stream of a few
+/// thousand draws. Use [`generate`] with [`Generator::Wilson`] instead.
 ///
 /// `size` must be odd (grid cells are at odd coordinates, walls at even).
-/// Returns a Maze with guaranteed path from start to end.
-pub fn generate_maze(size: usize, rng: &mut MazeRng) -> Maze {
+pub fn generate_maze_legacy(size: usize, rng: &mut MazeRng) -> Maze {
     let size = size | 1; // force odd
     let mut grid = vec![true; size * size]; // all walls
 
@@ -98,6 +104,158 @@ pub fn generate_maze(size: usize, rng: &mut MazeRng) -> Maze {
     let path_length = route.len();
 
     Maze { grid, grid_size: size, start, end, route, path_length }
+}
+
+/// Which maze generator a stream uses. Every eval/report line names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Generator {
+    /// The historical DFS backtracker, start (1,1), goal far corner.
+    /// Tiny output space (322 distinct mazes at 9×9) — see
+    /// [`generate_maze_legacy`].
+    Legacy,
+    /// Uniform spanning tree (Wilson's algorithm) on the cell lattice, with
+    /// start and goal drawn uniformly from distinct lattice cells subject to
+    /// a minimum BFS path length.
+    Wilson,
+    /// Uniform spanning tree, but the legacy endpoint protocol (start (1,1),
+    /// goal far corner). Isolates "different trees" from "different
+    /// endpoints" when comparing against legacy numbers.
+    WilsonCorners,
+}
+
+impl Generator {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "legacy" | "dfs" => Some(Self::Legacy),
+            "wilson" | "ust" => Some(Self::Wilson),
+            "wilson-corners" | "ust-corners" => Some(Self::WilsonCorners),
+            _ => None,
+        }
+    }
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Legacy => "legacy-dfs",
+            Self::Wilson => "wilson-ust",
+            Self::WilsonCorners => "wilson-ust-corners",
+        }
+    }
+}
+
+/// Default minimum start→goal BFS path length for the random-endpoint
+/// generator. Matches the `path_length < 3` skip used by every training and
+/// eval loop, so no generated maze is silently dropped from a denominator.
+pub const DEFAULT_MIN_PATH: usize = 3;
+
+/// Generate one maze with the given generator. `min_path` only applies to
+/// [`Generator::Wilson`] (the corner protocols have fixed endpoints).
+pub fn generate(generator: Generator, size: usize, rng: &mut MazeRng, min_path: usize) -> Maze {
+    match generator {
+        Generator::Legacy => generate_maze_legacy(size, rng),
+        Generator::Wilson => generate_maze_wilson(size, rng, min_path),
+        Generator::WilsonCorners => {
+            let size = size | 1;
+            let grid = wilson_grid(size, rng);
+            finish_maze(grid, size, (1, 1), (size - 2, size - 2))
+        }
+    }
+}
+
+/// Perfect maze from a uniform spanning tree of the `n×n` cell lattice
+/// (`n = (size-1)/2`, cells at odd coordinates), via Wilson's algorithm
+/// (loop-erased random walks). Every spanning tree is equally likely.
+pub fn wilson_grid(size: usize, rng: &mut MazeRng) -> Vec<bool> {
+    let size = size | 1;
+    assert!(size >= 5, "maze size must be >= 5");
+    let n = (size - 1) / 2;
+    let nc = n * n;
+    let mut grid = vec![true; size * size];
+    let mut in_tree = vec![false; nc];
+    // `next[c]` = direction index of the walk's last exit from cell c.
+    let mut next = vec![0u8; nc];
+    const D: [(i32, i32); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
+    let open = |grid: &mut Vec<bool>, c: usize| {
+        let (i, j) = (c / n, c % n);
+        grid[(2 * i + 1) * size + 2 * j + 1] = false;
+    };
+    let root = rng.range(nc);
+    in_tree[root] = true;
+    open(&mut grid, root);
+    for s in 0..nc {
+        if in_tree[s] { continue; }
+        // Random walk from s until it hits the tree; overwriting next[]
+        // erases loops implicitly.
+        let mut c = s;
+        while !in_tree[c] {
+            let (i, j) = ((c / n) as i32, (c % n) as i32);
+            let d = loop {
+                let d = rng.range(4);
+                let (ni, nj) = (i + D[d].0, j + D[d].1);
+                if ni >= 0 && nj >= 0 && ni < n as i32 && nj < n as i32 { break d; }
+            };
+            next[c] = d as u8;
+            c = ((i + D[d].0) as usize) * n + (j + D[d].1) as usize;
+        }
+        // Retrace the loop-erased path and add it to the tree.
+        let mut c = s;
+        while !in_tree[c] {
+            in_tree[c] = true;
+            open(&mut grid, c);
+            let d = next[c] as usize;
+            let (i, j) = ((c / n) as i32, (c % n) as i32);
+            let (ni, nj) = (i + D[d].0, j + D[d].1);
+            // carve the wall between (i,j) and (ni,nj)
+            let wr = (2 * i + 1 + D[d].0) as usize;
+            let wc = (2 * j + 1 + D[d].1) as usize;
+            grid[wr * size + wc] = false;
+            c = ni as usize * n + nj as usize;
+        }
+    }
+    grid
+}
+
+/// Uniform-spanning-tree maze with uniformly random distinct start/goal
+/// lattice cells whose BFS path length is `>= min_path` (the endpoint pair
+/// is rejection-sampled; the tree is kept).
+pub fn generate_maze_wilson(size: usize, rng: &mut MazeRng, min_path: usize) -> Maze {
+    let size = size | 1;
+    let n = (size - 1) / 2;
+    let grid = wilson_grid(size, rng);
+    let cell = |c: usize| (2 * (c / n) + 1, 2 * (c % n) + 1);
+    for _ in 0..10_000 {
+        let a = rng.range(n * n);
+        let b = rng.range(n * n);
+        if a == b { continue; }
+        let (start, end) = (cell(a), cell(b));
+        let route = bfs_path(&grid, size, start, end);
+        if route.len() >= min_path {
+            let path_length = route.len();
+            return Maze { grid, grid_size: size, start, end, route, path_length };
+        }
+    }
+    panic!("generate_maze_wilson: no endpoint pair with path >= {min_path} at size {size}");
+}
+
+fn finish_maze(grid: Vec<bool>, size: usize, start: (usize, usize), end: (usize, usize)) -> Maze {
+    let route = bfs_path(&grid, size, start, end);
+    let path_length = route.len();
+    Maze { grid, grid_size: size, start, end, route, path_length }
+}
+
+/// Canonical 64-bit maze identity: FNV-1a over (size, wall bits, start, end).
+/// Two mazes with the same hash are treated as the same exam question.
+pub fn maze_hash(m: &Maze) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |b: u8| { h ^= b as u64; h = h.wrapping_mul(0x0000_0100_0000_01b3); };
+    for b in (m.grid_size as u32).to_le_bytes() { feed(b); }
+    for chunk in m.grid.chunks(8) {
+        let mut byte = 0u8;
+        for (k, &w) in chunk.iter().enumerate() { if w { byte |= 1 << k; } }
+        feed(byte);
+    }
+    for v in [m.start.0, m.start.1, m.end.0, m.end.1] {
+        for b in (v as u32).to_le_bytes() { feed(b); }
+    }
+    h
 }
 
 /// Load a bank of mazes from the binary format written by

@@ -11,7 +11,7 @@
 
 #[path = "../maze_gen.rs"]
 mod maze_gen;
-use maze_gen::{Maze, MazeRng, generate_maze, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT};
+use maze_gen::{Maze, MazeRng, generate_maze_legacy, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT};
 
 use modgrad_ctm::config::{CtmConfig, ExitStrategy};
 use modgrad_ctm::weights::{CtmWeights, CtmState};
@@ -180,7 +180,7 @@ fn quick_eval(w: &CtmWeights, n_mazes: usize, seed: u64) -> (f32, f32) {
     let (mut mv_c, mut mv_t) = (0usize, 0usize);
     let mut solved = 0usize;
     for _ in 0..n_mazes {
-        let maze = generate_maze(SIZE, &mut erng);
+        let maze = generate_maze_legacy(SIZE, &mut erng);
         let dist = dist_to_goal(&maze.grid, SIZE, maze.end);
         for _ in 0..4 {
             if let Some(cell) = random_open_cell(&maze, &dist, &mut erng) {
@@ -289,7 +289,7 @@ fn export_artifacts(w: &CtmWeights, out_dir: &str, move_acc: f32, solve_rate: f3
     let mut tries = 0;
     while mazes.len() < 16 && tries < 6000 {
         tries += 1;
-        let maze = generate_maze(SIZE, &mut crng);
+        let maze = generate_maze_legacy(SIZE, &mut crng);
         if !solves(w, &maze) { continue; }
         if oracle.len() < 6 { oracle.push(trace_at(w, &maze, maze.start)); }
         mazes.push(DemoMaze {
@@ -325,7 +325,7 @@ fn main() {
         grads.zero();
         let mut filled = 0;
         while filled < BATCH {
-            let maze = generate_maze(SIZE, &mut rng);
+            let maze = generate_maze_legacy(SIZE, &mut rng);
             let dist = dist_to_goal(&maze.grid, SIZE, maze.end);
             let Some(cell) = random_open_cell(&maze, &dist, &mut rng) else { continue };
             let Some(target) = optimal_move(&dist, &maze.grid, SIZE, cell) else { continue };
