@@ -14,6 +14,7 @@ pub mod control;
 pub mod backend;
 pub mod safetensors;
 pub mod tokenizer;
+pub mod hf_llama;
 
 #[cfg(feature = "onnx")]
 pub mod inference;

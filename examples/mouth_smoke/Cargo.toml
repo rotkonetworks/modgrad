@@ -1,0 +1,11 @@
+[package]
+name = "mouth_smoke"
+version = "0.1.0"
+edition = "2024"
+description = "Smoke: frozen SmolLM3-3B answers questions whose answer lives only in a trivial expert encoder's states, via a trained gated cross-attn bridge."
+
+[dependencies]
+modgrad-io          = { path = "../../crates/modgrad-io" }
+modgrad-transformer = { path = "../../crates/modgrad-transformer" }
+modgrad-mouth       = { path = "../../crates/modgrad-mouth" }
+modgrad-compute     = { path = "../../crates/modgrad-compute" }

@@ -106,6 +106,10 @@ pub struct LayerOverride {
     pub num_kv_heads: Option<usize>,
     /// Override RoPE base frequency for this layer.
     pub rope_base: Option<f32>,
+    /// NoPE: skip rotary embeddings on Q and K for this layer
+    /// (SmolLM3 drops RoPE on every 4th layer; HF `no_rope_layers[i] == 0`).
+    #[serde(default)]
+    pub no_rope: bool,
     /// KV sharing: instead of computing K/V, reuse from this layer index.
     pub share_kv_from: Option<usize>,
     /// Whether this layer has a per-layer input gate (Gemma 4).
@@ -219,7 +223,7 @@ impl GptConfig {
     pub fn layer_override(&self, layer: usize) -> &LayerOverride {
         static DEFAULT: LayerOverride = LayerOverride {
             head_dim: None, num_heads: None, num_kv_heads: None,
-            rope_base: None, share_kv_from: None, has_input_gate: false,
+            rope_base: None, no_rope: false, share_kv_from: None, has_input_gate: false,
         };
         self.layer_overrides.get(layer).unwrap_or(&DEFAULT)
     }
@@ -242,6 +246,11 @@ impl GptConfig {
     /// Effective RoPE base for a layer.
     pub fn layer_rope_base(&self, layer: usize) -> f32 {
         self.layer_override(layer).rope_base.unwrap_or(self.rope_base)
+    }
+
+    /// Whether this layer applies RoPE to Q/K (false = NoPE layer).
+    pub fn layer_uses_rope(&self, layer: usize) -> bool {
+        !self.layer_override(layer).no_rope
     }
 
     /// KV dim for a layer (num_kv_heads * head_dim).

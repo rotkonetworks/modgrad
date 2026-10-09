@@ -282,7 +282,9 @@ pub fn backward_scaled_rms_norm(
     }
 
     // d_x: chain rule through rms normalization
-    // d_x_i = scale_i * inv_rms * (d_y_i - x_normed_i * mean(d_y * x_normed) )
+    //   d_x_i = inv_rms * (scale_i * d_y_i - x_normed_i * mean(d_y * scale * x_normed))
+    // (The second term used to be missing its `inv_rms` factor, so the
+    // gradient was wrong whenever rms(x) != 1 — see the FD test below.)
     let mut dot_dy_xn = 0.0f32;
     for i in 0..x.len() {
         let x_normed = x[i] * inv_rms;
@@ -292,7 +294,7 @@ pub fn backward_scaled_rms_norm(
 
     for i in 0..x.len() {
         let x_normed = x[i] * inv_rms;
-        d_x[i] = scale[i] * inv_rms * d_y[i] - x_normed * dot_dy_xn;
+        d_x[i] = inv_rms * (scale[i] * d_y[i] - x_normed * dot_dy_xn);
     }
 }
 
@@ -1370,6 +1372,46 @@ mod tests {
             assert!(s.l0_mean > 0.0 && s.l0_mean < 16.0, "relu² should be partly zero: {s:?}");
             assert!(s.l0_max <= 16);
             assert!(s.l1 > 0.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod rms_backward_tests {
+    use super::*;
+
+    /// Finite-difference check of `backward_scaled_rms_norm` (d_x and d_scale)
+    /// with rms(x) far from 1, where the old missing-`inv_rms` bug showed.
+    #[test]
+    fn scaled_rms_norm_backward_matches_fd() {
+        let n = 16;
+        let x: Vec<f64> = (0..n).map(|i| 3.0 * ((i as f64 * 0.37).sin() + 0.2)).collect();
+        let g: Vec<f64> = (0..n).map(|i| 0.5 + 0.1 * i as f64).collect();
+        let w: Vec<f64> = (0..n).map(|i| ((i as f64) * 1.3).cos()).collect();
+        let eps = 1e-6;
+        // L = sum_i w_i * y_i, y = g * x / rms(x)
+        let loss = |x: &[f64], g: &[f64]| -> f64 {
+            let r = (x.iter().map(|v| v * v).sum::<f64>() / n as f64 + eps).sqrt();
+            (0..n).map(|i| w[i] * g[i] * x[i] / r).sum()
+        };
+        let xf: Vec<f32> = x.iter().map(|&v| v as f32).collect();
+        let gf: Vec<f32> = g.iter().map(|&v| v as f32).collect();
+        let dyf: Vec<f32> = w.iter().map(|&v| v as f32).collect();
+        let mut dx = vec![0.0f32; n];
+        let mut dg = vec![0.0f32; n];
+        backward_scaled_rms_norm(&dyf, &xf, &gf, &mut dx, &mut dg, eps as f32);
+        let h = 1e-6;
+        for i in 0..n {
+            let mut xp = x.clone(); xp[i] += h;
+            let mut xm = x.clone(); xm[i] -= h;
+            let fd = (loss(&xp, &g) - loss(&xm, &g)) / (2.0 * h);
+            assert!((fd - dx[i] as f64).abs() < 1e-4 * (1.0 + fd.abs()),
+                "d_x[{i}]: fd {fd} vs analytic {}", dx[i]);
+            let mut gp = g.clone(); gp[i] += h;
+            let mut gm = g.clone(); gm[i] -= h;
+            let fdg = (loss(&x, &gp) - loss(&x, &gm)) / (2.0 * h);
+            assert!((fdg - dg[i] as f64).abs() < 1e-4 * (1.0 + fdg.abs()),
+                "d_scale[{i}]: fd {fdg} vs analytic {}", dg[i]);
         }
     }
 }

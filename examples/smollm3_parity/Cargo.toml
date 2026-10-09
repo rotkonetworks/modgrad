@@ -1,0 +1,15 @@
+[package]
+name = "smollm3_parity"
+version = "0.1.0"
+edition = "2024"
+description = "SmolLM3-3B on the host seq path: logit parity vs HF transformers fp32, greedy generation, throughput."
+
+[dependencies]
+modgrad-io          = { path = "../../crates/modgrad-io" }
+modgrad-transformer = { path = "../../crates/modgrad-transformer" }
+serde_json = "1"
+
+[features]
+default = []
+# Streams f32 weights through hipBLAS for the forward GEMMs (--gpu).
+rocm = ["modgrad-transformer/rocm", "modgrad-io/rocm"]
