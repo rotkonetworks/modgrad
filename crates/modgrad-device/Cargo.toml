@@ -40,6 +40,9 @@ kfd = []
 test-utils = []
 
 [dependencies]
+# Cache-blocked SIMD SGEMM for the CPU backend's matmul ops (pure Rust,
+# also builds for wasm32).
+matrixmultiply = "0.3"
 
 # libc (mmap/ioctl), safetensors + memmap2 (mmap weight loading) and
 # rayon (threads) are only reachable from the native-only GPU/platform

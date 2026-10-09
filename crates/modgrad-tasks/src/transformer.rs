@@ -165,73 +165,81 @@ impl TransformerModel {
     }
 }
 
-/// Multi-head attention forward for all (example, head) pairs.
+/// Serial C[m×n] = A[m×k]·B (B given by strides), dense row-major C.
+fn mm(m: usize, k: usize, n: usize, a: &[f32], rsa: isize, csa: isize, b: &[f32], rsb: isize, csb: isize, c: &mut [f32], acc: bool) {
+    unsafe {
+        matrixmultiply::sgemm(m, k, n, 1.0, a.as_ptr(), rsa, csa, b.as_ptr(), rsb, csb,
+            if acc { 1.0 } else { 0.0 }, c.as_mut_ptr(), n as isize, 1);
+    }
+}
+
+/// Multi-head attention forward for all (example, head) pairs, parallel over
+/// examples; per head Q·Kᵀ and P·V are small GEMMs read straight out of the
+/// packed qkv rows (strided views, no gathers).
 /// qkv: [B·S × 3d]. Returns (probs [B·H·S·S], out [B·S × d]).
 fn attn_fwd(d: usize, h: usize, qkv: &[f32], bsz: usize, s: usize) -> (Vec<f32>, Vec<f32>) {
-        let dh = d / h;
-        let scale = 1.0 / (dh as f32).sqrt();
-        let mut probs = vec![0.0f32; bsz * h * s * s];
-        let mut out = vec![0.0f32; bsz * s * d];
-        probs.par_chunks_mut(h * s * s).zip(out.par_chunks_mut(s * d)).enumerate().for_each(|(b, (pb, ob))| {
-            let q = |i: usize, hh: usize| &qkv[(b * s + i) * 3 * d + hh * dh..][..dh];
-            let k = |i: usize, hh: usize| &qkv[(b * s + i) * 3 * d + d + hh * dh..][..dh];
-            let v = |i: usize, hh: usize| &qkv[(b * s + i) * 3 * d + 2 * d + hh * dh..][..dh];
-            for hh in 0..h {
-                for i in 0..s {
-                    let row = &mut pb[(hh * s + i) * s..][..s];
-                    let qi = q(i, hh);
-                    let mut mx = f32::NEG_INFINITY;
-                    for j in 0..s {
-                        let sc = qi.iter().zip(k(j, hh)).map(|(a, b)| a * b).sum::<f32>() * scale;
-                        row[j] = sc;
-                        mx = mx.max(sc);
-                    }
-                    let mut z = 0.0;
-                    for j in 0..s { row[j] = (row[j] - mx).exp(); z += row[j]; }
-                    for j in 0..s { row[j] /= z; }
-                    let o = &mut ob[i * d + hh * dh..][..dh];
-                    for j in 0..s {
-                        let p = row[j];
-                        for (oo, vv) in o.iter_mut().zip(v(j, hh)) { *oo += p * vv; }
-                    }
-                }
+    let dh = d / h;
+    let scale = 1.0 / (dh as f32).sqrt();
+    let rs = (3 * d) as isize;
+    let mut probs = vec![0.0f32; bsz * h * s * s];
+    let mut out = vec![0.0f32; bsz * s * d];
+    probs.par_chunks_mut(h * s * s).zip(out.par_chunks_mut(s * d)).enumerate().for_each(|(b, (pb, ob))| {
+        let base = &qkv[b * s * 3 * d..(b + 1) * s * 3 * d];
+        let mut o_h = vec![0.0f32; s * dh];
+        for hh in 0..h {
+            let p = &mut pb[hh * s * s..(hh + 1) * s * s];
+            // scores[i][j] = q_i · k_j
+            mm(s, dh, s, &base[hh * dh..], rs, 1, &base[d + hh * dh..], 1, rs, p, false);
+            for i in 0..s {
+                let row = &mut p[i * s..(i + 1) * s];
+                let mut mx = f32::NEG_INFINITY;
+                for v in row.iter_mut() { *v *= scale; mx = mx.max(*v); }
+                let mut z = 0.0;
+                for v in row.iter_mut() { *v = (*v - mx).exp(); z += *v; }
+                let inv = 1.0 / z;
+                for v in row.iter_mut() { *v *= inv; }
             }
-        });
-        (probs, out)
-    }
+            // o = P · V
+            mm(s, s, dh, p, s as isize, 1, &base[2 * d + hh * dh..], rs, 1, &mut o_h, false);
+            for i in 0..s { ob[i * d + hh * dh..i * d + (hh + 1) * dh].copy_from_slice(&o_h[i * dh..(i + 1) * dh]); }
+        }
+    });
+    (probs, out)
+}
 
 fn attn_bwd(d: usize, h: usize, d_out: &[f32], qkv: &[f32], probs: &[f32], bsz: usize, s: usize) -> Vec<f32> {
-        let dh = d / h;
-        let scale = 1.0 / (dh as f32).sqrt();
-        let mut dqkv = vec![0.0f32; bsz * s * 3 * d];
-        dqkv.par_chunks_mut(s * 3 * d).enumerate().for_each(|(b, dq)| {
-            let base = b * s * 3 * d;
-            let mut dp = vec![0.0f32; s];
-            for hh in 0..h {
-                for i in 0..s {
-                    let p = &probs[((b * h + hh) * s + i) * s..][..s];
-                    let dout = &d_out[(b * s + i) * d + hh * dh..][..dh];
-                    for j in 0..s {
-                        let vj = &qkv[base + j * 3 * d + 2 * d + hh * dh..][..dh];
-                        dp[j] = dout.iter().zip(vj).map(|(a, b)| a * b).sum();
-                        let dv = &mut dq[j * 3 * d + 2 * d + hh * dh..][..dh];
-                        for (x, &g) in dv.iter_mut().zip(dout) { *x += p[j] * g; }
-                    }
-                    let dot: f32 = p.iter().zip(&dp).map(|(a, b)| a * b).sum();
-                    let qi: Vec<f32> = qkv[base + i * 3 * d + hh * dh..][..dh].to_vec();
-                    for j in 0..s {
-                        let ds = p[j] * (dp[j] - dot) * scale;
-                        if ds == 0.0 { continue; }
-                        let kj: Vec<f32> = qkv[base + j * 3 * d + d + hh * dh..][..dh].to_vec();
-                        { let dqi = &mut dq[i * 3 * d + hh * dh..][..dh]; for t in 0..dh { dqi[t] += ds * kj[t]; } }
-                        { let dkj = &mut dq[j * 3 * d + d + hh * dh..][..dh]; for t in 0..dh { dkj[t] += ds * qi[t]; } }
-                    }
-                }
+    let dh = d / h;
+    let scale = 1.0 / (dh as f32).sqrt();
+    let rs = (3 * d) as isize;
+    let mut dqkv = vec![0.0f32; bsz * s * 3 * d];
+    dqkv.par_chunks_mut(s * 3 * d).enumerate().for_each(|(b, dq)| {
+        let base = &qkv[b * s * 3 * d..(b + 1) * s * 3 * d];
+        let dob = &d_out[b * s * d..(b + 1) * s * d];
+        let mut dp = vec![0.0f32; s * s];
+        let mut tmp = vec![0.0f32; s * dh];
+        for hh in 0..h {
+            let p = &probs[(b * h + hh) * s * s..][..s * s];
+            // dV = Pᵀ · dO
+            mm(s, s, dh, p, 1, s as isize, &dob[hh * dh..], d as isize, 1, &mut tmp, false);
+            for j in 0..s { for t in 0..dh { dq[j * 3 * d + 2 * d + hh * dh + t] += tmp[j * dh + t]; } }
+            // dP = dO · Vᵀ
+            mm(s, dh, s, &dob[hh * dh..], d as isize, 1, &base[2 * d + hh * dh..], 1, rs, &mut dp, false);
+            // dS = P ∘ (dP − rowsum(P∘dP)) · scale
+            for i in 0..s {
+                let (pr, dr) = (&p[i * s..(i + 1) * s], &mut dp[i * s..(i + 1) * s]);
+                let dot: f32 = pr.iter().zip(dr.iter()).map(|(a, b)| a * b).sum();
+                for j in 0..s { dr[j] = pr[j] * (dr[j] - dot) * scale; }
             }
-        });
-        dqkv
-    }
-
+            // dQ = dS · K
+            mm(s, s, dh, &dp, s as isize, 1, &base[d + hh * dh..], rs, 1, &mut tmp, false);
+            for i in 0..s { for t in 0..dh { dq[i * 3 * d + hh * dh + t] += tmp[i * dh + t]; } }
+            // dK = dSᵀ · Q
+            mm(s, s, dh, &dp, 1, s as isize, &base[hh * dh..], rs, 1, &mut tmp, false);
+            for j in 0..s { for t in 0..dh { dq[j * 3 * d + d + hh * dh + t] += tmp[j * dh + t]; } }
+        }
+    });
+    dqkv
+}
 
 impl Model for TransformerModel {
     fn name(&self) -> String { format!("tf-d{}-L{}", self.size.d, self.size.layers) }

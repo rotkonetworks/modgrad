@@ -12,20 +12,44 @@ pub fn gemm(m: usize, k: usize, n: usize,
             a: &[f32], rsa: isize, csa: isize,
             b: &[f32], rsb: isize, csb: isize,
             c: &mut [f32], acc: bool) {
+    sgemm_par(m, k, n, a, rsa, csa, b, rsb, csb, c, acc, rayon::current_num_threads());
+}
+
+/// Raw output pointer shared across rayon tasks that write DISJOINT blocks.
+#[derive(Clone, Copy)]
+struct SyncPtr(*mut f32);
+unsafe impl Send for SyncPtr {}
+unsafe impl Sync for SyncPtr {}
+
+/// C[m×n] = A·B (+ C if `acc`) with arbitrary A/B strides, C dense row-major.
+/// Splits over rows when there are many, else over column blocks (so B is
+/// packed once per block rather than once per tiny row chunk).
+#[allow(clippy::too_many_arguments)]
+fn sgemm_par(m: usize, k: usize, n: usize, a: &[f32], rsa: isize, csa: isize,
+             b: &[f32], rsb: isize, csb: isize, c: &mut [f32], acc: bool, threads: usize) {
     if m == 0 || n == 0 { return; }
+    if k == 0 { if !acc { c[..m * n].fill(0.0); } return; }
     let beta = if acc { 1.0 } else { 0.0 };
-    let work = m * k * n;
-    let rows_per = if work < 1 << 16 { m } else { m.div_ceil(rayon::current_num_threads().max(1) * 2).max(4) };
-    c[..m * n].par_chunks_mut(rows_per * n).enumerate().for_each(|(ci, cc)| {
-        let r0 = ci * rows_per;
-        let mm = cc.len() / n;
+    let cp = SyncPtr(c.as_mut_ptr());
+    let call = |r0: usize, mm: usize, c0: usize, nn: usize| {
+        let cp = cp;
+        // SAFETY: (r0..r0+mm, c0..c0+nn) is in bounds and disjoint per task.
         unsafe {
-            matrixmultiply::sgemm(mm, k, n, 1.0,
+            matrixmultiply::sgemm(mm, k, nn, 1.0,
                 a.as_ptr().offset(r0 as isize * rsa), rsa, csa,
-                b.as_ptr(), rsb, csb,
-                beta, cc.as_mut_ptr(), n as isize, 1);
+                b.as_ptr().offset(c0 as isize * csb), rsb, csb,
+                beta, cp.0.add(r0 * n + c0), n as isize, 1);
         }
-    });
+    };
+    if threads <= 1 || m * k * n < (1 << 17) {
+        call(0, m, 0, n);
+    } else if m >= 32 * threads {
+        let rp = m.div_ceil(threads * 2);
+        (0..m.div_ceil(rp)).into_par_iter().for_each(|i| { let r0 = i * rp; call(r0, rp.min(m - r0), 0, n); });
+    } else {
+        let cpb = n.div_ceil(threads).div_ceil(16).max(1) * 16;
+        (0..n.div_ceil(cpb)).into_par_iter().for_each(|j| { let c0 = j * cpb; call(0, m, c0, cpb.min(n - c0)); });
+    }
 }
 
 /// y[B×out] = x[B×in] · Wᵀ + b, W is [out×in].

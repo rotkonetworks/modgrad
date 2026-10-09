@@ -21,6 +21,7 @@ pub mod tasks;
 pub mod ctm_core;
 pub mod transformer;
 pub mod stats;
+pub mod experiment;
 
 use rand::RngCore;
 
