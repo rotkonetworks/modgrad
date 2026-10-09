@@ -97,3 +97,6 @@ cifar10_classes.txt
 examples/bezier_fit/data/
 .sweep_*/
 benchmarks/**/*.pkl
+
+# Downloaded engine binaries (e.g. Stockfish for modgrad-chess); never commit
+/tools/
