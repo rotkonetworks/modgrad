@@ -2188,6 +2188,76 @@ impl RegionalState {
     }
 }
 
+// ─── Outer halting gate ────────────────────────────────────
+//
+// The outer exit gate λ_t = σ(gate(global_sync_t)) is a halting head:
+// λ_t estimates P(stopping after outer tick t gives a good answer). It is
+// trained (detached from the main BPTT) with per-tick binary cross-entropy
+// against `outer_halt_labels`, and deployment halts at the first tick where
+// `outer_should_halt` says so. Both sides go through these functions so the
+// semantics cannot drift apart.
+
+/// Per-tick halting labels: tick `t` is "safe to halt" iff its argmax
+/// equals `target` when a class target is known, otherwise iff it equals
+/// the final tick's argmax (halting early would not change the answer
+/// full compute gives).
+pub fn outer_halt_labels(predictions: &[Vec<f32>], target: Option<usize>) -> Vec<f32> {
+    fn argmax(v: &[f32]) -> usize {
+        v.iter().enumerate().fold(0, |b, (i, x)| if *x > v[b] { i } else { b })
+    }
+    let reference = match (target, predictions.last()) {
+        (Some(t), _) => t,
+        (None, Some(last)) => argmax(last),
+        (None, None) => return Vec::new(),
+    };
+    predictions.iter().map(|p| if argmax(p) == reference { 1.0 } else { 0.0 }).collect()
+}
+
+/// Gradient of Σ_t BCE(λ_t, y_t) w.r.t. each gate LOGIT: `λ_t − y_t`.
+/// Returns (loss, d_logits).
+pub fn outer_halt_loss(lambdas: &[f32], labels: &[f32]) -> (f32, Vec<f32>) {
+    assert_eq!(lambdas.len(), labels.len());
+    let mut loss = 0.0f32;
+    let d = lambdas.iter().zip(labels).map(|(&l, &y)| {
+        let lc = l.clamp(1e-7, 1.0 - 1e-7);
+        loss -= y * lc.ln() + (1.0 - y) * (1.0 - lc).ln();
+        l - y
+    }).collect();
+    (loss, d)
+}
+
+/// Deployment halting rule matching the training objective: stop after
+/// this outer tick when the gate's estimate that the current answer is
+/// already right exceeds `threshold`.
+#[inline]
+pub fn outer_should_halt(lambda: f32, threshold: f32) -> bool {
+    lambda > threshold
+}
+
+/// Accumulate the outer-gate gradient for one sample into `grads`
+/// (detached: nothing flows back into global sync).
+fn accumulate_outer_halt_grads(
+    w: &RegionalWeights,
+    tick_caches: &[OuterTickCache],
+    predictions: &[Vec<f32>],
+    target: Option<usize>,
+    grads: &mut RegionalGradients,
+) {
+    let Some(ref gate) = w.outer_exit_gate else { return };
+    let lambdas: Vec<f32> = tick_caches.iter().map(|tc| tc.exit_lambda).collect();
+    let labels = outer_halt_labels(predictions, target);
+    if labels.len() != lambdas.len() { return; }
+    let (_loss, d_logits) = outer_halt_loss(&lambdas, &labels);
+    let mut d_gate_in_scratch = vec![0.0f32; gate.in_dim];
+    for (t, d) in d_logits.iter().enumerate() {
+        if let Some(ref cache) = tick_caches[t].exit_gate_cache {
+            let gw = grads.outer_exit_gate_dw.as_mut().unwrap();
+            let gb = grads.outer_exit_gate_db.as_mut().unwrap();
+            crate::train::linear_backward(gate, &[*d], cache, gw, gb, &mut d_gate_in_scratch);
+        }
+    }
+}
+
 // ─── Forward pass ──────────────────────────────────────────
 
 /// Output of one forward pass.
@@ -2261,8 +2331,6 @@ fn regional_forward_inner(
     let n_regions = cfg.regions.len();
     let mut predictions = Vec::with_capacity(cfg.outer_ticks);
     let mut exit_lambdas: Vec<f32> = Vec::new();
-    let mut exit_cdf = 0.0f32;
-    let mut survival = 1.0f32;
 
     // Pre-allocated buffers for the hot loop
     let mut obs_projected = vec![0.0f32; w.obs_proj.out_dim];
@@ -2432,10 +2500,7 @@ fn regional_forward_inner(
                     let lambda = 1.0 / (1.0 + (-gate_logit[0]).exp());
                     exit_lambdas.push(lambda);
                     this_lambda = Some(lambda);
-                    let p_exit = lambda * survival;
-                    exit_cdf += p_exit;
-                    survival *= 1.0 - lambda;
-                    if exit_cdf > *threshold { do_break = true; }
+                    if outer_should_halt(lambda, *threshold) { do_break = true; }
                 }
             }
             _ => {}
@@ -2507,8 +2572,6 @@ pub fn regional_forward_with_service(
     let n_regions = cfg.regions.len();
     let mut predictions = Vec::with_capacity(cfg.outer_ticks);
     let mut exit_lambdas: Vec<f32> = Vec::new();
-    let mut exit_cdf = 0.0f32;
-    let mut survival = 1.0f32;
 
     let mut obs_projected = vec![0.0f32; w.obs_proj.out_dim];
     w.obs_proj.forward_into(observation, &mut obs_projected);
@@ -2662,10 +2725,7 @@ pub fn regional_forward_with_service(
                 let gate_logit = gate.forward(&gs_buf);
                 let lambda = 1.0 / (1.0 + (-gate_logit[0]).exp());
                 exit_lambdas.push(lambda);
-                let p_exit = lambda * survival;
-                exit_cdf += p_exit;
-                survival *= 1.0 - lambda;
-                if exit_cdf > *threshold { break; }
+                if outer_should_halt(lambda, *threshold) { break; }
             }
         }
     }
@@ -4119,23 +4179,13 @@ fn regional_train_step_inner(
     let (loss, d_per_tick) = {
         let (loss, d_preds) = lf.compute(&predictions, &certainties, &target);
 
-        // Exit gate gradients still flow regardless of which loss is used
-        if let Some(ref gate) = w.outer_exit_gate {
-            let lambdas: Vec<f32> = tick_caches.iter().map(|tc| tc.exit_lambda).collect();
-            let beta = cfg.exit_strategy.beta();
-            let (_exit_loss, _exit_d_preds, d_lambdas) = crate::train::adaptive_exit_loss(
-                &predictions, &lambdas, target, beta);
-            let mut d_gate_in_scratch = vec![0.0f32; gate.in_dim];
-            for (t, d_lambda) in d_lambdas.iter().enumerate() {
-                if let Some(ref cache) = tick_caches[t].exit_gate_cache {
-                    let gw = grads.outer_exit_gate_dw.as_mut().unwrap();
-                    let gb = grads.outer_exit_gate_db.as_mut().unwrap();
-                    crate::train::linear_backward(
-                        gate, &[*d_lambda], cache, gw, gb,
-                        &mut d_gate_in_scratch);
-                }
-            }
-        }
+        // Halting-gate gradients (detached), whichever task loss is used.
+        // With the built-in class loss the target is real, so "safe to
+        // halt" = already correct. A custom loss (e.g. the generic closure,
+        // which passes a dummy target 0) has no class target: there the
+        // label is agreement with the final tick.
+        let halt_target = if loss_fn.is_none() { Some(target) } else { None };
+        accumulate_outer_halt_grads(w, &tick_caches, &predictions, halt_target, grads);
 
         (loss, d_preds)
     };
@@ -8023,27 +8073,13 @@ impl RegionalBrain {
         let cfg = &weights.config;
         let mut grads = RegionalGradients::zeros(weights);
 
-        // Exit gate gradients (internal adaptive-exit loss; its gradient is
-        // not propagated into global sync).
-        if let Some(ref gate) = weights.outer_exit_gate {
+        // Outer halting-gate gradients (detached from global sync). The caller owns the task loss, so there is no class target: the
+        // halting label is agreement with the final tick's answer.
+        if weights.outer_exit_gate.is_some() {
             let predictions: Vec<Vec<f32>> = cache.tick_caches.iter()
                 .map(|tc| weights.output_proj.forward(&tc.global_sync))
                 .collect();
-            let lambdas: Vec<f32> = cache.tick_caches.iter()
-                .map(|tc| tc.exit_lambda).collect();
-            let beta = cfg.exit_strategy.beta();
-            let (_exit_loss, _exit_d_preds, d_lambdas) =
-                crate::train::adaptive_exit_loss(&predictions, &lambdas, 0, beta);
-            let mut d_gate_in_scratch = vec![0.0f32; gate.in_dim];
-            for (t, d_lambda) in d_lambdas.iter().enumerate() {
-                if let Some(ref ec) = cache.tick_caches[t].exit_gate_cache {
-                    let gw = grads.outer_exit_gate_dw.as_mut().unwrap();
-                    let gb = grads.outer_exit_gate_db.as_mut().unwrap();
-                    crate::train::linear_backward(
-                        gate, &[*d_lambda], ec, gw, gb,
-                        &mut d_gate_in_scratch);
-                }
-            }
+            accumulate_outer_halt_grads(weights, &cache.tick_caches, &predictions, None, &mut grads);
         }
 
         let RegionalCache {
