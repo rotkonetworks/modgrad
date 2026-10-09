@@ -342,12 +342,11 @@ mod tests {
     /// must load through `load_brain_weights_inner` and reproduce its exported
     /// reference trace (ticks used + per-tick predictions). Catches field
     /// renames, init/forward changes and checkpoint-format drift before they
-    /// silently break published weights.
+    /// silently break published weights. Old exports keep their exported
+    /// semantics through config defaults (`OuterHalt::CumulativeHazard`,
+    /// `HippocampusKv::Buffered`); remaining differences are float
+    /// reassociation (max |Δ| ≈ 5e-5, tolerance 1e-3).
     #[test]
-    #[ignore = "published references predate fix/brain-open-items (aec2d83: no episodic KV in the \
-                deployed hippocampus; 71d6114: per-tick outer halting). Bisect 2026-10-10: every \
-                earlier merge reproduces all 5 brains (max |Δ| <= 3.4e-5). Re-export references \
-                (and re-measure /play accuracy) before rebuilding the site wasm, then un-ignore."]
     fn published_brains_reproduce_their_reference_traces() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../modgrad.com/public/models");
         if !std::path::Path::new(dir).exists() {

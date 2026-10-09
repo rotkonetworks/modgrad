@@ -586,6 +586,64 @@ pub struct RegionalConfig {
     #[serde(default)]
     #[wincode(skip)]
     pub global_sync_norm: crate::SyncNorm,
+    /// Deployment rule for the OUTER exit gate. Missing in old checkpoints →
+    /// `CumulativeHazard` (the rule they were exported with; by name, and
+    /// skipped in the positional v1 format). New presets use `PerTick`,
+    /// which matches the per-tick halting objective the gate trains on.
+    #[serde(default)]
+    #[wincode(skip)]
+    pub outer_halt: OuterHalt,
+    /// Whether the deployed hippocampus attends over an episodic KV buffer
+    /// (see [`RegionalState::new`]). Missing in old checkpoints → `Buffered`,
+    /// the behaviour they were exported and evaluated with. New presets use
+    /// `Off` (train == deploy: no training path has the buffer).
+    #[serde(default)]
+    #[wincode(skip)]
+    pub hippocampus_kv: HippocampusKv,
+}
+
+/// Deployed hippocampus KV behaviour; see [`RegionalConfig::hippocampus_kv`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum HippocampusKv {
+    /// Legacy: an episodic KV buffer (4/16/64) prepended to the
+    /// hippocampus's attention and appended to every outer tick. Untrained.
+    #[default]
+    Buffered,
+    /// No buffer: the hippocampus sees what it was trained on.
+    Off,
+}
+
+/// How the outer exit gate's per-tick λ turns into a halt decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum OuterHalt {
+    /// Legacy: λ is a hazard rate; halt once the cumulative exit probability
+    /// Σ_t λ_t·Π_{s<t}(1−λ_s) exceeds the threshold. Exports made before
+    /// 71d6114 were produced with this rule.
+    #[default]
+    CumulativeHazard,
+    /// λ_t estimates "the answer at tick t is already final"; halt at the
+    /// first tick with λ_t > threshold ([`outer_should_halt`]).
+    PerTick,
+}
+
+/// Per-forward state for an [`OuterHalt`] rule.
+#[derive(Debug, Clone, Copy)]
+pub struct OuterHaltTracker { rule: OuterHalt, cdf: f32, survival: f32 }
+
+impl OuterHaltTracker {
+    pub fn new(rule: OuterHalt) -> Self { Self { rule, cdf: 0.0, survival: 1.0 } }
+
+    /// Feed this tick's λ; returns whether to halt after this tick.
+    pub fn should_halt(&mut self, lambda: f32, threshold: f32) -> bool {
+        match self.rule {
+            OuterHalt::PerTick => outer_should_halt(lambda, threshold),
+            OuterHalt::CumulativeHazard => {
+                self.cdf += lambda * self.survival;
+                self.survival *= 1.0 - lambda;
+                self.cdf > threshold
+            }
+        }
+    }
 }
 
 impl RegionalConfig {
@@ -682,6 +740,8 @@ impl RegionalConfig {
             cereb_mode: Default::default(),
             output_local_region: None,
             global_sync_norm: crate::SyncNorm::Linear,
+            outer_halt: OuterHalt::PerTick,
+            hippocampus_kv: HippocampusKv::Off,
         }
     }
 
@@ -777,6 +837,8 @@ impl RegionalConfig {
             cereb_mode: Default::default(),
             output_local_region: None,
             global_sync_norm: crate::SyncNorm::Linear,
+            outer_halt: OuterHalt::PerTick,
+            hippocampus_kv: HippocampusKv::Off,
         }
     }
 
@@ -867,6 +929,8 @@ impl RegionalConfig {
             cereb_mode: Default::default(),
             output_local_region: None,
             global_sync_norm: crate::SyncNorm::Linear,
+            outer_halt: OuterHalt::PerTick,
+            hippocampus_kv: HippocampusKv::Off,
         }
     }
 
@@ -976,6 +1040,8 @@ impl RegionalConfig {
             cereb_mode: Default::default(),
             output_local_region: None,
             global_sync_norm: crate::SyncNorm::Linear,
+            outer_halt: OuterHalt::PerTick,
+            hippocampus_kv: HippocampusKv::Off,
         }
     }
 
@@ -1015,6 +1081,8 @@ impl RegionalConfig {
             cereb_mode: Default::default(),
             output_local_region: None,
             global_sync_norm: crate::SyncNorm::Linear,
+            outer_halt: OuterHalt::PerTick,
+            hippocampus_kv: HippocampusKv::Off,
         }
     }
 
@@ -1083,6 +1151,8 @@ impl RegionalConfig {
             cereb_mode: Default::default(),
             output_local_region: None,
             global_sync_norm: crate::SyncNorm::Linear,
+            outer_halt: OuterHalt::PerTick,
+            hippocampus_kv: HippocampusKv::Off,
         }
     }
 
@@ -1200,6 +1270,8 @@ impl RegionalConfig {
             cereb_mode: Default::default(),
             output_local_region: None,
             global_sync_norm: crate::SyncNorm::Linear,
+            outer_halt: OuterHalt::PerTick,
+            hippocampus_kv: HippocampusKv::Off,
         }
     }
 
@@ -1265,6 +1337,8 @@ impl RegionalConfig {
             cereb_mode: Default::default(),
             output_local_region: None,
             global_sync_norm: crate::SyncNorm::Linear,
+            outer_halt: OuterHalt::PerTick,
+            hippocampus_kv: HippocampusKv::Off,
         }
     }
 
@@ -1336,6 +1410,8 @@ impl RegionalConfig {
             cereb_mode: Default::default(),
             output_local_region: None,
             global_sync_norm: crate::SyncNorm::Linear,
+            outer_halt: OuterHalt::PerTick,
+            hippocampus_kv: HippocampusKv::Off,
         }
     }
 
@@ -1406,6 +1482,8 @@ impl RegionalConfig {
             cereb_mode: Default::default(),
             output_local_region: None,
             global_sync_norm: crate::SyncNorm::Linear,
+            outer_halt: OuterHalt::PerTick,
+            hippocampus_kv: HippocampusKv::Off,
         }
     }
 
@@ -1600,6 +1678,8 @@ impl RegionalConfig {
             cereb_mode: Default::default(),
             output_local_region: None,
             global_sync_norm: crate::SyncNorm::Linear,
+            outer_halt: OuterHalt::PerTick,
+            hippocampus_kv: HippocampusKv::Off,
         }
     }
 }
@@ -2198,18 +2278,17 @@ pub struct RegionalState {
 }
 
 impl RegionalState {
-    /// Fresh state for the deployed forward. Every region — the
-    /// hippocampus included — runs WITHOUT an episodic KV buffer, because
-    /// no training path (`Brain::forward_cached`, `regional_train_step_*`,
-    /// the typed batched path) has one: the hippocampus is trained
-    /// attending over its current input only, so that is what it must see
-    /// at inference (train == deploy). It used to get
-    /// `CtmState::with_episodic(rw, 4, 16, 64)` here, which made every outer
-    /// tick after the first attend over KV the weights were never trained
-    /// against. For the untrained, inference-only memory experiment use
+    /// Fresh state for the deployed forward. The hippocampus gets the
+    /// episodic KV buffer only when the config says
+    /// [`HippocampusKv::Buffered`]: the default for checkpoints exported
+    /// before the field existed, which were evaluated that way. New presets
+    /// use `Off`, because no training path (`Brain::forward_cached`,
+    /// `regional_train_step_*`, the typed batched path) has the buffer, so
+    /// the hippocampus must see at inference what it was trained on. For the
+    /// untrained, inference-only memory experiment on any config use
     /// [`Self::with_episodic_hippocampus`].
     pub fn new(w: &RegionalWeights) -> Self {
-        Self::build(w, false)
+        Self::build(w, w.config.hippocampus_kv == HippocampusKv::Buffered)
     }
 
     /// Like [`Self::new`] but gives the hippocampus an episodic KV buffer
@@ -2416,6 +2495,7 @@ fn regional_forward_inner(
     // Last outer tick's OUTPUT-local sync readout (head input), for telemetry.
     let mut last_local_sync: Option<Vec<f32>> = None;
 
+    let mut halt = OuterHaltTracker::new(cfg.outer_halt);
     for outer_tick in 0..cfg.outer_ticks {
         // Swap double-buffer: prev_outputs gets current, region_outputs ready for writes.
         std::mem::swap(&mut state.region_outputs, &mut state.prev_outputs);
@@ -2569,7 +2649,7 @@ fn regional_forward_inner(
                     let lambda = 1.0 / (1.0 + (-gate_logit[0]).exp());
                     exit_lambdas.push(lambda);
                     this_lambda = Some(lambda);
-                    if outer_should_halt(lambda, *threshold) { do_break = true; }
+                    if halt.should_halt(lambda, *threshold) { do_break = true; }
                 }
             }
             _ => {}
@@ -2679,6 +2759,7 @@ pub fn regional_forward_with_service(
         service_signal.resize(cereb_d_model, 0.0);
     }
 
+    let mut halt = OuterHaltTracker::new(cfg.outer_halt);
     for outer_tick in 0..cfg.outer_ticks {
         std::mem::swap(&mut state.region_outputs, &mut state.prev_outputs);
         let prev_outputs = &state.prev_outputs;
@@ -2794,7 +2875,7 @@ pub fn regional_forward_with_service(
                 let gate_logit = gate.forward(&gs_buf);
                 let lambda = 1.0 / (1.0 + (-gate_logit[0]).exp());
                 exit_lambdas.push(lambda);
-                if outer_should_halt(lambda, *threshold) { break; }
+                if halt.should_halt(lambda, *threshold) { break; }
             }
         }
     }
