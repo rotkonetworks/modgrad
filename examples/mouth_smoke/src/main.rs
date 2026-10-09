@@ -2,15 +2,15 @@
 //! cross-attention bridge. Only the bridge and the encoder train.
 //!
 //! Task (synthetic, no chess engine in this workspace): a random "board" of
-//! 64 squares, each holding one of 7 classes {empty, pawn, knight, bishop,
-//! rook, queen, king}. The text asks "what is on square e4?"; the answer is
+//! `--squares` (default 8: a1..h1; 64 = full board) squares, each holding one of 7 classes {empty, pawn, knight, bishop,
+//! castle(=rook), queen, king}. The text asks "what is on square e4?"; the answer is
 //! NOT in the text — only in the encoder states. Encoder = learned
-//! piece-embedding + square-embedding per square → 64 states of `enc_dim`.
+//! piece-embedding + square-embedding per square → one state of `enc_dim` per square.
 //! Answers are balanced over the 7 classes, so a text-only model is at
 //! chance (1/7) at best. Baseline = the same model with all gates closed
 //! (α = 0 ⇒ bit-identical to frozen SmolLM3).
 //!
-//! The encoder implements `ExpertMemory` (64 tokens, role 0, tick 0) — the
+//! The encoder implements `ExpertMemory` (one token per square, role 0, tick 0) — the
 //! bridge sees nothing else, so the brain / an Lc0 net can be swapped in.
 //! Side-channel checks at the end: accuracy with α forced to 0, with the
 //! memory masked, and with memory from a different board.
@@ -27,7 +27,8 @@ use modgrad_transformer::model::GptModel;
 use modgrad_transformer::optim::adamw::AdamW;
 use modgrad_transformer::seq::{cross_entropy_rows, single_segment, Segment};
 
-const CLASSES: [&str; 7] = [" empty", " pawn", " knight", " bishop", " rook", " queen", " king"];
+// " rook" is two SmolLM3 tokens; " castle" stands in for it.
+const CLASSES: [&str; 7] = [" empty", " pawn", " knight", " bishop", " castle", " queen", " king"];
 
 struct Ex { toks: Vec<u32>, board: Vec<u8>, ans: usize, prefix: Vec<f32> }
 
@@ -44,7 +45,7 @@ impl Encoder {
         let mut gp = vec![0.0f32; 7 * e];
         let mut gs = vec![0.0f32; 64 * e];
         for (b, ds) in boards.iter().zip(d) {
-            for q in 0..64 {
+            for q in 0..b.len() {
                 let p = b[q] as usize;
                 for i in 0..e {
                     let g = ds[q * e + i] * scale;
@@ -64,7 +65,7 @@ struct BoardView<'a> { enc: &'a Encoder, board: &'a [u8] }
 impl ExpertMemory for BoardView<'_> {
     fn memory_tokens(&self) -> Vec<MemToken> {
         let e = self.enc.e;
-        (0..64).map(|q| {
+        (0..self.board.len()).map(|q| {
             let p = self.board[q] as usize;
             MemToken { role: 0, tick: 0, pos: q as u32,
                 vec: (0..e).map(|i| self.enc.piece[p * e + i] + self.enc.square[q * e + i]).collect() }
@@ -84,9 +85,12 @@ fn main() {
     let n_blocks: usize = arg("--blocks", 8);
     let place: String = arg("--place", "front".to_string());
     let n_train: usize = arg("--n-train", 320);
-    let n_test: usize = arg("--n-test", 112);
+    let n_test: usize = arg("--n-test", 70);
     let enc_dim: usize = arg("--enc-dim", 256);
-    let eval_every: usize = arg("--eval-every", 25);
+    let eval_every: usize = arg("--eval-every", 50);
+    // Board size: 64 = full board; default 8 = rank 1 (a1..h1) keeps the
+    // square-name ↔ memory-token alignment learnable in a few minutes.
+    let n_sq: usize = arg("--squares", 8);
 
     let snap = hf_cache_snapshot("HuggingFaceTB/SmolLM3-3B").expect("SmolLM3-3B not in HF cache");
     let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
@@ -120,8 +124,8 @@ fn main() {
     let lo = bridge.first_layer();
     let mut make = |n: usize, rng: &mut SimpleRng| -> Vec<Ex> {
         (0..n).map(|i| {
-            let mut board: Vec<u8> = (0..64).map(|_| if rng.next_f32() < 0.5 { 0 } else { 1 + (rng.next_u64() % 6) as u8 }).collect();
-            let sq = (rng.next_u64() % 64) as usize;
+            let mut board: Vec<u8> = (0..n_sq).map(|_| if rng.next_f32() < 0.5 { 0 } else { 1 + (rng.next_u64() % 6) as u8 }).collect();
+            let sq = (rng.next_u64() % n_sq as u64) as usize;
             let ans = i % 7; // balanced answers
             board[sq] = ans as u8;
             let name = format!("{}{}", (b'a' + (sq % 8) as u8) as char, sq / 8 + 1);
@@ -135,6 +139,7 @@ fn main() {
     };
     let train = make(n_train, &mut rng);
     let test = make(n_test, &mut rng);
+    println!("board: {n_sq} squares → {n_sq} memory tokens per question");
     println!("data: {n_train} train / {n_test} test questions, ~{} tokens each; prefix cached below layer {lo}", train[0].toks.len());
 
     let pack = |exs: &[&Ex]| -> (Vec<f32>, Vec<Segment>, Vec<usize>) {
@@ -221,7 +226,7 @@ fn main() {
             alphas.join(" "), t_fwd / step as f32, t_bwd / step as f32, t_opt / step as f32);
         if step % eval_every == 0 || step == steps {
             let (f, a7, n) = evaluate(&bridge, &enc, &test);
-            let (tf, _, _) = evaluate(&bridge, &enc, &train[..n_test.min(n_train)]);
+            let (tf, _, _) = evaluate(&bridge, &enc, &train[..(n_test / 2).min(n_train)]);
             println!("EVAL step {step}: test acc {:.1}% | 7-way {:.1}% | answer NLL {n:.3} | train-subset acc {:.1}%",
                 f * 100.0, a7 * 100.0, tf * 100.0);
         }

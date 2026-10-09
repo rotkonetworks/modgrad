@@ -51,6 +51,25 @@ pub fn set_device_gemm(on: bool) {
     DEVICE_GEMM.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+static QUERY_SCALE_MULT_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000); // 1.0
+
+/// Multiply the attention query scale (`1/sqrt(head_dim)`) by `m` in both the
+/// seq forward and backward. Regression-test hook only: proves that HF parity
+/// is sensitive to the scale (×√2 must break it). Leave at 1.0.
+#[doc(hidden)]
+pub fn set_query_scale_mult_for_test(m: f32) {
+    QUERY_SCALE_MULT_BITS.store(m.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The query scale every seq-path layer uses (RoPE and NoPE alike):
+/// `1/sqrt(head_dim)` — HF `self.scaling = head_dim**-0.5`; 1/sqrt(128) for
+/// SmolLM3. Same constant as `AttentionResident::q_scale` and the host
+/// per-token `CausalSelfAttention::prep_q` when `use_qk_norm == false`.
+pub fn query_scale(head_dim: usize) -> f32 {
+    let m = f32::from_bits(QUERY_SCALE_MULT_BITS.load(std::sync::atomic::Ordering::Relaxed));
+    m / (head_dim as f32).sqrt()
+}
+
 /// `y[m×n] = x[m×k] @ w[n×k]^T` (row-major; `w` is a PyTorch-layout Linear weight).
 pub fn gemm_nt(x: &[f32], w: &[f32], y: &mut [f32], m: usize, k: usize, n: usize) {
     assert!(x.len() >= m * k && w.len() >= n * k && y.len() >= m * n);
@@ -184,7 +203,8 @@ impl TransformerBlock {
         gemm_nt(&n1, w.wk.as_slice(), &mut k, t_rows, d, kvd);
         gemm_nt(&n1, w.wv.as_slice(), &mut v, t_rows, d, kvd);
         drop(n1);
-        let scale = 1.0 / (hd as f32).sqrt();
+        // Applied on every layer, before RoPE (a rotation, so it commutes).
+        let scale = query_scale(hd);
         for v in q.iter_mut() { *v *= scale; }
         if self.attn.use_rope {
             for s in segs {
@@ -304,7 +324,7 @@ impl TransformerBlock {
                 }
             }
         }
-        let scale = 1.0 / (hd as f32).sqrt();
+        let scale = query_scale(hd); // same constant as the forward
         for v in dq.iter_mut() { *v *= scale; }
         let mut d_n1 = vec![0.0f32; t_rows * d];
         gemm_nn(&dq, w.wq.as_slice(), &mut d_n1, t_rows, qd, d, false);

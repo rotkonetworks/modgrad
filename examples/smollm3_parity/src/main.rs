@@ -6,7 +6,7 @@
 //!   3. greedy generation == HF `generate(do_sample=False)` token for token
 //!   4. throughput: forward and forward+input-backward tok/s
 //!
-//! usage: smollm3_parity <ref_dir>   (ref_dir from scripts/smollm3_ref/dump_ref.py)
+//! usage: smollm3_parity <ref_dir> [--gpu] [--repo org/name]  (ref_dir from scripts/smollm3_ref/dump_ref.py)
 
 use std::time::Instant;
 
@@ -35,7 +35,11 @@ fn main() {
         println!("mode: CPU f32 (matrixmultiply)");
     }
     let gen_only_cpu = gpu; // greedy/backward rows < 64 stay on CPU anyway
-    let snap = hf_cache_snapshot("HuggingFaceTB/SmolLM3-3B").expect("SmolLM3-3B not in HF cache");
+    let args: Vec<String> = std::env::args().collect();
+    let repo = args.iter().position(|a| a == "--repo").and_then(|i| args.get(i + 1)).cloned()
+        .unwrap_or_else(|| "HuggingFaceTB/SmolLM3-3B".into());
+    let snap = hf_cache_snapshot(&repo).unwrap_or_else(|| panic!("{repo} not in HF cache"));
+    println!("model: {repo}");
     let meta: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(format!("{ref_dir}/meta.json")).unwrap()).unwrap();
 
