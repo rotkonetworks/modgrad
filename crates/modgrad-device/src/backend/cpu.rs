@@ -649,11 +649,12 @@ fn glu_bwd(d_out: &[f32], x: &[f32], d_x: &mut [f32]) {
 
 fn per_neuron_glu_bwd(d_out: &[f32], x: &[f32], d_x: &mut [f32], n_neurons: usize, feat_per_neuron: usize) {
     // Each neuron's slice is [feat_per_neuron] value + [feat_per_neuron] gate.
+    // Neurons are independent: parallel over neurons for large inputs.
     let block = feat_per_neuron * 2;
-    for n in 0..n_neurons {
+    if block == 0 { return; }
+    let neuron = |(n, dx): (usize, &mut [f32])| {
         let xs = &x[n * block..(n + 1) * block];
         let ds = &d_out[n * feat_per_neuron..(n + 1) * feat_per_neuron];
-        let dx = &mut d_x[n * block..(n + 1) * block];
         for i in 0..feat_per_neuron {
             let v = xs[i];
             let g = xs[feat_per_neuron + i];
@@ -661,6 +662,12 @@ fn per_neuron_glu_bwd(d_out: &[f32], x: &[f32], d_x: &mut [f32], n_neurons: usiz
             dx[i] = ds[i] * s;
             dx[feat_per_neuron + i] = ds[i] * v * s * (1.0 - s);
         }
+    };
+    let dxs = &mut d_x[..n_neurons * block];
+    if n_neurons * feat_per_neuron < 1 << 14 {
+        dxs.chunks_mut(block).enumerate().for_each(neuron);
+    } else {
+        dxs.par_chunks_mut(block).enumerate().for_each(neuron);
     }
 }
 

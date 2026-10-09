@@ -1032,14 +1032,25 @@ pub fn ctm_forward_typed_with_cache_mem<D: TensorDevice>(
     Ok((output, cache))
 }
 
-/// Batched per-neuron GLU over `[batch × n_neurons × out_per]`.
+/// Batched per-neuron GLU over `[batch × n_neurons × out_per]`. Every
+/// (example, neuron) row is independent, so rows run in parallel with the
+/// same per-element formula as `per_neuron_glu` (bit-identical).
 fn per_neuron_glu_batched(x: &[f32], n_neurons: usize, out_per: usize, batch: usize) -> Vec<f32> {
-    let ex_in = n_neurons * out_per;
-    let ex_out = n_neurons * (out_per / 2);
-    let mut out = vec![0.0f32; batch * ex_out];
-    for b in 0..batch {
-        let g = per_neuron_glu(&x[b * ex_in..(b + 1) * ex_in], n_neurons, out_per);
-        out[b * ex_out..(b + 1) * ex_out].copy_from_slice(&g);
+    use crate::rayon_shim::*;
+    let half = out_per / 2;
+    let rows = batch * n_neurons;
+    let mut out = vec![0.0f32; rows * half];
+    if half == 0 { return out; }
+    let row = |(r, o): (usize, &mut [f32])| {
+        let xr = &x[r * out_per..(r + 1) * out_per];
+        for j in 0..half {
+            o[j] = xr[j] * (1.0 / (1.0 + (-xr[half + j]).exp()));
+        }
+    };
+    if rows * half < 1 << 14 {
+        out.chunks_mut(half).enumerate().for_each(row);
+    } else {
+        out.par_chunks_mut(half).enumerate().for_each(row);
     }
     out
 }
