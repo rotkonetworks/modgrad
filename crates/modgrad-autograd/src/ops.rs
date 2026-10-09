@@ -104,28 +104,15 @@ impl Tape {
 
     /// `softplus(x) = log(1 + e^x)`, numerically stable (matches `jax.nn.softplus`).
     pub fn softplus(&mut self, a: Var) -> Var {
-        let (r, c) = (self.vals[a.0].rows, self.vals[a.0].cols);
-        let data = self.vals[a.0].data.iter().map(|&x| x.max(0.0) + (-x.abs()).exp().ln_1p()).collect();
-        self.push(owned(data, r, c), Node::Softplus(a.0))
+        let v = crate::kernels::softplus(&self.vals[a.0]);
+        self.push(v, Node::Softplus(a.0))
     }
 
     /// Logistic sigmoid `1/(1+e^-x)` elementwise (gate activations for the
     /// test-time memory: write strength β, forget α, priming g). Stable both tails.
     pub fn sigmoid(&mut self, a: Var) -> Var {
-        let (r, c) = (self.vals[a.0].rows, self.vals[a.0].cols);
-        let data = self.vals[a.0]
-            .data
-            .iter()
-            .map(|&x| {
-                if x >= 0.0 {
-                    1.0 / (1.0 + (-x).exp())
-                } else {
-                    let e = x.exp();
-                    e / (1.0 + e)
-                }
-            })
-            .collect();
-        self.push(owned(data, r, c), Node::Sigmoid(a.0))
+        let v = crate::kernels::sigmoid(&self.vals[a.0]);
+        self.push(v, Node::Sigmoid(a.0))
     }
 
     /// L1 proximal operator `sign(x)·max(|x|−thr, 0)` with a scalar threshold.
@@ -138,41 +125,17 @@ impl Tape {
     /// Row-wise RMSNorm with learnable per-channel `scale` (`[1,d]` leaf):
     /// `y[r,i] = x[r,i] / sqrt(mean_i x[r,:]^2 + eps) · scale[i]`.
     pub fn rms_norm(&mut self, x: Var, scale: Var, eps: f32) -> Var {
-        let (n, d) = (self.vals[x.0].rows, self.vals[x.0].cols);
-        assert_eq!(self.vals[scale.0].data.len(), d, "rms_norm scale length");
-        let vx = &self.vals[x.0].data;
-        let vs = &self.vals[scale.0].data;
-        let mut data = vec![0.0f32; n * d];
-        for r in 0..n {
-            let xr = &vx[r * d..(r + 1) * d];
-            let ms = xr.iter().map(|v| v * v).sum::<f32>() / d as f32;
-            let inv = 1.0 / (ms + eps).sqrt();
-            for i in 0..d {
-                data[r * d + i] = xr[i] * inv * vs[i];
-            }
-        }
-        self.push(owned(data, n, d), Node::RmsNorm { x: x.0, scale: scale.0, n, d, eps })
+        let v = crate::kernels::rms_norm(&self.vals[x.0], &self.vals[scale.0], eps);
+        let (n, d) = (v.rows, v.cols);
+        self.push(v, Node::RmsNorm { x: x.0, scale: scale.0, n, d, eps })
     }
 
     /// Row-wise LayerNorm (population/biased variance) with learnable `scale` + `bias`
     /// (`[1,d]` leaves): `y = (x − mean)/sqrt(var + eps) · scale + bias`.
     pub fn layer_norm(&mut self, x: Var, scale: Var, bias: Var, eps: f32) -> Var {
-        let (n, d) = (self.vals[x.0].rows, self.vals[x.0].cols);
-        assert_eq!(self.vals[scale.0].data.len(), d, "layer_norm scale length");
-        assert_eq!(self.vals[bias.0].data.len(), d, "layer_norm bias length");
-        let vx = &self.vals[x.0].data;
-        let (vs, vb) = (&self.vals[scale.0].data, &self.vals[bias.0].data);
-        let mut data = vec![0.0f32; n * d];
-        for r in 0..n {
-            let xr = &vx[r * d..(r + 1) * d];
-            let mean = xr.iter().sum::<f32>() / d as f32;
-            let var = xr.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / d as f32;
-            let inv = 1.0 / (var + eps).sqrt();
-            for i in 0..d {
-                data[r * d + i] = (xr[i] - mean) * inv * vs[i] + vb[i];
-            }
-        }
-        self.push(owned(data, n, d), Node::LayerNorm { x: x.0, scale: scale.0, bias: bias.0, n, d, eps })
+        let v = crate::kernels::layer_norm(&self.vals[x.0], &self.vals[scale.0], &self.vals[bias.0], eps);
+        let (n, d) = (v.rows, v.cols);
+        self.push(v, Node::LayerNorm { x: x.0, scale: scale.0, bias: bias.0, n, d, eps })
     }
 
     /// Gather rows of `x[_, d]` by constant `idx` → `[idx.len(), d]`, `out[k]=x[idx[k]]`.
