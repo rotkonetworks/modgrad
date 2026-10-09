@@ -16,7 +16,13 @@ fn fnv(h: &mut u64, xs: &[f32]) {
 
 /// Hash of logits + grads after one forward/backward, then of 5 train-step
 /// losses and the resulting weights. Recorded before the sparsity change.
-const GOLDEN_DEFAULT: u64 = 0x86c9c0b7120f0434;
+///
+/// Bit-exact, so it also pins the CPU matmul's summation order. Re-recorded
+/// after 7bbbc5b (scalar triple loop → matrixmultiply SGEMM): with the old
+/// loop restored the previous value 0x86c9c0b7120f0434 still reproduces, so
+/// the change is float reassociation only. Same value at 1 and 3 rayon
+/// threads. If the CPU GEMM kernel changes again, re-record it.
+const GOLDEN_DEFAULT: u64 = 0x7b74a1bddc641fa9;
 
 fn golden_cfg() -> FfnConfig {
     FfnConfig { vocab: 7, d_model: 16, hidden: 32, n_layers: 2, context: 16, gate_act: GateAct::Silu }
@@ -54,7 +60,7 @@ fn default_config_is_bit_identical() {
     for _ in 0..5 { losses.push(ffn_train_step(&mut w, &mut opt, &mut g, &toks).0); }
     fnv(&mut h, &losses);
     w.walk_params(&mut |_, d| fnv(&mut h, d));
-    assert_eq!(h, GOLDEN_DEFAULT, "default SwiGLU path changed numerically");
+    assert_eq!(h, GOLDEN_DEFAULT, "default SwiGLU path changed numerically (got {h:#018x})");
 }
 
 #[test]
