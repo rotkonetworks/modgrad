@@ -17,18 +17,22 @@ fn bridge_gradcheck_through_real_smollm3_layers() {
     let lm = load_hf_llama_family(&snap, 128, Some(n_layers)).unwrap();
     let cfg = GatedXAttnConfig { lm_dim: 2048, enc_dim: 256, num_heads: 4, head_dim: 64, norm_eps: 1e-6 };
     // Block 0 before layer 0 (grads cross all n_layers), block 1 before layer 2.
-    let mut br = Bridge::new(cfg, vec![(0, 0), (2, 1)], 21, 0.6).unwrap();
+    let mut br = Bridge::new(cfg, vec![0, 2], 4, 3, 21, 0.6).unwrap();
+    let mut r = modgrad_compute::neuron::SimpleRng::new(5);
+    for v in br.mem.tick.iter_mut().chain(br.mem.role.iter_mut()) { *v = 0.3 * r.next_normal(); }
     let toks: Vec<u32> = vec![791, 6864, 315, 9822, 374, 12366, 13, 578, 6864, 315, 9635, 374];
     let segs = vec![Segment { start: 0, len: toks.len() }];
-    let mut r = modgrad_compute::neuron::SimpleRng::new(5);
-    let enc: EncStates = (0..2).map(|_| (0..16 * 256).map(|_| r.next_normal()).collect()).collect();
+    let mem: Vec<MemToken> = (0..16).map(|i| MemToken {
+        role: (i % 3) as u16, tick: (i / 4 % 4) as u16, pos: i as u32,
+        vec: (0..256).map(|_| r.next_normal()).collect(),
+    }).collect();
     let rows: Vec<usize> = vec![4, 8, 11];
     let tg = vec![12366u32, 6864, 7295];
     let eps: f32 = std::env::var("FD_EPS").ok().and_then(|v| v.parse().ok()).unwrap_or(3e-3);
-    let report = directional_gradcheck(&lm, &mut br, &toks, &segs, &[&enc], &rows, &tg, eps);
+    let report = directional_gradcheck(&lm, &mut br, &toks, &segs, &[&mem[..]], &rows, &tg, eps);
     let mut worst: f64 = 0.0;
     for (name, a, fd, rel) in &report {
-        eprintln!("{name:<10} analytic {a:+.6e}  fd {fd:+.6e}  rel {rel:.2e}");
+        eprintln!("{name:<16} analytic {a:+.6e}  fd {fd:+.6e}  rel {rel:.2e}");
         worst = worst.max(*rel);
     }
     eprintln!("layers={n_layers} eps={eps} worst rel {worst:.2e}");

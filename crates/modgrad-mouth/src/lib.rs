@@ -262,45 +262,139 @@ impl GatedXAttn {
     }
 }
 
-// ─── Bridge + walk through the frozen LM ───────────────────
+// ─── Expert memory ──────────────────────────────────────────
 
-/// Queen's pairing: block `i` before decoder layer `2i`, reading encoder layer `i`.
-pub fn queen_pairs(n_blocks: usize) -> Vec<(usize, usize)> {
-    (0..n_blocks).map(|i| (2 * i, i)).collect()
+/// One token an expert exposes to the bridge.
+#[derive(Debug, Clone)]
+pub struct MemToken {
+    /// What kind of state this is (e.g. input/spatial, late tick, motor, affect).
+    pub role: u16,
+    /// Iteration index (CTM tick); 0 for single-shot encoders.
+    pub tick: u16,
+    /// Position within the expert's own layout (square, slot). Not embedded
+    /// by the bridge — the expert encodes position into `vec` if it matters.
+    pub pos: u32,
+    /// State vector, `enc_dim` wide.
+    pub vec: Vec<f32>,
 }
 
-/// K gated blocks; `pairs[b] = (decoder_layer, encoder_layer)`.
+/// Anything that can talk through the mouth: the CTM brain, an Lc0 net, a
+/// domain encoder. The bridge sees only this.
+pub trait ExpertMemory {
+    fn memory_tokens(&self) -> Vec<MemToken>;
+}
+
+/// Learned tick + role embeddings added to every memory vector before the
+/// bridge reads it (zero-init, so they start as no-ops). Shared by all blocks.
+pub struct MemEmbed {
+    pub enc_dim: usize,
+    pub tick: Vec<f32>,
+    pub role: Vec<f32>,
+    pub d_tick: Vec<f32>,
+    pub d_role: Vec<f32>,
+    opt: Option<[AdamW; 2]>,
+}
+
+impl MemEmbed {
+    pub fn new(enc_dim: usize, max_ticks: usize, n_roles: usize) -> Self {
+        Self {
+            enc_dim,
+            tick: vec![0.0; max_ticks * enc_dim],
+            role: vec![0.0; n_roles * enc_dim],
+            d_tick: vec![0.0; max_ticks * enc_dim],
+            d_role: vec![0.0; n_roles * enc_dim],
+            opt: None,
+        }
+    }
+    pub fn param_count(&self) -> usize { self.tick.len() + self.role.len() }
+
+    /// `[n × enc_dim]` bridge K/V input. `mask` zeroes the expert vectors
+    /// (tick/role embeddings stay) — the "memory masked" ablation.
+    pub fn matrix(&self, toks: &[MemToken], mask: bool) -> Vec<f32> {
+        let e = self.enc_dim;
+        let mut m = vec![0.0f32; toks.len() * e];
+        for (i, t) in toks.iter().enumerate() {
+            assert_eq!(t.vec.len(), e, "MemToken width != enc_dim");
+            let (tk, rl) = (t.tick as usize * e, t.role as usize * e);
+            for j in 0..e {
+                let v = if mask { 0.0 } else { t.vec[j] };
+                m[i * e + j] = v + self.tick[tk + j] + self.role[rl + j];
+            }
+        }
+        m
+    }
+
+    fn accumulate(&mut self, toks: &[MemToken], d: &[f32]) {
+        let e = self.enc_dim;
+        for (i, t) in toks.iter().enumerate() {
+            let (tk, rl) = (t.tick as usize * e, t.role as usize * e);
+            for j in 0..e {
+                self.d_tick[tk + j] += d[i * e + j];
+                self.d_role[rl + j] += d[i * e + j];
+            }
+        }
+    }
+
+    fn step(&mut self, lr: f32, gscale: f32) {
+        let opt = self.opt.get_or_insert_with(|| [
+            AdamW::new(self.tick.len(), lr).with_weight_decay(0.0),
+            AdamW::new(self.role.len(), lr).with_weight_decay(0.0),
+        ]);
+        opt[0].lr = lr;
+        opt[1].lr = lr;
+        let gt: Vec<f32> = self.d_tick.iter().map(|v| v * gscale).collect();
+        let gr: Vec<f32> = self.d_role.iter().map(|v| v * gscale).collect();
+        opt[0].step(&mut self.tick, &gt);
+        opt[1].step(&mut self.role, &gr);
+    }
+}
+
+// ─── Bridge + walk through the frozen LM ───────────────────
+
+/// Queen-like placement: block `i` before decoder layer `2i`.
+pub fn every_other_front(n_blocks: usize) -> Vec<usize> {
+    (0..n_blocks).map(|i| 2 * i).collect()
+}
+
+/// K gated blocks inserted before decoder layers `layers[b]`. Every block
+/// attends to ALL memory tokens (no encoder-layer ↔ decoder-layer pairing).
 pub struct Bridge {
     pub blocks: Vec<GatedXAttn>,
-    pub pairs: Vec<(usize, usize)>,
+    pub layers: Vec<usize>,
+    pub mem: MemEmbed,
 }
 
 impl Bridge {
-    pub fn new(cfg: GatedXAttnConfig, pairs: Vec<(usize, usize)>, seed: u64, alpha_init: f32) -> Result<Self, Err> {
-        let blocks = (0..pairs.len())
+    pub fn new(cfg: GatedXAttnConfig, layers: Vec<usize>, max_ticks: usize, n_roles: usize,
+               seed: u64, alpha_init: f32) -> Result<Self, Err> {
+        let blocks = (0..layers.len())
             .map(|i| GatedXAttn::new(cfg, seed.wrapping_add(1000 * i as u64), alpha_init))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { blocks, pairs })
+        Ok(Self { blocks, layers, mem: MemEmbed::new(cfg.enc_dim, max_ticks, n_roles) })
     }
     pub fn param_count(&self) -> usize {
-        self.blocks.iter().map(|b| b.cfg.param_count()).sum()
+        self.blocks.iter().map(|b| b.cfg.param_count()).sum::<usize>() + self.mem.param_count()
     }
     /// Lowest decoder layer a block sits before (frozen prefix below it).
     pub fn first_layer(&self) -> usize {
-        self.pairs.iter().map(|p| p.0).min().unwrap_or(usize::MAX)
+        self.layers.iter().copied().min().unwrap_or(usize::MAX)
+    }
+    /// Force every gate closed / to a value (ablation).
+    pub fn set_alpha(&mut self, a: f32) {
+        for b in &mut self.blocks { b.alpha = a; }
     }
     pub fn zero_grads(&mut self) -> Result<(), Err> {
         for b in &mut self.blocks { b.zero_grads()?; }
+        self.mem.d_tick.iter_mut().for_each(|v| *v = 0.0);
+        self.mem.d_role.iter_mut().for_each(|v| *v = 0.0);
         Ok(())
     }
     pub fn adamw_step(&mut self, lr: f32, gscale: f32) -> Result<(), Err> {
         for b in &mut self.blocks { b.adamw_step(lr, gscale)?; }
+        self.mem.step(lr, gscale);
         Ok(())
     }
 }
-
-/// Per-segment encoder input: one `[n_enc × enc_dim]` matrix per encoder layer.
-pub type EncStates = Vec<Vec<f32>>;
 
 /// Activations of a bridged forward, for [`backward`].
 pub struct WalkSaved {
@@ -316,21 +410,23 @@ fn seg_rows<'a>(h: &'a mut [f32], s: &Segment, d: usize) -> &'a mut [f32] {
 
 /// Bridged forward from decoder layer `from` (with `h` the hidden state
 /// entering layer `from`, e.g. a cached frozen prefix) to the final hidden
-/// state. `encs[seg]` holds that segment's encoder states.
+/// state. `mems[seg]` are that segment's memory tokens; `mask` zeroes them.
 pub fn forward(
     lm: &GptModel, bridge: &Bridge, mut h: Vec<f32>, from: usize,
-    segs: &[Segment], encs: &[&EncStates], save: bool,
+    segs: &[Segment], mems: &[&[MemToken]], mask: bool, save: bool,
 ) -> Result<WalkSaved, Err> {
     assert!(from <= bridge.first_layer(), "a bridge block sits below `from`");
+    assert_eq!(segs.len(), mems.len());
     let d = lm.config.model_dim.get();
     let nl = lm.blocks.len();
+    let kv: Vec<Vec<f32>> = mems.iter().map(|m| bridge.mem.matrix(m, mask)).collect();
     let mut blocks = Vec::new();
     let mut xattn: Vec<Vec<XAttnSaved>> = (0..bridge.blocks.len()).map(|_| Vec::new()).collect();
     for li in from..nl {
-        for (bi, &(dl, el)) in bridge.pairs.iter().enumerate() {
+        for (bi, &dl) in bridge.layers.iter().enumerate() {
             if dl != li { continue; }
             for (si, s) in segs.iter().enumerate() {
-                let sv = bridge.blocks[bi].forward(seg_rows(&mut h, s, d), &encs[si][el], save)?;
+                let sv = bridge.blocks[bi].forward(seg_rows(&mut h, s, d), &kv[si], save)?;
                 if let Some(sv) = sv { xattn[bi].push(sv); }
             }
         }
@@ -345,62 +441,68 @@ pub fn forward(
     Ok(WalkSaved { from, blocks, xattn, h })
 }
 
-/// Backward of [`forward`]: `dh` is d loss / d final hidden. Accumulates
-/// bridge grads. Returns d loss / d encoder states (same layout as `encs`)
-/// when `want_enc_grad`.
+/// Backward of [`forward`] (call with the same `mems`/`mask`): `dh` is
+/// d loss / d final hidden. Accumulates bridge + tick/role grads and returns
+/// d loss / d `MemToken::vec` per segment (`[n × enc_dim]`, zero if masked) —
+/// the gradient an expert would train on.
 pub fn backward(
     lm: &GptModel, bridge: &mut Bridge, saved: &WalkSaved, mut dh: Vec<f32>,
-    segs: &[Segment], encs: &[&EncStates], want_enc_grad: bool,
-) -> Result<Vec<EncStates>, Err> {
+    segs: &[Segment], mems: &[&[MemToken]], mask: bool,
+) -> Result<Vec<Vec<f32>>, Err> {
     let d = lm.config.model_dim.get();
     let nl = lm.blocks.len();
     let lowest = bridge.first_layer();
-    let mut d_enc: Vec<EncStates> = if want_enc_grad {
-        encs.iter().map(|es| es.iter().map(|m| vec![0.0f32; m.len()]).collect()).collect()
-    } else { Vec::new() };
+    let e = bridge.mem.enc_dim;
+    let mut d_kv: Vec<Vec<f32>> = mems.iter().map(|m| vec![0.0f32; m.len() * e]).collect();
     for li in (saved.from..nl).rev() {
         if li < lowest { break; } // nothing trainable below: stop
         lm.blocks[li].backward_seq_input(&mut dh, &saved.blocks[li - saved.from], segs, &lm.rope, &lm.lambdas);
-        for bi in (0..bridge.pairs.len()).rev() {
-            let (dl, el) = bridge.pairs[bi];
-            if dl != li { continue; }
+        for bi in (0..bridge.layers.len()).rev() {
+            if bridge.layers[bi] != li { continue; }
             for (si, s) in segs.iter().enumerate() {
-                let de = if want_enc_grad { Some(&mut d_enc[si][el][..]) } else { None };
-                bridge.blocks[bi].backward(seg_rows(&mut dh, s, d), &saved.xattn[bi][si], de)?;
+                bridge.blocks[bi].backward(seg_rows(&mut dh, s, d), &saved.xattn[bi][si], Some(&mut d_kv[si][..]))?;
             }
         }
     }
-    Ok(d_enc)
+    for (si, m) in mems.iter().enumerate() {
+        bridge.mem.accumulate(m, &d_kv[si]);
+        if mask { d_kv[si].iter_mut().for_each(|v| *v = 0.0); }
+    }
+    Ok(d_kv)
 }
 
 // ─── Gradcheck ──────────────────────────────────────────────
 
 /// Mean CE of the bridged LM at `rows` (no saving). Used by the gradcheck.
-pub fn bridged_loss(lm: &GptModel, br: &Bridge, toks: &[u32], segs: &[Segment], encs: &[&EncStates],
+pub fn bridged_loss(lm: &GptModel, br: &Bridge, toks: &[u32], segs: &[Segment], mems: &[&[MemToken]],
         rows: &[usize], tg: &[u32]) -> f64 {
     let h = lm.embed_seq(toks);
-    let w = forward(lm, br, h, 0, segs, encs, false).unwrap();
+    let w = forward(lm, br, h, 0, segs, mems, false, false).unwrap();
     let (lg, _) = lm.logits_rows(&w.h, rows);
     cross_entropy_rows(&lg, tg, lm.config.vocab_size.get()).0 as f64
 }
 
-/// End-to-end directional finite-difference check of every bridge param
-/// tensor (projected on a random direction) and every α, through all
-/// frozen LM layers above the bridge, the final norm and the LM head.
+fn rel_err(a: f64, fd: f64) -> f64 { (fd - a).abs() / fd.abs().max(a.abs()).max(1e-2) }
+
+/// End-to-end directional finite-difference check through all frozen LM
+/// layers above the bridge, the final norm and the LM head: every bridge
+/// param tensor (projected on a random direction), every α, the tick/role
+/// tables, and the memory-vector gradient returned to the expert.
 /// Returns `(name, analytic, fd, rel_err)`; rel uses a 1e-2 floor.
 #[allow(clippy::too_many_arguments)]
-pub fn directional_gradcheck(lm: &GptModel, br: &mut Bridge, toks: &[u32], segs: &[Segment], encs: &[&EncStates],
+pub fn directional_gradcheck(lm: &GptModel, br: &mut Bridge, toks: &[u32], segs: &[Segment], mems: &[&[MemToken]],
              rows: &[usize], tg: &[u32], eps: f32) -> Vec<(String, f64, f64, f64)> {
     let vocab = lm.config.vocab_size.get();
     br.zero_grads().unwrap();
-    let w = forward(lm, br, lm.embed_seq(toks), 0, segs, encs, true).unwrap();
+    let w = forward(lm, br, lm.embed_seq(toks), 0, segs, mems, false, true).unwrap();
     let (lg, _) = lm.logits_rows(&w.h, rows);
     let (_, dl) = cross_entropy_rows(&lg, tg, vocab);
     let mut dh = vec![0.0f32; w.h.len()];
     lm.backward_logits_rows(&w.h, rows, &dl, &mut dh);
-    backward(lm, br, &w, dh, segs, encs, false).unwrap();
+    let d_mem = backward(lm, br, &w, dh, segs, mems, false).unwrap();
     let mut out = Vec::new();
     let mut rng = SimpleRng::new(77);
+    let mut loss_at = |br: &Bridge, mems: &[&[MemToken]]| bridged_loss(lm, br, toks, segs, mems, rows, tg);
     for bi in 0..br.blocks.len() {
         let grads = br.blocks[bi].grads_host();
         for (pi, pname) in ["q", "k", "v", "o"].iter().enumerate() {
@@ -416,25 +518,58 @@ pub fn directional_gradcheck(lm: &GptModel, br: &mut Bridge, toks: &[u32], segs:
                         for (x, du) in p.iter_mut().zip(&u) { *x += sgn * eps * du; }
                     }
                     br.blocks[bi].sync().unwrap();
-                    lp[k] = bridged_loss(lm, br, toks, segs, encs, rows, tg);
+                    lp[k] = loss_at(br, mems);
                     let l = &mut br.blocks[bi].host[pi];
                     if is_bias { l.bias = orig; } else { l.weight = orig; }
                     br.blocks[bi].sync().unwrap();
                 }
                 let fd = (lp[0] - lp[1]) / (2.0 * eps as f64);
-                let rel = (fd - analytic).abs() / fd.abs().max(analytic.abs()).max(1e-2);
-                out.push((format!("b{bi}.{pname}.{}", if is_bias { "b" } else { "W" }), analytic, fd, rel));
+                out.push((format!("b{bi}.{pname}.{}", if is_bias { "b" } else { "W" }), analytic, fd, rel_err(analytic, fd)));
             }
         }
         let a0 = br.blocks[bi].alpha;
         br.blocks[bi].alpha = a0 + eps;
-        let lp = bridged_loss(lm, br, toks, segs, encs, rows, tg);
+        let lp = loss_at(br, mems);
         br.blocks[bi].alpha = a0 - eps;
-        let lm_ = bridged_loss(lm, br, toks, segs, encs, rows, tg);
+        let lm_ = loss_at(br, mems);
         br.blocks[bi].alpha = a0;
         let fd = (lp - lm_) / (2.0 * eps as f64);
         let an = br.blocks[bi].d_alpha as f64;
-        out.push((format!("b{bi}.alpha"), an, fd, (fd - an).abs() / fd.abs().max(an.abs()).max(1e-2)));
+        out.push((format!("b{bi}.alpha"), an, fd, rel_err(an, fd)));
     }
+    // tick / role tables
+    for which in ["tick", "role"] {
+        let g = if which == "tick" { br.mem.d_tick.clone() } else { br.mem.d_role.clone() };
+        let u: Vec<f32> = (0..g.len()).map(|_| rng.next_normal()).collect();
+        let an: f64 = g.iter().zip(&u).map(|(a, b)| (*a as f64) * (*b as f64)).sum();
+        let orig = if which == "tick" { br.mem.tick.clone() } else { br.mem.role.clone() };
+        let mut lp = [0.0f64; 2];
+        for (k, sgn) in [1.0f32, -1.0].iter().enumerate() {
+            let t = if which == "tick" { &mut br.mem.tick } else { &mut br.mem.role };
+            for (x, (o, du)) in t.iter_mut().zip(orig.iter().zip(&u)) { *x = o + sgn * eps * du; }
+            lp[k] = loss_at(br, mems);
+        }
+        if which == "tick" { br.mem.tick = orig; } else { br.mem.role = orig; }
+        let fd = (lp[0] - lp[1]) / (2.0 * eps as f64);
+        out.push((format!("mem.{which}"), an, fd, rel_err(an, fd)));
+    }
+    // gradient handed back to the expert (d loss / d MemToken::vec)
+    let u: Vec<Vec<f32>> = d_mem.iter().map(|g| (0..g.len()).map(|_| rng.next_normal()).collect()).collect();
+    let an: f64 = d_mem.iter().zip(&u).flat_map(|(g, u)| g.iter().zip(u)).map(|(a, b)| (*a as f64) * (*b as f64)).sum();
+    let mut lp = [0.0f64; 2];
+    for (k, sgn) in [1.0f32, -1.0].iter().enumerate() {
+        let pert: Vec<Vec<MemToken>> = mems.iter().zip(&u).map(|(m, uu)| {
+            let e = br.mem.enc_dim;
+            m.iter().enumerate().map(|(i, t)| {
+                let mut t = t.clone();
+                for j in 0..e { t.vec[j] += sgn * eps * uu[i * e + j]; }
+                t
+            }).collect()
+        }).collect();
+        let pr: Vec<&[MemToken]> = pert.iter().map(|v| &v[..]).collect();
+        lp[k] = loss_at(br, &pr);
+    }
+    let fd = (lp[0] - lp[1]) / (2.0 * eps as f64);
+    out.push(("mem.vec(expert)".into(), an, fd, rel_err(an, fd)));
     out
 }
