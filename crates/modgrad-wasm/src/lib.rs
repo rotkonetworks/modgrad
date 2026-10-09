@@ -338,6 +338,47 @@ mod tests {
         );
     }
 
+    /// Golden contract with the website: every brain modgrad.com/play serves
+    /// must load through `load_brain_weights_inner` and reproduce its exported
+    /// reference trace (ticks used + per-tick predictions). Catches field
+    /// renames, init/forward changes and checkpoint-format drift before they
+    /// silently break published weights.
+    #[test]
+    #[ignore = "published references predate fix/brain-open-items (aec2d83: no episodic KV in the \
+                deployed hippocampus; 71d6114: per-tick outer halting). Bisect 2026-10-10: every \
+                earlier merge reproduces all 5 brains (max |Δ| <= 3.4e-5). Re-export references \
+                (and re-measure /play accuracy) before rebuilding the site wasm, then un-ignore."]
+    fn published_brains_reproduce_their_reference_traces() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../modgrad.com/public/models");
+        if !std::path::Path::new(dir).exists() {
+            eprintln!("skip: website models not found at {dir}");
+            return;
+        }
+        let mut checked = 0;
+        for name in ["brain", "brain_small", "brain_large", "brain_xl", "brain_solver"] {
+            let w = std::fs::read_to_string(format!("{dir}/{name}_weights.json"))
+                .unwrap_or_else(|e| panic!("{name}_weights.json: {e}"));
+            let r: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(format!("{dir}/{name}_reference.json")).unwrap()).unwrap();
+            LEARNED_VIN.with(|v| *v.borrow_mut() = None);
+            load_brain_weights_inner(&w).unwrap_or_else(|e| panic!("{name}: {e}"));
+            for (si, sample) in r["samples"].as_array().unwrap().iter().enumerate() {
+                let pixels: Vec<f32> = serde_json::from_value(sample["pixels"].clone()).unwrap();
+                let out = run_brain_pixels_core(&pixels).unwrap();
+                let want_ticks = sample["ticks_used"].as_u64().unwrap() as usize;
+                assert_eq!(out.ticks_used, want_ticks, "{name} sample {si}: ticks_used");
+                for (t, (got, want)) in out.ticks.iter().zip(sample["ticks"].as_array().unwrap()).enumerate() {
+                    let want: Vec<f32> = serde_json::from_value(want["prediction"].clone()).unwrap();
+                    assert_eq!(got.prediction.len(), want.len(), "{name} sample {si} tick {t}: len");
+                    let max = got.prediction.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+                    assert!(max < 1e-3, "{name} sample {si} tick {t}: max |Δprediction| = {max}");
+                }
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 20, "5 brains × 4 reference samples");
+    }
+
     // Loading a brain THEN the planner must fold the planner into the brain's
     // hippocampus slot (not leave it standalone), and navigation must route
     // through `RegionalWeights::plan` — bit-identical to the standalone forward.

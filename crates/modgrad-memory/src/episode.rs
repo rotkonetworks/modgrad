@@ -237,7 +237,13 @@ fn overlap(a: &[u32], b: &[u32]) -> usize {
 }
 
 impl EpisodeStore {
+    /// Panics on an unusable config (zero capacity or index, `index_k`
+    /// outside `1..=index_dim`, `when_rho` outside `[0, 1)`).
     pub fn new(config: StoreConfig) -> Self {
+        assert!(config.capacity > 0, "EpisodeStore: capacity must be > 0");
+        assert!(config.index_k >= 1 && config.index_k <= config.index_dim,
+            "EpisodeStore: index_k ({}) must be in 1..=index_dim ({})", config.index_k, config.index_dim);
+        assert!((0.0..1.0).contains(&config.when_rho), "EpisodeStore: when_rho must be in [0, 1)");
         let dims = [config.what_dim, config.where_dim, config.when_dim, FEELING_DIM];
         let proj = Projection::new(dims, config.index_dim, config.seed);
         let mut rng = SimpleRng::new(config.seed ^ 0xC0_7E87);
