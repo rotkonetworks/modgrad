@@ -22,7 +22,7 @@ use wincode_derive::{SchemaRead, SchemaWrite};
 use crate::config::CtmConfig;
 use crate::weights::{CtmWeights, CtmState};
 use crate::forward::ctm_forward;
-use crate::train::{Ctm, CtmCache, backward_from_activated};
+use crate::train::{Ctm, CtmCache};
 use modgrad_traits::{Brain, LossFn, TokenInput};
 
 /// Merge primitive for connection synapses with multiple incoming
@@ -2184,30 +2184,6 @@ pub struct RegionalOutput {
     pub output_local_sync: Option<Vec<f32>>,
 }
 
-/// GPU-accelerated sync backward scatter: compute d_activations from d_sync gradients.
-///
-/// For each pair i:
-///   d_act[left[i]] += d_sync[i] / sqrt(beta[i]) * activated[right[i]]
-///   d_act[right[i]] += d_sync[i] / sqrt(beta[i]) * activated[left[i]]
-///
-/// Tries GPU atomic scatter first, falls back to CPU.
-fn global_sync_backward(
-    d_sync: &[f32], activated: &[f32], beta: &[f32],
-    left: &[usize], right: &[usize], d_model: usize,
-) -> Vec<f32> {
-    use modgrad_device::backend::{ops, SyncBackwardScatterArgs};
-    let n_pairs = left.len();
-    let left_u32: Vec<u32> = left.iter().map(|&x| x as u32).collect();
-    let right_u32: Vec<u32> = right.iter().map(|&x| x as u32).collect();
-    let mut d_act = vec![0.0f32; d_model];
-    ops::sync_backward_scatter(SyncBackwardScatterArgs {
-        d_sync, pairs_left: &left_u32, pairs_right: &right_u32,
-        activated, beta, d_act: &mut d_act,
-        n_pairs, d_model,
-    }).expect("sync_backward_scatter dispatch");
-    d_act
-}
-
 /// Run the regional CTM forward pass.
 ///
 /// `observation`: raw input [raw_obs_dim].
@@ -2743,6 +2719,418 @@ pub struct OuterTickCache {
     exit_lambda: f32,
     /// Router cache (None when router is off or using fixed connections).
     router_cache: Option<RouterCache>,
+    /// Global sync accumulators AFTER this tick's update (`global_sync =
+    /// alpha / sqrt(beta)`), and BEFORE it (the previous tick's, or the
+    /// incoming state's at tick 0). The reverse needs both for the
+    /// alpha/beta recurrence and the `global_decay` gradient.
+    global_alpha: Vec<f32>,
+    global_alpha_prev: Vec<f32>,
+    global_beta_prev: Vec<f32>,
+    /// Per connection: start index in the observation of the slice
+    /// appended to that connection's input (when `receives_observation`).
+    conn_obs_start: Vec<usize>,
+    /// Frozen-cerebellum override applied to this tick's region outputs.
+    cereb_override: CerebOverride,
+}
+
+/// How a frozen-cerebellum path modified the cerebellum region's OUTPUT
+/// (what connections / global sync read) on one outer tick. The region's
+/// own CTM state is never modified.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CerebOverride {
+    None,
+    /// `region_outputs[idx]` replaced by the frozen model's output.
+    Replaced(usize),
+    /// `region_outputs[idx] += blend · proj_out(cereb_hidden)`.
+    Additive(usize),
+}
+
+/// Per-call context for [`regional_bptt`].
+struct BpttCtx<'a> {
+    /// The raw observation the forward consumed (connections, obs_proj,
+    /// spatial regions).
+    observation: &'a [f32],
+    /// Pre-computed cerebellum hidden state for `CerebOverride::Additive`.
+    cereb_hidden: Option<&'a [f32]>,
+    /// Per region: was the incoming region CTM state (activated, trace)
+    /// exactly `start_activated` / `start_trace`? Only then do the start
+    /// parameters receive the incoming-state gradient; a state carried over
+    /// from an earlier call is truncated (treated as a constant).
+    fresh_state: &'a [bool],
+    /// Per region: were the incoming `region_outputs` (read by tick 0's
+    /// connections / router) exactly `start_activated`?
+    fresh_outputs: &'a [bool],
+}
+
+/// Global-sync update for one outer tick, shared by the cached forwards.
+/// Returns `(global_sync, alpha_prev, beta_prev)`.
+fn global_sync_step(
+    w: &RegionalWeights, all_act: &[f32], alpha: &mut [f32], beta: &mut [f32],
+) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let alpha_prev = alpha.to_vec();
+    let beta_prev = beta.to_vec();
+    for i in 0..w.config.n_global_sync {
+        let l = w.global_sync_left[i];
+        let r = w.global_sync_right[i];
+        if l < all_act.len() && r < all_act.len() {
+            let pw = all_act[l] * all_act[r];
+            let decay = (-w.global_decay[i].clamp(0.0, 15.0)).exp();
+            alpha[i] = decay * alpha[i] + pw;
+            beta[i] = decay * beta[i] + 1.0;
+        }
+    }
+    let gs = (0..w.config.n_global_sync)
+        .map(|i| alpha[i] / beta[i].sqrt().max(1e-8))
+        .collect();
+    (gs, alpha_prev, beta_prev)
+}
+
+/// Full backpropagation-through-time over the OUTER ticks of a cached
+/// regional forward. The single reverse walk behind every untyped regional
+/// training entry point (`RegionalBrain::backward[_with_input_grad]`,
+/// `regional_train_step*`).
+///
+/// Carried backwards from tick t+1 into tick t:
+/// - `d_out_carry[r]`: dL/d(region r's OUTPUT after tick t), from tick t+1's
+///   connection synapses / router sources.
+/// - `d_state_act[r]`, `d_state_trace[r]`: dL/d(region r's CTM state after
+///   tick t), from tick t+1's region BPTT (`d_activated_in` / `d_trace_in`).
+/// - `d_ga`, `d_gb`: dL/d(global alpha / beta after tick t) through the
+///   `alpha_{t+1} = decay·alpha_t + pw`, `beta_{t+1} = decay·beta_t + 1`
+///   recurrence.
+/// - `d_gs_router`: dL/d(global sync after tick t) from tick t+1's router.
+///
+/// After tick 0 the remaining state gradients are credited to the region's
+/// `start_activated` / `start_trace` when the incoming state was the start
+/// state (see [`BpttCtx`]). Weight gradients ACCUMULATE into `grads`;
+/// returns dL/d(observation).
+///
+/// `d_preds` holds one gradient per prediction; when there are fewer
+/// predictions than ticks (the OUTPUT-local head in `forward_cached` emits
+/// only the final tick's) they align with the LAST ticks.
+fn regional_bptt(
+    w: &RegionalWeights,
+    mut tick_caches: Vec<OuterTickCache>,
+    d_preds: &[Vec<f32>],
+    ctx: &BpttCtx<'_>,
+    grads: &mut RegionalGradients,
+) -> Vec<f32> {
+    use modgrad_device::backend::ops;
+    let cfg = &w.config;
+    let n_regions = cfg.regions.len();
+    let n_sync = cfg.n_global_sync;
+    let n_ticks = tick_caches.len();
+    let obs = ctx.observation;
+    let mut d_observation = vec![0.0f32; obs.len()];
+
+    let dims: Vec<usize> = w.regions.iter().map(|r| r.config.d_model).collect();
+    let mut d_out_carry: Vec<Vec<f32>> = dims.iter().map(|&d| vec![0.0f32; d]).collect();
+    let mut d_state_act: Vec<Vec<f32>> = dims.iter().map(|&d| vec![0.0f32; d]).collect();
+    let mut d_state_trace: Vec<Vec<f32>> = w.regions.iter()
+        .map(|r| vec![0.0f32; r.config.d_model * r.config.memory_length]).collect();
+    let mut d_ga = vec![0.0f32; n_sync];
+    let mut d_gb = vec![0.0f32; n_sync];
+    let mut d_gs_router = vec![0.0f32; n_sync];
+
+    let local_region = cfg.output_local_region;
+    let local_head_active = w.output_local_head.is_some() && local_region.is_some();
+    let pred_offset = n_ticks.saturating_sub(d_preds.len());
+    let has_conn: Vec<bool> = (0..n_regions)
+        .map(|r| cfg.connections.iter().any(|c| c.to == r)).collect();
+
+    for t in (0..n_ticks).rev() {
+        let tc = &mut tick_caches[t];
+        let d_logits: Option<&Vec<f32>> =
+            if t >= pred_offset { d_preds.get(t - pred_offset) } else { None };
+
+        // ── 1. Output head ──
+        let mut d_gs = std::mem::replace(&mut d_gs_router, vec![0.0f32; n_sync]);
+        let mut d_local_sync: Option<Vec<f32>> = None;
+        if let Some(dl) = d_logits {
+            if local_head_active {
+                let head = w.output_local_head.as_ref().unwrap();
+                let lr = local_region.unwrap();
+                let sync: Vec<f32> = tc.region_caches[lr].as_ref()
+                    .map(|c| c.final_sync_out().to_vec()).unwrap_or_default();
+                if sync.len() == head.in_dim {
+                    let dw = grads.output_local_head_dw.as_mut().unwrap();
+                    let db = grads.output_local_head_db.as_mut().unwrap();
+                    for i in 0..head.out_dim { db[i] += dl[i]; }
+                    ops::outer_product_acc(dl, &sync, dw, head.out_dim, head.in_dim)
+                        .expect("output_local_head backward: outer_product_acc");
+                    let mut ds = vec![0.0f32; head.in_dim];
+                    ops::matvec_t(dl, &head.weight, &mut ds, head.out_dim, head.in_dim)
+                        .expect("output_local_head backward: matvec_t");
+                    d_local_sync = Some(ds);
+                }
+            } else {
+                let (out_dim, in_dim) = (w.output_proj.out_dim, w.output_proj.in_dim);
+                for i in 0..out_dim { grads.output_proj_db[i] += dl[i]; }
+                ops::outer_product_acc(dl, &tc.global_sync, &mut grads.output_proj_dw, out_dim, in_dim)
+                    .expect("output_proj backward: outer_product_acc");
+                let mut tmp = vec![0.0f32; in_dim];
+                ops::matvec_t(dl, &w.output_proj.weight, &mut tmp, out_dim, in_dim)
+                    .expect("output_proj backward: matvec_t");
+                for i in 0..n_sync.min(in_dim) { d_gs[i] += tmp[i]; }
+            }
+        }
+
+        // ── 2. Global sync: gs = alpha/sqrt(beta), alpha/beta recurrences ──
+        let total = tc.all_activations.len();
+        let mut d_all = vec![0.0f32; total];
+        for i in 0..n_sync {
+            let beta = tc.global_beta[i];
+            let sb = beta.sqrt().max(1e-8);
+            let alpha = tc.global_alpha[i];
+            let da = d_gs[i] / sb + d_ga[i];
+            let db = -0.5 * d_gs[i] * alpha / (sb * sb * sb) + d_gb[i];
+            let (l, r) = (w.global_sync_left[i], w.global_sync_right[i]);
+            if l < total && r < total {
+                d_all[l] += da * tc.all_activations[r];
+                d_all[r] += da * tc.all_activations[l];
+                let p = w.global_decay[i];
+                let decay = (-p.clamp(0.0, 15.0)).exp();
+                if p > 0.0 && p < 15.0 {
+                    grads.global_decay_grad[i] +=
+                        -decay * (da * tc.global_alpha_prev[i] + db * tc.global_beta_prev[i]);
+                }
+                d_ga[i] = decay * da;
+                d_gb[i] = decay * db;
+            } else {
+                // No update this tick: alpha/beta pass through unchanged.
+                d_ga[i] = da;
+                d_gb[i] = db;
+            }
+        }
+
+        // ── 3. Per-region gradient on this tick's OUTPUT ──
+        let mut d_ext: Vec<Vec<f32>> = Vec::with_capacity(n_regions);
+        let mut off = 0;
+        for r in 0..n_regions {
+            let mut v = d_all[off..off + dims[r]].to_vec();
+            for (a, b) in v.iter_mut().zip(&d_out_carry[r]) { *a += b; }
+            d_ext.push(v);
+            off += dims[r];
+        }
+        match tc.cereb_override {
+            CerebOverride::None => {}
+            CerebOverride::Replaced(ci) => {
+                // The frozen model's output replaced the region's: nothing
+                // flows back into the cerebellum CTM through its output.
+                d_ext[ci].iter_mut().for_each(|x| *x = 0.0);
+            }
+            CerebOverride::Additive(ci) => {
+                // out = activated + blend·proj_out(hidden): identity into the
+                // CTM, plus the projection / blend gradients.
+                if let (Some(hidden), Some(proj), Some(dw), Some(db)) = (
+                    ctx.cereb_hidden, &w.cereb_projection,
+                    grads.cereb_proj_out_dw.as_mut(), grads.cereb_proj_out_db.as_mut(),
+                ) {
+                    let blend = w.cereb_blend_logit
+                        .map(|logit| 1.0 / (1.0 + (-logit).exp()))
+                        .unwrap_or(0.1);
+                    let d_cereb = &d_ext[ci];
+                    let scaled: Vec<f32> = d_cereb.iter().map(|&d| d * blend).collect();
+                    proj.backward_out(hidden, &scaled, dw, db);
+                    if w.cereb_blend_logit.is_some() {
+                        if let Some(ref mut bg) = grads.cereb_blend_scale_grad {
+                            let projected = proj.project_out(hidden);
+                            let dot: f32 = d_cereb.iter().zip(&projected).map(|(d, p)| d * p).sum();
+                            *bg += dot * blend * (1.0 - blend);
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 4. Region BPTT (region output == the CTM's final activated) ──
+        let mut d_region_obs: Vec<Vec<f32>> = vec![Vec::new(); n_regions];
+        for r in 0..n_regions {
+            let Some(cache) = tc.region_caches[r].take() else { continue };
+            let mut d_act = std::mem::take(&mut d_ext[r]);
+            for (a, b) in d_act.iter_mut().zip(&d_state_act[r]) { *a += b; }
+            let local = if local_region == Some(r) { d_local_sync.as_deref() } else { None };
+            let res = crate::train::backward_from_activated_bptt(
+                &w.regions[r], &cache, &d_act, Some(&d_state_trace[r]), local);
+            grads.region_grads[r].add_from(&res.grads);
+            d_state_act[r] = res.d_activated_in;
+            d_state_trace[r] = res.d_trace_in;
+            if w.regions[r].config.spatial.is_some() {
+                // Spatial regions attend over the raw observation tokens
+                // (plus a constant positional encoding).
+                for (o, g) in d_observation.iter_mut().zip(&res.d_observation) { *o += g; }
+            } else {
+                d_region_obs[r] = res.d_observation;
+            }
+        }
+
+        // ── 5. Inputs of this tick: router or connections (+ obs_proj) ──
+        let mut next_out_carry: Vec<Vec<f32>> = dims.iter().map(|&d| vec![0.0f32; d]).collect();
+        if let (Some(router), Some(rc), Some(rg)) =
+            (&w.router, &tc.router_cache, &mut grads.router_grads)
+        {
+            let n = router.n_regions;
+            let d = router.config.d_route;
+            rg.scratch_d_routed.fill(0.0);
+            rg.scratch_d_projected.fill(0.0);
+            rg.scratch_d_weights.fill(0.0);
+            rg.scratch_d_logits.fill(0.0);
+            rg.scratch_d_proj_input.fill(0.0);
+
+            for j in 0..n {
+                let d_obs = &d_region_obs[j];
+                if d_obs.is_empty() { continue; }
+                let fr = &router.from_route[j];
+                let routed_j = &rc.routed[j];
+                for i in 0..fr.out_dim.min(d_obs.len()) {
+                    rg.from_route_db[j][i] += d_obs[i];
+                    for k in 0..fr.in_dim.min(routed_j.len()) {
+                        rg.from_route_dw[j][i * fr.in_dim + k] += d_obs[i] * routed_j[k];
+                    }
+                }
+                let base = j * d;
+                for k in 0..d {
+                    for i in 0..fr.out_dim.min(d_obs.len()) {
+                        rg.scratch_d_routed[base + k] += d_obs[i] * fr.weight[i * fr.in_dim + k];
+                    }
+                }
+            }
+            for j in 0..n {
+                let rb = j * d;
+                for &i in &rc.selected[j] {
+                    let wij = rc.weights[i * n + j];
+                    let pb = i * d;
+                    for dd in 0..d {
+                        rg.scratch_d_projected[pb + dd] += wij * rg.scratch_d_routed[rb + dd];
+                    }
+                    let mut dw = 0.0f32;
+                    for dd in 0..d {
+                        dw += rg.scratch_d_routed[rb + dd] * rc.projected_sources[i][dd];
+                    }
+                    rg.scratch_d_weights[i * n + j] = dw;
+                }
+            }
+            for i in 0..n {
+                let tr = &router.to_route[i];
+                let src_in = &rc.region_outputs[i];
+                let pb = i * d;
+                for oi in 0..tr.out_dim.min(d) {
+                    rg.to_route_db[i][oi] += rg.scratch_d_projected[pb + oi];
+                    for k in 0..tr.in_dim.min(src_in.len()) {
+                        rg.to_route_dw[i][oi * tr.in_dim + k] +=
+                            rg.scratch_d_projected[pb + oi] * src_in[k];
+                    }
+                }
+                // Sources are the PREVIOUS tick's region outputs.
+                let carry = &mut next_out_carry[i];
+                for k in 0..tr.in_dim.min(carry.len()) {
+                    for oi in 0..tr.out_dim.min(d) {
+                        carry[k] += rg.scratch_d_projected[pb + oi] * tr.weight[oi * tr.in_dim + k];
+                    }
+                }
+            }
+            for j in 0..n {
+                let mut wdw_sum = 0.0f32;
+                for &i in &rc.selected[j] {
+                    wdw_sum += rc.weights[i * n + j] * rg.scratch_d_weights[i * n + j];
+                }
+                for &i in &rc.selected[j] {
+                    let wij = rc.weights[i * n + j];
+                    rg.scratch_d_logits[i * n + j] = wij * (rg.scratch_d_weights[i * n + j] - wdw_sum);
+                }
+            }
+            let rp = &router.route_proj;
+            let n_sq = n * n;
+            for i in 0..n_sq.min(rp.out_dim) {
+                rg.route_proj_db[i] += rg.scratch_d_logits[i];
+                for j in 0..rp.in_dim.min(rc.proj_input.len()) {
+                    rg.route_proj_dw[i * rp.in_dim + j] += rg.scratch_d_logits[i] * rc.proj_input[j];
+                }
+            }
+            for j in 0..rp.in_dim {
+                for i in 0..n_sq.min(rp.out_dim) {
+                    rg.scratch_d_proj_input[j] += rg.scratch_d_logits[i] * rp.weight[i * rp.in_dim + j];
+                }
+            }
+            // route_proj input = [global_sync (previous tick) | tick_embed].
+            let t_idx = t.min(router.max_ticks - 1);
+            let t_dim = router.config.tick_embed_dim;
+            let n_sync_in = rp.in_dim.saturating_sub(t_dim);
+            for k in 0..t_dim {
+                let idx = n_sync_in + k;
+                if idx < rg.scratch_d_proj_input.len() {
+                    rg.tick_embed_grad[t_idx * t_dim + k] += rg.scratch_d_proj_input[idx];
+                }
+            }
+            for k in 0..n_sync_in.min(n_sync) {
+                d_gs_router[k] = rg.scratch_d_proj_input[k];
+            }
+        } else {
+            for (ci, conn) in cfg.connections.iter().enumerate() {
+                let d_y = &d_region_obs[conn.to];
+                if d_y.is_empty() { continue; }
+                let syn = &w.connection_synapses[ci];
+                let Some(src) = tc.connection_inputs.get(ci) else { continue };
+                let d_syn_out: Vec<f32> = d_y.iter().copied()
+                    .chain(std::iter::repeat(0.0)).take(syn.out_dim).collect();
+                for i in 0..syn.out_dim { grads.connection_db[ci][i] += d_syn_out[i]; }
+                let mut padded = vec![0.0f32; syn.in_dim];
+                let n_src = src.len().min(syn.in_dim);
+                padded[..n_src].copy_from_slice(&src[..n_src]);
+                ops::outer_product_acc(&d_syn_out, &padded, &mut grads.connection_dw[ci],
+                    syn.out_dim, syn.in_dim)
+                    .expect("connection backward: outer_product_acc");
+                let mut d_src = vec![0.0f32; syn.in_dim];
+                ops::matvec_t(&d_syn_out, &syn.weight, &mut d_src, syn.out_dim, syn.in_dim)
+                    .expect("connection backward: matvec_t");
+                // Sources are the PREVIOUS tick's region outputs.
+                let mut so = 0;
+                for &from in &conn.from {
+                    let dd = dims[from];
+                    for k in 0..dd.min(d_src.len().saturating_sub(so)) {
+                        next_out_carry[from][k] += d_src[so + k];
+                    }
+                    so += dd;
+                }
+                if conn.receives_observation {
+                    let start = tc.conn_obs_start.get(ci).copied().unwrap_or(0);
+                    let n_tail = n_src.saturating_sub(so);
+                    for j in 0..n_tail {
+                        if let Some(o) = d_observation.get_mut(start + j) { *o += d_src[so + j]; }
+                    }
+                }
+            }
+            // Regions with no incoming connection read obs_proj(observation).
+            for r in 0..n_regions {
+                if has_conn[r] || d_region_obs[r].is_empty() { continue; }
+                let (out_dim, in_dim) = (w.obs_proj.out_dim, w.obs_proj.in_dim);
+                if in_dim != obs.len() { continue; }
+                let d_y: Vec<f32> = d_region_obs[r].iter().copied()
+                    .chain(std::iter::repeat(0.0)).take(out_dim).collect();
+                for i in 0..out_dim { grads.obs_proj_db[i] += d_y[i]; }
+                ops::outer_product_acc(&d_y, obs, &mut grads.obs_proj_dw, out_dim, in_dim)
+                    .expect("obs_proj backward: outer_product_acc");
+                let mut d_x = vec![0.0f32; in_dim];
+                ops::matvec_t(&d_y, &w.obs_proj.weight, &mut d_x, out_dim, in_dim)
+                    .expect("obs_proj backward: matvec_t");
+                for (o, g) in d_observation.iter_mut().zip(&d_x) { *o += g; }
+            }
+        }
+        d_out_carry = next_out_carry;
+    }
+
+    // ── 6. Incoming state → start parameters (only if it WAS the start) ──
+    for r in 0..n_regions {
+        let g = &mut grads.region_grads[r];
+        if ctx.fresh_outputs.get(r).copied().unwrap_or(false) {
+            for (a, b) in g.d_start_activated.iter_mut().zip(&d_out_carry[r]) { *a += b; }
+        }
+        if ctx.fresh_state.get(r).copied().unwrap_or(false) {
+            for (a, b) in g.d_start_activated.iter_mut().zip(&d_state_act[r]) { *a += b; }
+            for (a, b) in g.d_start_trace.iter_mut().zip(&d_state_trace[r]) { *a += b; }
+        }
+    }
+    d_observation
 }
 
 /// Gradients for the entire RegionalCtm.
@@ -3370,551 +3758,21 @@ pub fn apply_aux_gradients(
 
 /// One training step: forward all outer ticks, compute loss, backward.
 ///
-/// Uses outer-tick-level BPTT: gradients flow from output_proj through
-/// global sync to region activations, then through connection synapses
-/// to source regions.
+/// Full outer-tick BPTT (see `regional_bptt`): gradients flow through
+/// global sync and its recurrence, through connection synapses into the
+/// previous tick's source regions, and through each region's carried CTM
+/// state, back to the start parameters. Gradients ACCUMULATE into `grads`.
 ///
-/// Returns (loss, predicted_class, d_observation).
-/// d_observation can be used to compute embedding gradients.
+/// Returns (loss, predicted_class).
 pub fn regional_train_step(
     w: &RegionalWeights,
     grads: &mut RegionalGradients,
     observation: &[f32],
     target: usize,
 ) -> (f32, usize) {
-    let cfg = &w.config;
-    let n_regions = cfg.regions.len();
-    let n_sync = cfg.n_global_sync;
-
-    // ── Forward with caching ──
-    let obs_projected = w.obs_proj.forward(observation);
-
-    let mut state = RegionalState::new(w);
-    // Persistent per-region explicit state (survives across outer ticks)
-    let mut region_explicit_states: Vec<_> = w.regions.iter()
-        .map(|rw| Ctm::init_state(rw))
-        .collect();
-    let mut tick_caches = Vec::with_capacity(cfg.outer_ticks);
-
-    for outer_tick in 0..cfg.outer_ticks {
-        let mut region_obs: Vec<Vec<f32>> = vec![Vec::new(); n_regions];
-        let mut connection_inputs: Vec<Vec<f32>> = Vec::with_capacity(cfg.connections.len());
-        let mut router_cache: Option<RouterCache> = None;
-
-        if let Some(ref router) = w.router {
-            // MoS router: compute global sync from current state, route dynamically
-            let gs: Vec<f32> = (0..n_sync)
-                .map(|i| state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8))
-                .collect();
-            let (routed, cache) = router.forward(
-                outer_tick, &gs, &state.region_outputs, true,
-            );
-            router_cache = Some(cache);
-            for r in 0..n_regions {
-                region_obs[r] = routed[r].clone();
-            }
-        } else {
-            // Fixed connections
-            for (ci, conn) in cfg.connections.iter().enumerate() {
-                let mut src = Vec::new();
-                for &from_idx in &conn.from {
-                    src.extend_from_slice(&state.region_outputs[from_idx]);
-                }
-                if conn.receives_observation {
-                    src.extend_from_slice(observation);
-                }
-                connection_inputs.push(src.clone());
-                let projected = w.connection_synapses[ci].forward(&src);
-                merge_into_region_obs(&mut region_obs[conn.to], projected);
-            }
-            for r in 0..n_regions {
-                if region_obs[r].is_empty() {
-                    region_obs[r] = obs_projected.clone();
-                }
-            }
-        }
-
-        // Run each region with caching for BPTT (state persists across outer ticks)
-        let mut region_caches: Vec<Option<CtmCache>> = Vec::with_capacity(n_regions);
-        for r in 0..n_regions {
-            // Spatial region: cache-forward over the RAW `n × rd` observation
-            // (the same tokens the forward pass attends over), so the cached
-            // backward threads gradients through per-token attention. Flat
-            // region: legacy single-token path over the merged d_input obs.
-            let input = match w.regions[r].config.spatial {
-                Some((n_tok, rd)) => TokenInput {
-                    tokens: observation.to_vec(),
-                    n_tokens: n_tok,
-                    token_dim: rd,
-                },
-                None => {
-                    let d_input = w.regions[r].config.d_input;
-                    TokenInput {
-                        tokens: region_obs[r].clone(),
-                        n_tokens: 1,
-                        token_dim: d_input,
-                    }
-                }
-            };
-            let region_state = std::mem::replace(
-                &mut region_explicit_states[r],
-                Ctm::init_state(&w.regions[r]),
-            );
-            let (_output, new_state, cache) = Ctm::forward_cached(
-                &w.regions[r], region_state, &input,
-            );
-            state.region_outputs[r] = new_state.activated.clone();
-            region_explicit_states[r] = new_state;
-            region_caches.push(Some(cache));
-        }
-
-        // Global sync
-        let mut all_activations = Vec::new();
-        for r in 0..n_regions {
-            all_activations.extend_from_slice(&state.region_outputs[r]);
-        }
-
-        for i in 0..n_sync {
-            let l = w.global_sync_left[i];
-            let r = w.global_sync_right[i];
-            if l < all_activations.len() && r < all_activations.len() {
-                let pw = all_activations[l] * all_activations[r];
-                let decay = (-w.global_decay[i].clamp(0.0, 15.0)).exp();
-                state.global_alpha[i] = decay * state.global_alpha[i] + pw;
-                state.global_beta[i] = decay * state.global_beta[i] + 1.0;
-            }
-        }
-
-        let global_sync: Vec<f32> = (0..n_sync)
-            .map(|i| state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8))
-            .collect();
-
-        // Outer exit gate
-        let (exit_gate_cache, exit_lambda) = if let Some(ref gate) = w.outer_exit_gate {
-            let (logit, cache) = crate::train::linear_forward_cached(gate, &global_sync);
-            let lambda = 1.0 / (1.0 + (-logit[0]).exp());
-            (Some(cache), lambda)
-        } else {
-            (None, 0.0)
-        };
-
-        tick_caches.push(OuterTickCache {
-            region_obs,
-            region_activated: state.region_outputs.clone(),
-            region_caches,
-            all_activations,
-            global_sync: global_sync.clone(),
-            global_beta: state.global_beta.clone(),
-            connection_inputs,
-            exit_gate_cache,
-            exit_lambda,
-            router_cache,
-        });
-    }
-
-    // ── Loss: imagination (default) ──
-    // When the OUTPUT-local move head is enabled, predictions are read
-    // DIRECTLY from the local region's own per-tick sync_out (bypassing the
-    // global-sync pooling). Otherwise the legacy global-sync output_proj.
-    let local_region = cfg.output_local_region;
-    let predictions: Vec<Vec<f32>> = match (&w.output_local_head, local_region) {
-        (Some(head), Some(lr)) => tick_caches.iter()
-            .map(|tc| {
-                let sync = tc.region_caches[lr].as_ref()
-                    .map(|c| c.final_sync_out())
-                    .unwrap_or(&[]);
-                head.forward(sync)
-            })
-            .collect(),
-        _ => tick_caches.iter()
-            .map(|tc| w.output_proj.forward(&tc.global_sync))
-            .collect(),
-    };
-    let pred_class = predictions.last().unwrap().iter().enumerate()
-        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
-        .map(|(i, _)| i).unwrap_or(0);
-
-    let default_imagination = crate::loss::ImaginationLoss::default();
-    let certainties: Vec<[f32; 2]> = predictions.iter().map(|p| {
-        let c = compute_certainty(p);
-        [1.0 - c, c]
-    }).collect();
-
-    let (loss, d_per_tick) = {
-        let (loss, d_preds) = default_imagination.compute(&predictions, &certainties, &target);
-
-        if let Some(ref gate) = w.outer_exit_gate {
-            let lambdas: Vec<f32> = tick_caches.iter().map(|tc| tc.exit_lambda).collect();
-            let beta = cfg.exit_strategy.beta();
-            let (_exit_loss, _exit_d_preds, d_lambdas) = crate::train::adaptive_exit_loss(
-                &predictions, &lambdas, target, beta);
-
-            // Scratch lifted out of the exit-gate loop; gate.in_dim is
-            // fixed, one buffer serves every tick.
-            let mut d_gate_in_scratch = vec![0.0f32; gate.in_dim];
-            for (t, d_lambda) in d_lambdas.iter().enumerate() {
-                if let Some(ref cache) = tick_caches[t].exit_gate_cache {
-                    let gw = grads.outer_exit_gate_dw.as_mut().unwrap();
-                    let gb = grads.outer_exit_gate_db.as_mut().unwrap();
-                    crate::train::linear_backward(
-                        gate, &[*d_lambda], cache, gw, gb,
-                        &mut d_gate_in_scratch);
-                }
-            }
-        }
-
-        (loss, d_preds)
-    };
-
-    // ── Backward through ALL outer ticks ──
-    let add = |d: &mut [f32], s: &[f32]| {
-        for (d, s) in d.iter_mut().zip(s) { *d += s; }
-    };
-
-    // Router source-feedback carry: the router at tick t reads the PREVIOUS
-    // tick's region_outputs, so the backward gradient into those sources
-    // must land on tick t-1's d_region_activated (we iterate ticks in
-    // reverse, so t-1 fires AFTER tick t in this loop). Seeded to zeros;
-    // consumed-and-zeroed at each iteration.
-    let mut d_region_activated_carry: Vec<Vec<f32>> = (0..n_regions)
-        .map(|r| vec![0.0f32; w.regions[r].config.d_model])
-        .collect();
-
-    // OUTPUT-local head backward path: accumulate into d_region_activated[lr]
-    // (computed below per-tick). The global-sync path is skipped when the
-    // local head supplies the prediction, since global_sync never fed it.
-    let local_head_active = w.output_local_head.is_some() && local_region.is_some();
-
-    for (t, mut tc) in tick_caches.into_iter().enumerate().rev() {
-        let d_logits = &d_per_tick[t];
-
-        // Per-region d on the LOCAL region's final activated, from the
-        // OUTPUT-local move head backward. Computed before the global scatter
-        // so it can be folded into d_region_activated[lr].
-        let local_d_activated: Option<(usize, Vec<f32>)> = if local_head_active {
-            let head = w.output_local_head.as_ref().unwrap();
-            let lr = local_region.unwrap();
-            let (out_dim, in_dim) = (head.out_dim, head.in_dim);
-            // sync_out fed to the head this tick.
-            let sync = tc.region_caches[lr].as_ref()
-                .map(|c| c.final_sync_out().to_vec())
-                .unwrap_or_default();
-            let dw = grads.output_local_head_dw.as_mut().unwrap();
-            let db = grads.output_local_head_db.as_mut().unwrap();
-            for i in 0..out_dim { db[i] += d_logits[i]; }
-            modgrad_device::backend::ops::outer_product_acc(
-                d_logits, &sync, dw, out_dim, in_dim,
-            ).expect("output_local_head backward: outer_product_acc dispatch");
-            let mut d_sync_out = vec![0.0f32; in_dim];
-            modgrad_device::backend::ops::matvec_t(
-                d_logits, &head.weight, &mut d_sync_out, out_dim, in_dim,
-            ).expect("output_local_head backward: matvec_t dispatch");
-            // d_sync_out → d_activated for the local region's final tick.
-            let d_act = tc.region_caches[lr].as_ref()
-                .map(|c| c.final_sync_out_backward(&w.regions[lr], &d_sync_out))
-                .unwrap_or_else(|| vec![0.0f32; w.regions[lr].config.d_model]);
-            Some((lr, d_act))
-        } else {
-            None
-        };
-
-        // Output proj backward (global-sync path) — skipped when the local
-        // head supplied the prediction (global_sync had no role then).
-        let out_dim = w.output_proj.out_dim;
-        let in_dim = w.output_proj.in_dim;
-        let mut d_global_sync = vec![0.0f32; in_dim];
-        if !local_head_active {
-            // Bias grad — trivial elementwise, no Op variant worth it.
-            for i in 0..out_dim { grads.output_proj_db[i] += d_logits[i]; }
-            // Weight grad (outer product accumulate) + input grad (matvec_t)
-            // through the Backend registry — output-projection backward now
-            // matches the dispatch pattern used in `linear_backward`.
-            modgrad_device::backend::ops::outer_product_acc(
-                d_logits, &tc.global_sync, &mut grads.output_proj_dw,
-                out_dim, in_dim,
-            ).expect("output_proj backward: outer_product_acc dispatch");
-            modgrad_device::backend::ops::matvec_t(
-                d_logits, &w.output_proj.weight, &mut d_global_sync,
-                out_dim, in_dim,
-            ).expect("output_proj backward: matvec_t dispatch");
-        }
-
-        // Global sync backward → d_all_activations (GPU-accelerated).
-        // d_global_sync is all-zero when the local head is active, so this
-        // contributes nothing then; the local-head d_activated is added below.
-        let total_act_dim = tc.all_activations.len();
-        let d_all_activations = global_sync_backward(
-            &d_global_sync, &tc.all_activations, &tc.global_beta,
-            &w.global_sync_left, &w.global_sync_right, total_act_dim,
-        );
-
-        // Scatter to per-region, adding the router source-feedback carry
-        // from the NEXT tick (which wrote into this tick's region_outputs).
-        let mut offset = 0;
-        let mut d_region_activated: Vec<Vec<f32>> = Vec::with_capacity(n_regions);
-        for r in 0..n_regions {
-            let dim = w.regions[r].config.d_model;
-            let mut row = d_all_activations[offset..offset + dim].to_vec();
-            let carry = &d_region_activated_carry[r];
-            for k in 0..dim.min(carry.len()) {
-                row[k] += carry[k];
-            }
-            d_region_activated.push(row);
-            offset += dim;
-        }
-        // Fold in the OUTPUT-local move head's gradient on the local region's
-        // final activated state (from its sync_out backward). This is what
-        // makes the move-head gradient flow into the region that attends over
-        // the maze, instead of through the global-sync pooling.
-        if let Some((lr, d_act)) = local_d_activated {
-            let row = &mut d_region_activated[lr];
-            for k in 0..row.len().min(d_act.len()) { row[k] += d_act[k]; }
-        }
-        // Reset the carry; the router-backward below will repopulate it
-        // for this tick's sources (feeding tick t-1 on the next iteration).
-        for r in 0..n_regions {
-            for v in d_region_activated_carry[r].iter_mut() { *v = 0.0; }
-        }
-
-        // Per-region inner-tick BPTT → get d_observation for each region
-        let mut d_region_obs: Vec<Vec<f32>> = vec![Vec::new(); n_regions];
-        for r in 0..n_regions {
-            if let Some(cache) = tc.region_caches[r].take() {
-                let result = backward_from_activated(&w.regions[r], &cache, &d_region_activated[r]);
-                // Accumulate weight gradients
-                let dst = &mut grads.region_grads[r];
-                add(&mut dst.nlm_s1_w, &result.grads.nlm_s1_w);
-                add(&mut dst.nlm_s1_b, &result.grads.nlm_s1_b);
-                if let (Some(dw), Some(sw)) = (&mut dst.nlm_s2_w, &result.grads.nlm_s2_w) {
-                    add(dw, sw);
-                }
-                if let (Some(db), Some(sb)) = (&mut dst.nlm_s2_b, &result.grads.nlm_s2_b) {
-                    add(db, sb);
-                }
-                add(&mut dst.d_start_activated, &result.grads.d_start_activated);
-                add(&mut dst.d_start_trace, &result.grads.d_start_trace);
-                add(&mut dst.kv_proj_w, &result.grads.kv_proj_w);
-                add(&mut dst.kv_proj_b, &result.grads.kv_proj_b);
-                add(&mut dst.q_proj_w, &result.grads.q_proj_w);
-                add(&mut dst.q_proj_b, &result.grads.q_proj_b);
-                add(&mut dst.mha_in_w, &result.grads.mha_in_w);
-                add(&mut dst.mha_in_b, &result.grads.mha_in_b);
-                add(&mut dst.mha_out_w, &result.grads.mha_out_w);
-                add(&mut dst.mha_out_b, &result.grads.mha_out_b);
-                add(&mut dst.out_proj_w, &result.grads.out_proj_w);
-                add(&mut dst.out_proj_b, &result.grads.out_proj_b);
-                // U-Net grads — same outer-merge gap as the resident
-                // path used to have. `backward_from_activated`
-                // populates `result.grads.unet` correctly; it just
-                // wasn't being copied across to the outer accumulator.
-                dst.unet.add_from(&result.grads.unet);
-                // Store d_observation for connection synapse backward.
-                // A spatial region attends over the RAW maze observation and
-                // ignores its incoming connections (v1), so its d_observation
-                // is gradient w.r.t. raw input pixels (no params there) —
-                // leave d_region_obs empty so the connection backward skips it.
-                if w.regions[r].config.spatial.is_none() {
-                    d_region_obs[r] = result.d_observation;
-                }
-            }
-        }
-
-        // Backward through routing: router or fixed connections
-        if let (Some(router), Some(rc), Some(rg)) =
-            (&w.router, &tc.router_cache, &mut grads.router_grads)
-        {
-            // Router backward: d_region_obs → from_route → weighted sum → to_route → route_proj
-            let n = router.n_regions;
-            let d = router.config.d_route;
-
-            // Scratch reuse: buffers live on RouterGradients (same lifetime
-            // as the gradients). Zero them instead of re-allocating. Flat
-            // layout: `d_routed[j][k]` → `d_routed[j * d + k]`,
-            // `d_projected[i][dd]` → `d_projected[i * d + dd]`.
-            rg.scratch_d_routed.fill(0.0);
-            rg.scratch_d_projected.fill(0.0);
-            rg.scratch_d_weights.fill(0.0);
-            rg.scratch_d_logits.fill(0.0);
-            rg.scratch_d_proj_input.fill(0.0);
-
-            // Per-destination: backprop through from_route Linear
-            // Bug 1 fix: use cached `rc.routed[j]` as the Linear input for dW.
-            for j in 0..n {
-                let d_obs = &d_region_obs[j];
-                if d_obs.is_empty() { continue; }
-                let fr = &router.from_route[j];
-                let routed_j = &rc.routed[j];
-                // from_route backward: d_obs → dW, db, d_input
-                for i in 0..fr.out_dim.min(d_obs.len()) {
-                    rg.from_route_db[j][i] += d_obs[i];
-                    for k in 0..fr.in_dim.min(routed_j.len()) {
-                        rg.from_route_dw[j][i * fr.in_dim + k] += d_obs[i] * routed_j[k];
-                    }
-                }
-                // d_routed = W^T @ d_obs
-                let base = j * d;
-                for k in 0..d {
-                    for i in 0..fr.out_dim.min(d_obs.len()) {
-                        rg.scratch_d_routed[base + k] += d_obs[i] * fr.weight[i * fr.in_dim + k];
-                    }
-                }
-            }
-
-            // Backprop through weighted sum and softmax → d_projected_sources, d_weights
-            for j in 0..n {
-                let rb = j * d;
-                for &i in &rc.selected[j] {
-                    let wij = rc.weights[i * n + j];
-                    let pb = i * d;
-                    // d_projected[i] += wij * d_routed[j]
-                    for dd in 0..d {
-                        rg.scratch_d_projected[pb + dd] += wij * rg.scratch_d_routed[rb + dd];
-                    }
-                    // d_weight[i,j] = dot(d_routed[j], projected_sources[i])
-                    let mut dw = 0.0f32;
-                    for dd in 0..d {
-                        dw += rg.scratch_d_routed[rb + dd] * rc.projected_sources[i][dd];
-                    }
-                    rg.scratch_d_weights[i * n + j] = dw;
-                }
-            }
-
-            // Backprop through to_route: d_projected → dW, db, and source feedback.
-            // Bug 2 fix: compute to_route weight gradients using cached region_outputs[i].
-            // Bug 3 fix: route the source-feedback into d_region_activated_carry so
-            // it lands on the PREVIOUS tick (which supplied these region outputs).
-            for i in 0..n {
-                let tr = &router.to_route[i];
-                let src_in = &rc.region_outputs[i];
-                let pb = i * d;
-                for oi in 0..tr.out_dim.min(d) {
-                    rg.to_route_db[i][oi] += rg.scratch_d_projected[pb + oi];
-                    for k in 0..tr.in_dim.min(src_in.len()) {
-                        rg.to_route_dw[i][oi * tr.in_dim + k] +=
-                            rg.scratch_d_projected[pb + oi] * src_in[k];
-                    }
-                }
-                // Source-feedback gradient: contributes to tick t-1's
-                // region activated (the router at tick t read region_outputs
-                // updated by tick t-1's region forward).
-                let carry = &mut d_region_activated_carry[i];
-                for k in 0..tr.in_dim.min(carry.len()) {
-                    for oi in 0..tr.out_dim.min(d) {
-                        carry[k] += rg.scratch_d_projected[pb + oi] * tr.weight[oi * tr.in_dim + k];
-                    }
-                }
-            }
-
-            // Softmax backward → d_logits
-            for j in 0..n {
-                // Only selected entries contribute
-                let mut wdw_sum = 0.0f32;
-                for &i in &rc.selected[j] {
-                    wdw_sum += rc.weights[i * n + j] * rg.scratch_d_weights[i * n + j];
-                }
-                for &i in &rc.selected[j] {
-                    let wij = rc.weights[i * n + j];
-                    rg.scratch_d_logits[i * n + j] = wij * (rg.scratch_d_weights[i * n + j] - wdw_sum);
-                }
-            }
-
-            // route_proj backward: d_logits → dW, db, d_input
-            let rp = &router.route_proj;
-            let n_sq = n * n;
-            for i in 0..n_sq.min(rp.out_dim) {
-                rg.route_proj_db[i] += rg.scratch_d_logits[i];
-                for j in 0..rp.in_dim.min(rc.proj_input.len()) {
-                    rg.route_proj_dw[i * rp.in_dim + j] += rg.scratch_d_logits[i] * rc.proj_input[j];
-                }
-            }
-
-            // Bug 4 fix: propagate d_logits back through route_proj's input
-            // (W^T @ d_logits). Split the d_input into [d_global_sync, d_tick_embed]
-            // and accumulate the tick-embedding tail into `tick_embed_grad`.
-            // The global-sync half is not wired further here (sync pairs are
-            // index-based; a backward path through them is a separate commit).
-            for j in 0..rp.in_dim {
-                for i in 0..n_sq.min(rp.out_dim) {
-                    rg.scratch_d_proj_input[j] += rg.scratch_d_logits[i] * rp.weight[i * rp.in_dim + j];
-                }
-            }
-            let t_idx = t.min(router.max_ticks - 1);
-            let t_dim = router.config.tick_embed_dim;
-            let n_sync_grad = rp.in_dim.saturating_sub(t_dim);
-            for k in 0..t_dim {
-                let idx = n_sync_grad + k;
-                if idx < rg.scratch_d_proj_input.len() {
-                    rg.tick_embed_grad[t_idx * t_dim + k] += rg.scratch_d_proj_input[idx];
-                }
-            }
-            // TODO(future): scratch_d_proj_input[..n_sync_grad] is d_global_sync —
-            // add a backward path through the global-sync pairs.
-        } else {
-            // Fixed connection synapse backward.
-            //
-            // Ports the fused inline linear-backward to two dispatched
-            // ops (outer_product_acc for dw, matvec_t for d_src). The
-            // `src_input` slice can be shorter than `syn.in_dim`; zero-
-            // padding preserves the original `.min(src_input.len())`
-            // semantics because any padded column contributes
-            // `d_syn_out[i] * 0 = 0` to the weight update — identical
-            // math, one dispatched op each.
-            for (ci, conn) in cfg.connections.iter().enumerate().rev() {
-                let d_obs = &d_region_obs[conn.to];
-                let syn = &w.connection_synapses[ci];
-                let src_input = &tc.connection_inputs[ci];
-
-                let d_syn_out: Vec<f32> = d_obs.iter().take(syn.out_dim).copied()
-                    .chain(std::iter::repeat(0.0)).take(syn.out_dim).collect();
-
-                // Bias grad — elementwise, no Op variant worth it.
-                for i in 0..syn.out_dim { grads.connection_db[ci][i] += d_syn_out[i]; }
-
-                let padded_src: Vec<f32> = if src_input.len() >= syn.in_dim {
-                    src_input[..syn.in_dim].to_vec()
-                } else {
-                    let mut v = vec![0.0f32; syn.in_dim];
-                    v[..src_input.len()].copy_from_slice(src_input);
-                    v
-                };
-
-                modgrad_device::backend::ops::outer_product_acc(
-                    &d_syn_out, &padded_src, &mut grads.connection_dw[ci],
-                    syn.out_dim, syn.in_dim,
-                ).expect("connection_synapse backward: outer_product_acc dispatch");
-
-                let mut d_src = vec![0.0f32; syn.in_dim];
-                modgrad_device::backend::ops::matvec_t(
-                    &d_syn_out, &syn.weight, &mut d_src,
-                    syn.out_dim, syn.in_dim,
-                ).expect("connection_synapse backward: matvec_t dispatch");
-
-                let mut src_offset = 0;
-                for &from_idx in &conn.from {
-                    let dim = w.regions[from_idx].config.d_model;
-                    for k in 0..dim.min(d_src.len() - src_offset) {
-                        d_region_activated[from_idx][k] += d_src[src_offset + k];
-                    }
-                    src_offset += dim;
-                }
-            }
-        }
-    }
-
-    // After the outermost `.rev()` iteration (tick 0), the router source-
-    // feedback carry holds the gradient that should flow back into the
-    // region_outputs consumed by the tick-0 forward — which are literally
-    // `w.regions[r].start_activated`. No next iteration exists to absorb
-    // it, so drain it into each region's `d_start_activated` accumulator.
-    for i in 0..n_regions {
-        let carry = &d_region_activated_carry[i];
-        let dst = &mut grads.region_grads[i].d_start_activated;
-        for k in 0..dst.len().min(carry.len()) {
-            dst[k] += carry[k];
-        }
-    }
-
-    (loss, pred_class)
+    let (loss, pred, _d_obs) =
+        regional_train_step_inner(w, grads, observation, target, None, None, None);
+    (loss, pred)
 }
 
 /// Like regional_train_step but also returns d_observation for embedding gradients.
@@ -4010,21 +3868,19 @@ fn regional_train_step_inner(
     let cfg = &w.config;
     let n_regions = cfg.regions.len();
     let n_sync = cfg.n_global_sync;
-    let obs_dim = cfg.raw_obs_dim;
     let cereb_idx = cfg.region_names.iter()
         .position(|n| n.contains("cerebellum"))
         .unwrap_or(4);
 
     // ── Forward with caching ──
-    // Pre-allocated buffers for the hot loop. obs_projected is computed once,
-    // global_sync and all_activations are reused across ticks.
     let mut obs_projected = vec![0.0f32; w.obs_proj.out_dim];
     w.obs_proj.forward_into(observation, &mut obs_projected);
 
     let total_neurons: usize = cfg.regions.iter().map(|r| r.d_model).sum();
-    let mut gs_buf = vec![0.0f32; n_sync];
     let mut all_act_buf = vec![0.0f32; total_neurons];
 
+    // Fresh per-sample state: region outputs and CTM states start at the
+    // start parameters (so the backward credits them).
     let mut state = RegionalState::new(w);
     let mut region_explicit_states: Vec<_> = w.regions.iter()
         .map(|rw| Ctm::init_state(rw))
@@ -4037,12 +3893,11 @@ fn regional_train_step_inner(
         let mut router_cache: Option<RouterCache> = None;
 
         if let Some(ref router) = w.router {
-            // Compute global sync into pre-allocated buffer
-            for i in 0..n_sync {
-                gs_buf[i] = state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8);
-            }
+            let gs: Vec<f32> = (0..n_sync)
+                .map(|i| state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8))
+                .collect();
             let (routed, cache) = router.forward(
-                outer_tick, &gs_buf, &state.region_outputs, true,
+                outer_tick, &gs, &state.region_outputs, true,
             );
             router_cache = Some(cache);
             for r in 0..n_regions {
@@ -4087,10 +3942,13 @@ fn regional_train_step_inner(
                     }
                 }
             };
-            let region_state = std::mem::replace(
+            let mut region_state = std::mem::replace(
                 &mut region_explicit_states[r],
                 Ctm::init_state(&w.regions[r]),
             );
+            // Sync accumulators restart every outer tick, exactly as in the
+            // inference forward (`ctm_forward`) and the typed forwards.
+            region_state.reset_sync(&w.regions[r]);
             let (_output, new_state, cache) = Ctm::forward_cached(
                 &w.regions[r], region_state, &input,
             );
@@ -4100,27 +3958,24 @@ fn regional_train_step_inner(
         }
 
         // Override cerebellum region with frozen model output.
+        let mut cereb_override = CerebOverride::None;
         if let Some(hidden) = cereb_hidden {
-            // Cache path: project pre-computed LLM hidden state → cortex dim.
-            // ADDITIVE: blend with CTM cerebellum output, don't replace.
-            // The CTM cerebellum still runs and provides its own signal.
-            // The frozen model's contribution is added on top, scaled down
-            // initially so random projections don't overwhelm the CTM signal.
+            // ADDITIVE: blend the projected LLM hidden state onto the CTM
+            // cerebellum's output (the CTM still provides its own signal).
             if let Some(ref proj) = w.cereb_projection {
                 let d_model = w.regions[cereb_idx].config.d_model;
                 let projected = proj.project_out(hidden);
                 let copy_len = d_model.min(projected.len());
-                // Learnable blend: sigmoid(logit) scales the contribution.
-                // Starts small (~0.12), learns to ramp up as projections improve.
                 let blend = w.cereb_blend_logit
                     .map(|logit| 1.0 / (1.0 + (-logit).exp()))
                     .unwrap_or(0.1);
                 for i in 0..copy_len {
                     state.region_outputs[cereb_idx][i] += blend * projected[i];
                 }
+                cereb_override = CerebOverride::Additive(cereb_idx);
             }
         } else if let Some(ref mut fm) = frozen {
-            // Legacy per-token path
+            // Legacy per-token path: REPLACE the region output.
             if let Some(ref proj) = w.cereb_projection {
                 let cereb_input = &region_obs[cereb_idx];
                 let input_len = proj.cortex_dim.min(cereb_input.len());
@@ -4130,10 +3985,10 @@ fn regional_train_step_inner(
                 let copy_len = d_model.min(frozen_out.len());
                 cereb_output[..copy_len].copy_from_slice(&frozen_out[..copy_len]);
                 state.region_outputs[cereb_idx] = cereb_output;
+                cereb_override = CerebOverride::Replaced(cereb_idx);
             }
         }
 
-        // Flatten region outputs into pre-allocated buffer (zero alloc per tick)
         {
             let mut offset = 0;
             for r in 0..n_regions {
@@ -4142,51 +3997,54 @@ fn regional_train_step_inner(
                 offset += d;
             }
         }
-
-        for i in 0..n_sync {
-            let l = w.global_sync_left[i];
-            let r = w.global_sync_right[i];
-            if l < all_act_buf.len() && r < all_act_buf.len() {
-                let pw = all_act_buf[l] * all_act_buf[r];
-                let decay = (-w.global_decay[i].clamp(0.0, 15.0)).exp();
-                state.global_alpha[i] = decay * state.global_alpha[i] + pw;
-                state.global_beta[i] = decay * state.global_beta[i] + 1.0;
-            }
-        }
-
-        // Compute global sync in-place
-        for i in 0..n_sync {
-            gs_buf[i] = state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8);
-        }
+        let (global_sync, global_alpha_prev, global_beta_prev) = global_sync_step(
+            w, &all_act_buf, &mut state.global_alpha, &mut state.global_beta);
 
         // Outer exit gate
         let (exit_gate_cache, exit_lambda) = if let Some(ref gate) = w.outer_exit_gate {
-            let (logit, cache) = crate::train::linear_forward_cached(gate, &gs_buf);
+            let (logit, cache) = crate::train::linear_forward_cached(gate, &global_sync);
             let lambda = 1.0 / (1.0 + (-logit[0]).exp());
             (Some(cache), lambda)
         } else {
             (None, 0.0)
         };
 
-        // Cache needs owned copies for backward pass
         tick_caches.push(OuterTickCache {
             region_obs,
             region_activated: state.region_outputs.clone(),
             region_caches,
             all_activations: all_act_buf.clone(),
-            global_sync: gs_buf.clone(),
+            global_sync,
             global_beta: state.global_beta.clone(),
             connection_inputs,
             exit_gate_cache,
             exit_lambda,
             router_cache,
+            global_alpha: state.global_alpha.clone(),
+            global_alpha_prev,
+            global_beta_prev,
+            conn_obs_start: vec![0; cfg.connections.len()],
+            cereb_override,
         });
     }
 
     // ── Loss ──
-    let predictions: Vec<Vec<f32>> = tick_caches.iter()
-        .map(|tc| w.output_proj.forward(&tc.global_sync))
-        .collect();
+    // With the OUTPUT-local move head, predictions are read from the local
+    // region's own per-tick sync_out; otherwise from global sync.
+    let local_region = cfg.output_local_region;
+    let predictions: Vec<Vec<f32>> = match (&w.output_local_head, local_region) {
+        (Some(head), Some(lr)) => tick_caches.iter()
+            .map(|tc| {
+                let sync = tc.region_caches[lr].as_ref()
+                    .map(|c| c.final_sync_out())
+                    .unwrap_or(&[]);
+                head.forward(sync)
+            })
+            .collect(),
+        _ => tick_caches.iter()
+            .map(|tc| w.output_proj.forward(&tc.global_sync))
+            .collect(),
+    };
     let pred_class = predictions.last().unwrap().iter().enumerate()
         .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
         .map(|(i, _)| i).unwrap_or(0);
@@ -4224,328 +4082,15 @@ fn regional_train_step_inner(
         (loss, d_preds)
     };
 
-    // ── Backward ── (same as regional_train_step, but accumulates d_observation)
-    let add = |d: &mut [f32], s: &[f32]| {
-        for (d, s) in d.iter_mut().zip(s) { *d += s; }
+    // ── Backward ──
+    let all_fresh = vec![true; n_regions];
+    let ctx = BpttCtx {
+        observation,
+        cereb_hidden,
+        fresh_state: &all_fresh,
+        fresh_outputs: &all_fresh,
     };
-
-    let mut d_observation = vec![0.0f32; obs_dim];
-
-    // Router source-feedback carry (see matching comment in the loss-less
-    // variant). Feeds tick t's router source-backward gradient into the
-    // previous tick's region activated gradient on the next iteration.
-    let mut d_region_activated_carry: Vec<Vec<f32>> = (0..n_regions)
-        .map(|r| vec![0.0f32; w.regions[r].config.d_model])
-        .collect();
-
-    for (t, mut tc) in tick_caches.into_iter().enumerate().rev() {
-        let d_logits = &d_per_tick[t];
-
-        let out_dim = w.output_proj.out_dim;
-        let in_dim = w.output_proj.in_dim;
-        let mut d_global_sync = vec![0.0f32; in_dim];
-        // Bias grad — trivial elementwise, no Op variant worth it.
-        for i in 0..out_dim { grads.output_proj_db[i] += d_logits[i]; }
-        // Weight grad (outer product accumulate) + input grad (matvec_t)
-        // through the Backend registry — output-projection backward now
-        // matches the dispatch pattern used in `linear_backward`.
-        modgrad_device::backend::ops::outer_product_acc(
-            d_logits, &tc.global_sync, &mut grads.output_proj_dw,
-            out_dim, in_dim,
-        ).expect("output_proj backward: outer_product_acc dispatch");
-        modgrad_device::backend::ops::matvec_t(
-            d_logits, &w.output_proj.weight, &mut d_global_sync,
-            out_dim, in_dim,
-        ).expect("output_proj backward: matvec_t dispatch");
-
-        let total_act_dim = tc.all_activations.len();
-        let d_all_activations = global_sync_backward(
-            &d_global_sync, &tc.all_activations, &tc.global_beta,
-            &w.global_sync_left, &w.global_sync_right, total_act_dim,
-        );
-
-        let mut offset = 0;
-        let mut d_region_activated: Vec<Vec<f32>> = Vec::with_capacity(n_regions);
-        for r in 0..n_regions {
-            let dim = w.regions[r].config.d_model;
-            let mut row = d_all_activations[offset..offset + dim].to_vec();
-            let carry = &d_region_activated_carry[r];
-            for k in 0..dim.min(carry.len()) {
-                row[k] += carry[k];
-            }
-            d_region_activated.push(row);
-            offset += dim;
-        }
-        for r in 0..n_regions {
-            for v in d_region_activated_carry[r].iter_mut() { *v = 0.0; }
-        }
-
-        // Accumulate cerebellum projection gradients from d_region_activated[cereb_idx].
-        // The forward was: region_outputs[cereb_idx] += blend * proj_out(hidden)
-        // So: d_proj_out_w += blend * d_cereb ⊗ hidden
-        //     d_blend_logit += sum(d_cereb * projected) * blend * (1 - blend)
-        if let (Some(hidden), Some(proj), Some(dw), Some(db)) = (
-            cereb_hidden,
-            &w.cereb_projection,
-            grads.cereb_proj_out_dw.as_mut(),
-            grads.cereb_proj_out_db.as_mut(),
-        ) {
-            let blend = w.cereb_blend_logit
-                .map(|logit| 1.0 / (1.0 + (-logit).exp()))
-                .unwrap_or(0.1);
-            let d_cereb = &d_region_activated[cereb_idx];
-            // Scale by blend since forward multiplied by blend
-            let d_cortex_scaled: Vec<f32> = d_cereb.iter().map(|&d| d * blend).collect();
-            proj.backward_out(hidden, &d_cortex_scaled, dw, db);
-
-            // Gradient for blend logit: d_loss/d_logit = d_loss/d_blend * d_blend/d_logit
-            // d_blend/d_logit = blend * (1 - blend) (sigmoid derivative)
-            if let Some(ref mut blend_grad) = grads.cereb_blend_scale_grad {
-                let projected = proj.project_out(hidden);
-                let dot: f32 = d_cereb.iter().zip(projected.iter())
-                    .map(|(d, p)| d * p)
-                    .sum();
-                *blend_grad += dot * blend * (1.0 - blend);
-            }
-        }
-
-        let mut d_region_obs: Vec<Vec<f32>> = vec![Vec::new(); n_regions];
-        for r in 0..n_regions {
-            if let Some(cache) = tc.region_caches[r].take() {
-                let result = backward_from_activated(&w.regions[r], &cache, &d_region_activated[r]);
-                let dst = &mut grads.region_grads[r];
-                add(&mut dst.nlm_s1_w, &result.grads.nlm_s1_w);
-                add(&mut dst.nlm_s1_b, &result.grads.nlm_s1_b);
-                if let (Some(dw), Some(sw)) = (&mut dst.nlm_s2_w, &result.grads.nlm_s2_w) {
-                    add(dw, sw);
-                }
-                if let (Some(db), Some(sb)) = (&mut dst.nlm_s2_b, &result.grads.nlm_s2_b) {
-                    add(db, sb);
-                }
-                add(&mut dst.d_start_activated, &result.grads.d_start_activated);
-                add(&mut dst.d_start_trace, &result.grads.d_start_trace);
-                add(&mut dst.kv_proj_w, &result.grads.kv_proj_w);
-                add(&mut dst.kv_proj_b, &result.grads.kv_proj_b);
-                add(&mut dst.q_proj_w, &result.grads.q_proj_w);
-                add(&mut dst.q_proj_b, &result.grads.q_proj_b);
-                add(&mut dst.mha_in_w, &result.grads.mha_in_w);
-                add(&mut dst.mha_in_b, &result.grads.mha_in_b);
-                add(&mut dst.mha_out_w, &result.grads.mha_out_w);
-                add(&mut dst.mha_out_b, &result.grads.mha_out_b);
-                add(&mut dst.out_proj_w, &result.grads.out_proj_w);
-                add(&mut dst.out_proj_b, &result.grads.out_proj_b);
-                // U-Net grads — same outer-merge gap as fixed elsewhere.
-                dst.unet.add_from(&result.grads.unet);
-                // Spatial region ignores incoming connections (v1): its
-                // d_observation is gradient w.r.t. raw input, not routed.
-                if w.regions[r].config.spatial.is_none() {
-                    d_region_obs[r] = result.d_observation;
-                }
-            }
-        }
-
-        // Backward through routing: router or fixed connections
-        if let (Some(router), Some(rc), Some(rg)) =
-            (&w.router, &tc.router_cache, &mut grads.router_grads)
-        {
-            let n = router.n_regions;
-            let d = router.config.d_route;
-
-            // Reuse scratch buffers on RouterGradients (same lifetime as
-            // the gradients). Flat layout: d_routed[j][k] → [j*d+k],
-            // d_projected[i][dd] → [i*d+dd].
-            rg.scratch_d_routed.fill(0.0);
-            rg.scratch_d_projected.fill(0.0);
-            rg.scratch_d_weights.fill(0.0);
-            rg.scratch_d_logits.fill(0.0);
-            rg.scratch_d_proj_input.fill(0.0);
-
-            // Bug 1: from_route weight grad now uses cached rc.routed[j].
-            for j in 0..n {
-                let d_obs = &d_region_obs[j];
-                if d_obs.is_empty() { continue; }
-                let fr = &router.from_route[j];
-                let routed_j = &rc.routed[j];
-                for i in 0..fr.out_dim.min(d_obs.len()) {
-                    rg.from_route_db[j][i] += d_obs[i];
-                    for k in 0..fr.in_dim.min(routed_j.len()) {
-                        rg.from_route_dw[j][i * fr.in_dim + k] += d_obs[i] * routed_j[k];
-                    }
-                }
-                let base = j * d;
-                for k in 0..d {
-                    for i in 0..fr.out_dim.min(d_obs.len()) {
-                        rg.scratch_d_routed[base + k] += d_obs[i] * fr.weight[i * fr.in_dim + k];
-                    }
-                }
-            }
-
-            for j in 0..n {
-                let rb = j * d;
-                for &i in &rc.selected[j] {
-                    let wij = rc.weights[i * n + j];
-                    let pb = i * d;
-                    for dd in 0..d {
-                        rg.scratch_d_projected[pb + dd] += wij * rg.scratch_d_routed[rb + dd];
-                    }
-                    let mut dw = 0.0f32;
-                    for dd in 0..d {
-                        dw += rg.scratch_d_routed[rb + dd] * rc.projected_sources[i][dd];
-                    }
-                    rg.scratch_d_weights[i * n + j] = dw;
-                }
-            }
-
-            // Bug 2 + Bug 3: to_route weight grad uses cached region_outputs[i];
-            // source feedback routes into d_region_activated_carry for the
-            // previous tick.
-            for i in 0..n {
-                let tr = &router.to_route[i];
-                let src_in = &rc.region_outputs[i];
-                let pb = i * d;
-                for oi in 0..tr.out_dim.min(d) {
-                    rg.to_route_db[i][oi] += rg.scratch_d_projected[pb + oi];
-                    for k in 0..tr.in_dim.min(src_in.len()) {
-                        rg.to_route_dw[i][oi * tr.in_dim + k] +=
-                            rg.scratch_d_projected[pb + oi] * src_in[k];
-                    }
-                }
-                let carry = &mut d_region_activated_carry[i];
-                for k in 0..tr.in_dim.min(carry.len()) {
-                    for oi in 0..tr.out_dim.min(d) {
-                        carry[k] += rg.scratch_d_projected[pb + oi] * tr.weight[oi * tr.in_dim + k];
-                    }
-                }
-            }
-
-            for j in 0..n {
-                let mut wdw_sum = 0.0f32;
-                for &i in &rc.selected[j] {
-                    wdw_sum += rc.weights[i * n + j] * rg.scratch_d_weights[i * n + j];
-                }
-                for &i in &rc.selected[j] {
-                    let wij = rc.weights[i * n + j];
-                    rg.scratch_d_logits[i * n + j] = wij * (rg.scratch_d_weights[i * n + j] - wdw_sum);
-                }
-            }
-
-            let rp = &router.route_proj;
-            let n_sq = n * n;
-            for i in 0..n_sq.min(rp.out_dim) {
-                rg.route_proj_db[i] += rg.scratch_d_logits[i];
-                for j in 0..rp.in_dim.min(rc.proj_input.len()) {
-                    rg.route_proj_dw[i * rp.in_dim + j] += rg.scratch_d_logits[i] * rc.proj_input[j];
-                }
-            }
-
-            // Bug 4: propagate d_logits back through route_proj input; tail
-            // of the input is the tick embedding slice → tick_embed_grad.
-            for j in 0..rp.in_dim {
-                for i in 0..n_sq.min(rp.out_dim) {
-                    rg.scratch_d_proj_input[j] += rg.scratch_d_logits[i] * rp.weight[i * rp.in_dim + j];
-                }
-            }
-            let t_idx = t.min(router.max_ticks - 1);
-            let t_dim = router.config.tick_embed_dim;
-            let n_sync_grad = rp.in_dim.saturating_sub(t_dim);
-            for k in 0..t_dim {
-                let idx = n_sync_grad + k;
-                if idx < rg.scratch_d_proj_input.len() {
-                    rg.tick_embed_grad[t_idx * t_dim + k] += rg.scratch_d_proj_input[idx];
-                }
-            }
-        } else {
-            // Fixed connection synapse backward.
-            //
-            // Ports the fused inline linear-backward to two dispatched
-            // ops (outer_product_acc for dw, matvec_t for d_src). The
-            // `src_input` slice can be shorter than `syn.in_dim`; zero-
-            // padding preserves the original `.min(src_input.len())`
-            // semantics because any padded column contributes
-            // `d_syn_out[i] * 0 = 0` to the weight update — identical
-            // math, one dispatched op each.
-            for (ci, conn) in cfg.connections.iter().enumerate().rev() {
-                let d_obs = &d_region_obs[conn.to];
-                let syn = &w.connection_synapses[ci];
-                let src_input = &tc.connection_inputs[ci];
-
-                let d_syn_out: Vec<f32> = d_obs.iter().take(syn.out_dim).copied()
-                    .chain(std::iter::repeat(0.0)).take(syn.out_dim).collect();
-
-                // Bias grad — elementwise, no Op variant worth it.
-                for i in 0..syn.out_dim { grads.connection_db[ci][i] += d_syn_out[i]; }
-
-                let padded_src: Vec<f32> = if src_input.len() >= syn.in_dim {
-                    src_input[..syn.in_dim].to_vec()
-                } else {
-                    let mut v = vec![0.0f32; syn.in_dim];
-                    v[..src_input.len()].copy_from_slice(src_input);
-                    v
-                };
-
-                modgrad_device::backend::ops::outer_product_acc(
-                    &d_syn_out, &padded_src, &mut grads.connection_dw[ci],
-                    syn.out_dim, syn.in_dim,
-                ).expect("connection_synapse backward: outer_product_acc dispatch");
-
-                let mut d_src = vec![0.0f32; syn.in_dim];
-                modgrad_device::backend::ops::matvec_t(
-                    &d_syn_out, &syn.weight, &mut d_src,
-                    syn.out_dim, syn.in_dim,
-                ).expect("connection_synapse backward: matvec_t dispatch");
-
-                let mut src_offset = 0;
-                for &from_idx in &conn.from {
-                    let dim = w.regions[from_idx].config.d_model;
-                    for k in 0..dim.min(d_src.len() - src_offset) {
-                        d_region_activated[from_idx][k] += d_src[src_offset + k];
-                    }
-                    src_offset += dim;
-                }
-
-                if conn.receives_observation {
-                    for j in 0..obs_dim.min(d_src.len() - src_offset) {
-                        d_observation[j] += d_src[src_offset + j];
-                    }
-                }
-            }
-        }
-
-        // obs_proj backward: for regions that used obs_projected (no explicit connection)
-        // obs_proj_dw already accumulated. Also compute d_obs through obs_proj.
-        // d_obs_proj_out is the gradient w.r.t. obs_projected — but we don't have it
-        // separately per region. For regions without connections, their d_region_obs
-        // IS d_obs_projected. Accumulate obs_proj backward → d_observation.
-        for r in 0..n_regions {
-            let has_conn = cfg.connections.iter().any(|c| c.to == r);
-            if !has_conn && !d_region_obs[r].is_empty() {
-                // This region used obs_projected = obs_proj.forward(observation)
-                let d_proj_out = &d_region_obs[r];
-                let proj_in = obs_dim;
-                let proj_out = w.obs_proj.out_dim;
-                for i in 0..proj_out.min(d_proj_out.len()) {
-                    grads.obs_proj_db[i] += d_proj_out[i];
-                    for j in 0..proj_in {
-                        grads.obs_proj_dw[i * proj_in + j] += d_proj_out[i] * observation[j];
-                        d_observation[j] += d_proj_out[i] * w.obs_proj.weight[i * proj_in + j];
-                    }
-                }
-            }
-        }
-    }
-
-    // Drain the tick-0 router source-feedback carry into each region's
-    // `d_start_activated` — same rationale as in `regional_train_step`.
-    // The tick-0 forward read `region_outputs` straight from
-    // `w.regions[r].start_activated`, so whatever the router backward
-    // wrote into the carry at the outermost iteration belongs there.
-    for i in 0..n_regions {
-        let carry = &d_region_activated_carry[i];
-        let dst = &mut grads.region_grads[i].d_start_activated;
-        for k in 0..dst.len().min(carry.len()) {
-            dst[k] += carry[k];
-        }
-    }
+    let d_observation = regional_bptt(w, tick_caches, &d_per_tick, &ctx, grads);
 
     (loss, pred_class, d_observation)
 }
@@ -7938,6 +7483,12 @@ pub struct RegionalCache {
     pub observation: Vec<f32>,
     /// Region activations from the last outer tick (for aux gradient computation).
     pub last_region_activations: Vec<Vec<f32>>,
+    /// Per region: the incoming CTM state was exactly the start state, so
+    /// `start_activated` / `start_trace` receive its gradient. `false` for a
+    /// state threaded in from an earlier call (truncated BPTT).
+    pub fresh_state: Vec<bool>,
+    /// Per region: the incoming `region_outputs` were `start_activated`.
+    pub fresh_outputs: Vec<bool>,
 }
 
 /// The 8-region brain as a Brain.
@@ -8013,10 +7564,19 @@ impl RegionalBrain {
                 .collect();
         }
         let mut tick_caches = Vec::with_capacity(cfg.outer_ticks);
+        let fresh_state: Vec<bool> = (0..n_regions).map(|r| {
+            let rw = &weights.regions[r];
+            region_explicit_states[r].activated == rw.start_activated
+                && region_explicit_states[r].trace == rw.start_trace
+        }).collect();
+        let fresh_outputs: Vec<bool> = (0..n_regions).map(|r|
+            state.region_outputs.get(r).map_or(false, |o| *o == weights.regions[r].start_activated)
+        ).collect();
 
         for outer_tick in 0..cfg.outer_ticks {
             let mut region_obs: Vec<Vec<f32>> = vec![Vec::new(); n_regions];
             let mut connection_inputs: Vec<Vec<f32>> = Vec::with_capacity(cfg.connections.len());
+            let mut conn_obs_start: Vec<usize> = vec![0; cfg.connections.len()];
             let mut router_cache: Option<RouterCache> = None;
 
             if let Some(ref router) = weights.router {
@@ -8039,6 +7599,7 @@ impl RegionalBrain {
                     if conn.receives_observation {
                         let (s, len) = cfg.obs_scale_slice(conn.observation_scale);
                         src.extend_from_slice(&input.tokens[s..s + len]);
+                        conn_obs_start[ci] = s;
                     }
                     connection_inputs.push(src.clone());
                     let projected = weights.connection_synapses[ci].forward(&src);
@@ -8053,7 +7614,8 @@ impl RegionalBrain {
 
             // Run regions in parallel
             let states_taken: Vec<_> = region_explicit_states.drain(..).collect();
-            let region_results: Vec<_> = states_taken.into_par_iter().enumerate().map(|(r, rstate)| {
+            let region_results: Vec<_> = states_taken.into_par_iter().enumerate().map(|(r, mut rstate)| {
+                rstate.reset_sync(&weights.regions[r]);
                 let d_input = weights.regions[r].config.d_input;
                 let rinput = TokenInput {
                     tokens: region_obs[r].clone(),
@@ -8090,20 +7652,8 @@ impl RegionalBrain {
                 all_activations.extend_from_slice(&state.region_outputs[r]);
             }
 
-            for i in 0..n_sync {
-                let l = weights.global_sync_left[i];
-                let ri = weights.global_sync_right[i];
-                if l < all_activations.len() && ri < all_activations.len() {
-                    let pw = all_activations[l] * all_activations[ri];
-                    let decay = (-weights.global_decay[i].clamp(0.0, 15.0)).exp();
-                    state.global_alpha[i] = decay * state.global_alpha[i] + pw;
-                    state.global_beta[i] = decay * state.global_beta[i] + 1.0;
-                }
-            }
-
-            let global_sync: Vec<f32> = (0..n_sync)
-                .map(|i| state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8))
-                .collect();
+            let (global_sync, global_alpha_prev, global_beta_prev) = global_sync_step(
+                weights, &all_activations, &mut state.global_alpha, &mut state.global_beta);
 
             let (exit_gate_cache, exit_lambda) = if let Some(ref gate) = weights.outer_exit_gate {
                 let (logit, cache) = crate::train::linear_forward_cached(gate, &global_sync);
@@ -8124,6 +7674,11 @@ impl RegionalBrain {
                 exit_gate_cache,
                 exit_lambda,
                 router_cache,
+                global_alpha: state.global_alpha.clone(),
+                global_alpha_prev,
+                global_beta_prev,
+                conn_obs_start,
+                cereb_override: CerebOverride::Replaced(cereb_idx),
             });
         }
 
@@ -8150,6 +7705,8 @@ impl RegionalBrain {
             tick_caches,
             observation: input.tokens.clone(),
             last_region_activations: state.region_outputs.clone(),
+            fresh_state,
+            fresh_outputs,
         };
 
         (brain_output, state, cache)
@@ -8233,6 +7790,16 @@ impl modgrad_traits::Brain for RegionalBrain {
                 .collect();
         }
         let mut tick_caches = Vec::with_capacity(cfg.outer_ticks);
+        // Which incoming states ARE the start parameters (backward credits
+        // start_activated / start_trace only for those).
+        let fresh_state: Vec<bool> = (0..n_regions).map(|r| {
+            let rw = &weights.regions[r];
+            region_explicit_states[r].activated == rw.start_activated
+                && region_explicit_states[r].trace == rw.start_trace
+        }).collect();
+        let fresh_outputs: Vec<bool> = (0..n_regions).map(|r|
+            state.region_outputs.get(r).map_or(false, |o| *o == weights.regions[r].start_activated)
+        ).collect();
 
         // FIX 2: positional encoding can be disabled (ablation) via
         // env var MODGRAD_DISABLE_POS=1.
@@ -8248,6 +7815,7 @@ impl modgrad_traits::Brain for RegionalBrain {
         for outer_tick in 0..cfg.outer_ticks {
             let mut region_obs: Vec<Vec<f32>> = vec![Vec::new(); n_regions];
             let mut connection_inputs: Vec<Vec<f32>> = Vec::with_capacity(cfg.connections.len());
+            let mut conn_obs_start: Vec<usize> = vec![0; cfg.connections.len()];
             let mut router_cache: Option<RouterCache> = None;
 
             if let Some(ref router) = weights.router {
@@ -8270,6 +7838,7 @@ impl modgrad_traits::Brain for RegionalBrain {
                     if conn.receives_observation {
                         let (s, len) = cfg.obs_scale_slice(conn.observation_scale);
                         src.extend_from_slice(&input.tokens[s..s + len]);
+                        conn_obs_start[ci] = s;
                     }
                     connection_inputs.push(src.clone());
                     let projected = weights.connection_synapses[ci].forward(&src);
@@ -8289,7 +7858,10 @@ impl modgrad_traits::Brain for RegionalBrain {
             // OUTPUT-local region additionally reports its own sync_out
             // (the readout the move head consumes).
             let states_taken: Vec<_> = region_explicit_states.drain(..).collect();
-            let region_results: Vec<_> = states_taken.into_par_iter().enumerate().map(|(r, rstate)| {
+            let region_results: Vec<_> = states_taken.into_par_iter().enumerate().map(|(r, mut rstate)| {
+                // Sync accumulators restart every outer tick, as in the
+                // inference forward (`ctm_forward`) and the typed forwards.
+                rstate.reset_sync(&weights.regions[r]);
                 let rinput = match weights.regions[r].config.spatial {
                     Some((n_tok, raw_dim)) => {
                         let mut toks = input.tokens.clone();
@@ -8340,20 +7912,8 @@ impl modgrad_traits::Brain for RegionalBrain {
                 all_activations.extend_from_slice(&state.region_outputs[r]);
             }
 
-            for i in 0..n_sync {
-                let l = weights.global_sync_left[i];
-                let ri = weights.global_sync_right[i];
-                if l < all_activations.len() && ri < all_activations.len() {
-                    let pw = all_activations[l] * all_activations[ri];
-                    let decay = (-weights.global_decay[i].clamp(0.0, 15.0)).exp();
-                    state.global_alpha[i] = decay * state.global_alpha[i] + pw;
-                    state.global_beta[i] = decay * state.global_beta[i] + 1.0;
-                }
-            }
-
-            let global_sync: Vec<f32> = (0..n_sync)
-                .map(|i| state.global_alpha[i] / state.global_beta[i].sqrt().max(1e-8))
-                .collect();
+            let (global_sync, global_alpha_prev, global_beta_prev) = global_sync_step(
+                weights, &all_activations, &mut state.global_alpha, &mut state.global_beta);
 
             let (exit_gate_cache, exit_lambda) = if let Some(ref gate) = weights.outer_exit_gate {
                 let (logit, cache) = crate::train::linear_forward_cached(gate, &global_sync);
@@ -8374,6 +7934,11 @@ impl modgrad_traits::Brain for RegionalBrain {
                 exit_gate_cache,
                 exit_lambda,
                 router_cache,
+                global_alpha: state.global_alpha.clone(),
+                global_alpha_prev,
+                global_beta_prev,
+                conn_obs_start,
+                cereb_override: CerebOverride::None,
             });
         }
 
@@ -8421,6 +7986,8 @@ impl modgrad_traits::Brain for RegionalBrain {
             tick_caches,
             observation: input.tokens.clone(),
             last_region_activations: state.region_outputs.clone(),
+            fresh_state,
+            fresh_outputs,
         };
 
         (brain_output, state, cache)
@@ -8431,135 +7998,7 @@ impl modgrad_traits::Brain for RegionalBrain {
         cache: RegionalCache,
         d_predictions: &[Vec<f32>],
     ) -> RegionalGradients {
-        let cfg = &weights.config;
-        let n_regions = cfg.regions.len();
-        let mut grads = RegionalGradients::zeros(weights);
-
-        let add = |d: &mut [f32], s: &[f32]| {
-            for (d, s) in d.iter_mut().zip(s) { *d += s; }
-        };
-
-        // Exit gate gradients
-        if let Some(ref gate) = weights.outer_exit_gate {
-            let predictions: Vec<Vec<f32>> = cache.tick_caches.iter()
-                .map(|tc| weights.output_proj.forward(&tc.global_sync))
-                .collect();
-            let lambdas: Vec<f32> = cache.tick_caches.iter().map(|tc| tc.exit_lambda).collect();
-            let beta = cfg.exit_strategy.beta();
-            let (_exit_loss, _exit_d_preds, d_lambdas) = crate::train::adaptive_exit_loss(
-                &predictions, &lambdas, 0, beta);
-            let mut d_gate_in_scratch = vec![0.0f32; gate.in_dim];
-            for (t, d_lambda) in d_lambdas.iter().enumerate() {
-                if let Some(ref ec) = cache.tick_caches[t].exit_gate_cache {
-                    let gw = grads.outer_exit_gate_dw.as_mut().unwrap();
-                    let gb = grads.outer_exit_gate_db.as_mut().unwrap();
-                    crate::train::linear_backward(
-                        gate, &[*d_lambda], ec, gw, gb,
-                        &mut d_gate_in_scratch);
-                }
-            }
-        }
-
-        // Save for aux gradients before cache is consumed
-        let aux_region_activations = cache.last_region_activations.clone();
-        let aux_observation = cache.observation.clone();
-
-        for (t, tc) in cache.tick_caches.into_iter().enumerate().rev() {
-            let d_logits = &d_predictions[t];
-
-            // output_proj backward
-            let out_dim = weights.output_proj.out_dim;
-            let in_dim = weights.output_proj.in_dim;
-            let mut d_global_sync = vec![0.0f32; in_dim];
-            for i in 0..out_dim { grads.output_proj_db[i] += d_logits[i]; }
-            modgrad_device::backend::ops::outer_product_acc(
-                d_logits, &tc.global_sync, &mut grads.output_proj_dw,
-                out_dim, in_dim,
-            ).expect("output_proj backward: outer_product_acc dispatch");
-            modgrad_device::backend::ops::matvec_t(
-                d_logits, &weights.output_proj.weight, &mut d_global_sync,
-                out_dim, in_dim,
-            ).expect("output_proj backward: matvec_t dispatch");
-
-            // global sync backward
-            let total_act_dim = tc.all_activations.len();
-            let d_all_activations = global_sync_backward(
-                &d_global_sync, &tc.all_activations, &tc.global_beta,
-                &weights.global_sync_left, &weights.global_sync_right, total_act_dim,
-            );
-
-            // Split d_all_activations per region
-            let mut offset = 0;
-            let mut d_region_activated: Vec<Vec<f32>> = Vec::with_capacity(n_regions);
-            for r in 0..n_regions {
-                let dim = weights.regions[r].config.d_model;
-                d_region_activated.push(d_all_activations[offset..offset + dim].to_vec());
-                offset += dim;
-            }
-
-            let mut d_region_obs: Vec<Vec<f32>> = vec![Vec::new(); n_regions];
-            let mut region_caches = tc.region_caches;
-            for r in 0..n_regions {
-                if let Some(rcache) = region_caches[r].take() {
-                    let result = backward_from_activated(&weights.regions[r], &rcache, &d_region_activated[r]);
-                    let dst = &mut grads.region_grads[r];
-                    add(&mut dst.nlm_s1_w, &result.grads.nlm_s1_w);
-                    add(&mut dst.nlm_s1_b, &result.grads.nlm_s1_b);
-                    if let (Some(dw), Some(sw)) = (&mut dst.nlm_s2_w, &result.grads.nlm_s2_w) {
-                        add(dw, sw);
-                    }
-                    if let (Some(db), Some(sb)) = (&mut dst.nlm_s2_b, &result.grads.nlm_s2_b) {
-                        add(db, sb);
-                    }
-                    add(&mut dst.d_start_activated, &result.grads.d_start_activated);
-                    add(&mut dst.d_start_trace, &result.grads.d_start_trace);
-                    add(&mut dst.kv_proj_w, &result.grads.kv_proj_w);
-                    add(&mut dst.kv_proj_b, &result.grads.kv_proj_b);
-                    add(&mut dst.q_proj_w, &result.grads.q_proj_w);
-                    add(&mut dst.q_proj_b, &result.grads.q_proj_b);
-                    add(&mut dst.mha_in_w, &result.grads.mha_in_w);
-                    add(&mut dst.mha_in_b, &result.grads.mha_in_b);
-                    add(&mut dst.mha_out_w, &result.grads.mha_out_w);
-                    add(&mut dst.mha_out_b, &result.grads.mha_out_b);
-                    add(&mut dst.out_proj_w, &result.grads.out_proj_w);
-                    add(&mut dst.out_proj_b, &result.grads.out_proj_b);
-                    // U-Net grads — same outer-merge gap as fixed elsewhere.
-                    dst.unet.add_from(&result.grads.unet);
-                    d_region_obs[r] = result.d_observation;
-                }
-            }
-
-            // Connection synapse backward
-            for (ci, conn) in cfg.connections.iter().enumerate() {
-                let r = conn.to;
-                if d_region_obs[r].is_empty() { continue; }
-                let d_proj_out = &d_region_obs[r];
-                let syn = &weights.connection_synapses[ci];
-                let syn_input = &tc.connection_inputs.get(ci);
-                if let Some(input) = syn_input {
-                    for i in 0..syn.out_dim.min(d_proj_out.len()) {
-                        grads.connection_db[ci][i] += d_proj_out[i];
-                        for j in 0..syn.in_dim.min(input.len()) {
-                            grads.connection_dw[ci][i * syn.in_dim + j] += d_proj_out[i] * input[j];
-                        }
-                    }
-                }
-            }
-        }
-
-        // Aux head gradients — computed from the last tick's region activations.
-        if cfg.aux_losses.cerebellar_prediction
-            || cfg.aux_losses.bg_temporal_difference
-        {
-            accumulate_aux_gradients(
-                weights, &mut grads,
-                &aux_region_activations,
-                &aux_observation,
-                0.0,
-            );
-        }
-
-        grads
+        Self::backward_with_input_grad(weights, cache, d_predictions).0
     }
 
     fn zero_gradients(weights: &RegionalWeights) -> RegionalGradients {
@@ -8602,16 +8041,10 @@ impl RegionalBrain {
         d_predictions: &[Vec<f32>],
     ) -> (RegionalGradients, Vec<f32>) {
         let cfg = &weights.config;
-        let n_regions = cfg.regions.len();
         let mut grads = RegionalGradients::zeros(weights);
-        let obs_len = cache.observation.len();
-        let mut d_observation = vec![0.0f32; obs_len];
 
-        let add = |d: &mut [f32], s: &[f32]| {
-            for (d, s) in d.iter_mut().zip(s) { *d += s; }
-        };
-
-        // Exit gate gradients (same as trait backward).
+        // Exit gate gradients (internal adaptive-exit loss; its gradient is
+        // not propagated into global sync).
         if let Some(ref gate) = weights.outer_exit_gate {
             let predictions: Vec<Vec<f32>> = cache.tick_caches.iter()
                 .map(|tc| weights.output_proj.forward(&tc.global_sync))
@@ -8633,133 +8066,25 @@ impl RegionalBrain {
             }
         }
 
-        let aux_region_activations = cache.last_region_activations.clone();
-        let aux_observation = cache.observation.clone();
+        let RegionalCache {
+            tick_caches, observation, last_region_activations, fresh_state, fresh_outputs,
+        } = cache;
+        let ctx = BpttCtx {
+            observation: &observation,
+            cereb_hidden: None,
+            fresh_state: &fresh_state,
+            fresh_outputs: &fresh_outputs,
+        };
+        let d_observation = regional_bptt(weights, tick_caches, d_predictions, &ctx, &mut grads);
 
-        for (t, tc) in cache.tick_caches.into_iter().enumerate().rev() {
-            let d_logits = &d_predictions[t];
-
-            // output_proj backward
-            let out_dim = weights.output_proj.out_dim;
-            let in_dim = weights.output_proj.in_dim;
-            let mut d_global_sync = vec![0.0f32; in_dim];
-            for i in 0..out_dim { grads.output_proj_db[i] += d_logits[i]; }
-            modgrad_device::backend::ops::outer_product_acc(
-                d_logits, &tc.global_sync, &mut grads.output_proj_dw,
-                out_dim, in_dim,
-            ).expect("output_proj backward: outer_product_acc dispatch");
-            modgrad_device::backend::ops::matvec_t(
-                d_logits, &weights.output_proj.weight, &mut d_global_sync,
-                out_dim, in_dim,
-            ).expect("output_proj backward: matvec_t dispatch");
-
-            // global sync backward
-            let total_act_dim = tc.all_activations.len();
-            let d_all_activations = global_sync_backward(
-                &d_global_sync, &tc.all_activations, &tc.global_beta,
-                &weights.global_sync_left, &weights.global_sync_right, total_act_dim,
-            );
-
-            // Split per region
-            let mut offset = 0;
-            let mut d_region_activated: Vec<Vec<f32>> = Vec::with_capacity(n_regions);
-            for r in 0..n_regions {
-                let dim = weights.regions[r].config.d_model;
-                d_region_activated.push(d_all_activations[offset..offset + dim].to_vec());
-                offset += dim;
-            }
-
-            // Per-region BPTT → d_region_obs[r] (gradient w.r.t. what went into region r)
-            let mut d_region_obs: Vec<Vec<f32>> = vec![Vec::new(); n_regions];
-            let mut region_caches = tc.region_caches;
-            for r in 0..n_regions {
-                if let Some(rcache) = region_caches[r].take() {
-                    let result = backward_from_activated(
-                        &weights.regions[r], &rcache, &d_region_activated[r]);
-                    let dst = &mut grads.region_grads[r];
-                    add(&mut dst.nlm_s1_w, &result.grads.nlm_s1_w);
-                    add(&mut dst.nlm_s1_b, &result.grads.nlm_s1_b);
-                    if let (Some(dw), Some(sw)) = (&mut dst.nlm_s2_w, &result.grads.nlm_s2_w) {
-                        add(dw, sw);
-                    }
-                    if let (Some(db), Some(sb)) = (&mut dst.nlm_s2_b, &result.grads.nlm_s2_b) {
-                        add(db, sb);
-                    }
-                    add(&mut dst.d_start_activated, &result.grads.d_start_activated);
-                    add(&mut dst.d_start_trace, &result.grads.d_start_trace);
-                    add(&mut dst.kv_proj_w, &result.grads.kv_proj_w);
-                    add(&mut dst.kv_proj_b, &result.grads.kv_proj_b);
-                    add(&mut dst.q_proj_w, &result.grads.q_proj_w);
-                    add(&mut dst.q_proj_b, &result.grads.q_proj_b);
-                    add(&mut dst.mha_in_w, &result.grads.mha_in_w);
-                    add(&mut dst.mha_in_b, &result.grads.mha_in_b);
-                    add(&mut dst.mha_out_w, &result.grads.mha_out_w);
-                    add(&mut dst.mha_out_b, &result.grads.mha_out_b);
-                    add(&mut dst.out_proj_w, &result.grads.out_proj_w);
-                    add(&mut dst.out_proj_b, &result.grads.out_proj_b);
-                    // U-Net grads — same outer-merge gap as fixed elsewhere.
-                    dst.unet.add_from(&result.grads.unet);
-                    d_region_obs[r] = result.d_observation;
-                }
-            }
-
-            // Connection synapse backward — weight grads AND d_observation.
-            // Each connection synapse projects `concat(from_region_outputs[, tokens])`
-            // to region_obs[to]. To get d_observation, back through the
-            // synapse's weight and slice out the observation portion.
-            for (ci, conn) in cfg.connections.iter().enumerate() {
-                let r = conn.to;
-                if d_region_obs[r].is_empty() { continue; }
-                let d_proj_out = &d_region_obs[r];
-                let syn = &weights.connection_synapses[ci];
-                let Some(input) = tc.connection_inputs.get(ci) else { continue };
-
-                // Weight grads (same as trait backward).
-                let o_max = syn.out_dim.min(d_proj_out.len());
-                let j_max = syn.in_dim.min(input.len());
-                for i in 0..o_max {
-                    grads.connection_db[ci][i] += d_proj_out[i];
-                    for j in 0..j_max {
-                        grads.connection_dw[ci][i * syn.in_dim + j] += d_proj_out[i] * input[j];
-                    }
-                }
-
-                // d_input[j] = Σᵢ d_proj_out[i] · W[i, j]. The synapse's
-                // observation portion is the slice of length
-                // `cfg.obs_scale_slice(conn.observation_scale).1`,
-                // appended after the from-region outputs. Backprop
-                // sends that gradient back to the matching slice of
-                // the flat multi-scale `d_observation` buffer.
-                if conn.receives_observation {
-                    let mut src_offset = 0usize;
-                    for &from_idx in &conn.from {
-                        src_offset += weights.regions[from_idx].config.d_model;
-                    }
-                    let (obs_start_in_buf, scale_len) =
-                        cfg.obs_scale_slice(conn.observation_scale);
-                    let obs_end = (src_offset + scale_len).min(syn.in_dim);
-                    for j in src_offset..obs_end {
-                        let mut acc = 0.0f32;
-                        for i in 0..o_max {
-                            acc += d_proj_out[i] * syn.weight[i * syn.in_dim + j];
-                        }
-                        let dobs_idx = obs_start_in_buf + (j - src_offset);
-                        if dobs_idx < d_observation.len() {
-                            d_observation[dobs_idx] += acc;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Aux head gradients — same as trait backward.
+        // Aux head gradients — computed from the last tick's region activations.
         if cfg.aux_losses.cerebellar_prediction
             || cfg.aux_losses.bg_temporal_difference
         {
             accumulate_aux_gradients(
                 weights, &mut grads,
-                &aux_region_activations,
-                &aux_observation,
+                &last_region_activations,
+                &observation,
                 0.0,
             );
         }
