@@ -2,9 +2,11 @@
 //! arXiv 2610.07907). See `docs/AFFECT_AND_EPISODIC.md` §11.
 
 pub mod ctm;
+pub mod graph;
 pub mod memory;
 pub mod params;
 
-pub use ctm::{Ctm, CtmCoreConfig};
+pub use ctm::{settle_penalty, BlockState, Ctm, CtmCoreConfig};
+pub use graph::{BlockKind, BlockSpec, Edge, EdgeKind, Graph, GraphError, GraphRun, GraphSpec, Source};
 pub use memory::{CmmConfig, CmmMemory, NoMemory, Reset, Residual, WorkingMemory};
 pub use params::{Init, ParamStore, P};
