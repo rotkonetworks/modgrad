@@ -10,9 +10,9 @@
 //   +0x02: dmin (fp16) — super-block min
 //   +0x04: scales[12]  — 8 sub-blocks worth of 6-bit (sc, m) packed
 //                        in the canonical llama.cpp layout
-//   +0x10: qs[128]     — 256 4-bit quants (low nibble of byte j is
-//                        the quant for element j; high nibble is the
-//                        quant for element j+128)
+//   +0x10: qs[128]     — 256 4-bit quants. For 32-byte group g of qs,
+//                        low nibbles are elements 64g..64g+32 and high
+//                        nibbles are elements 64g+32..64g+64 (llama.cpp).
 //
 // Per-element math (sub-block index `is`, low nibble path):
 //     out = d * sc[is] * (qs[j] & 0xF) - dmin * m[is]
@@ -108,8 +108,8 @@ __global__ void dequant_q4k_kernel(
     //
     //   for j in (0..128).step_by(32) {
     //     for l in 0..32 {
-    //       out[j+l]       = d1 * (qs[j+l] & 0xF) - m1
-    //       out[j+l+128]   = d2 * (qs[j+l] >> 4) - m2
+    //       out[2j+l]      = d1 * (qs[j+l] & 0xF) - m1
+    //       out[2j+32+l]   = d2 * (qs[j+l] >> 4) - m2
     //     }
     //   }
     //
@@ -136,7 +136,11 @@ __global__ void dequant_q4k_kernel(
         ? ((int)(qs_byte >> 4) & 0xF)
         : ((int)qs_byte & 0xF);
 
-    int out_idx = j + l + (is_high * 128);
+    // llama.cpp order: 32-byte group g = j/32 emits its 32 low-nibble values
+    // at 64g..64g+32, then its 32 high-nibble values at 64g+32..64g+64.
+    // (Previously j + l + 128*is_high: the old all-low-then-all-high layout,
+    // a permutation of the GGUF layout that the host dequant no longer uses.)
+    int out_idx = 2 * j + is_high * 32 + l;
     out[out_idx] = d_eff * (float)q_val - m_eff;
 }
 

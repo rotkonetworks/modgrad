@@ -589,16 +589,19 @@ pub fn quantize_row_q4_k(x: &[f32], out: &mut [u8]) -> usize {
 
     // Mapping from sub-block index `is` (0..8) to the contiguous
     // element range it owns inside the 256-element block. This must
-    // match the read pattern in `dequantize_row_q4_k`:
+    // match the read pattern in `dequantize_row_q4_k` (llama.cpp order:
+    // each 32-byte group of qs emits its 32 low nibbles, then its 32
+    // high nibbles, sequentially):
     //   is = 0 → elements   0..32      (low  nibble of qs[ 0.. 32])
-    //   is = 1 → elements 128..160     (high nibble of qs[ 0.. 32])
-    //   is = 2 → elements  32..64      (low  nibble of qs[32.. 64])
-    //   is = 3 → elements 160..192     (high nibble of qs[32.. 64])
-    //   is = 4 → elements  64..96      (low  nibble of qs[64.. 96])
-    //   is = 5 → elements 192..224     (high nibble of qs[64.. 96])
-    //   is = 6 → elements  96..128     (low  nibble of qs[96..128])
+    //   is = 1 → elements  32..64      (high nibble of qs[ 0.. 32])
+    //   is = 2 → elements  64..96      (low  nibble of qs[32.. 64])
+    //   is = 3 → elements  96..128     (high nibble of qs[32.. 64])
+    //   ...
     //   is = 7 → elements 224..256     (high nibble of qs[96..128])
-    const SUBBLOCK_OFFSETS: [usize; 8] = [0, 128, 32, 160, 64, 192, 96, 224];
+    // (This table used to encode the old all-low-then-all-high dequant
+    // layout; when the dequant was corrected to llama.cpp order the
+    // quantizer was not, and round trips came back permuted.)
+    const SUBBLOCK_OFFSETS: [usize; 8] = [0, 32, 64, 96, 128, 160, 192, 224];
 
     for blk in 0..n_blocks {
         let block_x = &x[blk * Q4K_BLOCK_ELEMS..(blk + 1) * Q4K_BLOCK_ELEMS];
