@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use modgrad_autograd::{Tape, Var};
 use modgrad_sheaf::config::SheafConfig;
-use modgrad_sheaf::traced::{build_topo, param_tensors, value_and_grad_logits};
+use modgrad_sheaf::traced::{RHO_PARAM, build_topo, param_tensors, value_and_grad_logits};
 use modgrad_sheaf::weights::{FlatTensor, SheafWeights};
 use serde_json::Value;
 
@@ -51,12 +51,17 @@ fn kladder_vs_jax() {
     let topo = build_topo(&edges, &node_pos, &cfg);
     let params = param_tensors(&w);
 
-    let map: &[(usize, &str)] = &[(3, "comm_dense.kernel"), (7, "q_diag.kernel"), (26, "rm_R_N")];
+    // rho_raw is checked when the dump carries it (jax_grad_dump.py with the
+    // learnable-rho key); older dumps without it check the rest.
+    let map: &[(usize, &str)] =
+        &[(3, "comm_dense.kernel"), (7, "q_diag.kernel"), (26, "rm_R_N"), (RHO_PARAM, "rho_raw")];
+    let dir = std::env::var("MG_JAX_GRADS_DIR")
+        .unwrap_or_else(|_| "/steam/rotko/modgrad/benchmarks/maze_vs_sakana_v1".to_string());
     let allow_missing = std::env::var("MG_ALLOW_MISSING_JAX_FIXTURES").as_deref() == Ok("1");
     let mut worst = 0.0f32;
     let mut checked = 0usize;
     for k in [1usize, 2] {
-        let path = format!("/steam/rotko/modgrad/benchmarks/maze_vs_sakana_v1/jax_grads_k{k}.json");
+        let path = format!("{dir}/jax_grads_k{k}.json");
         if !std::path::Path::new(&path).exists() {
             assert!(
                 allow_missing,
@@ -71,6 +76,10 @@ fn kladder_vs_jax() {
         let (loss, grads) = value_and_grad_logits(&params, &patches, &topo, &cfg, n_agents, batch, k, sum_all);
         println!("K={k}  Rust loss={loss:.4}  JAX loss={:.4}", jx["loss"].as_f64().unwrap());
         for &(pi, key) in map {
+            if jx["grads"].get(key).is_none() {
+                println!("  K={k}  {key:20} (not in this dump)");
+                continue;
+            }
             let jg = f32s(&jx["grads"][key]);
             let rg = &grads[pi].data;
             let mut ma = 0.0f32;
