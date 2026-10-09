@@ -552,8 +552,8 @@ impl<D: Device> CtmGradientsTyped<D> {
         &mut self, w: &CtmWeightsTyped<D>, d_kv_post_ln: &Tensor<D>, kv_pre_ln: &Tensor<D>,
         ln_cache: &Tensor<D>, d_kv_pre_ln: &mut Tensor<D>, d_in: usize, batch: usize,
     ) -> Result<(), BackendError> {
-        // kv_ln runs once (pre-loop), so overwrite of d_gamma/d_beta = the
-        // batch-summed grad, matching the single per-sample call.
+        // Accumulates the batch-summed d_gamma/d_beta (Op::LayerNormBwd
+        // contract), like the per-sample `backward_kv_ln`.
         tensor_api::layer_norm_bwd(
             d_kv_post_ln, kv_pre_ln, &w.kv_ln_gamma, ln_cache,
             d_kv_pre_ln,

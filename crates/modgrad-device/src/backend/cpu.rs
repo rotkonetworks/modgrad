@@ -527,9 +527,8 @@ pub(crate) fn layer_norm_bwd(
     d_x: &mut [f32], d_gamma: &mut [f32], d_beta: &mut [f32],
     n_rows: usize, n_cols: usize,
 ) {
-    // Reset gamma/beta grads
-    for v in d_gamma.iter_mut() { *v = 0.0; }
-    for v in d_beta.iter_mut() { *v = 0.0; }
+    // d_gamma / d_beta ACCUMULATE (see `Op::LayerNormBwd`); d_x is
+    // overwritten.
     for r in 0..n_rows {
         let mean = cache[r * 2];
         let rstd = cache[r * 2 + 1];

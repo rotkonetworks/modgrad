@@ -1481,8 +1481,12 @@ mod rocm_impl {
             cache.copy_to_host(&mut cache_h)?;
 
             let mut dx_h = vec![0.0f32; total];
+            // d_gamma / d_beta ACCUMULATE (Op::LayerNormBwd contract):
+            // seed the host copies with the current device contents.
             let mut dg_h = vec![0.0f32; n_cols];
             let mut db_h = vec![0.0f32; n_cols];
+            d_gamma.copy_to_host(&mut dg_h)?;
+            d_beta.copy_to_host(&mut db_h)?;
             crate::backend::cpu::layer_norm_bwd(
                 &dy_h, &x_h, &g_h, &cache_h,
                 &mut dx_h, &mut dg_h, &mut db_h,
