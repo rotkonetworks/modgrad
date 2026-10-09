@@ -205,4 +205,16 @@ The frozen Cerebellum is the innate prior. Everything else is plastic, on separa
 | Sleep | Cerebellum **plastic readout** (small adapter ABOVE the bus layers; Purkinje / deep-nuclei analogue) | trained offline in sleep on the day's collected experience, with the Cerebellum's own prediction error as the teaching signal (climbing-fibre analogue). Bounded, low-rank, may grow slowly; accepted only if a held-out regression check passes, else rolled back. Keys come from layers BELOW it, so the bus never drifts. |
 | Sleep | CRI reflexes | error-driven extinction / strengthening of reflexes from replay (cerebellar conditioning) |
 
+The sleep-time cerebellar update is named **`refine`** (the cerebellum refines gain, timing and calibration; it doesn't learn new knowledge):
+
+```rust
+enum Refined { Accepted { delta_norm: f32, heldout: f32 }, RolledBack { reason: String } }
+trait Refine {
+    /// Sleep only. Trains the bounded readout above the bus layers on the day's
+    /// experience, taught by the Cerebellum's own prediction error. Never touches
+    /// the bus layers. Accepts only if the held-out regression check passes.
+    fn refine(&mut self, day: &[Experience], heldout: &[Experience]) -> Refined;
+}
+```
+
 **Test (continual benchmark):** tasks arrive in sequence; measure forgetting, forward transfer and backward transfer, with plasticity on vs off, pre-registered as in §7.
