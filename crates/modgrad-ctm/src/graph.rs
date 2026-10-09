@@ -3329,6 +3329,39 @@ impl RegionalGradients {
         if let Some(s) = &self.cereb_blend_scale_grad { buf.push(*s); }
     }
 
+    /// Sum of squares over EVERY gradient tensor — the same set
+    /// [`Self::flatten_into`] emits (embedding, all per-region CTM tensors
+    /// including the U-Net, connections, projections, global decay, local
+    /// head, outer exit gate, router, cerebellum / basal-ganglia heads,
+    /// cerebellum projection and blend). Accumulated in f64; NaN/inf
+    /// propagate.
+    pub fn sq_norm(&self) -> f64 {
+        let mut s = 0.0f64;
+        let mut acc = |v: &[f32]| { for &x in v { s += (x as f64) * (x as f64); } };
+        acc(&self.embed_grad);
+        for v in &self.connection_dw { acc(v); }
+        for v in &self.connection_db { acc(v); }
+        acc(&self.obs_proj_dw); acc(&self.obs_proj_db);
+        acc(&self.global_decay_grad);
+        acc(&self.output_proj_dw); acc(&self.output_proj_db);
+        for v in [&self.output_local_head_dw, &self.output_local_head_db,
+                  &self.outer_exit_gate_dw, &self.outer_exit_gate_db,
+                  &self.cereb_predict_dw, &self.cereb_predict_db,
+                  &self.bg_value_dw, &self.bg_value_db,
+                  &self.cereb_proj_out_dw, &self.cereb_proj_out_db].into_iter().flatten() {
+            acc(v);
+        }
+        if let Some(rg) = &self.router_grads {
+            for v in rg.to_route_dw.iter().chain(&rg.to_route_db)
+                .chain(&rg.from_route_dw).chain(&rg.from_route_db) { acc(v); }
+            acc(&rg.tick_embed_grad);
+            acc(&rg.route_proj_dw);
+            acc(&rg.route_proj_db);
+        }
+        if let Some(g) = self.cereb_blend_scale_grad { acc(&[g]); }
+        s + self.region_grads.iter().map(|rg| rg.sq_norm()).sum::<f64>()
+    }
+
     /// Convenience over [`Self::flatten_into`] returning a fresh `Vec<f32>`.
     /// Prefer `flatten_into` on the hot path — caller can reuse the
     /// allocation across samples.
@@ -4294,54 +4327,40 @@ impl RegionalAdamW {
     pub fn with_clip(mut self, clip: f32) -> Self { self.grad_clip = clip; self }
 
     /// Apply accumulated gradients: AdamW for outer weights, SGD for inner CTM.
-    pub fn step(&mut self, w: &mut RegionalWeights, grads: &mut RegionalGradients) {
+    ///
+    /// Clips `grads` IN PLACE to global L2 norm `grad_clip` first. Returns
+    /// `false` (weights, optimiser state and step count untouched) when the
+    /// gradient norm is NaN/inf.
+    pub fn step(&mut self, w: &mut RegionalWeights, grads: &mut RegionalGradients) -> bool {
+        // Gradient clipping: global L2 norm over EVERY gradient tensor
+        // (`RegionalGradients::sq_norm`), applied by scaling the GRADIENTS.
+        // (It used to scale the learning rate instead, which under Adam is
+        // not clipping at all — m/sqrt(v) is invariant to a gradient scale —
+        // and its norm skipped the router, cerebellum / BG heads and blend.)
+        let norm = (grads.sq_norm() as f32).sqrt();
+        if !norm.is_finite() {
+            eprintln!("RegionalAdamW: non-finite gradient norm ({norm}) — step skipped");
+            return false;
+        }
         self.step += 1;
+        if norm > self.grad_clip {
+            grads.scale(self.grad_clip / norm);
+        }
         let b1 = self.beta1;
         let b2 = self.beta2;
         let eps = self.eps;
         let wd = self.weight_decay;
         let bc1 = 1.0 - b1.powi(self.step as i32);
         let bc2 = 1.0 - b2.powi(self.step as i32);
-
-        // Gradient clipping — global norm over EVERY trained tensor.
-        // Historically this measured only a subset (embed, projections,
-        // connections, four per-region majors), so the raw-SGD minor
-        // tensors — above all the synapse U-Net — were updated with a
-        // folded lr whose clip never saw their magnitude: an unbounded
-        // relative update and a demonstrated wide-width divergence
-        // mechanism. Now the norm covers all of it.
-        let mut sumsq: f64 = 0.0;
-        {
-            let mut acc = |s: &[f32]| {
-                for &x in s { sumsq += (x as f64) * (x as f64); }
-            };
-            acc(&grads.embed_grad);
-            acc(&grads.output_proj_dw); acc(&grads.output_proj_db);
-            acc(&grads.obs_proj_dw); acc(&grads.obs_proj_db);
-            acc(&grads.global_decay_grad);
-            if let Some(dw) = &grads.output_local_head_dw { acc(dw); }
-            if let Some(db) = &grads.output_local_head_db { acc(db); }
-            if let Some(dw) = &grads.outer_exit_gate_dw { acc(dw); }
-            if let Some(db) = &grads.outer_exit_gate_db { acc(db); }
-            for dw in &grads.connection_dw { acc(dw); }
-            for db in &grads.connection_db { acc(db); }
-        }
-        for rg in &grads.region_grads {
-            let n = rg.l2_norm() as f64;      // all CTM tensors except the U-Net
-            let u = rg.unet.l2_norm() as f64; // the U-Net (largest minor)
-            sumsq += n * n + u * u;
-        }
-        let norm = (sumsq as f32).sqrt();
-        let scale = if norm > self.grad_clip { self.grad_clip / norm } else { 1.0 };
-        let lr = self.lr * scale;
+        let lr = self.lr;
 
         // Embeddings — AdamW (no weight decay)
         self.embed.step(&mut w.embeddings, &mut grads.embed_grad, lr, 0.0, b1, b2, eps, bc1, bc2);
 
         // Per-region CTM weights:
         //   - Major tensors (NLM, kv/q/mha/out projections) — AdamW via region_inner_adams.
-        //   - U-Net synapse + start-state + LN + exit-gate — raw clip-SGD via apply_minor.
-        // Maintains the same global-norm clip already folded into `lr`.
+        //   - U-Net synapse + start-state + LN + exit-gate — SGD via apply_minor
+        //     on the (already clipped) gradients.
         // Backfill region_inner_adams when missing (deserialised from older RegionalAdamW
         // checkpoints that pre-date Phase 4 — `#[serde(default)]` gives an empty Vec).
         if self.region_inner_adams.len() != w.regions.len() {
@@ -4428,6 +4447,7 @@ impl RegionalAdamW {
         // every nested mutation above (per-region SGD, connection
         // synapses, projections, aux heads).
         w.bump_generation();
+        true
     }
 
     /// Save optimizer state.
@@ -4610,100 +4630,34 @@ impl<D: TensorDeviceG> RegionalAdamWTyped<D> {
     pub fn with_wd(mut self, wd: f32) -> Self { self.weight_decay = wd; self }
     pub fn with_clip(mut self, clip: f32) -> Self { self.grad_clip = clip; self }
 
-    /// Compute global L2 norm across every gradient tensor — host fallback
-    /// (one to_vec per tensor). Acceptable cost: gradient clipping fires
-    /// once per training step on small tensors.
-    fn grad_norm(&self, grads: &RegionalGradientsTyped<D>) -> Result<f32, BackendErrorG> {
-        // Global norm over EVERY trained tensor. Historically this
-        // measured only a subset (projections + four per-region majors),
-        // so `apply_minor_typed`'s raw-SGD tensors — above all the
-        // synapse U-Nets — were stepped with a folded lr whose clip never
-        // saw their magnitude. On wide brains (depth-3 U-Nets everywhere)
-        // that unbounded relative update diverged training.
-        let mut sumsq = 0.0f64;
-        let mut sum_sq_tensor = |t: &TensorG<D>| -> Result<(), BackendErrorG> {
-            let h: Vec<f32> = t.to_vec()?;
-            for &x in &h { sumsq += (x as f64) * (x as f64); }
-            Ok(())
-        };
-        sum_sq_tensor(&grads.output_proj.d_w)?;
-        sum_sq_tensor(&grads.output_proj.d_b)?;
-        sum_sq_tensor(&grads.obs_proj.d_w)?;
-        sum_sq_tensor(&grads.obs_proj.d_b)?;
-        sum_sq_tensor(&grads.global_decay)?;
-        for cg in &grads.connection_synapses {
-            sum_sq_tensor(&cg.d_w)?;
-            sum_sq_tensor(&cg.d_b)?;
-        }
-        if let Some(g) = &grads.outer_exit_gate {
-            sum_sq_tensor(&g.d_w)?;
-            sum_sq_tensor(&g.d_b)?;
-        }
-        for rg in &grads.regions {
-            sum_sq_tensor(&rg.nlm_s1_w)?;
-            sum_sq_tensor(&rg.nlm_s1_b)?;
-            if let Some(t) = &rg.nlm_s2_w { sum_sq_tensor(t)?; }
-            if let Some(t) = &rg.nlm_s2_b { sum_sq_tensor(t)?; }
-            sum_sq_tensor(&rg.d_start_activated)?;
-            sum_sq_tensor(&rg.d_start_trace)?;
-            sum_sq_tensor(&rg.kv_proj_w)?;
-            sum_sq_tensor(&rg.kv_proj_b)?;
-            sum_sq_tensor(&rg.kv_ln_d_gamma)?;
-            sum_sq_tensor(&rg.kv_ln_d_beta)?;
-            sum_sq_tensor(&rg.q_proj_w)?;
-            sum_sq_tensor(&rg.q_proj_b)?;
-            sum_sq_tensor(&rg.mha_in_w)?;
-            sum_sq_tensor(&rg.mha_in_b)?;
-            sum_sq_tensor(&rg.mha_out_w)?;
-            sum_sq_tensor(&rg.mha_out_b)?;
-            sum_sq_tensor(&rg.d_decay_out)?;
-            sum_sq_tensor(&rg.d_decay_action)?;
-            sum_sq_tensor(&rg.out_proj_w)?;
-            sum_sq_tensor(&rg.out_proj_b)?;
-            if let Some(t) = &rg.exit_gate_w { sum_sq_tensor(t)?; }
-            if let Some(t) = &rg.exit_gate_b { sum_sq_tensor(t)?; }
-        }
-        fn block_sumsq<D2: TensorDeviceG>(
-            b: &crate::synapse::SynapseBlockGradsTyped<D2>,
-        ) -> Result<f64, BackendErrorG> {
-            let mut local = 0.0f64;
-            for t in [&b.d_w, &b.d_b, &b.d_gamma, &b.d_beta] {
-                let h: Vec<f32> = t.to_vec()?;
-                for &x in &h { local += (x as f64) * (x as f64); }
-            }
-            Ok(local)
-        }
-        for ug in &grads.region_unets {
-            sumsq += block_sumsq(&ug.first)?;
-            for d in &ug.downs { sumsq += block_sumsq(d)?; }
-            for u in &ug.ups { sumsq += block_sumsq(u)?; }
-            for t in ug.skip_d_gamma.iter().chain(&ug.skip_d_beta) {
-                let h: Vec<f32> = t.to_vec()?;
-                for &x in &h { sumsq += (x as f64) * (x as f64); }
-            }
-        }
-        Ok((sumsq.sqrt()) as f32)
-    }
-
     /// Apply one optimiser step. Mirrors `RegionalAdamW::step`:
-    /// 1. Compute global grad norm + clip scale.
-    /// 2. AdamW on majors with scaled lr.
-    /// 3. SGD on minors with scaled lr.
+    /// 1. Global grad norm over every tensor; clip the GRADIENTS in place
+    ///    to `grad_clip` (scaling the lr instead is not clipping under Adam).
+    /// 2. AdamW on majors, SGD on minors.
+    ///
+    /// Returns `Ok(false)` without touching weights / optimiser state when
+    /// the gradient norm is NaN/inf.
     pub fn step(
         &mut self,
         w: &mut RegionalWeightsTyped<D>,
         grads: &mut RegionalGradientsTyped<D>,
-    ) -> Result<(), BackendErrorG> {
+    ) -> Result<bool, BackendErrorG> {
+        let norm = (grads.sq_norm()? as f32).sqrt();
+        if !norm.is_finite() {
+            eprintln!("RegionalAdamWTyped: non-finite gradient norm ({norm}) — step skipped");
+            return Ok(false);
+        }
         self.step_count += 1;
-        let norm = self.grad_norm(grads)?;
-        let scale = if norm > self.grad_clip { self.grad_clip / norm } else { 1.0 };
-        let lr = self.lr * scale;
+        if norm > self.grad_clip {
+            grads.scale(self.grad_clip / norm)?;
+        }
+        let lr = self.lr;
         let wd = self.weight_decay;
 
         // Per-region inner majors (AdamW) + minors (SGD).
         for r in 0..w.regions.len() {
             self.region_inner[r].step(&mut w.regions[r], &mut grads.regions[r], lr, wd)?;
-            // Minor tensors → SGD via clip-scaled lr.
+            // Minor tensors → SGD on the clipped gradients.
             apply_minor_typed::<D>(&mut w.regions[r], &mut grads.regions[r],
                 &mut grads.region_unets[r], lr)?;
         }
@@ -4765,7 +4719,7 @@ impl<D: TensorDeviceG> RegionalAdamWTyped<D> {
             }
         }
 
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -5126,6 +5080,58 @@ pub struct RegionalGradientsTyped<D: TensorDeviceG> {
 }
 
 impl<D: TensorDeviceG> RegionalGradientsTyped<D> {
+    /// Visit EVERY gradient tensor the typed optimiser steps.
+    pub fn for_each_tensor_mut(
+        &mut self,
+        f: &mut dyn FnMut(&mut TensorG<D>) -> Result<(), BackendErrorG>,
+    ) -> Result<(), BackendErrorG> {
+        for rg in &mut self.regions {
+            for t in [&mut rg.nlm_s1_w, &mut rg.nlm_s1_b,
+                      &mut rg.d_start_activated, &mut rg.d_start_trace,
+                      &mut rg.kv_proj_w, &mut rg.kv_proj_b,
+                      &mut rg.kv_ln_d_gamma, &mut rg.kv_ln_d_beta,
+                      &mut rg.q_proj_w, &mut rg.q_proj_b,
+                      &mut rg.mha_in_w, &mut rg.mha_in_b,
+                      &mut rg.mha_out_w, &mut rg.mha_out_b,
+                      &mut rg.d_decay_out, &mut rg.d_decay_action,
+                      &mut rg.out_proj_w, &mut rg.out_proj_b] { f(t)?; }
+            for t in [rg.nlm_s2_w.as_mut(), rg.nlm_s2_b.as_mut(),
+                      rg.exit_gate_w.as_mut(), rg.exit_gate_b.as_mut()].into_iter().flatten() { f(t)?; }
+        }
+        for ug in &mut self.region_unets {
+            for b in std::iter::once(&mut ug.first).chain(ug.downs.iter_mut()).chain(ug.ups.iter_mut()) {
+                f(&mut b.d_w)?; f(&mut b.d_b)?; f(&mut b.d_gamma)?; f(&mut b.d_beta)?;
+            }
+            for t in ug.skip_d_gamma.iter_mut().chain(ug.skip_d_beta.iter_mut()) { f(t)?; }
+        }
+        for c in &mut self.connection_synapses { f(&mut c.d_w)?; f(&mut c.d_b)?; }
+        f(&mut self.obs_proj.d_w)?; f(&mut self.obs_proj.d_b)?;
+        f(&mut self.global_decay)?;
+        f(&mut self.output_proj.d_w)?; f(&mut self.output_proj.d_b)?;
+        if let Some(g) = self.outer_exit_gate.as_mut() { f(&mut g.d_w)?; f(&mut g.d_b)?; }
+        Ok(())
+    }
+
+    /// Global sum of squares over every gradient tensor (host, f64).
+    pub fn sq_norm(&mut self) -> Result<f64, BackendErrorG> {
+        let mut s = 0.0f64;
+        self.for_each_tensor_mut(&mut |t| {
+            for x in t.to_vec()? { s += (x as f64) * (x as f64); }
+            Ok(())
+        })?;
+        Ok(s)
+    }
+
+    /// Multiply every gradient tensor by `factor` (host round-trip).
+    pub fn scale(&mut self, factor: f32) -> Result<(), BackendErrorG> {
+        self.for_each_tensor_mut(&mut |t| {
+            if t.len() == 0 { return Ok(()); }
+            let h: Vec<f32> = t.to_vec()?.into_iter().map(|x| x * factor).collect();
+            *t = TensorG::<D>::from_slice(&h)?;
+            Ok(())
+        })
+    }
+
     /// Allocate zeroed gradient tensors matching the weight shapes
     /// in the supplied typed regional weights.
     pub fn zeros(w: &RegionalWeightsTyped<D>) -> Result<Self, BackendErrorG> {
@@ -8840,5 +8846,157 @@ mod tests {
             "final tick activations match the forward output");
         assert_eq!(last.prediction, *out_plain.predictions.last().unwrap(),
             "final tick prediction matches the forward output");
+    }
+}
+
+#[cfg(test)]
+mod regional_adamw_clip_tests {
+    use super::*;
+    use modgrad_device::backend::tensor::Cpu;
+
+    fn small() -> RegionalWeights {
+        let cfg = RegionalConfig::eight_region_small_scaled(6, 4, 2, 16, 4);
+        let mut w = RegionalWeights::new_seeded(cfg, 5);
+        w.outer_exit_gate = None;
+        w
+    }
+
+    fn grads_for(w: &RegionalWeights) -> RegionalGradients {
+        let obs: Vec<f32> = (0..6).map(|i| (i as f32 * 0.7).sin()).collect();
+        let mut g = RegionalGradients::zeros(w);
+        let _ = regional_train_step(w, &mut g, &obs, 1);
+        g
+    }
+
+    fn weights_flat(w: &RegionalWeights) -> Vec<f32> {
+        let mut v = w.embeddings.clone();
+        for r in &w.regions {
+            v.extend_from_slice(&r.nlm_stage1.weights);
+            v.extend_from_slice(&r.synapse.first_projection.linear.weight);
+            v.extend_from_slice(&r.start_activated);
+            v.extend_from_slice(&r.mha_in_proj.weight);
+        }
+        for s in &w.connection_synapses { v.extend_from_slice(&s.weight); }
+        v.extend_from_slice(&w.output_proj.weight);
+        v.extend_from_slice(&w.global_decay);
+        v
+    }
+
+    /// `sq_norm` covers exactly what `flatten_into` emits — every
+    /// gradient tensor, including router / cerebellum / BG / blend, which
+    /// the old clip norm skipped.
+    #[test]
+    fn sq_norm_covers_every_gradient_tensor() {
+        let mut cfg = RegionalConfig::eight_region_small_scaled(6, 4, 2, 16, 4);
+        cfg.router = Some(RouterConfig::default());
+        let w = RegionalWeights::new_seeded(cfg, 5);
+        let mut g = RegionalGradients::zeros(&w);
+        g.cereb_predict_dw = Some(vec![2.0; 7]);
+        g.bg_value_db = Some(vec![-3.0; 2]);
+        g.cereb_blend_scale_grad = Some(4.0);
+        let rg = g.router_grads.as_mut().expect("router grads");
+        rg.tick_embed_grad.iter_mut().for_each(|x| *x = 0.5);
+        rg.route_proj_db.iter_mut().for_each(|x| *x = 1.5);
+        g.region_grads[3].unet.scale(0.0); // keep zeros zero
+        let flat = g.flatten();
+        let want: f64 = flat.iter().map(|&x| (x as f64) * (x as f64)).sum();
+        assert!(want > 0.0);
+        assert!((g.sq_norm() - want).abs() < 1e-9 * want, "{} vs {want}", g.sq_norm());
+    }
+
+    /// Clipping must act on the gradients: stepping with G (norm ≫ clip)
+    /// must equal stepping with G pre-scaled to norm = clip and no clip.
+    /// Under Adam, scaling the lr instead is NOT equivalent (Adam's
+    /// m/sqrt(v) is scale-invariant, so the old version just shrank the
+    /// step size by clip/‖G‖).
+    #[test]
+    fn untyped_clip_scales_gradients_not_lr() {
+        let w0 = small();
+        let g = grads_for(&w0);
+        let norm = (g.sq_norm() as f32).sqrt();
+        let clip = norm * 1e-2;
+
+        let mut w1 = w0.clone();
+        let mut g1 = grads_for(&w0);
+        let mut o1 = RegionalAdamW::new(&w0).with_clip(clip);
+        assert!(o1.step(&mut w1, &mut g1));
+        assert!(((g1.sq_norm() as f32).sqrt() - clip).abs() < 1e-3 * clip,
+            "gradients must be clipped in place");
+
+        let mut w2 = w0.clone();
+        let mut g2 = grads_for(&w0);
+        g2.scale(clip / norm);
+        let mut o2 = RegionalAdamW::new(&w0).with_clip(f32::INFINITY);
+        assert!(o2.step(&mut w2, &mut g2));
+
+        let (a, b, z) = (weights_flat(&w1), weights_flat(&w2), weights_flat(&w0));
+        let moved: f32 = a.iter().zip(&z).map(|(x, y)| (x - y).abs()).sum();
+        assert!(moved > 0.0, "step must move the weights");
+        for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+            assert!((x - y).abs() <= 1e-6 * x.abs().max(1.0), "w[{i}]: {x} vs {y}");
+        }
+    }
+
+    #[test]
+    fn untyped_nan_gradient_skips_step() {
+        let w0 = small();
+        let mut w = w0.clone();
+        let mut g = grads_for(&w0);
+        g.region_grads[2].nlm_s1_w[0] = f32::NAN;
+        let mut o = RegionalAdamW::new(&w0);
+        assert!(!o.step(&mut w, &mut g), "non-finite norm must skip");
+        assert_eq!(o.step, 0);
+        assert_eq!(weights_flat(&w), weights_flat(&w0));
+    }
+
+    fn typed_grads(w: &RegionalWeights, typed: &RegionalWeightsTyped<Cpu>) -> RegionalGradientsTyped<Cpu> {
+        let obs: Vec<f32> = (0..6).map(|i| (i as f32 * 0.7).sin()).collect();
+        let mut g = RegionalGradientsTyped::<Cpu>::zeros(typed).unwrap();
+        let _ = w;
+        typed.regional_train_step_batched(&obs, &[1], 1, &mut g).unwrap();
+        g
+    }
+
+    #[test]
+    fn typed_clip_scales_gradients_not_lr_and_skips_nan() {
+        let w0 = small();
+        let t0 = RegionalWeightsTyped::<Cpu>::from_untyped(&w0).unwrap();
+        let mut g = typed_grads(&w0, &t0);
+        let norm = (g.sq_norm().unwrap() as f32).sqrt();
+        let clip = norm * 1e-2;
+
+        let mut t1 = RegionalWeightsTyped::<Cpu>::from_untyped(&w0).unwrap();
+        let mut o1 = RegionalAdamWTyped::<Cpu>::new(&t1).unwrap().with_clip(clip);
+        assert!(o1.step(&mut t1, &mut g).unwrap());
+
+        let mut t2 = RegionalWeightsTyped::<Cpu>::from_untyped(&w0).unwrap();
+        let mut g2 = typed_grads(&w0, &t0);
+        g2.scale(clip / norm).unwrap();
+        let mut o2 = RegionalAdamWTyped::<Cpu>::new(&t2).unwrap().with_clip(f32::INFINITY);
+        assert!(o2.step(&mut t2, &mut g2).unwrap());
+
+        let flat = |t: &RegionalWeightsTyped<Cpu>| -> Vec<f32> {
+            let mut v = t.output_proj.weight.to_vec().unwrap();
+            for r in &t.regions {
+                v.extend(r.nlm_stage1.weights.to_vec().unwrap());
+                v.extend(r.mha_in_proj.weight.to_vec().unwrap());
+            }
+            for c in &t.connection_synapses { v.extend(c.weight.to_vec().unwrap()); }
+            v
+        };
+        let (a, b) = (flat(&t1), flat(&t2));
+        for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+            assert!((x - y).abs() <= 1e-6 * x.abs().max(1.0), "w[{i}]: {x} vs {y}");
+        }
+
+        let mut g3 = typed_grads(&w0, &t0);
+        g3.output_proj.d_w = TensorG::<Cpu>::from_slice(
+            &vec![f32::NAN; g3.output_proj.d_w.len()]).unwrap();
+        let mut t3 = RegionalWeightsTyped::<Cpu>::from_untyped(&w0).unwrap();
+        let before = flat(&t3);
+        let mut o3 = RegionalAdamWTyped::<Cpu>::new(&t3).unwrap();
+        assert!(!o3.step(&mut t3, &mut g3).unwrap());
+        assert_eq!(o3.step_count, 0);
+        assert_eq!(flat(&t3), before);
     }
 }

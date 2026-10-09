@@ -344,6 +344,11 @@ impl UNetGrads {
     /// regression test guard against the "U-Net grads regress to
     /// zero" bug.
     pub fn l2_norm(&self) -> f32 {
+        (self.sq_norm() as f32).sqrt()
+    }
+
+    /// Sum of squares over every U-Net gradient tensor (f64, no allocation).
+    pub fn sq_norm(&self) -> f64 {
         let mut sumsq: f64 = 0.0;
         let mut acc = |s: &[f32]| {
             for &x in s { sumsq += (x as f64) * (x as f64); }
@@ -360,7 +365,7 @@ impl UNetGrads {
         }
         for g in &self.skip_d_gamma { acc(g); }
         for b in &self.skip_d_beta { acc(b); }
-        (sumsq as f32).sqrt()
+        sumsq
     }
 
     /// Diagnostic: per-block weight gradient slices, in the order
@@ -965,6 +970,16 @@ impl CtmGradients {
     /// Diagnostic: L2 norm across all public weight gradient fields of this region.
     /// Used for vanishing-gradient diagnostics; not on the hot path.
     pub fn l2_norm(&self) -> f32 {
+        (self.sq_norm_excluding_unet() as f32).sqrt()
+    }
+
+    /// Sum of squares over EVERY tensor in this region's gradients,
+    /// including the U-Net (f64, no allocation).
+    pub fn sq_norm(&self) -> f64 {
+        self.sq_norm_excluding_unet() + self.unet.sq_norm()
+    }
+
+    fn sq_norm_excluding_unet(&self) -> f64 {
         let mut sumsq: f64 = 0.0;
         let mut acc = |s: &[f32]| {
             for &x in s { sumsq += (x as f64) * (x as f64); }
@@ -982,7 +997,7 @@ impl CtmGradients {
         acc(&self.out_proj_w); acc(&self.out_proj_b);
         if let Some(w) = &self.exit_gate_w { acc(w); }
         if let Some(b) = &self.exit_gate_b { acc(b); }
-        (sumsq as f32).sqrt()
+        sumsq
     }
 
     /// SGD update: w -= lr * grad. Clips gradients by norm.
@@ -993,8 +1008,8 @@ impl CtmGradients {
     /// caller (`RegionalAdamW::step`) handles the major tensors via
     /// `RegionInnerAdamW::step`.
     ///
-    /// Caller passes the already-globally-clipped `lr`. We don't
-    /// recompute clip norm here — that scale was already folded in.
+    /// The caller (`RegionalAdamW::step`) has already clipped the
+    /// gradients to the global norm; no clipping here.
     pub fn apply_minor(&mut self, w: &mut CtmWeights, lr: f32) {
         use modgrad_device::backend::ops;
         let sgd = |w: &mut [f32], g: &mut [f32]| {
