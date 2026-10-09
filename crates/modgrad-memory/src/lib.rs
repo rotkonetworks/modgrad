@@ -1,16 +1,13 @@
-//! Memory primitives for CTM systems.
+//! Memory primitives for CTM systems. One implementation per tier
+//! (docs/design/memory-tiers.md):
 //!
-//! - `hippocampus`: Content-addressable episodic memory (cosine retrieval, ring buffer)
-//! - `replay`: Prioritized experience buffer (surprise-gated)
-//! - `sleep`: Offline consolidation via least-squares (REM sleep analogue)
+//! - `episodic`: long-lived episode store (one-shot write, evict by strength)
+//! - `gated_delta`, `gated_delta_device`: fast weights (gated delta rule)
 
 // Threading prelude shim: rayon on native, serial fallback on wasm32.
 pub mod rayon_shim;
 
-pub mod hippocampus;
 pub mod episodic;
-pub mod replay;
-pub mod sleep;
 
 // Family B: learned, differentiable, test-time-written memory (Gated DeltaNet).
 // `gated_delta` is the autograd-tape reference (Phase 1); `gated_delta_device`

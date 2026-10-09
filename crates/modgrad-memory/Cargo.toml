@@ -2,7 +2,7 @@
 name = "modgrad-memory"
 version = "0.1.0"
 edition = "2024"
-description = "Episodic memory, hippocampus, replay buffer, and sleep consolidation — agent memory primitives for the modgrad ML SDK"
+description = "Episodic memory and gated-delta fast weights — agent memory primitives for the modgrad ML SDK"
 license = "MIT"
 
 [dependencies]
@@ -10,7 +10,7 @@ serde = { version = "1", features = ["derive"] }
 bincode = "1"
 # Reverse-mode tape (wasm-safe: only compute+device runtime deps). Backs the
 # differentiable Family-B memory (`gated_delta`); the non-differentiable bio
-# stores (episodic/hippocampus/replay/sleep) don't touch it.
+# store (episodic) doesn't touch it.
 modgrad-autograd = { path = "../modgrad-autograd" }
 # Typed device substrate for the `Tensor<D>` port of the Family-B memory
 # (`gated_delta_device`), so it shares a substrate with the CTM tick loop.
