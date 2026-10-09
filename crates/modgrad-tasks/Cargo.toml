@@ -1,0 +1,15 @@
+[package]
+name = "modgrad-tasks"
+version = "0.1.0"
+edition = "2024"
+description = "Multi-task harness: a common Task interface (sample/encode/check), four verifiable task families (chess, mazes, sudoku, addition), a shared single-CTM core with per-task encoders/heads, and a parameter-matched transformer baseline."
+license = "MIT"
+
+[dependencies]
+modgrad-ctm = { path = "../modgrad-ctm" }
+modgrad-device = { path = "../modgrad-device" }
+modgrad-chess = { path = "../modgrad-chess" }
+rand = "0.9"
+rayon = "1"
+serde_json = "1"
+matrixmultiply = "0.3"

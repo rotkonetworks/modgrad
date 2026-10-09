@@ -25,6 +25,7 @@ members = [
     "crates/modgrad-attribution",
     "crates/modgrad-pc",
     "crates/modgrad-chess",
+    "crates/modgrad-tasks",
     "crates/sonotxt",
     "anneal",
     "isis",
