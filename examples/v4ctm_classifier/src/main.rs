@@ -178,6 +178,7 @@ fn build_classifier(token_dim: usize, ticks: usize) -> CtmWeights {
         collect_trajectories: false,
         spatial: None,
         sync_norm: modgrad_ctm::SyncNorm::Linear,
+        attn_sink: modgrad_ctm::AttnSink::LearnedKey,
     };
     CtmWeights::new(cfg, token_dim)
 }

@@ -244,6 +244,7 @@ fn ctm_forward_with_kv_inner(
                 let out = multihead_attention_with_attn(
                     &q, kv, n_tokens, d_in, cfg.heads,
                     &w.mha_in_proj, &w.mha_out_proj,
+                    w.attn_sink_key.as_deref(),
                     Some(&mut tick_attn),
                 );
                 if let Some(ref mut t) = attn_trace { t.push(tick_attn); }
@@ -252,6 +253,7 @@ fn ctm_forward_with_kv_inner(
                 multihead_attention(
                     &q, kv, n_tokens, d_in, cfg.heads,
                     &w.mha_in_proj, &w.mha_out_proj,
+                    w.attn_sink_key.as_deref(),
                 )
             }
         };
@@ -520,8 +522,9 @@ fn multihead_attention(
     n_heads: usize,
     in_proj: &Linear,
     out_proj: &Linear,
+    sink_key: Option<&[f32]>,
 ) -> Vec<f32> {
-    multihead_attention_with_attn(q_in, kv_flat, n_tokens, d_input, n_heads, in_proj, out_proj, None)
+    multihead_attention_with_attn(q_in, kv_flat, n_tokens, d_input, n_heads, in_proj, out_proj, sink_key, None)
 }
 
 /// Like `multihead_attention` but optionally writes per-head softmax
@@ -536,6 +539,7 @@ fn multihead_attention_with_attn(
     n_heads: usize,
     in_proj: &Linear,    // d_input → 3×d_input
     out_proj: &Linear,   // d_input → d_input
+    sink_key: Option<&[f32]>, // zero-value sink key [d_input] (crate::attn_sink)
     attn_out: Option<&mut Vec<Vec<f32>>>,
 ) -> Vec<f32> {
     let d_head = d_input / n_heads;
@@ -570,19 +574,26 @@ fn multihead_attention_with_attn(
             scores.push(dot * scale);
         }
 
-        // Softmax
-        let max_s = scores.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
-        let exp_s: Vec<f32> = scores.iter().map(|&s| (s - max_s).exp()).collect();
-        let sum_s: f32 = exp_s.iter().sum();
-        let inv_sum = 1.0 / sum_s;
+        // Softmax (legacy arithmetic kept verbatim when there is no sink,
+        // so sink-less checkpoints stay bit-identical).
+        let weights: Vec<f32> = match crate::attn_sink::sink_logit(sink_key, q_h, h, d_head, scale) {
+            None => {
+                let max_s = scores.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
+                let exp_s: Vec<f32> = scores.iter().map(|&s| (s - max_s).exp()).collect();
+                let sum_s: f32 = exp_s.iter().sum();
+                let inv_sum = 1.0 / sum_s;
+                exp_s.iter().map(|&e| e * inv_sum).collect()
+            }
+            Some(s) => crate::attn_sink::softmax_with_sink(&scores, s).0,
+        };
 
-        // Weighted sum of values
+        // Weighted sum of values (the sink's value is zero: it contributes nothing)
         let mut head_out = vec![0.0f32; d_head];
         let mut head_weights: Vec<f32> = if collect_attn {
             Vec::with_capacity(n_tokens)
         } else { Vec::new() };
         for t in 0..n_tokens {
-            let w = exp_s[t] * inv_sum;
+            let w = weights[t];
             if collect_attn { head_weights.push(w); }
             let v_h = &v_all[t * d_input + h * d_head..t * d_input + (h + 1) * d_head];
             for j in 0..d_head {
@@ -745,7 +756,7 @@ pub fn ctm_forward_typed<D: TensorDevice>(
         let q_host: Vec<f32> = q_t.to_vec()?;
         let attn_out_host = multihead_attention_typed_helper::<D>(
             &q_host, &kv_host, n_tokens, d_in, cfg.heads,
-            &w.mha_in_proj, &w.mha_out_proj,
+            &w.mha_in_proj, &w.mha_out_proj, w.attn_sink_key.as_deref(),
         )?;
 
         // 3d. concat(attn_out, activated) → synapse U-Net.
@@ -935,7 +946,7 @@ pub fn ctm_forward_typed_with_cache_mem<D: TensorDevice>(
         // MHA with cache.
         let (attn_out_h, mha_cache) = multihead_attention_with_cache_typed::<D>(
             &q_host, &kv_host, n_tokens, d_in, cfg.heads,
-            &w.mha_in_proj, &w.mha_out_proj,
+            &w.mha_in_proj, &w.mha_out_proj, w.attn_sink_key.as_deref(),
         )?;
         let attn_out_t = Tensor::<D>::from_slice(&attn_out_h)?;
 
@@ -1070,16 +1081,23 @@ fn nlm_forward_batched<D: TensorDevice>(
 /// per-example B-loop. Consumed by `ctm_backward_typed_batched`.
 /// Batched single-token MHA forward (M1 increment 3 — residency/de-loop).
 /// Replaces the per-example B-loop over `multihead_attention_with_cache_typed`
-/// with two batched Linear GEMMs. For `n_tokens == 1`:
+/// with batched Linear GEMMs. For `n_tokens == 1` and no sink:
 ///   attn_out = out_proj( V ),  V = in_proj(kv)[2·d_input .. 3·d_input]
-/// (softmax over one token = 1.0; Q/K irrelevant to the output). `kv` is
-/// `[batch × d_input]`. Returns `(attn_out [batch × d_input], cache)`.
+/// (softmax over one token = 1.0; Q/K irrelevant to the output). With an
+/// attention sink ([`crate::attn_sink`]) each head's output is
+/// `p_h · V_h`, `p_h = softmax([s_tok, s_sink])[0]`, so Q and K matter and
+/// the query path gets gradient. `kv` and `q_in` are `[batch × d_input]`.
+/// Returns `(attn_out [batch × d_input], cache)`.
+#[allow(clippy::too_many_arguments)]
 fn mha_single_token_forward_batched<D: TensorDevice>(
     kv: &[f32],
+    q_in: &[f32],
     batch: usize,
     d_input: usize,
+    n_heads: usize,
     in_proj: &tensor_typed::Linear<D>,
     out_proj: &tensor_typed::Linear<D>,
+    sink_key: Option<&[f32]>,
 ) -> Result<(Vec<f32>, BatchedMhaCacheTyped<D>), BackendError> {
     let kv_t = Tensor::<D>::from_slice(kv)?;
     let mut proj = Tensor::<D>::zeros(batch * 3 * d_input)?;
@@ -1090,54 +1108,149 @@ fn mha_single_token_forward_batched<D: TensorDevice>(
         let src = b * 3 * d_input + 2 * d_input;
         v[b * d_input..(b + 1) * d_input].copy_from_slice(&proj_h[src..src + d_input]);
     }
-    let v_t = Tensor::<D>::from_slice(&v)?;
+    let sink = match sink_key {
+        None => None,
+        Some(key) => {
+            let d_head = d_input / n_heads;
+            let scale = 1.0 / (d_head as f32).sqrt();
+            let q_t = Tensor::<D>::from_slice(q_in)?;
+            let mut qproj = Tensor::<D>::zeros(batch * 3 * d_input)?;
+            in_proj.forward_batched(&q_t, &mut qproj, batch)?;
+            let qproj_h: Vec<f32> = qproj.to_vec()?;
+            let mut q = vec![0.0f32; batch * d_input];
+            let mut k = vec![0.0f32; batch * d_input];
+            let mut p = vec![0.0f32; batch * n_heads];
+            let mut concat = vec![0.0f32; batch * d_input];
+            for b in 0..batch {
+                q[b * d_input..(b + 1) * d_input]
+                    .copy_from_slice(&qproj_h[b * 3 * d_input..b * 3 * d_input + d_input]);
+                k[b * d_input..(b + 1) * d_input]
+                    .copy_from_slice(&proj_h[b * 3 * d_input + d_input..b * 3 * d_input + 2 * d_input]);
+                for h in 0..n_heads {
+                    let o = b * d_input + h * d_head;
+                    let q_h = &q[o..o + d_head];
+                    let s_tok = q_h.iter().zip(&k[o..o + d_head]).map(|(&a, &c)| a * c).sum::<f32>() * scale;
+                    let s_sink = crate::attn_sink::sink_logit(Some(key), q_h, h, d_head, scale).unwrap();
+                    let ph = crate::attn_sink::softmax_with_sink(&[s_tok], s_sink).0[0];
+                    p[b * n_heads + h] = ph;
+                    for j in 0..d_head { concat[o + j] = ph * v[o + j]; }
+                }
+            }
+            Some(BatchedSinkCache { q_in: q_in.to_vec(), q, k, p, concat })
+        }
+    };
+    let head_in = sink.as_ref().map_or(&v, |c| &c.concat);
+    let v_t = Tensor::<D>::from_slice(head_in)?;
     let mut out = Tensor::<D>::zeros(batch * d_input)?;
     out_proj.forward_batched(&v_t, &mut out, batch)?;
     let attn = out.to_vec()?;
-    Ok((attn, BatchedMhaCacheTyped { v_batched: v, kv_batched: kv.to_vec(), _marker: std::marker::PhantomData }))
+    Ok((attn, BatchedMhaCacheTyped { v_batched: v, kv_batched: kv.to_vec(), sink, _marker: std::marker::PhantomData }))
 }
 
 /// Batched single-token MHA backward. `d_out` is `[batch × d_input]`.
-/// Accumulates out_proj + in_proj grads (V rows only) and returns
-/// `d_kv [batch × d_input]`. `d_q_in` is exactly zero for `n_tokens == 1`,
-/// so the caller leaves the q path at zero.
+/// Accumulates out_proj + in_proj grads and returns
+/// `(d_kv [batch × d_input], d_q_in)`. Without a sink `d_q_in` is `None`:
+/// it is exactly zero for `n_tokens == 1`. With a sink it is the real
+/// query gradient and the sink-key gradient accumulates into `sink.1`.
 #[allow(clippy::too_many_arguments)]
 fn mha_single_token_backward_batched<D: TensorDevice>(
     d_out: &[f32],
     cache: &BatchedMhaCacheTyped<D>,
     batch: usize,
     d_input: usize,
+    n_heads: usize,
     in_proj: &tensor_typed::Linear<D>,
     out_proj: &tensor_typed::Linear<D>,
     d_in_w: &mut Tensor<D>, d_in_b: &mut Tensor<D>,
     d_out_w: &mut Tensor<D>, d_out_b: &mut Tensor<D>,
-) -> Result<Vec<f32>, BackendError> {
+    sink: Option<(&[f32], &mut [f32])>,
+) -> Result<(Vec<f32>, Option<Vec<f32>>), BackendError> {
     let d_out_t = Tensor::<D>::from_slice(d_out)?;
-    let v_t = Tensor::<D>::from_slice(&cache.v_batched)?;
-    let mut d_v = Tensor::<D>::zeros(batch * d_input)?;
-    out_proj.backward_batched(&d_out_t, &v_t, d_out_w, d_out_b, &mut d_v, batch)?;
-    let d_v_h: Vec<f32> = d_v.to_vec()?;
+    let head_in = cache.sink.as_ref().map_or(&cache.v_batched, |c| &c.concat);
+    let v_t = Tensor::<D>::from_slice(head_in)?;
+    let mut d_concat = Tensor::<D>::zeros(batch * d_input)?;
+    out_proj.backward_batched(&d_out_t, &v_t, d_out_w, d_out_b, &mut d_concat, batch)?;
+    let d_concat_h: Vec<f32> = d_concat.to_vec()?;
 
     let mut upstream = vec![0.0f32; batch * 3 * d_input];
-    for b in 0..batch {
-        let dst = b * 3 * d_input + 2 * d_input;
-        upstream[dst..dst + d_input].copy_from_slice(&d_v_h[b * d_input..(b + 1) * d_input]);
+    let mut d_q_in = None;
+    match (&cache.sink, sink) {
+        (None, _) => {
+            for b in 0..batch {
+                let dst = b * 3 * d_input + 2 * d_input;
+                upstream[dst..dst + d_input].copy_from_slice(&d_concat_h[b * d_input..(b + 1) * d_input]);
+            }
+        }
+        (Some(c), Some((key, d_key))) => {
+            let d_head = d_input / n_heads;
+            let scale = 1.0 / (d_head as f32).sqrt();
+            let mut up_q = vec![0.0f32; batch * 3 * d_input];
+            for b in 0..batch {
+                for h in 0..n_heads {
+                    let o = b * d_input + h * d_head;
+                    let ph = c.p[b * n_heads + h];
+                    let mut dp = 0.0f32;
+                    for j in 0..d_head {
+                        dp += d_concat_h[o + j] * cache.v_batched[o + j];
+                        upstream[b * 3 * d_input + 2 * d_input + h * d_head + j] = ph * d_concat_h[o + j];
+                    }
+                    let dot_wd = ph * dp;
+                    let d_s_tok = ph * (dp - dot_wd) * scale;
+                    let q_h = &c.q[o..o + d_head];
+                    let mut d_q_h = vec![0.0f32; d_head];
+                    for j in 0..d_head {
+                        d_q_h[j] += d_s_tok * c.k[o + j];
+                        upstream[b * 3 * d_input + d_input + h * d_head + j] = d_s_tok * q_h[j];
+                    }
+                    crate::attn_sink::sink_backward(key, 1.0 - ph, dot_wd, scale, q_h, h, d_head, &mut d_q_h, d_key);
+                    up_q[b * 3 * d_input + h * d_head..b * 3 * d_input + (h + 1) * d_head].copy_from_slice(&d_q_h);
+                }
+            }
+            let up_q_t = Tensor::<D>::from_slice(&up_q)?;
+            let q_in_t = Tensor::<D>::from_slice(&c.q_in)?;
+            let mut dq = Tensor::<D>::zeros(batch * d_input)?;
+            in_proj.backward_batched(&up_q_t, &q_in_t, d_in_w, d_in_b, &mut dq, batch)?;
+            d_q_in = Some(dq.to_vec()?);
+        }
+        (Some(_), None) => panic!("mha_single_token_backward_batched: forward used a sink, backward got none"),
     }
     let up_t = Tensor::<D>::from_slice(&upstream)?;
     let kv_t = Tensor::<D>::from_slice(&cache.kv_batched)?;
     let mut d_kv = Tensor::<D>::zeros(batch * d_input)?;
     in_proj.backward_batched(&up_t, &kv_t, d_in_w, d_in_b, &mut d_kv, batch)?;
-    d_kv.to_vec()
+    Ok((d_kv.to_vec()?, d_q_in))
 }
 
-/// Batched single-token MHA cache. For `n_tokens == 1` (every flat CTM
-/// region) the attention softmax is over one element → weight 1.0, so the
-/// output collapses to `out_proj(V(in_proj(kv)))` — the Q/K paths carry
+/// Add a host-side sink-key gradient into the typed gradient tensor.
+fn accumulate_sink_grad<D: TensorDevice>(
+    grads: &mut crate::weights::CtmGradientsTyped<D>, g: Option<Vec<f32>>,
+) -> Result<(), BackendError> {
+    if let (Some(g), Some(t)) = (g, grads.d_attn_sink_key.as_mut()) {
+        let n = g.len();
+        tensor_typed::add_assign(t, &Tensor::<D>::from_slice(&g)?, n)?;
+    }
+    Ok(())
+}
+
+/// Sink-path intermediates of [`mha_single_token_forward_batched`].
+pub struct BatchedSinkCache {
+    pub q_in: Vec<f32>,   // [batch × d_input] in_proj input for Q
+    pub q: Vec<f32>,      // [batch × d_input] projected Q
+    pub k: Vec<f32>,      // [batch × d_input] projected K
+    pub p: Vec<f32>,      // [batch × n_heads] real-token weight per head
+    pub concat: Vec<f32>, // [batch × d_input] out_proj input (p_h · V_h)
+}
+
+/// Batched single-token MHA cache. For `n_tokens == 1` with no sink (every
+/// flat CTM region) the attention softmax is over one element → weight 1.0,
+/// so the output collapses to `out_proj(V(in_proj(kv)))` — the Q/K paths carry
 /// EXACTLY zero gradient and heads/scale are irrelevant to the output.
 /// Backward needs only V (for out_proj) and kv (for in_proj), batched.
+/// With a sink, `sink` holds the extra Q/K/weight intermediates.
 pub struct BatchedMhaCacheTyped<D: TensorDevice> {
     pub v_batched: Vec<f32>,  // [batch × d_input] — concat_heads = V
     pub kv_batched: Vec<f32>, // [batch × d_input] — in_proj backward input
+    pub sink: Option<BatchedSinkCache>,
     pub _marker: std::marker::PhantomData<D>,
 }
 
@@ -1238,12 +1351,12 @@ pub fn ctm_forward_typed_batched_with_cache<D: TensorDevice>(
         w.q_proj.forward_batched(&sa_t, &mut q_t, batch)?;
         let q_host: Vec<f32> = q_t.to_vec()?;
 
-        // Batched single-token MHA (increment 3): two GEMMs, no B-loop.
-        // q_host is computed above for the sync-action cache; it does not
-        // affect the single-token output (softmax over 1 token = 1.0).
-        let _ = &q_host;
+        // Batched single-token MHA (increment 3): GEMMs, no B-loop. Without
+        // a sink q_host does not affect the output (softmax over 1 token =
+        // 1.0); with a sink it gates the token against "attend to nothing".
         let (attn_all, mha) = mha_single_token_forward_batched::<D>(
-            &kv_host, batch, d_in, &w.mha_in_proj, &w.mha_out_proj,
+            &kv_host, &q_host, batch, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj,
+            w.attn_sink_key.as_deref(),
         )?;
 
         let mut pre_syn = vec![0.0f32; batch * (d_in + d)];
@@ -1384,7 +1497,7 @@ pub fn ctm_forward_typed_batched<D: TensorDevice>(
             let (ao, _c) = multihead_attention_with_cache_typed::<D>(
                 &q_host[b * d_in..(b + 1) * d_in],
                 &kv_host[b * d_in..(b + 1) * d_in],
-                n_tokens, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj,
+                n_tokens, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj, w.attn_sink_key.as_deref(),
             )?;
             attn_all[b * d_in..(b + 1) * d_in].copy_from_slice(&ao);
         }
@@ -1603,12 +1716,14 @@ pub fn ctm_backward_typed_mem<D: TensorDevice>(
 
         // Step 6: MHA backward → d_q_in + d_kv_tokens.
         let d_attn_out_t = Tensor::<D>::from_slice(d_attn_out)?;
+        let mut sink_g = w.attn_sink_key.as_ref().map(|k| vec![0.0f32; k.len()]);
         let (d_q_in, d_kv_tokens) = multihead_attention_backward_typed::<D>(
             &d_attn_out_t, &tick_cache.mha, 1, d_in, cfg.heads,
             &w.mha_in_proj, &w.mha_out_proj,
             &mut grads.mha_in_w, &mut grads.mha_in_b,
-            &mut grads.mha_out_w, &mut grads.mha_out_b,
+            &mut grads.mha_out_w, &mut grads.mha_out_b, match (w.attn_sink_key.as_deref(), sink_g.as_deref_mut()) { (Some(k), Some(g)) => Some((k, g)), _ => None },
         )?;
+        accumulate_sink_grad::<D>(grads, sink_g)?;
 
         // Accumulate d_kv across ticks (each tick reads same kv).
         let d_kv_t0 = Tensor::<D>::from_slice(&d_kv_tokens[0])?;
@@ -1727,17 +1842,21 @@ pub fn ctm_backward_typed_batched<D: TensorDevice>(
             d_activated_carry[b * d..(b + 1) * d].copy_from_slice(&d_syn_h[o + d_in..o + d_in + d]);
         }
 
-        // 6. Batched single-token MHA backward → accumulate d_kv.
-        // d_q_in is exactly zero for n_tokens=1, so the q path stays zero.
+        // 6. Batched single-token MHA backward → accumulate d_kv (+ d_q with a sink).
         let mut d_kv_h = d_kv.to_vec()?;
-        let d_kv_batched = mha_single_token_backward_batched::<D>(
-            &d_attn, &tc.mha, batch, d_in, &w.mha_in_proj, &w.mha_out_proj,
-            &mut grads.mha_in_w, &mut grads.mha_in_b, &mut grads.mha_out_w, &mut grads.mha_out_b)?;
+        let mut sink_g = w.attn_sink_key.as_ref().map(|k| vec![0.0f32; k.len()]);
+        let (d_kv_batched, d_q_sink) = mha_single_token_backward_batched::<D>(
+            &d_attn, &tc.mha, batch, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj,
+            &mut grads.mha_in_w, &mut grads.mha_in_b, &mut grads.mha_out_w, &mut grads.mha_out_b,
+            match (w.attn_sink_key.as_deref(), sink_g.as_deref_mut()) {
+                (Some(k), Some(g)) => Some((k, g)), _ => None })?;
+        accumulate_sink_grad::<D>(grads, sink_g)?;
         for i in 0..batch * d_in { d_kv_h[i] += d_kv_batched[i]; }
         d_kv = Tensor::<D>::from_slice(&d_kv_h)?;
 
         // 7. q_proj backward → d_sync_action; sync reverse (action) → carry.
-        let d_q_in_all = vec![0.0f32; batch * d_in];
+        // Zero without a sink (single-token softmax ≡ 1); real with one.
+        let d_q_in_all = d_q_sink.unwrap_or_else(|| vec![0.0f32; batch * d_in]);
         let d_q_t = Tensor::<D>::from_slice(&d_q_in_all)?;
         let sa_t = Tensor::<D>::from_slice(&tc.sync_action)?;
         let mut d_sync_action = Tensor::<D>::zeros(batch * cfg.n_synch_action)?;
@@ -1911,17 +2030,21 @@ pub fn ctm_backward_from_d_activated_batched_bptt<D: TensorDevice>(
             d_activated_carry[b * d..(b + 1) * d].copy_from_slice(&d_syn_h[o + d_in..o + d_in + d]);
         }
 
-        // Batched single-token MHA backward → accumulate d_kv.
-        // d_q_in is exactly zero for n_tokens=1, so the q path stays zero.
+        // Batched single-token MHA backward → accumulate d_kv (+ d_q with a sink).
         let mut d_kv_h = d_kv.to_vec()?;
-        let d_kv_batched = mha_single_token_backward_batched::<D>(
-            &d_attn, &tc.mha, batch, d_in, &w.mha_in_proj, &w.mha_out_proj,
-            &mut grads.mha_in_w, &mut grads.mha_in_b, &mut grads.mha_out_w, &mut grads.mha_out_b)?;
+        let mut sink_g = w.attn_sink_key.as_ref().map(|k| vec![0.0f32; k.len()]);
+        let (d_kv_batched, d_q_sink) = mha_single_token_backward_batched::<D>(
+            &d_attn, &tc.mha, batch, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj,
+            &mut grads.mha_in_w, &mut grads.mha_in_b, &mut grads.mha_out_w, &mut grads.mha_out_b,
+            match (w.attn_sink_key.as_deref(), sink_g.as_deref_mut()) {
+                (Some(k), Some(g)) => Some((k, g)), _ => None })?;
+        accumulate_sink_grad::<D>(grads, sink_g)?;
         for i in 0..batch * d_in { d_kv_h[i] += d_kv_batched[i]; }
         d_kv = Tensor::<D>::from_slice(&d_kv_h)?;
 
         // q_proj backward → d_sync_action; exact action-sync reverse.
-        let d_q_in_all = vec![0.0f32; batch * d_in];
+        // Zero without a sink (single-token softmax ≡ 1); real with one.
+        let d_q_in_all = d_q_sink.unwrap_or_else(|| vec![0.0f32; batch * d_in]);
         let d_q_t = Tensor::<D>::from_slice(&d_q_in_all)?;
         let sa_t = Tensor::<D>::from_slice(&tc.sync_action)?;
         let mut d_sync_action = Tensor::<D>::zeros(batch * n_a)?;
@@ -2070,12 +2193,14 @@ pub fn ctm_backward_from_d_activated_bptt<D: TensorDevice>(
 
         // MHA backward → d_q_in + d_kv_tokens.
         let d_attn_out_t = Tensor::<D>::from_slice(d_attn_out)?;
+        let mut sink_g = w.attn_sink_key.as_ref().map(|k| vec![0.0f32; k.len()]);
         let (d_q_in, d_kv_tokens) = multihead_attention_backward_typed::<D>(
             &d_attn_out_t, &tick_cache.mha, 1, d_in, cfg.heads,
             &w.mha_in_proj, &w.mha_out_proj,
             &mut grads.mha_in_w, &mut grads.mha_in_b,
-            &mut grads.mha_out_w, &mut grads.mha_out_b,
+            &mut grads.mha_out_w, &mut grads.mha_out_b, match (w.attn_sink_key.as_deref(), sink_g.as_deref_mut()) { (Some(k), Some(g)) => Some((k, g)), _ => None },
         )?;
+        accumulate_sink_grad::<D>(grads, sink_g)?;
         let d_kv_t0 = Tensor::<D>::from_slice(&d_kv_tokens[0])?;
         tensor_typed::add_assign(&mut d_kv, &d_kv_t0, d_in)?;
 
@@ -2429,6 +2554,8 @@ pub struct MhaCacheTyped<D: TensorDevice> {
     pub k_all: Vec<f32>,
     pub v_all: Vec<f32>,
     pub attn_weights: Vec<Vec<f32>>,    // [n_heads][n_tokens]
+    /// Per-head sink weight (empty when there is no sink).
+    pub sink_weights: Vec<f32>,
     pub concat_heads: Tensor<D>,         // out_proj input — needed for Linear::backward
     pub q_in: Vec<f32>,
     pub kv_tokens: Vec<Vec<f32>>,
@@ -2443,6 +2570,7 @@ fn multihead_attention_with_cache_typed<D: TensorDevice>(
     n_heads: usize,
     in_proj: &tensor_typed::Linear<D>,
     out_proj: &tensor_typed::Linear<D>,
+    sink_key: Option<&[f32]>,
 ) -> Result<(Vec<f32>, MhaCacheTyped<D>), BackendError> {
     let d_head = d_input / n_heads;
     let scale = 1.0 / (d_head as f32).sqrt();
@@ -2469,6 +2597,7 @@ fn multihead_attention_with_cache_typed<D: TensorDevice>(
 
     // Per-head softmax + weighted sum (host).
     let mut all_weights = Vec::with_capacity(n_heads);
+    let mut sink_weights = Vec::new();
     let mut concat_heads_h = Vec::with_capacity(d_input);
     for h in 0..n_heads {
         let q_h = &q_full[h * d_head..(h + 1) * d_head];
@@ -2477,10 +2606,19 @@ fn multihead_attention_with_cache_typed<D: TensorDevice>(
             let k_h = &k_all[t * d_input + h * d_head..t * d_input + (h + 1) * d_head];
             scores.push(q_h.iter().zip(k_h).map(|(&a, &b)| a * b).sum::<f32>() * scale);
         }
-        let max_s = scores.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
-        let exp_s: Vec<f32> = scores.iter().map(|&s| (s - max_s).exp()).collect();
-        let sum_s: f32 = exp_s.iter().sum();
-        let weights: Vec<f32> = exp_s.iter().map(|&e| e / sum_s).collect();
+        let weights: Vec<f32> = match crate::attn_sink::sink_logit(sink_key, q_h, h, d_head, scale) {
+            None => {
+                let max_s = scores.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
+                let exp_s: Vec<f32> = scores.iter().map(|&s| (s - max_s).exp()).collect();
+                let sum_s: f32 = exp_s.iter().sum();
+                exp_s.iter().map(|&e| e / sum_s).collect()
+            }
+            Some(s) => {
+                let (w, ws) = crate::attn_sink::softmax_with_sink(&scores, s);
+                sink_weights.push(ws);
+                w
+            }
+        };
         let mut head_out = vec![0.0f32; d_head];
         for t in 0..n_tokens {
             let v_h = &v_all[t * d_input + h * d_head..t * d_input + (h + 1) * d_head];
@@ -2498,6 +2636,7 @@ fn multihead_attention_with_cache_typed<D: TensorDevice>(
     let cache = MhaCacheTyped {
         q_full, k_all, v_all,
         attn_weights: all_weights,
+        sink_weights,
         concat_heads: Tensor::<D>::from_slice(&concat_heads_h)?,
         q_in: q_in.to_vec(),
         kv_tokens,
@@ -2523,9 +2662,11 @@ fn multihead_attention_backward_typed<D: TensorDevice>(
     out_proj: &tensor_typed::Linear<D>,
     d_in_w: &mut Tensor<D>, d_in_b: &mut Tensor<D>,
     d_out_w: &mut Tensor<D>, d_out_b: &mut Tensor<D>,
+    sink: Option<(&[f32], &mut [f32])>, // (sink key, its gradient accumulator)
 ) -> Result<(Vec<f32>, Vec<Vec<f32>>), BackendError> {
     let d_head = d_input / n_heads;
     let scale = 1.0 / (d_head as f32).sqrt();
+    let mut sink = sink;
 
     // 1. out_proj backward → d_concat (length d_input).
     let mut d_concat = Tensor::<D>::zeros(d_input)?;
@@ -2554,6 +2695,10 @@ fn multihead_attention_backward_typed<D: TensorDevice>(
             .collect();
         // Reverse Q·K^T.
         let q_h = &cache.q_full[h * d_head..(h + 1) * d_head];
+        if let Some((key, d_key)) = sink.as_mut() {
+            crate::attn_sink::sink_backward(key, cache.sink_weights[h], dot_wd, scale, q_h, h, d_head,
+                &mut d_q_full[h * d_head..(h + 1) * d_head], d_key);
+        }
         for t in 0..n_tokens {
             let k_start = t * d_input + h * d_head;
             for j in 0..d_head {
@@ -2605,6 +2750,7 @@ fn multihead_attention_typed_helper<D: TensorDevice>(
     n_heads: usize,
     in_proj: &tensor_typed::Linear<D>,    // d_input → 3×d_input
     out_proj: &tensor_typed::Linear<D>,   // d_input → d_input
+    sink_key: Option<&[f32]>,
 ) -> Result<Vec<f32>, BackendError> {
     let d_head = d_input / n_heads;
     let scale = 1.0 / (d_head as f32).sqrt();
@@ -2641,13 +2787,19 @@ fn multihead_attention_typed_helper<D: TensorDevice>(
             scores.push(dot * scale);
         }
 
-        let max_s = scores.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
-        let exp_s: Vec<f32> = scores.iter().map(|&s| (s - max_s).exp()).collect();
-        let sum_s: f32 = exp_s.iter().sum();
+        let weights: Vec<f32> = match crate::attn_sink::sink_logit(sink_key, q_h, h, d_head, scale) {
+            None => {
+                let max_s = scores.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
+                let exp_s: Vec<f32> = scores.iter().map(|&s| (s - max_s).exp()).collect();
+                let sum_s: f32 = exp_s.iter().sum();
+                exp_s.iter().map(|&e| e / sum_s).collect()
+            }
+            Some(s) => crate::attn_sink::softmax_with_sink(&scores, s).0,
+        };
 
         let mut head_out = vec![0.0f32; d_head];
         for t in 0..n_tokens {
-            let w = exp_s[t] / sum_s;
+            let w = weights[t];
             let v_h = &v_all[t * d_input + h * d_head..t * d_input + (h + 1) * d_head];
             for j in 0..d_head {
                 head_out[j] += w * v_h[j];
@@ -2793,6 +2945,7 @@ mod typed_forward_tests {
             collect_trajectories: false,
             spatial: None,
             sync_norm: crate::SyncNorm::Linear,
+            attn_sink: crate::AttnSink::LearnedKey,
         }
     }
 
@@ -3258,7 +3411,11 @@ mod typed_forward_tests {
             &typed, &cache, &d_preds, &mut grads, &mut unet_grads, &mut d_obs,
         ).expect("backward");
 
-        const EPS: f32 = 1e-3;
+        // EPS = 3e-3, not 1e-3: measured on mha_out_w[16] (|g| ≈ 5e-4) the
+        // central difference at 1e-3 / 3e-4 / 1e-4 scatters (2.2e-4, 4.1e-4,
+        // -3.7e-4) around the analytic 4.3e-4 — f32 forward rounding — while
+        // at 3e-3 it lands within 1–3%. Curvature at 3e-3 is negligible here.
+        const EPS: f32 = 3e-3;
         const TOL: f32 = 2e-2;
         // Central-difference floor: at EPS=1e-3 with loss ~O(1) and f32 ULP
         // ~1.2e-7 the absolute FD noise is ~|L|·ulp/(2·EPS) ≈ 1e-4. Small-
@@ -3340,7 +3497,7 @@ mod typed_forward_tests {
         let kv: Vec<f32> = (0..n_tokens * d_input).map(|i| (i as f32 - 4.0) * 0.15).collect();
 
         let (out, cache) = multihead_attention_with_cache_typed::<Cpu>(
-            &q_in, &kv, n_tokens, d_input, n_heads, &in_proj, &out_proj,
+            &q_in, &kv, n_tokens, d_input, n_heads, &in_proj, &out_proj, None,
         ).unwrap();
         assert_eq!(out.len(), d_input);
 
@@ -3354,7 +3511,7 @@ mod typed_forward_tests {
         let (d_q_in, d_kv_tokens) = multihead_attention_backward_typed::<Cpu>(
             &d_out_t, &cache, n_tokens, d_input, n_heads,
             &in_proj, &out_proj,
-            &mut d_in_w, &mut d_in_b, &mut d_out_w_t, &mut d_out_b_t,
+            &mut d_in_w, &mut d_in_b, &mut d_out_w_t, &mut d_out_b_t, None,
         ).unwrap();
 
         // Sanity: d_q_in should be non-zero (gradient flowed through Q path).

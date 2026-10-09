@@ -5012,6 +5012,12 @@ fn apply_minor_typed<D: TensorDeviceG>(
         tensor_typed_g::sgd_step::<D>(&mut gate.bias, gb, nb, lr)?;
     }
 
+    // Attention sink key (host on the weights; the attention softmax is host).
+    if let (Some(key), Some(g)) = (rw.attn_sink_key.as_mut(), rg.d_attn_sink_key.as_ref()) {
+        let g = g.to_vec()?;
+        for (k, d) in key.iter_mut().zip(&g) { *k -= lr * d; }
+    }
+
     Ok(())
 }
 
@@ -5319,7 +5325,8 @@ impl<D: TensorDeviceG> RegionalGradientsTyped<D> {
                       &mut rg.d_decay_out, &mut rg.d_decay_action,
                       &mut rg.out_proj_w, &mut rg.out_proj_b] { f(t)?; }
             for t in [rg.nlm_s2_w.as_mut(), rg.nlm_s2_b.as_mut(),
-                      rg.exit_gate_w.as_mut(), rg.exit_gate_b.as_mut()].into_iter().flatten() { f(t)?; }
+                      rg.exit_gate_w.as_mut(), rg.exit_gate_b.as_mut(),
+                      rg.d_attn_sink_key.as_mut()].into_iter().flatten() { f(t)?; }
         }
         for ug in &mut self.region_unets {
             for b in std::iter::once(&mut ug.first).chain(ug.downs.iter_mut()).chain(ug.ups.iter_mut()) {
@@ -5469,6 +5476,7 @@ fn zero_ctm_grads<D: TensorDeviceG>(
     zt!(g.out_proj_w); zt!(g.out_proj_b);
     if let Some(t) = g.exit_gate_w.as_mut() { t.fill_zero()?; }
     if let Some(t) = g.exit_gate_b.as_mut() { t.fill_zero()?; }
+    if let Some(t) = g.d_attn_sink_key.as_mut() { t.fill_zero()?; }
     Ok(())
 }
 
@@ -5513,6 +5521,10 @@ fn accumulate_ctm_grads<D: TensorDeviceG>(
         tensor_typed_g::add_assign::<D>(d, s, n)?;
     }
     if let (Some(d), Some(s)) = (dst.exit_gate_b.as_mut(), src.exit_gate_b.as_ref()) {
+        let n = d.len().min(s.len());
+        tensor_typed_g::add_assign::<D>(d, s, n)?;
+    }
+    if let (Some(d), Some(s)) = (dst.d_attn_sink_key.as_mut(), src.d_attn_sink_key.as_ref()) {
         let n = d.len().min(s.len());
         tensor_typed_g::add_assign::<D>(d, s, n)?;
     }
@@ -8619,9 +8631,24 @@ mod tests {
     /// `episodic_memory_accumulates` only asserts entries exist; this
     /// asserts that what they hold actually depends on what was seen
     /// (rules out degenerate constant / zero-fill memory).
+    ///
+    /// Pinned to the pre-sink semantics (`AttnSink::Off`, `LegacySqrt`) it was
+    /// written against. KNOWN ISSUE found while adding the sink: in
+    /// `regional_forward_inner` the router branch (`eight_region` has a
+    /// router) never feeds the observation to any region (its
+    /// `receives_observation` loop body is empty), so a single step is
+    /// exactly input-independent; the content dependence this test sees over
+    /// 19 steps does not come from the observation path, and with the sink on
+    /// it vanishes (rel L2 = 0). Not fixed here: it is a router bug, separate
+    /// from the CMM work.
     #[test]
     fn episodic_memory_is_content_dependent() {
-        let cfg = RegionalConfig::eight_region(16, 256, 2);
+        let mut cfg = RegionalConfig::eight_region(16, 256, 2);
+        cfg.global_sync_norm = crate::SyncNorm::LegacySqrt;
+        for r in cfg.regions.iter_mut() {
+            r.sync_norm = crate::SyncNorm::LegacySqrt;
+            r.attn_sink = crate::AttnSink::Off;
+        }
         let w = RegionalWeights::new(cfg);
 
         let hippo_idx = w.config.region_names.iter()

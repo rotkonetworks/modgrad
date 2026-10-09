@@ -559,6 +559,7 @@ struct MhaCache {
     k_all: Vec<f32>,        // [n_tokens × d_input]
     v_all: Vec<f32>,        // [n_tokens × d_input]
     attn_weights: Vec<Vec<f32>>, // [n_heads][n_tokens] softmax weights
+    sink_weights: Vec<f32>,      // [n_heads] sink weight (empty without a sink)
     #[allow(dead_code)] // [d_input] before out_proj; retained for potential future backward use
     concat_heads: Vec<f32>,
     out_lin: LinearCache,    // for out_proj
@@ -568,7 +569,7 @@ struct MhaCache {
 
 fn mha_forward_cached(
     q_in: &[f32], kv_flat: &[f32], n_tokens: usize, d_input: usize, n_heads: usize,
-    in_proj: &Linear, out_proj: &Linear,
+    in_proj: &Linear, out_proj: &Linear, sink_key: Option<&[f32]>,
 ) -> (Vec<f32>, MhaCache) {
     let d_head = d_input / n_heads;
     let scale = 1.0 / (d_head as f32).sqrt();
@@ -585,6 +586,7 @@ fn mha_forward_cached(
     }
 
     let mut all_weights = Vec::with_capacity(n_heads);
+    let mut sink_weights = Vec::new();
     let mut concat_heads = Vec::with_capacity(d_input);
     for h in 0..n_heads {
         let q_h = &q_full[h * d_head..(h + 1) * d_head];
@@ -593,10 +595,19 @@ fn mha_forward_cached(
             let k_h = &k_all[t * d_input + h * d_head..t * d_input + (h + 1) * d_head];
             scores.push(q_h.iter().zip(k_h).map(|(&a, &b)| a * b).sum::<f32>() * scale);
         }
-        let max_s = scores.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
-        let exp_s: Vec<f32> = scores.iter().map(|&s| (s - max_s).exp()).collect();
-        let sum_s: f32 = exp_s.iter().sum();
-        let weights: Vec<f32> = exp_s.iter().map(|&e| e / sum_s).collect();
+        let weights: Vec<f32> = match crate::attn_sink::sink_logit(sink_key, q_h, h, d_head, scale) {
+            None => {
+                let max_s = scores.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
+                let exp_s: Vec<f32> = scores.iter().map(|&s| (s - max_s).exp()).collect();
+                let sum_s: f32 = exp_s.iter().sum();
+                exp_s.iter().map(|&e| e / sum_s).collect()
+            }
+            Some(sl) => {
+                let (w, ws) = crate::attn_sink::softmax_with_sink(&scores, sl);
+                sink_weights.push(ws);
+                w
+            }
+        };
 
         let mut head_out = vec![0.0f32; d_head];
         for t in 0..n_tokens {
@@ -608,7 +619,7 @@ fn mha_forward_cached(
     }
 
     let (result, out_lin) = linear_forward_cached(out_proj, &concat_heads);
-    (result, MhaCache { q_full, k_all, v_all, attn_weights: all_weights,
+    (result, MhaCache { q_full, k_all, v_all, attn_weights: all_weights, sink_weights,
         concat_heads, out_lin, q_in: q_in.to_vec(), kv_tokens })
 }
 
@@ -617,6 +628,7 @@ fn mha_backward(
     d_out: &[f32], cache: &MhaCache, n_tokens: usize, d_input: usize, n_heads: usize,
     in_proj: &Linear, out_proj: &Linear,
     d_in_w: &mut [f32], d_in_b: &mut [f32], d_out_w: &mut [f32], d_out_b: &mut [f32],
+    mut sink: Option<(&[f32], &mut [f32])>, // (sink key, its gradient)
 ) -> (Vec<f32>, Vec<Vec<f32>>) {
     let d_head = d_input / n_heads;
     let scale = 1.0 / (d_head as f32).sqrt();
@@ -653,6 +665,10 @@ fn mha_backward(
         // d_q_h[j] += sum_t(d_scores[t] * k_h[t][j])
         // d_k_h[t][j] += d_scores[t] * q_h[j]
         let q_h = &cache.q_full[h * d_head..(h + 1) * d_head];
+        if let Some((key, d_key)) = sink.as_mut() {
+            crate::attn_sink::sink_backward(key, cache.sink_weights[h], dot_wd, scale, q_h, h, d_head,
+                &mut d_q_full[h * d_head..(h + 1) * d_head], d_key);
+        }
         for t in 0..n_tokens {
             let k_start = t * d_input + h * d_head;
             for j in 0..d_head {
@@ -826,6 +842,8 @@ pub struct CtmGradients {
     // Adaptive exit gate gradients
     pub exit_gate_w: Option<Vec<f32>>,
     pub exit_gate_b: Option<Vec<f32>>,
+    // Attention sink key gradient (present iff the weights have a sink)
+    pub attn_sink_key: Option<Vec<f32>>,
 }
 
 /// Compute L2 norm across multiple gradient slices.
@@ -856,6 +874,7 @@ impl CtmGradients {
             out_proj_b: vec![0.0; w.output_proj.bias.len()],
             exit_gate_w: w.exit_gate.as_ref().map(|g| vec![0.0; g.weight.len()]),
             exit_gate_b: w.exit_gate.as_ref().map(|g| vec![0.0; g.bias.len()]),
+            attn_sink_key: w.attn_sink_key.as_ref().map(|k| vec![0.0; k.len()]),
         }
     }
 
@@ -884,6 +903,7 @@ impl CtmGradients {
         self.out_proj_b.fill(0.0);
         if let Some(w) = &mut self.exit_gate_w { w.fill(0.0); }
         if let Some(b) = &mut self.exit_gate_b { b.fill(0.0); }
+        if let Some(k) = &mut self.attn_sink_key { k.fill(0.0); }
     }
 
     /// Element-wise accumulate `other`'s gradients into `self` —
@@ -920,6 +940,7 @@ impl CtmGradients {
         add(&mut self.out_proj_b, &other.out_proj_b);
         if let (Some(d), Some(s)) = (&mut self.exit_gate_w, &other.exit_gate_w) { add(d, s); }
         if let (Some(d), Some(s)) = (&mut self.exit_gate_b, &other.exit_gate_b) { add(d, s); }
+        if let (Some(d), Some(s)) = (&mut self.attn_sink_key, &other.attn_sink_key) { add(d, s); }
     }
 
     /// Scale every gradient buffer in place (batch averaging).
@@ -948,6 +969,7 @@ impl CtmGradients {
         sc(&mut self.out_proj_b, f);
         if let Some(v) = &mut self.exit_gate_w { sc(v, f); }
         if let Some(v) = &mut self.exit_gate_b { sc(v, f); }
+        if let Some(v) = &mut self.attn_sink_key { sc(v, f); }
     }
 
     /// Append every gradient in this region's CtmGradients into `buf`
@@ -978,6 +1000,7 @@ impl CtmGradients {
         buf.extend_from_slice(&self.out_proj_b);
         if let Some(w) = &self.exit_gate_w { buf.extend_from_slice(w); }
         if let Some(b) = &self.exit_gate_b { buf.extend_from_slice(b); }
+        if let Some(k) = &self.attn_sink_key { buf.extend_from_slice(k); }
     }
 
     /// Diagnostic: L2 norm across all public weight gradient fields of this region.
@@ -1010,6 +1033,7 @@ impl CtmGradients {
         acc(&self.out_proj_w); acc(&self.out_proj_b);
         if let Some(w) = &self.exit_gate_w { acc(w); }
         if let Some(b) = &self.exit_gate_b { acc(b); }
+        if let Some(k) = &self.attn_sink_key { acc(k); }
         sumsq
     }
 
@@ -1045,6 +1069,9 @@ impl CtmGradients {
                 sgd(&mut gate.bias, gb);
             }
         }
+        if let (Some(k), Some(g)) = (&mut w.attn_sink_key, &mut self.attn_sink_key) {
+            sgd(k, g);
+        }
     }
 
     /// Visit every gradient tensor, U-Net included, in the same order as
@@ -1071,6 +1098,7 @@ impl CtmGradients {
         f(&mut self.out_proj_w); f(&mut self.out_proj_b);
         if let Some(v) = &mut self.exit_gate_w { f(v); }
         if let Some(v) = &mut self.exit_gate_b { f(v); }
+        if let Some(v) = &mut self.attn_sink_key { f(v); }
     }
 
     pub fn apply(&mut self, w: &mut CtmWeights, lr: f32, clip_norm: f32) {
@@ -1124,6 +1152,9 @@ impl CtmGradients {
                 sgd(&mut gate.weight, gw);
                 sgd(&mut gate.bias, gb);
             }
+        }
+        if let (Some(k), Some(g)) = (&mut w.attn_sink_key, &mut self.attn_sink_key) {
+            sgd(k, g);
         }
     }
 }
@@ -1468,7 +1499,7 @@ pub fn train_step(
 
         // MHA
         let (attn_out, mha_cache) = mha_forward_cached(
-            &q, &kv, n_tokens, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj);
+            &q, &kv, n_tokens, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj, w.attn_sink_key.as_deref());
 
         // Synapse — allocate concat buffer from VRAM for zero-copy dispatch
         let mut pre_syn = be.alloc_f32(d_in + d);
@@ -1603,7 +1634,7 @@ pub fn train_step(
         let (d_q, _d_kv) = mha_backward(d_attn_out, &tc.mha_cache, n_tokens, d_in, cfg.heads,
             &w.mha_in_proj, &w.mha_out_proj,
             &mut grads.mha_in_w, &mut grads.mha_in_b,
-            &mut grads.mha_out_w, &mut grads.mha_out_b);
+            &mut grads.mha_out_w, &mut grads.mha_out_b, match (w.attn_sink_key.as_deref(), grads.attn_sink_key.as_deref_mut()) { (Some(k), Some(g)) => Some((k, g)), _ => None });
 
         // q_proj backward → d_sync_action
         linear_backward(&w.q_proj, &d_q, &tc.q_lin,
@@ -1875,7 +1906,7 @@ impl Brain for Ctm {
 
             let (q, q_lin) = linear_forward_cached(&w.q_proj, &sync_action);
             let (attn_out, mha_cache) = mha_forward_cached(
-                &q, &kv, n_tokens, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj);
+                &q, &kv, n_tokens, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj, w.attn_sink_key.as_deref());
 
             let mut pre_syn = Vec::with_capacity(d_in + d);
             pre_syn.extend_from_slice(&attn_out);
@@ -1987,7 +2018,7 @@ impl Brain for Ctm {
             let (d_q, _d_kv) = mha_backward(d_attn_out, &tc.mha_cache, cache.n_tokens, d_in, cfg.heads,
                 &w.mha_in_proj, &w.mha_out_proj,
                 &mut grads.mha_in_w, &mut grads.mha_in_b,
-                &mut grads.mha_out_w, &mut grads.mha_out_b);
+                &mut grads.mha_out_w, &mut grads.mha_out_b, match (w.attn_sink_key.as_deref(), grads.attn_sink_key.as_deref_mut()) { (Some(k), Some(g)) => Some((k, g)), _ => None });
 
             linear_backward(&w.q_proj, &d_q, &tc.q_lin,
                 &mut grads.q_proj_w, &mut grads.q_proj_b,
@@ -2225,7 +2256,7 @@ pub fn backward_from_activated_bptt(
         let (d_q, d_kv_tokens) = mha_backward(d_attn_out, &tc.mha_cache, cache.n_tokens, d_in, cfg.heads,
             &w.mha_in_proj, &w.mha_out_proj,
             &mut grads.mha_in_w, &mut grads.mha_in_b,
-            &mut grads.mha_out_w, &mut grads.mha_out_b);
+            &mut grads.mha_out_w, &mut grads.mha_out_b, match (w.attn_sink_key.as_deref(), grads.attn_sink_key.as_deref_mut()) { (Some(k), Some(g)) => Some((k, g)), _ => None });
 
         for (t, d_tok) in d_kv_tokens.iter().enumerate() {
             let offset = t * d_in;
@@ -2340,6 +2371,7 @@ mod backward_from_activated_gradcheck {
             out_dims: 3, n_random_pairing_self: 0, min_width: 2,
             exit_strategy: ExitStrategy::None, collect_trajectories: false, spatial: None,
             sync_norm: crate::SyncNorm::Linear,
+            attn_sink: crate::AttnSink::LearnedKey,
         }
     }
 
@@ -2487,5 +2519,80 @@ mod backward_from_activated_gradcheck {
         }
         assert!(failures.is_empty(), "region BPTT disagrees with FD:\n  {}", failures.join("\n  "));
     }
-}
 
+    /// The dead-attention fix. With ONE kv token and no sink the softmax is
+    /// identically 1, so the query path (q_proj, action sync, its decay)
+    /// gets exactly zero gradient. With the sink it must be live, and the
+    /// gradients of q_proj, decay_action and the sink key itself must match
+    /// finite differences (element-wise, f64 loss, several ticks so the
+    /// action-sync recurrence is exercised).
+    #[test]
+    fn sink_makes_single_token_query_path_live_and_gradchecks() {
+        for norm in [crate::SyncNorm::Linear, crate::SyncNorm::LegacySqrt] {
+            let q_off = single_token_q_grad(norm, crate::AttnSink::Off);
+            assert_eq!(q_off, 0.0, "{norm:?}: without a sink q_proj gradient must be exactly 0");
+            let q_on = single_token_q_grad(norm, crate::AttnSink::LearnedKey);
+            eprintln!("[{norm:?}] single-token |dL/dq_proj| sink off = {q_off}, on = {q_on:.3e}");
+            assert!(q_on > 1e-4, "{norm:?}: sink must give the query path gradient ({q_on})");
+        }
+    }
+
+    fn single_token_setup(norm: crate::SyncNorm, sink: crate::AttnSink) -> (CtmWeights, TokenInput) {
+        let mut cfg = gc_cfg();
+        cfg.iterations = 4;
+        cfg.sync_norm = norm;
+        cfg.attn_sink = sink;
+        let raw = 5;
+        let mut w = CtmWeights::new(cfg, raw);
+        for (i, p) in w.decay_params_action.iter_mut().enumerate() { *p = 0.3 + 0.2 * i as f32; }
+        if let Some(k) = w.attn_sink_key.as_mut() {
+            for (i, x) in k.iter_mut().enumerate() { *x = ((i as f32) * 1.3).sin() * 0.5; }
+        }
+        let tokens: Vec<f32> = (0..raw).map(|i| ((i * 5 % 7) as f32 - 3.0) * 0.3).collect();
+        (w, TokenInput { tokens, n_tokens: 1, token_dim: raw })
+    }
+
+    fn single_token_loss(w: &CtmWeights, input: &TokenInput) -> f64 {
+        let (_o, st, _c) = Ctm::forward_cached(w, Ctm::init_state(w), input);
+        st.activated.iter().map(|&a| 0.5 * (a as f64).powi(2)).sum()
+    }
+
+    /// Returns ‖dL/d q_proj.w‖ and, when a sink is present, FD-checks
+    /// q_proj.w, decay_action and the sink key element-wise.
+    fn single_token_q_grad(norm: crate::SyncNorm, sink: crate::AttnSink) -> f32 {
+        let (w, input) = single_token_setup(norm, sink);
+        let (_o, st, cache) = Ctm::forward_cached(&w, Ctm::init_state(&w), &input);
+        let res = backward_from_activated_bptt(&w, &cache, &st.activated, None, None);
+        let g = res.grads;
+        let qn = g.q_proj_w.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if sink == crate::AttnSink::Off { return qn; }
+        type Acc = fn(&mut CtmWeights) -> &mut Vec<f32>;
+        let probes: Vec<(&str, Vec<f32>, Acc)> = vec![
+            ("q_proj_w", g.q_proj_w.clone(), |w| &mut w.q_proj.weight),
+            ("decay_action", g.d_decay_action.clone(), |w| &mut w.decay_params_action),
+            ("attn_sink_key", g.attn_sink_key.clone().unwrap(), |w| w.attn_sink_key.as_mut().unwrap()),
+        ];
+        let eps = 1e-3f32;
+        let mut failures = Vec::new();
+        for (name, an, acc) in &probes {
+            let n = an.len();
+            for idx in (0..n).step_by((n / 6).max(1)) {
+                let mut wp = w.clone();
+                let o = acc(&mut wp)[idx];
+                acc(&mut wp)[idx] = o + eps;
+                let lp = single_token_loss(&wp, &input);
+                acc(&mut wp)[idx] = o - eps;
+                let lm = single_token_loss(&wp, &input);
+                let h = ((o + eps) as f64) - ((o - eps) as f64);
+                let fd = (lp - lm) / h;
+                let a = an[idx] as f64;
+                let abs = (a - fd).abs();
+                let rel = abs / a.abs().max(fd.abs()).max(1e-4);
+                eprintln!("sink-gradcheck[{norm:?}] {name}[{idx}] analytic={a:+.5e} fd={fd:+.5e} rel={rel:.2e}");
+                if rel > 2e-2 && abs > 2e-4 { failures.push(format!("{name}[{idx}] a={a} fd={fd}")); }
+            }
+        }
+        assert!(failures.is_empty(), "{norm:?} sink gradcheck failed:\n  {}", failures.join("\n  "));
+        qn
+    }
+}

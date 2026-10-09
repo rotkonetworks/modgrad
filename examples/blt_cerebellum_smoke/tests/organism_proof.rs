@@ -91,6 +91,7 @@ fn ctm_latent() -> CtmLatent<Cpu> {
         collect_trajectories: false,
         spatial: None,
         sync_norm: modgrad_ctm::SyncNorm::Linear,
+        attn_sink: modgrad_ctm::AttnSink::LearnedKey,
     };
     let w = CtmWeights::new(cfg, PATCH_DIM); // raw_input_dim == PATCH_DIM
     CtmLatent::<Cpu>::from_weights(&w, PATCH_DIM).expect("CtmLatent")

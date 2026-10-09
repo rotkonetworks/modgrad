@@ -53,6 +53,14 @@ pub struct CtmWeights {
     // sync_out → 1 → sigmoid → per-tick halting probability.
     #[serde(default)]
     pub exit_gate: Option<Linear>,     // synch_out_size → 1
+
+    // ── Attention sink (see `attn_sink`) ──
+    // Present iff `config.attn_sink == LearnedKey`. A learned KEY only:
+    // the sink has no value parameter, its value is zero by construction.
+    // `[d_input]`, split across heads like K. Zero-initialised.
+    #[serde(default)]
+    #[wincode(skip)]
+    pub attn_sink_key: Option<Vec<f32>>,
 }
 
 impl CtmWeights {
@@ -157,6 +165,10 @@ impl CtmWeights {
             } else {
                 None
             },
+            attn_sink_key: match config.attn_sink {
+                crate::AttnSink::LearnedKey => Some(vec![0.0; config.d_input]),
+                crate::AttnSink::Off => None,
+            },
             config,
         }
     }
@@ -188,6 +200,7 @@ impl CtmWeights {
         n += self.decay_params_out.len() + self.decay_params_action.len();
         n += self.output_proj.weight.len() + self.output_proj.bias.len();
         if let Some(ref g) = self.exit_gate { n += g.weight.len() + g.bias.len(); }
+        if let Some(ref k) = self.attn_sink_key { n += k.len(); }
         n
     }
 }
@@ -246,6 +259,8 @@ pub struct CtmWeightsTyped<D: Device> {
 
     pub output_proj: tensor_api::Linear<D>,
     pub exit_gate: Option<tensor_api::Linear<D>>,
+    /// Attention sink key (host: the attention softmax runs on host).
+    pub attn_sink_key: Option<Vec<f32>>,
 }
 
 impl<D: Device> CtmWeightsTyped<D> {
@@ -312,6 +327,7 @@ impl<D: Device> CtmWeightsTyped<D> {
             decay_params_out: Tensor::<D>::from_slice(&w.decay_params_out)?,
             decay_params_action: Tensor::<D>::from_slice(&w.decay_params_action)?,
             output_proj, exit_gate,
+            attn_sink_key: w.attn_sink_key.clone(),
         })
     }
 
@@ -348,6 +364,7 @@ impl<D: Device> CtmWeightsTyped<D> {
         n += self.decay_params_out.len() + self.decay_params_action.len();
         n += self.output_proj.weight.len() + self.output_proj.bias.len();
         if let Some(ref g) = self.exit_gate { n += g.weight.len() + g.bias.len(); }
+        if let Some(ref k) = self.attn_sink_key { n += k.len(); }
         n
     }
 }
@@ -395,6 +412,8 @@ pub struct CtmGradientsTyped<D: Device> {
     pub out_proj_b: Tensor<D>,
     pub exit_gate_w: Option<Tensor<D>>,
     pub exit_gate_b: Option<Tensor<D>>,
+    /// Attention sink key gradient.
+    pub d_attn_sink_key: Option<Tensor<D>>,
 }
 
 impl<D: Device> CtmGradientsTyped<D> {
@@ -434,6 +453,10 @@ impl<D: Device> CtmGradientsTyped<D> {
             },
             exit_gate_b: match &w.exit_gate {
                 Some(g) => Some(Tensor::<D>::zeros(g.bias.len())?),
+                None => None,
+            },
+            d_attn_sink_key: match &w.attn_sink_key {
+                Some(k) => Some(Tensor::<D>::zeros(k.len())?),
                 None => None,
             },
         })
@@ -593,6 +616,7 @@ mod ctm_weights_typed_tests {
             collect_trajectories: false,
             spatial: None,
             sync_norm: crate::SyncNorm::Linear,
+            attn_sink: crate::AttnSink::LearnedKey,
         };
         let w = CtmWeights::new(cfg.clone(), 8);
         let typed = CtmWeightsTyped::<Cpu>::from_untyped(&w)
@@ -627,6 +651,7 @@ mod ctm_weights_typed_tests {
             collect_trajectories: false,
             spatial: None,
             sync_norm: crate::SyncNorm::Linear,
+            attn_sink: crate::AttnSink::LearnedKey,
         };
         let w = CtmWeights::new(cfg, 8);
         let typed = CtmWeightsTyped::<Cpu>::from_untyped(&w).unwrap();
@@ -654,6 +679,7 @@ mod ctm_weights_typed_tests {
             collect_trajectories: false,
             spatial: None,
             sync_norm: crate::SyncNorm::Linear,
+            attn_sink: crate::AttnSink::LearnedKey,
         };
         let raw_in = 4;
         let w = CtmWeights::new(cfg, raw_in);
@@ -705,6 +731,7 @@ mod ctm_weights_typed_tests {
             collect_trajectories: false,
             spatial: None,
             sync_norm: crate::SyncNorm::Linear,
+            attn_sink: crate::AttnSink::LearnedKey,
         };
         let w = CtmWeights::new(cfg.clone(), 4);
         let typed = CtmWeightsTyped::<Cpu>::from_untyped(&w).unwrap();
@@ -757,6 +784,7 @@ mod ctm_weights_typed_tests {
             collect_trajectories: false,
             spatial: None,
             sync_norm: crate::SyncNorm::Linear,
+            attn_sink: crate::AttnSink::LearnedKey,
         };
         let w = CtmWeights::new(cfg, 4);
         let typed = CtmWeightsTyped::<Cpu>::from_untyped(&w).unwrap();
@@ -798,6 +826,7 @@ mod ctm_weights_typed_tests {
             collect_trajectories: false,
             spatial: None,
             sync_norm: crate::SyncNorm::Linear,
+            attn_sink: crate::AttnSink::LearnedKey,
         };
         let w = CtmWeights::new(cfg, 8);
         let typed = match CtmWeightsTyped::<Rocm>::from_untyped(&w) {
@@ -887,6 +916,7 @@ mod tests {
             collect_trajectories: false,
             spatial: None,
             sync_norm: crate::SyncNorm::Linear,
+            attn_sink: crate::AttnSink::LearnedKey,
         }
     }
 

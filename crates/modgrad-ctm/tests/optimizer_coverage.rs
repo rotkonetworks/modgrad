@@ -67,6 +67,7 @@ fn walk_ctm(rw: &CtmWeights, p: &str, f: &mut dyn FnMut(String, &[f32])) {
         f(format!("{p}.exit_gate.w"), &g.weight);
         f(format!("{p}.exit_gate.b"), &g.bias);
     }
+    if let Some(k) = rw.attn_sink_key.as_ref() { f(format!("{p}.attn_sink_key"), k); }
 }
 
 /// Every weight tensor with a gradient field in `RegionalGradients`, in the
@@ -195,6 +196,7 @@ fn to_typed_grads(g: &RegionalGradients, wt: &RegionalWeightsTyped<Cpu>) -> Regi
                   &mut c.out_proj_w, &mut c.out_proj_b] { set(t, &flat, &mut off); }
         if let Some(t) = c.exit_gate_w.as_mut() { set(t, &flat, &mut off); }
         if let Some(t) = c.exit_gate_b.as_mut() { set(t, &flat, &mut off); }
+        if let Some(t) = c.d_attn_sink_key.as_mut() { set(t, &flat, &mut off); }
         assert_eq!(off, flat.len(), "region {r}: typed/untyped gradient layouts differ");
     }
     for (ci, c) in gt.connection_synapses.iter_mut().enumerate() {
@@ -260,6 +262,9 @@ fn typed_flat(wt: &RegionalWeightsTyped<Cpu>) -> Vec<(String, Vec<f32>)> {
         if let Some(g) = rw.exit_gate.as_ref() {
             push(format!("{p}.exit_gate.w"), &g.weight);
             push(format!("{p}.exit_gate.b"), &g.bias);
+        }
+        if let Some(k) = rw.attn_sink_key.as_ref() {
+            push(format!("{p}.attn_sink_key"), &Tensor::<Cpu>::from_slice(k).unwrap());
         }
     }
     for (ci, s) in wt.connection_synapses.iter().enumerate() {

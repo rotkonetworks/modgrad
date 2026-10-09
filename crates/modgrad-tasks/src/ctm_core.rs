@@ -102,6 +102,7 @@ impl CtmSize {
             collect_trajectories: false,
             spatial: None,
             sync_norm: modgrad_ctm::SyncNorm::Linear,
+            attn_sink: modgrad_ctm::AttnSink::LearnedKey,
         }
     }
 }

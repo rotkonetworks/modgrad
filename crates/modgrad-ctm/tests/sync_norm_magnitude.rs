@@ -9,6 +9,11 @@
 //!
 //! Do NOT "fix" this test by restoring the default decay: it would pass
 //! trivially for both modes and test nothing.
+//!
+//! The attention sink is OFF here on purpose: with one KV token and no sink
+//! the query (which reads the action sync) cannot affect the output, so the
+//! activation trajectory is identical under both norms and the measured
+//! difference is purely the read-out normalisation.
 
 use modgrad_ctm::forward::{ctm_forward, CtmInput};
 use modgrad_ctm::weights::{CtmState, CtmWeights};
@@ -19,7 +24,8 @@ fn final_sync_rms(norm: SyncNorm, ticks: usize) -> f32 {
         iterations: ticks, d_model: 32, d_input: 16, heads: 2,
         n_synch_out: 32, n_synch_action: 16, synapse_depth: 1,
         memory_length: 4, deep_nlms: false, memory_hidden_dims: 0,
-        out_dims: 4, min_width: 8, sync_norm: norm, ..Default::default()
+        out_dims: 4, min_width: 8, sync_norm: norm,
+        attn_sink: modgrad_ctm::AttnSink::Off, ..Default::default()
     };
     // Same weights for both modes: sync_norm does not touch initialisation.
     let mut w = CtmWeights::new(cfg, 5);

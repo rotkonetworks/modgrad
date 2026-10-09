@@ -51,6 +51,7 @@ fn make_config() -> CtmConfig {
         collect_trajectories: true,
         spatial: None,
         sync_norm: modgrad_ctm::SyncNorm::Linear,
+        attn_sink: modgrad_ctm::AttnSink::LearnedKey,
     }
 }
 

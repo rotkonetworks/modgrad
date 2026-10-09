@@ -67,6 +67,7 @@ fn make_config() -> CtmConfig {
         collect_trajectories: true, // populate per-tick activations for the viz
         spatial: None,
         sync_norm: modgrad_ctm::SyncNorm::Linear,
+        attn_sink: modgrad_ctm::AttnSink::LearnedKey,
     }
 }
 

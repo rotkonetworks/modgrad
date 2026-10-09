@@ -1341,6 +1341,7 @@ impl V4Ctm {
             collect_trajectories: false,
             spatial: None,
             sync_norm: modgrad_ctm::SyncNorm::Linear,
+            attn_sink: modgrad_ctm::AttnSink::LearnedKey,
         };
         let weights = modgrad_ctm::weights::CtmWeights::new(config, token_dim);
         Self { weights }

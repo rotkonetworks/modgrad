@@ -285,6 +285,7 @@ mod tests {
             out_dims: pd, n_random_pairing_self: 0, min_width: 2,
             exit_strategy: ExitStrategy::None, collect_trajectories: false, spatial: None,
             sync_norm: crate::SyncNorm::Linear,
+            attn_sink: crate::AttnSink::LearnedKey,
         };
         let w = CtmWeights::new(cfg.clone(), pd); // raw_input_dim = pd
         let n_patches = 3usize;
@@ -338,6 +339,7 @@ mod tests {
             out_dims: pd, n_random_pairing_self: 0, min_width: 2,
             exit_strategy: ExitStrategy::None, collect_trajectories: false, spatial: None,
             sync_norm: crate::SyncNorm::Linear,
+            attn_sink: crate::AttnSink::LearnedKey,
         };
         let w = CtmWeights::new(cfg.clone(), pd); // raw_input_dim = pd
         let n_patches = 2usize;
