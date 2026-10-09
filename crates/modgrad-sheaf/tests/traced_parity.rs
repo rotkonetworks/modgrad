@@ -38,7 +38,7 @@ fn maze_traced_forward_parity() {
     for (k, v) in j["params"].as_object().unwrap() {
         m.insert(k.clone(), tensor(v));
     }
-    let w = SheafWeights::from_flat(&m, SheafConfig::default());
+    let w = SheafWeights::from_flat(&m, SheafConfig::default()).expect("load sheaf weights");
 
     let patches = f32s(&j["inputs"]["patches"]);
     let ei_data: Vec<i64> = j["inputs"]["edge_indices"]["data"].as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect();

@@ -10,8 +10,7 @@ use std::collections::HashMap;
 
 use modgrad_autograd::{Tape, Var};
 use modgrad_sheaf::config::SheafConfig;
-use modgrad_sheaf::ops::{inverse_softplus, softplus};
-use modgrad_sheaf::traced::{build_topo, param_tensors, value_and_grad_logits, value_and_grad_logits_window};
+use modgrad_sheaf::traced::{RHO_PARAM, build_topo, param_tensors, value_and_grad_logits, value_and_grad_logits_window};
 use modgrad_sheaf::train::{load_checkpoint, params_to_flat_map, save_checkpoint};
 use modgrad_sheaf::weights::{FlatTensor, SheafWeights};
 use serde_json::Value;
@@ -44,7 +43,7 @@ fn load_fixture() -> Fixture {
         m.insert(k.clone(), tensor(v));
     }
     let cfg = SheafConfig::default();
-    let w = SheafWeights::from_flat(&m, cfg);
+    let w = SheafWeights::from_flat(&m, cfg).expect("load sheaf weights");
     let patches = f32s(&j["inputs"]["patches"]);
     let ei: Vec<i64> = j["inputs"]["edge_indices"]["data"].as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect();
     let edges: Vec<(usize, usize)> = ei.chunks(2).map(|c| (c[0] as usize, c[1] as usize)).collect();
@@ -67,7 +66,6 @@ fn element_patches(patches: &[f32], n_agents: usize, batch: usize, bi: usize, pl
 fn per_element_grad_accumulation_matches_shared_tape() {
     let fx = load_fixture();
     let cfg = fx.w.cfg.clone();
-    let rho = softplus(fx.w.rho_raw + inverse_softplus(cfg.rho_init));
     let topo = build_topo(&fx.edges, &fx.node_pos, &cfg);
     let params = param_tensors(&fx.w);
     let (n, b, k) = (fx.n_agents, fx.batch, 2usize);
@@ -94,7 +92,7 @@ fn per_element_grad_accumulation_matches_shared_tape() {
         t.scalar_mul(a, 1.0 / b as f32)
     };
     let (loss_shared, g_shared) =
-        value_and_grad_logits(&params, &fx.patches, &topo, &cfg, rho, n, b, k, shared_loss);
+        value_and_grad_logits(&params, &fx.patches, &topo, &cfg, n, b, k, shared_loss);
 
     // (b) harness path: per-element window(=1) tapes, averaged
     let mut g_accum: Vec<Vec<f32>> = params.iter().map(|p| vec![0.0f32; p.data.len()]).collect();
@@ -108,7 +106,7 @@ fn per_element_grad_accumulation_matches_shared_tape() {
             let cells = t.reshape(window[0], rows, nc);
             t.softmax_cross_entropy(cells, tgt)
         };
-        let (l, g) = value_and_grad_logits_window(&params, &ep, &topo, &cfg, rho, n, 1, k, 1, loss_fn);
+        let (l, g) = value_and_grad_logits_window(&params, &ep, &topo, &cfg, n, 1, k, 1, loss_fn);
         loss_accum += l;
         for (acc, gi) in g_accum.iter_mut().zip(&g) {
             for (a, x) in acc.iter_mut().zip(&gi.data) {
@@ -138,7 +136,6 @@ fn window1_matches_final_only_path() {
     // to value_and_grad_logits (the delegation refactor's safety net).
     let fx = load_fixture();
     let cfg = fx.w.cfg.clone();
-    let rho = softplus(fx.w.rho_raw + inverse_softplus(cfg.rho_init));
     let topo = build_topo(&fx.edges, &fx.node_pos, &cfg);
     let params = param_tensors(&fx.w);
     let (n, b, k) = (fx.n_agents, fx.batch, 3usize);
@@ -167,8 +164,8 @@ fn window1_matches_final_only_path() {
         }
         acc.unwrap()
     };
-    let (l1, g1) = value_and_grad_logits(&params, &fx.patches, &topo, &cfg, rho, n, b, k, sum_all);
-    let (l2, g2) = value_and_grad_logits_window(&params, &fx.patches, &topo, &cfg, rho, n, b, k, 1, sum_all_w);
+    let (l1, g1) = value_and_grad_logits(&params, &fx.patches, &topo, &cfg, n, b, k, sum_all);
+    let (l2, g2) = value_and_grad_logits_window(&params, &fx.patches, &topo, &cfg, n, b, k, 1, sum_all_w);
     assert_eq!(l1, l2, "window=1 loss must be bit-identical");
     for (a, bt) in g1.iter().zip(&g2) {
         assert_eq!(a.data, bt.data, "window=1 grads must be bit-identical");
@@ -183,23 +180,46 @@ fn checkpoint_roundtrip_preserves_params() {
     let params = param_tensors(&fx.w);
 
     // name map -> SheafWeights -> param_tensors must reproduce the flat params
-    let m = params_to_flat_map(&params, fx.w.rho_raw);
-    let w2 = SheafWeights::from_flat(&m, cfg.clone());
+    let m = params_to_flat_map(&params);
+    assert_eq!(m["rho_raw"].shape, Vec::<usize>::new(), "rho_raw exports as a scalar");
+    let w2 = SheafWeights::from_flat(&m, cfg.clone()).expect("load sheaf weights");
     let params2 = param_tensors(&w2);
     assert_eq!(params.len(), params2.len());
     for (a, b) in params.iter().zip(&params2) {
         assert_eq!(a.data, b.data, "flat->named->flat must be exact");
     }
 
-    // disk round-trip through the native_solve.rs schema
+    // disk round-trip through the native_solve.rs schema (rho_raw included)
     let dir = std::env::temp_dir().join("modgrad_sheaf_ckpt_test");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("ckpt.json");
-    save_checkpoint(path.to_str().unwrap(), &params, fx.w.rho_raw).unwrap();
-    let (params3, rho3) = load_checkpoint(path.to_str().unwrap(), &cfg).unwrap();
-    assert_eq!(rho3, fx.w.rho_raw);
-    for (a, b) in params.iter().zip(&params3) {
+    let mut params_r = params.clone();
+    params_r[RHO_PARAM].data[0] = 0.123; // a non-init rho must survive the trip
+    save_checkpoint(path.to_str().unwrap(), &params_r).unwrap();
+    let params3 = load_checkpoint(path.to_str().unwrap(), &cfg).unwrap();
+    assert_eq!(params3[RHO_PARAM].data[0], 0.123);
+    for (a, b) in params_r.iter().zip(&params3) {
         assert_eq!(a.data, b.data, "disk round-trip must be exact");
     }
-    println!("checkpoint round-trip exact ({} tensors + rho_raw)", params.len());
+
+    // a pre-learnable-rho checkpoint (no rho_raw key) loads with rho at init
+    let mut m_old = params_to_flat_map(&params_r);
+    m_old.remove("rho_raw");
+    let w_old = SheafWeights::from_flat(&m_old, cfg.clone()).expect("old checkpoint loads");
+    assert_eq!(w_old.rho_raw, 0.0);
+
+    // missing / mis-shaped tensors are errors, not panics
+    let mut m_bad = params_to_flat_map(&params);
+    m_bad.remove("rm/R_N");
+    let e = SheafWeights::from_flat(&m_bad, cfg.clone()).err().expect("missing tensor must error");
+    assert!(e.contains("rm/R_N"), "{e}");
+    let mut m_bad = params_to_flat_map(&params);
+    m_bad.get_mut("MLPEncoderV2_0/dense/kernel").unwrap().shape = vec![1, 1];
+    assert!(SheafWeights::from_flat(&m_bad, cfg.clone()).is_err(), "shape mismatch must error");
+    let mut small = cfg.clone();
+    small.enc_hidden = 128;
+    assert!(SheafWeights::from_flat(&params_to_flat_map(&params), small).is_err(), "config mismatch must error");
+    std::fs::write(&path, "{\"params\": {\"rho_raw\": {\"shape\": [], \"data\": [\"x\"]}}}").unwrap();
+    assert!(load_checkpoint(path.to_str().unwrap(), &cfg).is_err(), "malformed data must error");
+    println!("checkpoint round-trip exact ({} tensors incl. rho_raw)", params.len());
 }

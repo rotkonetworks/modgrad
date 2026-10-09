@@ -45,7 +45,7 @@ fn load_weights() -> Option<(SheafWeights, SheafConfig)> {
         m.insert(k.clone(), tensor(v));
     }
     let cfg = SheafConfig::default();
-    Some((SheafWeights::from_flat(&m, cfg.clone()), cfg))
+    Some((SheafWeights::from_flat(&m, cfg.clone()).expect("load sheaf weights"), cfg))
 }
 
 #[allow(clippy::type_complexity)]

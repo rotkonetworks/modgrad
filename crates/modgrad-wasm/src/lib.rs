@@ -542,7 +542,6 @@ use modgrad_sheaf::config::SheafConfig;
 use modgrad_sheaf::maze::{
     build_edges, grid_agent_centers, label_patches, patchify, reassemble_argmax,
 };
-use modgrad_sheaf::ops::{inverse_softplus, softplus};
 use modgrad_sheaf::traced::{
     build_topo, forward_logits, param_tensors, value_and_grad_logits,
 };
@@ -557,8 +556,6 @@ thread_local! {
     /// any external `load_params` (stale momentum after an overwrite is wrong).
     static SHEAF_STATES: RefCell<Option<Vec<AdamWState>>> = const { RefCell::new(None) };
     static SHEAF_CFG: RefCell<Option<SheafConfig>> = const { RefCell::new(None) };
-    /// `rho` is frozen (softplus(raw + inv_softplus(rho_init))), captured at load.
-    static SHEAF_RHO: RefCell<f32> = const { RefCell::new(0.0) };
 }
 
 fn sheaf_flat_tensor(v: &serde_json::Value) -> FlatTensor {
@@ -570,8 +567,9 @@ fn sheaf_flat_tensor(v: &serde_json::Value) -> FlatTensor {
 }
 
 /// Load the trained Sheaf weights (same `{params:{name:{shape,data}}}` export the
-/// native solver reads). Establishes the flat-param buffer + shapes and freezes
-/// `rho`. Call once before `sheaf_solve`/`sheaf_sleep_step`; overlay a saved
+/// native solver reads). Establishes the flat-param buffer + shapes (the ADMM
+/// penalty `rho_raw` is the last flat param, learnable like the reference). Call
+/// once before `sheaf_solve`/`sheaf_sleep_step`; overlay a saved
 /// snapshot afterwards with `sheaf_load_params`.
 fn load_sheaf_inner(json: &str) -> Result<(), String> {
     let j: serde_json::Value =
@@ -583,12 +581,10 @@ fn load_sheaf_inner(json: &str) -> Result<(), String> {
         m.insert(k.clone(), sheaf_flat_tensor(v));
     }
     let cfg = SheafConfig::default();
-    let w = SheafWeights::from_flat(&m, cfg.clone());
-    let rho = softplus(w.rho_raw + inverse_softplus(cfg.rho_init));
+    let w = SheafWeights::from_flat(&m, cfg.clone()).map_err(|e| format!("sheaf weights: {e}"))?;
     let params = param_tensors(&w);
     SHEAF_PARAMS.with(|p| *p.borrow_mut() = Some(params));
     SHEAF_STATES.with(|s| *s.borrow_mut() = None);
-    SHEAF_RHO.with(|r| *r.borrow_mut() = rho);
     SHEAF_CFG.with(|c| *c.borrow_mut() = Some(cfg));
     Ok(())
 }
@@ -615,14 +611,13 @@ fn sheaf_solve_inner(tokens: &[u32], h: usize, w: usize, stride: usize, conn: us
         return Err(format!("sheaf_solve: expected {} tokens, got {}", h * w, tokens.len()));
     }
     let cfg = SHEAF_CFG.with(|c| c.borrow().clone()).ok_or("sheaf: load weights first")?;
-    let rho = SHEAF_RHO.with(|r| *r.borrow());
     let toks: Vec<usize> = tokens.iter().map(|&t| t as usize).collect();
     let (centers, topo, n) = sheaf_graph(&cfg, h, w, stride, conn);
     let patches = patchify(&cfg, &toks, 1, h, w, &centers);
     let logits = SHEAF_PARAMS.with(|p| -> Result<Vec<f32>, String> {
         let b = p.borrow();
         let params = b.as_ref().ok_or("sheaf: load weights first")?;
-        Ok(forward_logits(params, &patches, &topo, &cfg, rho, n, 1, k))
+        Ok(forward_logits(params, &patches, &topo, &cfg, n, 1, k))
     })?;
     let pred = reassemble_argmax(&cfg, &logits, 1, h, w, &centers);
     Ok(pred.into_iter().map(|x| x as u32).collect())
@@ -644,7 +639,6 @@ fn sheaf_sleep_step_inner(
         ));
     }
     let cfg = SHEAF_CFG.with(|c| c.borrow().clone()).ok_or("sheaf: load weights first")?;
-    let rho = SHEAF_RHO.with(|r| *r.borrow());
     let toks: Vec<usize> = tokens.iter().map(|&t| t as usize).collect();
     let labs: Vec<usize> = labels.iter().map(|&t| t as usize).collect();
     let (centers, topo, n) = sheaf_graph(&cfg, h, w, stride, conn);
@@ -682,7 +676,7 @@ fn sheaf_sleep_step_inner(
         let mut pb = p.borrow_mut();
         let params = pb.as_mut().ok_or("sheaf: load weights first")?;
         let (loss, grads) =
-            value_and_grad_logits(params, &patches, &topo, &cfg, rho, n, batch, k, ce);
+            value_and_grad_logits(params, &patches, &topo, &cfg, n, batch, k, ce);
         SHEAF_STATES.with(|s| {
             let mut sb = s.borrow_mut();
             if sb.as_ref().map(|v| v.len()) != Some(params.len()) {
@@ -715,16 +709,20 @@ fn sheaf_snapshot_inner() -> Result<Vec<f32>, String> {
 /// Overlay a previously-snapshotted flat buffer onto the loaded params (shapes
 /// come from the base weights, so `load_sheaf` must run first). Resets the
 /// optimizer moments — momentum from before an external overwrite is invalid.
+/// Snapshots taken before `rho_raw` became a flat param are one float short;
+/// they still load, leaving `rho_raw` as loaded by `load_sheaf`.
 fn sheaf_load_params_inner(buf: &[f32]) -> Result<(), String> {
     SHEAF_PARAMS.with(|p| -> Result<(), String> {
         let mut pb = p.borrow_mut();
         let params = pb.as_mut().ok_or("sheaf: load weights first")?;
         let total: usize = params.iter().map(|t| t.data.len()).sum();
-        if buf.len() != total {
+        let legacy = total - params[params.len() - 1].data.len(); // pre-rho snapshot
+        if buf.len() != total && buf.len() != legacy {
             return Err(format!("sheaf_load_params: expected {total} floats, got {}", buf.len()));
         }
+        let n_tensors = if buf.len() == total { params.len() } else { params.len() - 1 };
         let mut off = 0;
-        for t in params.iter_mut() {
+        for t in params.iter_mut().take(n_tensors) {
             let n = t.data.len();
             t.data.copy_from_slice(&buf[off..off + n]);
             off += n;

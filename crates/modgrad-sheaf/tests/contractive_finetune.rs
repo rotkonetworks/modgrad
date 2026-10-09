@@ -19,7 +19,6 @@ use std::collections::HashMap;
 
 use modgrad_sheaf::config::SheafConfig;
 use modgrad_sheaf::maze::{build_edges, grid_agent_centers, label_patches, patchify, reassemble_argmax, solved};
-use modgrad_sheaf::ops::{inverse_softplus, softplus};
 use modgrad_sheaf::traced::{admm_spectral_radius_params, build_topo, forward_logits, param_tensors, value_and_grad_logits_contractive, EdgeTopoV};
 use modgrad_sheaf::weights::{FlatTensor, SheafWeights};
 use modgrad_autograd::{Tape, Tensor, Var};
@@ -110,8 +109,8 @@ fn ce_loss(t: &mut Tape, logits: &[Var], targets: &[Vec<usize>], cfg: &SheafConf
 }
 
 /// Solve-rate + cell-acc on a split via inference (forward_logits → reassemble).
-fn eval_solve(params: &[Tensor], sp: &Split, topo: &EdgeTopoV, cfg: &SheafConfig, rho: f32, k: usize) -> (usize, f32) {
-    let logits = forward_logits(params, &sp.patches, topo, cfg, rho, sp.n_agents, sp.batch, k);
+fn eval_solve(params: &[Tensor], sp: &Split, topo: &EdgeTopoV, cfg: &SheafConfig, k: usize) -> (usize, f32) {
+    let logits = forward_logits(params, &sp.patches, topo, cfg, sp.n_agents, sp.batch, k);
     let pred = reassemble_argmax(cfg, &logits, sp.batch, sp.h, sp.w, &sp.centers);
     let cells = sp.h * sp.w;
     let mut solved_n = 0;
@@ -127,11 +126,11 @@ fn eval_solve(params: &[Tensor], sp: &Split, topo: &EdgeTopoV, cfg: &SheafConfig
     (solved_n, 100.0 * hits as f32 / (sp.batch * cells) as f32)
 }
 
-fn mean_rho(params: &[Tensor], sp: &Split, topo: &EdgeTopoV, cfg: &SheafConfig, rho: f32, k_warm: usize, nb: usize) -> f32 {
+fn mean_rho(params: &[Tensor], sp: &Split, topo: &EdgeTopoV, cfg: &SheafConfig, k_warm: usize, nb: usize) -> f32 {
     let mut s = 0.0f32;
     let n = nb.min(sp.batch);
     for bi in 0..n {
-        let rep = admm_spectral_radius_params(params, &sp.patches, topo, cfg, rho, sp.n_agents, sp.batch, bi, k_warm, 30);
+        let rep = admm_spectral_radius_params(params, &sp.patches, topo, cfg, sp.n_agents, sp.batch, bi, k_warm, 30);
         s += rep.rho;
     }
     s / n as f32
@@ -182,8 +181,7 @@ fn contractivity_finetune_probe() {
         m.insert(k.clone(), tensor(v));
     }
     let cfg = SheafConfig::default();
-    let w = SheafWeights::from_flat(&m, cfg.clone());
-    let rho = softplus(w.rho_raw + inverse_softplus(cfg.rho_init));
+    let w = SheafWeights::from_flat(&m, cfg.clone()).expect("load sheaf weights");
 
     let cap: usize = std::env::var("MG_BATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(16);
     let Some(sp) = load_split(&cfg, "test", cap) else {
@@ -204,19 +202,19 @@ fn contractivity_finetune_probe() {
 
     println!("\n=== CONTRACTIVITY FINE-TUNE PROBE ===");
     println!("split=test  batch={}  n_agents={}  K={k}  λ={lambda}  tail={tail}  lr={lr}  steps={steps}", sp.batch, sp.n_agents);
-    let (s0, c0) = eval_solve(&params, &sp, &topo, &cfg, rho, k);
-    let r0 = mean_rho(&params, &sp, &topo, &cfg, rho, k, sp.batch.min(4));
+    let (s0, c0) = eval_solve(&params, &sp, &topo, &cfg, k);
+    let r0 = mean_rho(&params, &sp, &topo, &cfg, k, sp.batch.min(4));
     println!("step   0  |  solve {s0:>3}/{:<3} cell {c0:5.2}%  ρ(J) {r0:.4}", sp.batch);
 
     for step in 1..=steps {
         let (total, task, pen, grads) = value_and_grad_logits_contractive(
-            &params, &sp.patches, &topo, &cfg, rho, sp.n_agents, sp.batch, k, lambda, tail,
+            &params, &sp.patches, &topo, &cfg, sp.n_agents, sp.batch, k, lambda, tail,
             |t, logits| ce_loss(t, logits, &sp.targets, &cfg, sp.n_agents),
         );
         opt.step(&mut params, &grads);
         if step % every == 0 || step == steps {
-            let (s, c) = eval_solve(&params, &sp, &topo, &cfg, rho, k);
-            let r = mean_rho(&params, &sp, &topo, &cfg, rho, k, sp.batch.min(4));
+            let (s, c) = eval_solve(&params, &sp, &topo, &cfg, k);
+            let r = mean_rho(&params, &sp, &topo, &cfg, k, sp.batch.min(4));
             println!(
                 "step {step:>3}  |  solve {s:>3}/{:<3} cell {c:5.2}%  ρ(J) {r:.4}  |  total {total:.4} task {task:.4} resid {pen:.4}",
                 sp.batch
@@ -231,16 +229,16 @@ fn contractivity_finetune_probe() {
     //     STOP degrading as K grows (the whole point vs. the native ρ>1 model).
     println!("run-longer (trained in-dist set):");
     for kk in [k, k * 2, k * 4] {
-        let (s, c) = eval_solve(&params, &sp, &topo, &cfg, rho, kk);
-        let r = mean_rho(&params, &sp, &topo, &cfg, rho, kk, sp.batch.min(4));
+        let (s, c) = eval_solve(&params, &sp, &topo, &cfg, kk);
+        let r = mean_rho(&params, &sp, &topo, &cfg, kk, sp.batch.min(4));
         println!("  K={kk:<4} solve {s:>3}/{:<3} cell {c:5.2}%  ρ(J) {r:.4}", sp.batch);
     }
 
     // (2) held-out in-dist slice (never trained on): is ρ<1 general or memorized?
     if let Some(ho) = load_split_off(&cfg, "test", sp.batch, sp.batch) {
         let htopo = build_topo(&ho.edges, &ho.node_pos, &cfg);
-        let (s, c) = eval_solve(&params, &ho, &htopo, &cfg, rho, k);
-        let r = mean_rho(&params, &ho, &htopo, &cfg, rho, k, ho.batch.min(4));
+        let (s, c) = eval_solve(&params, &ho, &htopo, &cfg, k);
+        let r = mean_rho(&params, &ho, &htopo, &cfg, k, ho.batch.min(4));
         println!("held-out in-dist:  solve {s:>3}/{:<3} cell {c:5.2}%  ρ(J) {r:.4}", ho.batch);
     }
 
@@ -249,8 +247,8 @@ fn contractivity_finetune_probe() {
     if let Some(ood) = load_split(&cfg, "test_ood_2x", 16) {
         let otopo = build_topo(&ood.edges, &ood.node_pos, &cfg);
         for kk in [k, k * 2] {
-            let (s, c) = eval_solve(&params, &ood, &otopo, &cfg, rho, kk);
-            let r = mean_rho(&params, &ood, &otopo, &cfg, rho, kk, ood.batch.min(4));
+            let (s, c) = eval_solve(&params, &ood, &otopo, &cfg, kk);
+            let r = mean_rho(&params, &ood, &otopo, &cfg, kk, ood.batch.min(4));
             println!("OOD 2x  K={kk:<4} solve {s:>3}/{:<3} cell {c:5.2}%  ρ(J) {r:.4}", ood.batch);
         }
     }

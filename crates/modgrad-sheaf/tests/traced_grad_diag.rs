@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use modgrad_autograd::{Tape, Tensor, Var};
 use modgrad_sheaf::config::SheafConfig;
-use modgrad_sheaf::ops::{inverse_softplus, softplus};
 use modgrad_sheaf::traced::{build_topo, loss_logits, param_tensors, set_smooth_x, value_and_grad_logits};
 use modgrad_sheaf::weights::{FlatTensor, SheafWeights};
 use serde_json::Value;
@@ -44,8 +43,7 @@ fn diag_k_ladder() {
     let mut m: HashMap<String, FlatTensor> = HashMap::new();
     for (k, v) in j["params"].as_object().unwrap() { m.insert(k.clone(), tensor(v)); }
     let cfg = SheafConfig::default();
-    let w = SheafWeights::from_flat(&m, cfg.clone());
-    let rho = softplus(w.rho_raw + inverse_softplus(cfg.rho_init));
+    let w = SheafWeights::from_flat(&m, cfg.clone()).expect("load sheaf weights");
     let patches = f32s(&j["inputs"]["patches"]);
     let ei: Vec<i64> = j["inputs"]["edge_indices"]["data"].as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect();
     let edges: Vec<(usize, usize)> = ei.chunks(2).map(|c| (c[0] as usize, c[1] as usize)).collect();
@@ -64,14 +62,14 @@ fn diag_k_ladder() {
     set_smooth_x(true);
     let eps = 1e-3f32;
     for k in [0usize, 1, 8] {
-        let (_l, grads) = value_and_grad_logits(&params, &patches, &topo, &cfg, rho, n_agents, batch, k, linear_loss);
+        let (_l, grads) = value_and_grad_logits(&params, &patches, &topo, &cfg, n_agents, batch, k, linear_loss);
         for &(pi, ei, name) in checks {
             let mut pp = params.clone();
             let orig = pp[pi].data[ei];
             pp[pi].data[ei] = orig + eps;
-            let lp = loss_logits(&pp, &patches, &topo, &cfg, rho, n_agents, batch, k, linear_loss);
+            let lp = loss_logits(&pp, &patches, &topo, &cfg, n_agents, batch, k, linear_loss);
             pp[pi].data[ei] = orig - eps;
-            let lm = loss_logits(&pp, &patches, &topo, &cfg, rho, n_agents, batch, k, linear_loss);
+            let lm = loss_logits(&pp, &patches, &topo, &cfg, n_agents, batch, k, linear_loss);
             let num = (lp - lm) / (2.0 * eps);
             let ana = grads[pi].data[ei];
             let rel = (num - ana).abs() / ana.abs().max(1e-2);

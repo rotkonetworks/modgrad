@@ -27,7 +27,6 @@ use std::time::Instant;
 use modgrad_sheaf::config::SheafConfig;
 use modgrad_sheaf::fused::FusedTopo;
 use modgrad_sheaf::maze::{label_patches, patchify};
-use modgrad_sheaf::ops::{inverse_softplus, softplus};
 use modgrad_sheaf::traced::{AdmmCore, CpuCore, value_and_grad_fused};
 use modgrad_sheaf::train::{MazeGraph, MazeSplit, init_params, train_step};
 
@@ -55,13 +54,12 @@ fn fused_step<C: AdmmCore>(
     patches: &[f32],
     targets: &[usize],
     cfg: &SheafConfig,
-    rho: f32,
     n: usize,
     bs: usize,
     k: usize,
     window: usize,
 ) -> f32 {
-    value_and_grad_fused(core, params, patches, targets, cfg, rho, n, bs, k, window).0
+    value_and_grad_fused(core, params, patches, targets, cfg, n, bs, k, window).0
 }
 
 /// Per-op cost of host-dispatched graph ops at batched (B mazes) sizes:
@@ -125,8 +123,7 @@ fn main() {
     // the test split has only 64 mazes; tile indices to reach the batch size
     let split = MazeSplit::load(&format!("{BENCH}/mazes_test.json")).expect("split");
     let graph = MazeGraph::build(&cfg, split.h, split.w, split.stride, split.connectivity);
-    let (params, rho_raw) = init_params(&cfg, 42);
-    let rho = softplus(rho_raw + inverse_softplus(cfg.rho_init));
+    let params = init_params(&cfg, 42);
     let idx: Vec<usize> = (0..bs).map(|i| i % split.n).collect();
 
     let cells = split.h * split.w;
@@ -145,26 +142,26 @@ fn main() {
     for mode in modes.split(',') {
         let s = match mode.trim() {
             "tape" => time_it(steps, || {
-                let _ = train_step(&params, &split, &graph, &cfg, rho, &idx, k, window);
+                let _ = train_step(&params, &split, &graph, &cfg, &idx, k, window);
             }),
             "fused" => {
                 let mut core = CpuCore { topo: topo.clone() };
                 time_it(steps, || {
-                    fused_step(&mut core, &params, &patches, &targets, &cfg, rho, graph.n_agents, bs, k, window);
+                    fused_step(&mut core, &params, &patches, &targets, &cfg, graph.n_agents, bs, k, window);
                 })
             }
             #[cfg(feature = "rocm")]
             "gpucore" => {
                 let mut core = modgrad_sheaf::gpu::GpuCore::new(&topo, &cfg, bs).expect("gpu core");
                 time_it(steps, || {
-                    fused_step(&mut core, &params, &patches, &targets, &cfg, rho, graph.n_agents, bs, k, window);
+                    fused_step(&mut core, &params, &patches, &targets, &cfg, graph.n_agents, bs, k, window);
                 })
             }
             #[cfg(feature = "rocm")]
             "gpu" => {
                 let mut tr = modgrad_sheaf::gpu::GpuTrainer::new(&topo, &cfg, &params).expect("gpu trainer");
                 time_it(steps, || {
-                    let _ = tr.step(&params, &patches, &targets, rho, bs, k, window).expect("gpu step");
+                    let _ = tr.step(&params, &patches, &targets, bs, k, window).expect("gpu step");
                 })
             }
             #[cfg(feature = "rocm")]

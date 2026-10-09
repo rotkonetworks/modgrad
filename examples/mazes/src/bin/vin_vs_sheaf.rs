@@ -424,8 +424,8 @@ fn main() {
     // ── models ──
     let vin: VinReadout = serde_json::from_str(&std::fs::read_to_string(PLANNER).expect("planner json")).expect("VinReadout");
     let cfg = SheafConfig::default();
-    let (params, rho_raw) = load_checkpoint(&ckpt, &cfg).expect("sheaf ckpt");
-    let sheaf = Sheaf { w: SheafWeights::from_flat(&params_to_flat_map(&params, rho_raw), cfg.clone()), cfg: cfg.clone() };
+    let params = load_checkpoint(&ckpt, &cfg).expect("sheaf ckpt");
+    let sheaf = Sheaf { w: SheafWeights::from_flat(&params_to_flat_map(&params), cfg.clone()).expect("load sheaf weights"), cfg: cfg.clone() };
     println!("VIN: {PLANNER} (iters {} / max {})", vin.config.iters, vin.config.max_iters);
     println!("Sheaf: {ckpt} | K = {ks:?}");
 

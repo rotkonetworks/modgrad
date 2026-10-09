@@ -7,7 +7,6 @@ use std::collections::HashMap;
 
 use modgrad_autograd::{Tape, Var};
 use modgrad_sheaf::config::SheafConfig;
-use modgrad_sheaf::ops::{inverse_softplus, softplus};
 use modgrad_sheaf::traced::{build_topo, param_tensors, value_and_grad_logits};
 use modgrad_sheaf::weights::{FlatTensor, SheafWeights};
 use serde_json::Value;
@@ -49,8 +48,7 @@ fn maze_traced_grad_matches_jax() {
     let mut m: HashMap<String, FlatTensor> = HashMap::new();
     for (k, v) in j["params"].as_object().unwrap() { m.insert(k.clone(), tensor(v)); }
     let cfg = SheafConfig::default();
-    let w = SheafWeights::from_flat(&m, cfg.clone());
-    let rho = softplus(w.rho_raw + inverse_softplus(cfg.rho_init));
+    let w = SheafWeights::from_flat(&m, cfg.clone()).expect("load sheaf weights");
     let patches = f32s(&j["inputs"]["patches"]);
     let ei: Vec<i64> = j["inputs"]["edge_indices"]["data"].as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect();
     let edges: Vec<(usize, usize)> = ei.chunks(2).map(|c| (c[0] as usize, c[1] as usize)).collect();
@@ -59,7 +57,7 @@ fn maze_traced_grad_matches_jax() {
     let topo = build_topo(&edges, &node_pos, &cfg);
     let params = param_tensors(&w);
 
-    let (loss, grads) = value_and_grad_logits(&params, &patches, &topo, &cfg, rho, n_agents, batch, k_iters, sum_all);
+    let (loss, grads) = value_and_grad_logits(&params, &patches, &topo, &cfg, n_agents, batch, k_iters, sum_all);
     println!("Rust loss(sum logits) = {loss:.5}  (JAX {:.5})", jx["loss"].as_f64().unwrap());
 
     // (rust flat-param index, JAX dump key)

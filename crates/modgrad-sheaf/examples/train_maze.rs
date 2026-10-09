@@ -80,13 +80,18 @@ fn main() {
     };
 
     let init = std::env::var("MG_INIT").unwrap_or_else(|_| "scratch".into());
-    let (mut params, rho_raw) = if init == "scratch" {
+    let mut params = if init == "scratch" {
         println!("init: scratch (seed {})", tc.seed);
         init_params(&cfg, tc.seed)
     } else {
         println!("init: checkpoint {init}");
         load_checkpoint(&init, &cfg).expect("load init checkpoint")
     };
+    println!(
+        "rho_raw {:.6} -> rho {:.6} (learnable)",
+        params[modgrad_sheaf::traced::RHO_PARAM].data[0],
+        modgrad_sheaf::traced::rho_from_params(&params, &cfg)
+    );
 
     // Eval-only mode: MG_EVAL_ONLY=1 MG_INIT=<ckpt> [MG_KS=16,40,100] — score a
     // checkpoint on the val split at several K (the run-longer probe).
@@ -97,7 +102,7 @@ fn main() {
             .filter_map(|s| s.trim().parse().ok())
             .collect();
         for k in ks {
-            let ev = modgrad_sheaf::train::evaluate(&params, rho_raw, &val_split, &cfg, k, tc.eval_n);
+            let ev = modgrad_sheaf::train::evaluate(&params, &val_split, &cfg, k, tc.eval_n);
             println!("K={k:3}  cell_acc {:.2}%  solve {:.1}%  (n={})", 100.0 * ev.cell_acc, 100.0 * ev.solve_rate, ev.n);
         }
         return;
@@ -105,7 +110,7 @@ fn main() {
 
     let device = std::env::var("MG_DEVICE").unwrap_or_else(|_| "cpu".into());
     let report = match device.as_str() {
-        "cpu" => fit(&mut params, rho_raw, &train_split, &val_split, &cfg, &tc, &out_dir),
+        "cpu" => fit(&mut params, &train_split, &val_split, &cfg, &tc, &out_dir),
         #[cfg(feature = "rocm")]
         "gpu" => {
             use modgrad_sheaf::fused::FusedTopo;
@@ -113,14 +118,13 @@ fn main() {
             let graph = MazeGraph::build(&cfg, train_split.h, train_split.w, train_split.stride, train_split.connectivity);
             let topo = FusedTopo::build(&graph.edges, &graph.node_pos, graph.n_agents, &cfg);
             let mut tr = modgrad_sheaf::gpu::GpuTrainer::new(&topo, &cfg, &params).expect("GPU trainer");
-            let rho = modgrad_sheaf::ops::softplus(rho_raw + modgrad_sheaf::ops::inverse_softplus(cfg.rho_init));
             println!("device: ROCm (fused ADMM core + resident encoder/decoder)");
             let (ts, window) = (&train_split, tc.loss_window);
             let mut step = |p: &[modgrad_autograd::Tensor], idx: &[usize], k: usize| {
                 let (patches, targets) = batch_inputs(ts, &graph, &cfg, idx);
-                tr.step(p, &patches, &targets, rho, idx.len(), k, window).expect("GPU step")
+                tr.step(p, &patches, &targets, idx.len(), k, window).expect("GPU step")
             };
-            fit_with(&mut params, rho_raw, &train_split, &val_split, &cfg, &tc, &out_dir, &mut step)
+            fit_with(&mut params, &train_split, &val_split, &cfg, &tc, &out_dir, &mut step)
         }
         other => panic!("MG_DEVICE={other}: expected cpu{}", if cfg!(feature = "rocm") { " | gpu" } else { " (build with --features rocm for gpu)" }),
     };
