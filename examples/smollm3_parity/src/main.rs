@@ -26,7 +26,15 @@ fn argmax(v: &[f32]) -> usize {
 }
 
 fn main() {
-    let ref_dir = std::env::args().nth(1).expect("usage: smollm3_parity <ref_dir>");
+    let ref_dir = std::env::args().nth(1).expect("usage: smollm3_parity <ref_dir> [--gpu]");
+    let gpu = std::env::args().any(|a| a == "--gpu");
+    if gpu {
+        modgrad_transformer::seq::set_device_gemm(true);
+        println!("mode: forward GEMMs (m>=64) on GPU via hipBLAS, f32 weights streamed per call");
+    } else {
+        println!("mode: CPU f32 (matrixmultiply)");
+    }
+    let gen_only_cpu = gpu; // greedy/backward rows < 64 stay on CPU anyway
     let snap = hf_cache_snapshot("HuggingFaceTB/SmolLM3-3B").expect("SmolLM3-3B not in HF cache");
     let meta: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(format!("{ref_dir}/meta.json")).unwrap()).unwrap();
@@ -90,6 +98,7 @@ fn main() {
         tok.decode(&got).unwrap());
     if !gen_ok { println!("  want {want:?}\n  got  {got:?}"); }
 
+    let _ = gen_only_cpu;
     // ── 4: throughput, 64-token sequence ──
     let ids: Vec<u32> = meta["prompts"][0]["ids"].as_array().unwrap().iter().take(64).map(|v| v.as_u64().unwrap() as u32).collect();
     let n = ids.len();

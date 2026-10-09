@@ -40,9 +40,25 @@ fn col_chunk(n: usize) -> usize {
     c.clamp(32, 1024)
 }
 
+static DEVICE_GEMM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Route forward GEMMs ([`gemm_nt`], m ≥ 64) through the backend registry
+/// (`modgrad_device::backend::ops::matmul_nt`). With `--features rocm` that is
+/// hipBLAS with per-call upload of the f32 weight — i.e. layer-streamed
+/// weights, nothing resident, so it works for models larger than VRAM.
+/// Backward GEMMs always stay on the CPU.
+pub fn set_device_gemm(on: bool) {
+    DEVICE_GEMM.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// `y[m×n] = x[m×k] @ w[n×k]^T` (row-major; `w` is a PyTorch-layout Linear weight).
 pub fn gemm_nt(x: &[f32], w: &[f32], y: &mut [f32], m: usize, k: usize, n: usize) {
     assert!(x.len() >= m * k && w.len() >= n * k && y.len() >= m * n);
+    if m >= 64 && DEVICE_GEMM.load(std::sync::atomic::Ordering::Relaxed) {
+        modgrad_device::backend::ops::matmul_nt(&x[..m * k], &w[..n * k], &mut y[..m * n], None, m, k, n)
+            .expect("device matmul_nt");
+        return;
+    }
     let chunk = col_chunk(n);
     let yp = SendPtr(y.as_mut_ptr());
     (0..n.div_ceil(chunk)).into_par_iter().for_each(|c| {

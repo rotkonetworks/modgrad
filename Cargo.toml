@@ -60,6 +60,7 @@ members = [
     "examples/qwen_cerebellum_smoke",
     "examples/qwen_chat",
     "examples/smollm3_parity",
+    "examples/mouth_smoke",
     "examples/qwen_load_smoke",
     "examples/zec_mm_homeostatic",
     "examples/penumbra_arena",

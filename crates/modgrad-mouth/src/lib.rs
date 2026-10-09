@@ -35,7 +35,7 @@ use modgrad_compute::neuron::{Linear, SimpleRng};
 use modgrad_device::backend::HipBatch;
 use modgrad_transformer::model::GptModel;
 use modgrad_transformer::optim::adamw::AdamW;
-use modgrad_transformer::seq::{BlockSaved, Segment};
+use modgrad_transformer::seq::{cross_entropy_rows, BlockSaved, Segment};
 
 pub type Err = Box<dyn std::error::Error>;
 
@@ -82,6 +82,9 @@ pub struct GatedXAttn {
     pub host: [Linear; 4],
     grads: CrossAttnGrads,
     pub d_alpha: f32,
+    /// Learning-rate multiplier for α (a lone scalar gate moves slowly at the
+    /// projection LR; Flamingo-style setups often give it a larger step).
+    pub alpha_lr_mult: f32,
     opt: Option<[AdamW; 9]>,
 }
 
@@ -132,6 +135,7 @@ impl GatedXAttn {
             host: [q, k, v, o],
             grads: CrossAttnGrads::new(&bc).map_err(e)?,
             d_alpha: 0.0,
+            alpha_lr_mult: 1.0,
             opt: None,
         })
     }
@@ -251,7 +255,7 @@ impl GatedXAttn {
             opt[2 * i + 1].step(&mut self.host[i].bias, &gb);
         }
         let mut a = [self.alpha];
-        opt[8].lr = lr;
+        opt[8].lr = lr * self.alpha_lr_mult;
         opt[8].step(&mut a, &[self.d_alpha * gscale]);
         self.alpha = a[0];
         self.sync()
@@ -367,4 +371,70 @@ pub fn backward(
         }
     }
     Ok(d_enc)
+}
+
+// ─── Gradcheck ──────────────────────────────────────────────
+
+/// Mean CE of the bridged LM at `rows` (no saving). Used by the gradcheck.
+pub fn bridged_loss(lm: &GptModel, br: &Bridge, toks: &[u32], segs: &[Segment], encs: &[&EncStates],
+        rows: &[usize], tg: &[u32]) -> f64 {
+    let h = lm.embed_seq(toks);
+    let w = forward(lm, br, h, 0, segs, encs, false).unwrap();
+    let (lg, _) = lm.logits_rows(&w.h, rows);
+    cross_entropy_rows(&lg, tg, lm.config.vocab_size.get()).0 as f64
+}
+
+/// End-to-end directional finite-difference check of every bridge param
+/// tensor (projected on a random direction) and every α, through all
+/// frozen LM layers above the bridge, the final norm and the LM head.
+/// Returns `(name, analytic, fd, rel_err)`; rel uses a 1e-2 floor.
+#[allow(clippy::too_many_arguments)]
+pub fn directional_gradcheck(lm: &GptModel, br: &mut Bridge, toks: &[u32], segs: &[Segment], encs: &[&EncStates],
+             rows: &[usize], tg: &[u32], eps: f32) -> Vec<(String, f64, f64, f64)> {
+    let vocab = lm.config.vocab_size.get();
+    br.zero_grads().unwrap();
+    let w = forward(lm, br, lm.embed_seq(toks), 0, segs, encs, true).unwrap();
+    let (lg, _) = lm.logits_rows(&w.h, rows);
+    let (_, dl) = cross_entropy_rows(&lg, tg, vocab);
+    let mut dh = vec![0.0f32; w.h.len()];
+    lm.backward_logits_rows(&w.h, rows, &dl, &mut dh);
+    backward(lm, br, &w, dh, segs, encs, false).unwrap();
+    let mut out = Vec::new();
+    let mut rng = SimpleRng::new(77);
+    for bi in 0..br.blocks.len() {
+        let grads = br.blocks[bi].grads_host();
+        for (pi, pname) in ["q", "k", "v", "o"].iter().enumerate() {
+            for (is_bias, g) in [(false, &grads[pi].0), (true, &grads[pi].1)] {
+                let u: Vec<f32> = (0..g.len()).map(|_| rng.next_normal()).collect();
+                let analytic: f64 = g.iter().zip(&u).map(|(a, b)| (*a as f64) * (*b as f64)).sum();
+                let mut lp = [0.0f64; 2];
+                for (k, sgn) in [1.0f32, -1.0].iter().enumerate() {
+                    let orig = { let l = &br.blocks[bi].host[pi]; if is_bias { l.bias.clone() } else { l.weight.clone() } };
+                    {
+                        let l = &mut br.blocks[bi].host[pi];
+                        let p = if is_bias { &mut l.bias } else { &mut l.weight };
+                        for (x, du) in p.iter_mut().zip(&u) { *x += sgn * eps * du; }
+                    }
+                    br.blocks[bi].sync().unwrap();
+                    lp[k] = bridged_loss(lm, br, toks, segs, encs, rows, tg);
+                    let l = &mut br.blocks[bi].host[pi];
+                    if is_bias { l.bias = orig; } else { l.weight = orig; }
+                    br.blocks[bi].sync().unwrap();
+                }
+                let fd = (lp[0] - lp[1]) / (2.0 * eps as f64);
+                let rel = (fd - analytic).abs() / fd.abs().max(analytic.abs()).max(1e-2);
+                out.push((format!("b{bi}.{pname}.{}", if is_bias { "b" } else { "W" }), analytic, fd, rel));
+            }
+        }
+        let a0 = br.blocks[bi].alpha;
+        br.blocks[bi].alpha = a0 + eps;
+        let lp = bridged_loss(lm, br, toks, segs, encs, rows, tg);
+        br.blocks[bi].alpha = a0 - eps;
+        let lm_ = bridged_loss(lm, br, toks, segs, encs, rows, tg);
+        br.blocks[bi].alpha = a0;
+        let fd = (lp - lm_) / (2.0 * eps as f64);
+        let an = br.blocks[bi].d_alpha as f64;
+        out.push((format!("b{bi}.alpha"), an, fd, (fd - an).abs() / fd.abs().max(an.abs()).max(1e-2)));
+    }
+    out
 }
