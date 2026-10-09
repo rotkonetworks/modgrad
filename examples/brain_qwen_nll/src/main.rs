@@ -42,7 +42,7 @@ fn main() {
     use modgrad_io::tokenizer::HfTokenizer;
     use modgrad_transformer::kv_cache_resident::KvCacheResident;
 
-    use modgrad_ctm::graph::{NeuralComputer, RegionalConfig, RegionalWeights};
+    use modgrad_ctm::graph::{NeuralComputer, RegionalConfig, RegionalState, RegionalWeights};
     use modgrad_ctm::logit_modulator::{
         BrainLogitModulator, LowRankBrainLogitModulator,
         LogitModulator, nll_per_token, cross_entropy_grad,
@@ -362,6 +362,9 @@ fn main() {
             cfg.router = None;
             let w = RegionalWeights::new(cfg);
             let mut nc = NeuralComputer::new(w);
+            // `NeuralComputer::new` builds state without episodic memory;
+            // the hippo-kv modes need it, so rebuild with it enabled.
+            nc.state = RegionalState::with_episodic_hippocampus(&nc.weights);
             let hippo_idx = nc.weights.config.region_names.iter()
                 .position(|n| n.contains("hippocampus"))
                 .expect("eight_region should have hippocampus");

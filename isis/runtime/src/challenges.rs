@@ -209,16 +209,15 @@ pub fn challenge_coherent_generation(nc: &mut NeuralComputer) -> ChallengeResult
 pub fn challenge_maze_solving(nc: &mut NeuralComputer) -> ChallengeResult {
     let mut correct = 0usize;
     let n_tests = 20;
+    // Own stream, distinct from the training generator's seed (42), so each
+    // test sees a different maze. (Previously every test regenerated the
+    // first training maze.)
     let mut rng = 12345u64;
 
     for _ in 0..n_tests {
         nc.reset();
 
-        // Generate a small maze
-        let maze_text = crate::training_data::generate_maze_data(200);
-        // Find the first complete maze+route in the data
-        let text = std::str::from_utf8(&maze_text).unwrap_or("");
-        // Split by double newline or find route line (all U/D/L/R chars)
+        let text = crate::training_data::gen_text_maze(11, &mut rng);
         let lines: Vec<&str> = text.lines().collect();
 
         // Find the route line (contains only U/D/L/R)
@@ -243,8 +242,6 @@ pub fn challenge_maze_solving(nc: &mut NeuralComputer) -> ChallengeResult {
             if pred == expected as usize { correct += 1; }
         }
 
-        // Advance RNG
-        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
     }
 
     let score = correct as f32 / n_tests as f32;

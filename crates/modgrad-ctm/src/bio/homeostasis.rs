@@ -142,8 +142,7 @@ impl Homeostasis {
         sync_converged: bool,
         surprise: f32,
     ) {
-        self.steps_since_sleep += 1;
-
+        // `tick_from_ctm_with` counts the step; counting here too double-counted.
         self.tick_from_ctm_with(activation_energy, sync_converged, surprise, &HomeostasisParams::default());
     }
 
@@ -300,6 +299,17 @@ impl Homeostasis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tick_counts_each_step_once() {
+        let mut h = Homeostasis::default();
+        for _ in 0..7 {
+            h.tick_from_ctm(1.0, true, 0.5);
+        }
+        assert_eq!(h.steps_since_sleep, 7);
+        h.tick_from_ctm_with(1.0, true, 0.5, &HomeostasisParams::default());
+        assert_eq!(h.steps_since_sleep, 8);
+    }
 
     #[test]
     fn test_pressure_from_activation() {

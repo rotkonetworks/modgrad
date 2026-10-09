@@ -111,7 +111,7 @@ pub fn generate_maze_data(n_bytes: usize) -> Vec<u8> {
 }
 
 /// Generate one ASCII maze with its solution route.
-fn gen_text_maze(size: usize, rng: &mut u64) -> String {
+pub(crate) fn gen_text_maze(size: usize, rng: &mut u64) -> String {
     let size = size | 1; // force odd
     let mut grid = vec![true; size * size]; // all walls
 
