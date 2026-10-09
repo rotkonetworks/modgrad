@@ -30,3 +30,4 @@ matrixmultiply = "0.3"
 # builds via the `[dependencies]` modgrad-device entry above are untouched.
 [dev-dependencies]
 modgrad-device = { path = "../modgrad-device", features = ["test-utils"] }
+serde_json = "1"

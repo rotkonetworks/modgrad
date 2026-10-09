@@ -165,6 +165,19 @@ enum Commands {
         /// optional so non-autoresearch runs skip the eval cost.
         #[arg(long)]
         val_data: Option<String>,
+        /// FFN gate nonlinearity for a fresh model: `silu` (SwiGLU,
+        /// default) or `relu` (sparse gate, arXiv 2603.23198). Ignored on
+        /// resume — the checkpoint's config wins.
+        #[arg(long, default_value = "silu")]
+        gate_act: String,
+        /// L1 coefficient on the FFN hidden activations (0 = off).
+        /// Paper value at LLM scale: 2e-5.
+        #[arg(long, default_value = "0")]
+        act_l1: f32,
+        /// Re-initialise gate rows that never fired in a step with mixing
+        /// weight λ (paper App. C.3 uses 0.1). Off when absent.
+        #[arg(long)]
+        dead_reinit: Option<f32>,
     },
     /// Evaluate a checkpoint — compute val_bpb on held-out data and print
     /// the autoresearch-compatible summary block to stderr. Paired with
@@ -227,13 +240,24 @@ fn main() {
         Commands::Devices => {
             show_devices();
         }
-        Commands::LearnFfn { checkpoint, data, context, vocab, gpu, small, medium, large, xl, lr, budget, val_data } => {
+        Commands::LearnFfn { checkpoint, data, context, vocab, gpu, small, medium, large, xl, lr, budget, val_data,
+                             gate_act, act_l1, dead_reinit } => {
             if gpu {
                 let _ = modgrad_compute::backend::set_backend(
                     Box::new(modgrad_compute::backend::VramGpuBackend::new(1024))
                 );
             }
-            learn_ffn(&checkpoint, &data, context, vocab, gpu, small, medium, large, xl, lr, budget, val_data.as_deref());
+            let gate_act = match gate_act.as_str() {
+                "silu" => modgrad_ffn::GateAct::Silu,
+                "relu" => modgrad_ffn::GateAct::Relu,
+                other => { eprintln!("--gate-act: expected silu|relu, got {other}"); std::process::exit(2); }
+            };
+            let sparsity = modgrad_ffn::FfnTrainOpts {
+                act_l1,
+                dead_reinit: dead_reinit.map(|lambda| modgrad_ffn::DeadReinit { lambda, ..Default::default() }),
+            };
+            learn_ffn(&checkpoint, &data, context, vocab, gpu, small, medium, large, xl, lr, budget, val_data.as_deref(),
+                      gate_act, sparsity);
         }
         Commands::Eval { checkpoint, data, context, max_bytes } => {
             eval_ffn(&checkpoint, &data, context, max_bytes);
@@ -256,8 +280,10 @@ fn learn_ffn(
     lr_override: Option<f32>,
     budget_secs: Option<u64>,
     val_data_path: Option<&str>,
+    gate_act: modgrad_ffn::GateAct,
+    sparsity: modgrad_ffn::FfnTrainOpts,
 ) {
-    use modgrad_ffn::{FfnConfig, FfnWeights, FfnAdamW, FfnGradients, ffn_train_step};
+    use modgrad_ffn::{FfnConfig, FfnWeights, FfnAdamW, FfnGradients, SparsityWindow, ffn_train_step_with};
 
     // Load data
     let mut all_tokens: Vec<usize> = Vec::new();
@@ -284,7 +310,7 @@ fn learn_ffn(
         // Default: large (200M params — real language learning)
         let _ = large;
         FfnConfig::large(vocab)
-    };
+    }.with_gate_act(gate_act);
 
     // Try to resume from a CheckpointBundle. If the file exists but is in
     // the legacy two-file format (cerebellum.bin + cerebellum.bin.opt),
@@ -324,6 +350,11 @@ fn learn_ffn(
         (w, opt, BasicMeta::default())
     };
     w.print_summary();
+    if w.config.gate_act != gate_act {
+        eprintln!("  note: --gate-act {gate_act:?} ignored; checkpoint uses {:?}", w.config.gate_act);
+    }
+    eprintln!("  gate: {:?}, act_l1: {:e}, dead_reinit: {:?}",
+        w.config.gate_act, sparsity.act_l1, sparsity.dead_reinit.map(|r| r.lambda));
 
     let lr = lr_override.unwrap_or_else(|| {
         if w.n_params() > 100_000_000 { 1e-4 }
@@ -354,6 +385,9 @@ fn learn_ffn(
     use std::cell::{Cell, RefCell};
 
     let grads = FfnGradients::zeros(&w);
+    // Sparsity telemetry window, reset each log interval so the logged
+    // L0 / dead fraction describe the last `log_every` steps.
+    let window = RefCell::new(SparsityWindow::new(w.config.n_layers, w.config.hidden));
     // Bundle w + opt + grads into one mutable unit so both closures
     // can reach them through `state.borrow_mut()` / `state.borrow()`.
     let state = RefCell::new((w, opt, grads));
@@ -372,19 +406,22 @@ fn learn_ffn(
         eprintln!("\nTraining FFN... (lr={:.1e}, Ctrl+C to save and stop)\n", lr);
     }
 
+    const LOG_EVERY: usize = 100;
     let cfg = TrainerConfig {
         max_steps: usize::MAX,   // run until SIGINT, `step_fn` returns None, or budget fires
-        log_every: 100,
+        log_every: LOG_EVERY,
         save_every: Some(5_000),
         max_elapsed: budget_secs.map(std::time::Duration::from_secs),
         ..Default::default()
     };
 
-    let step_fn = |_step: usize| -> Option<StepReport> {
+    let step_fn = |step: usize| -> Option<StepReport> {
         let mut o = offset.borrow_mut();
         loop {
             let end = (*o + context_len + 1).min(n_data);
-            if end - *o < 2 {
+            // `*o` can step past `n_data` after a short final chunk;
+            // saturate so that wraps to a new epoch instead of underflowing.
+            if end.saturating_sub(*o) < 2 {
                 *o = 0;
                 eprintln!("  --- epoch complete ---");
                 continue;
@@ -392,13 +429,23 @@ fn learn_ffn(
             let chunk = &all_tokens[*o..end];
             let mut s = state.borrow_mut();
             let (w, opt, grads) = &mut *s;
-            let (loss, acc) = ffn_train_step(w, opt, grads, chunk);
+            let out = ffn_train_step_with(w, opt, grads, chunk, &sparsity);
+            let (loss, acc) = (out.loss, out.acc);
+            let mut win = window.borrow_mut();
+            if step % LOG_EVERY == 0 { win.reset(); }
+            win.observe(&out.stats);
             *o += context_len;
             // Count the tokens we just stepped over — one chunk = context_len
             // targets (we train one prediction per position in [0, context_len)).
             tokens_seen.set(tokens_seen.get() + context_len as u64);
             let progress = (*o as f32 / n_data as f32).min(1.0);
-            return Some(StepReport::new(loss).with_accuracy(acc).with_progress(progress));
+            let mut report = StepReport::new(loss).with_accuracy(acc).with_progress(progress)
+                .with_extra("l0", win.l0_mean())
+                .with_extra("l0_max", win.l0_max() as f32)
+                .with_extra("dead", win.dead_frac());
+            if sparsity.act_l1 != 0.0 { report = report.with_extra("l1_pen", out.l1_penalty); }
+            if sparsity.dead_reinit.is_some() { report = report.with_extra("reinit", out.reinit_rows as f32); }
+            return Some(report);
         }
     };
 
