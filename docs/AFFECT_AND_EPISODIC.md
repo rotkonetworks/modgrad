@@ -202,6 +202,7 @@ The frozen Cerebellum is the innate prior. Everything else is plastic, on separa
 | Sample, one-shot | episodes, reflexes | `EpisodeStore`, CRI |
 | Sample, online | CTM + bridge weights | **local rules: PC-ALM, neuromodulated three-factor**; LR gated by `Affect` |
 | Sleep | CTM weights absorb episodes | interleaved replay (new + old) against forgetting |
-| Sleep, rare | Cerebellum adapters (LoRA) | consolidated in sleep; **re-index all keys under a new `EncoderId` version** (reconsolidation), else the bus drifts |
+| Sleep | Cerebellum **plastic readout** (small adapter ABOVE the bus layers; Purkinje / deep-nuclei analogue) | trained offline in sleep on the day's collected experience, with the Cerebellum's own prediction error as the teaching signal (climbing-fibre analogue). Bounded, low-rank, may grow slowly; accepted only if a held-out regression check passes, else rolled back. Keys come from layers BELOW it, so the bus never drifts. |
+| Sleep | CRI reflexes | error-driven extinction / strengthening of reflexes from replay (cerebellar conditioning) |
 
 **Test (continual benchmark):** tasks arrive in sequence; measure forgetting, forward transfer and backward transfer, with plasticity on vs off, pre-registered as in §7.
