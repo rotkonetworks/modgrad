@@ -23,9 +23,10 @@
 
 #![allow(dead_code)]
 
+use std::collections::HashSet;
 #[path = "../maze_gen.rs"]
 mod maze_gen;
-use maze_gen::{Maze, MazeRng, generate_maze_legacy, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT};
+use maze_gen::{Maze, MazeRng, generate_maze_legacy, maze_hash, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT};
 
 use modgrad_codec::genome::{Genome, ExpressedBrain};
 use modgrad_ctm::graph::{
@@ -182,12 +183,20 @@ fn solves(w: &RegionalWeights, maze: &Maze) -> bool {
 }
 
 /// Held-out metrics: optimal-move accuracy + greedy solve rate.
-fn quick_eval(w: &RegionalWeights, n_mazes: usize, seed: u64) -> (f32, f32) {
+fn quick_eval(w: &RegionalWeights, n_mazes: usize, seed: u64, train: &HashSet<u64>) -> (f32, f32) {
     let mut erng = MazeRng::new(seed);
     let (mut mv_c, mut mv_t) = (0usize, 0usize);
     let mut solved = 0usize;
-    for _ in 0..n_mazes {
+    // Held-out means unseen: skip mazes that appeared in training. The legacy
+    // generator has a tiny output space, so this can leave fewer than
+    // `n_mazes`; rates use the number actually evaluated.
+    let mut n_eval = 0usize;
+    let mut draws = 0usize;
+    while n_eval < n_mazes && draws < n_mazes * 50 {
+        draws += 1;
         let maze = generate_maze_legacy(SIZE, &mut erng);
+        if train.contains(&maze_hash(&maze)) { continue; }
+        n_eval += 1;
         let dist = dist_to_goal(&maze.grid, SIZE, maze.end);
         for _ in 0..4 {
             if let Some(cell) = random_open_cell(&maze, &dist, &mut erng) {
@@ -199,7 +208,10 @@ fn quick_eval(w: &RegionalWeights, n_mazes: usize, seed: u64) -> (f32, f32) {
         }
         if solves(w, &maze) { solved += 1; }
     }
-    (mv_c as f32 / mv_t.max(1) as f32, solved as f32 / n_mazes as f32)
+    if n_eval < n_mazes {
+        eprintln!("quick_eval: only {n_eval}/{n_mazes} eval mazes are unseen in training ({draws} draws)");
+    }
+    (mv_c as f32 / mv_t.max(1) as f32, solved as f32 / n_eval.max(1) as f32)
 }
 
 // ─── Faithful replica of regional_forward with per-tick capture ─────
@@ -496,6 +508,7 @@ fn main() {
     eprintln!("training: batch={BATCH}x{batches} lr={lr}");
     let mut opt = RegionalAdamW::new(&w).with_lr(lr).with_clip(5.0);
     let mut rng = MazeRng::new(SEED);
+    let mut seen: HashSet<u64> = HashSet::new(); // training maze hashes
     let t0 = std::time::Instant::now();
     let mut best_solve = 0.0f32;
 
@@ -505,6 +518,7 @@ fn main() {
         let mut batch_loss = 0.0f32;
         while filled < BATCH {
             let maze = generate_maze_legacy(SIZE, &mut rng);
+            seen.insert(maze_hash(&maze));
             let dist = dist_to_goal(&maze.grid, SIZE, maze.end);
             let Some(cell) = random_open_cell(&maze, &dist, &mut rng) else { continue };
             let Some(target) = optimal_move(&dist, &maze.grid, SIZE, cell) else { continue };
@@ -517,7 +531,7 @@ fn main() {
         opt.step(&mut w, &mut grads);
 
         if b % 50 == 0 || b == batches - 1 {
-            let (mv, solve) = quick_eval(&w, 40, 9999);
+            let (mv, solve) = quick_eval(&w, 40, 9999, &seen);
             if solve > best_solve { best_solve = solve; }
             eprintln!(
                 "  batch {b:4}/{batches}: loss={:.3}  move_acc={:.1}%  solve_rate={:.1}%  (best {:.1}%, {:.0}s)",
@@ -526,7 +540,7 @@ fn main() {
         }
     }
 
-    let (move_acc, solve_rate) = quick_eval(&w, 300, 12345);
+    let (move_acc, solve_rate) = quick_eval(&w, 300, 12345, &seen);
     eprintln!(
         "FINAL: move_acc={:.1}%  solve_rate={:.1}%  ({:.0}s total)",
         move_acc * 100.0, solve_rate * 100.0, t0.elapsed().as_secs_f32()

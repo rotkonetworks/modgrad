@@ -9,9 +9,10 @@
 
 #![allow(dead_code)]
 
+use std::collections::HashSet;
 #[path = "../maze_gen.rs"]
 mod maze_gen;
-use maze_gen::{Maze, MazeRng, generate_maze_legacy, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT};
+use maze_gen::{Maze, MazeRng, generate_maze_legacy, maze_hash, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT};
 
 use modgrad_ctm::config::{CtmConfig, ExitStrategy};
 use modgrad_ctm::weights::{CtmWeights, CtmState};
@@ -174,13 +175,21 @@ fn solves(w: &CtmWeights, maze: &Maze) -> bool {
 
 /// True held-out metrics using the max-certainty readout: optimal-move
 /// accuracy + full-maze greedy solve rate.
-fn quick_eval(w: &CtmWeights, n_mazes: usize, seed: u64) -> (f32, f32) {
+fn quick_eval(w: &CtmWeights, n_mazes: usize, seed: u64, train: &HashSet<u64>) -> (f32, f32) {
     let n = SIZE * SIZE;
     let mut erng = MazeRng::new(seed);
     let (mut mv_c, mut mv_t) = (0usize, 0usize);
     let mut solved = 0usize;
-    for _ in 0..n_mazes {
+    // Held-out means unseen: skip mazes that appeared in training. The legacy
+    // generator has a tiny output space, so this can leave fewer than
+    // `n_mazes`; rates use the number actually evaluated.
+    let mut n_eval = 0usize;
+    let mut draws = 0usize;
+    while n_eval < n_mazes && draws < n_mazes * 50 {
+        draws += 1;
         let maze = generate_maze_legacy(SIZE, &mut erng);
+        if train.contains(&maze_hash(&maze)) { continue; }
+        n_eval += 1;
         let dist = dist_to_goal(&maze.grid, SIZE, maze.end);
         for _ in 0..4 {
             if let Some(cell) = random_open_cell(&maze, &dist, &mut erng) {
@@ -195,7 +204,10 @@ fn quick_eval(w: &CtmWeights, n_mazes: usize, seed: u64) -> (f32, f32) {
         }
         if solves(w, &maze) { solved += 1; }
     }
-    (mv_c as f32 / mv_t.max(1) as f32, solved as f32 / n_mazes as f32)
+    if n_eval < n_mazes {
+        eprintln!("quick_eval: only {n_eval}/{n_mazes} eval mazes are unseen in training ({draws} draws)");
+    }
+    (mv_c as f32 / mv_t.max(1) as f32, solved as f32 / n_eval.max(1) as f32)
 }
 
 // ── Artifact export (weights + curated demo mazes + oracle traces) ──
@@ -320,12 +332,14 @@ fn main() {
     let mut w = CtmWeights::new(make_config(), RAW_DIM);
     let mut grads = CtmGradients::zeros(&w);
     let mut rng = MazeRng::new(SEED);
+    let mut seen: HashSet<u64> = HashSet::new(); // training maze hashes
 
     for b in 0..BATCHES {
         grads.zero();
         let mut filled = 0;
         while filled < BATCH {
             let maze = generate_maze_legacy(SIZE, &mut rng);
+            seen.insert(maze_hash(&maze));
             let dist = dist_to_goal(&maze.grid, SIZE, maze.end);
             let Some(cell) = random_open_cell(&maze, &dist, &mut rng) else { continue };
             let Some(target) = optimal_move(&dist, &maze.grid, SIZE, cell) else { continue };
@@ -336,13 +350,13 @@ fn main() {
         let lr = LR * (1.0 - 0.9 * b as f32 / BATCHES as f32);
         grads.apply(&mut w, lr, 5.0); // norm-clip the accumulated batch gradient
         if b % 50 == 0 || b == BATCHES - 1 {
-            let (mv, solve) = quick_eval(&w, 40, 9999);
+            let (mv, solve) = quick_eval(&w, 40, 9999, &seen);
             eprintln!("  batch {b:4}/{BATCHES}: move_acc={:.1}%  solve_rate={:.1}%",
                 mv * 100.0, solve * 100.0);
         }
     }
 
-    let (mv, solve) = quick_eval(&w, 300, 12345);
+    let (mv, solve) = quick_eval(&w, 300, 12345, &seen);
     eprintln!("FINAL: move_acc={:.1}%  solve_rate={:.1}%", mv * 100.0, solve * 100.0);
     export_artifacts(&w, &out_dir, mv, solve);
 }
