@@ -522,7 +522,7 @@ fn layer_norm_fwd(
     }
 }
 
-fn layer_norm_bwd(
+pub(crate) fn layer_norm_bwd(
     d_out: &[f32], x: &[f32], gamma: &[f32], cache: &[f32],
     d_x: &mut [f32], d_gamma: &mut [f32], d_beta: &mut [f32],
     n_rows: usize, n_cols: usize,
@@ -542,7 +542,10 @@ fn layer_norm_bwd(
             d_gamma[c] += d_row_in[c] * x_hat;
             d_beta[c] += d_row_in[c];
         }
-        // d_x[c] = (1/N) * gamma[c] * rstd * (N*d_out[c] - sum_d - x_hat[c]*sum_dx)
+        // With g[c] = gamma[c] * d_out[c] (gradient w.r.t. x_hat):
+        //   d_x[c] = rstd * (g[c] - mean(g) - x_hat[c] * mean(g * x_hat))
+        // gamma multiplies d_out BEFORE the centering terms; it must not
+        // also scale the whole bracket (that only coincides at gamma = 1).
         let n = n_cols as f32;
         let sum_d: f32 = (0..n_cols).map(|c| d_row_in[c] * gamma[c]).sum();
         let sum_dx: f32 = (0..n_cols).map(|c| {
@@ -551,7 +554,7 @@ fn layer_norm_bwd(
         }).sum();
         for c in 0..n_cols {
             let x_hat = (row[c] - mean) * rstd;
-            d_row_out[c] = gamma[c] * rstd * (d_row_in[c] - (sum_d + x_hat * sum_dx) / n);
+            d_row_out[c] = rstd * (gamma[c] * d_row_in[c] - (sum_d + x_hat * sum_dx) / n);
         }
     }
 }
