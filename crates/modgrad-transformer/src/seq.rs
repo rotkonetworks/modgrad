@@ -51,14 +51,19 @@ pub fn set_device_gemm(on: bool) {
     DEVICE_GEMM.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-static QUERY_SCALE_MULT_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000); // 1.0
+thread_local! {
+    // Read on the calling thread of forward_seq/backward_seq_input (outside
+    // any rayon closure), so a thread-local override cannot leak into tests
+    // running concurrently on other threads.
+    static QUERY_SCALE_MULT: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
 
 /// Multiply the attention query scale (`1/sqrt(head_dim)`) by `m` in both the
 /// seq forward and backward. Regression-test hook only: proves that HF parity
 /// is sensitive to the scale (×√2 must break it). Leave at 1.0.
 #[doc(hidden)]
 pub fn set_query_scale_mult_for_test(m: f32) {
-    QUERY_SCALE_MULT_BITS.store(m.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    QUERY_SCALE_MULT.with(|c| c.set(m));
 }
 
 /// The query scale every seq-path layer uses (RoPE and NoPE alike):
@@ -66,7 +71,7 @@ pub fn set_query_scale_mult_for_test(m: f32) {
 /// SmolLM3. Same constant as `AttentionResident::q_scale` and the host
 /// per-token `CausalSelfAttention::prep_q` when `use_qk_norm == false`.
 pub fn query_scale(head_dim: usize) -> f32 {
-    let m = f32::from_bits(QUERY_SCALE_MULT_BITS.load(std::sync::atomic::Ordering::Relaxed));
+    let m = QUERY_SCALE_MULT.with(|c| c.get());
     m / (head_dim as f32).sqrt()
 }
 
@@ -741,6 +746,54 @@ mod tests {
             assert!(rel < 3e-2, "idx {idx}: fd {fd:.6} vs analytic {a:.6} (rel {rel:.3})");
         }
         eprintln!("seq input-grad gradcheck: worst rel err {worst:.2e}");
+    }
+
+    /// Backward-path scale guard: an analytic gradient whose backward uses a
+    /// query scale √2 off from the forward's must FAIL the FD check (the
+    /// passing check above uses the same `query_scale()` in both).
+    #[test]
+    fn backward_with_wrong_query_scale_fails_fd() {
+        let m = tiny_model(11);
+        let toks: Vec<u32> = vec![3, 17, 42, 8, 8, 1, 49];
+        let segs = single_segment(toks.len());
+        let rows = vec![2usize, 4, 6];
+        let targets = vec![5u32, 9, 33];
+        let vocab = m.config.vocab_size.get();
+        let h0 = m.embed_seq(&toks);
+        let loss_of = |h0: &[f32]| -> f64 {
+            let mut h = h0.to_vec();
+            m.forward_blocks_seq(&mut h, &segs, 0..m.blocks.len());
+            cross_entropy_rows(&m.logits_rows(&h, &rows).0, &targets, vocab).0 as f64
+        };
+        let grad = |bwd_mult: f32| -> Vec<f32> {
+            let mut h = h0.clone();
+            let mut saved = vec![BlockSaved::default(); m.blocks.len()];
+            for (li, b) in m.blocks.iter().enumerate() {
+                b.forward_seq(&mut h, &segs, &m.rope, &m.lambdas, Some(&mut saved[li]));
+            }
+            let (_, dl) = cross_entropy_rows(&m.logits_rows(&h, &rows).0, &targets, vocab);
+            let mut dh = vec![0.0f32; h.len()];
+            m.backward_logits_rows(&h, &rows, &dl, &mut dh);
+            set_query_scale_mult_for_test(bwd_mult);
+            for li in (0..m.blocks.len()).rev() {
+                m.blocks[li].backward_seq_input(&mut dh, &saved[li], &segs, &m.rope, &m.lambdas);
+            }
+            set_query_scale_mult_for_test(1.0);
+            dh
+        };
+        // Directional derivative along a fixed random direction.
+        let mut r = Rng(5);
+        let u: Vec<f32> = (0..h0.len()).map(|_| r.next()).collect();
+        let eps = 1e-2f32;
+        let hp: Vec<f32> = h0.iter().zip(&u).map(|(a, b)| a + eps * b).collect();
+        let hm: Vec<f32> = h0.iter().zip(&u).map(|(a, b)| a - eps * b).collect();
+        let fd = (loss_of(&hp) - loss_of(&hm)) / (2.0 * eps as f64);
+        let dot = |g: &[f32]| g.iter().zip(&u).map(|(a, b)| (*a as f64) * (*b as f64)).sum::<f64>();
+        let rel = |a: f64| (a - fd).abs() / a.abs().max(fd.abs());
+        let (good, bad) = (dot(&grad(1.0)), dot(&grad(std::f32::consts::SQRT_2)));
+        eprintln!("fd {fd:.5} | consistent scale {good:.5} (rel {:.1e}) | bwd scale x√2 {bad:.5} (rel {:.1e})", rel(good), rel(bad));
+        assert!(rel(good) < 1e-2);
+        assert!(rel(bad) > 5e-2, "backward scale error not detected by the FD check");
     }
 
     #[test]
