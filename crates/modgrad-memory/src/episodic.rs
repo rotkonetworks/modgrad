@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 /// Configuration for the episodic memory system.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EpisodicConfig {
-    /// Maximum number of episodes in the ring buffer.
+    /// Maximum number of episodes held at once.
     pub capacity: usize,
     /// Maximum ticks per trajectory.
     pub max_ticks: usize,
@@ -132,6 +132,9 @@ pub struct ConsolidationResult {
 
 /// Episodic memory state. Passed into and returned from all operations.
 ///
+/// Fixed capacity. When full, a new episode replaces the weakest one, not
+/// the oldest (see `choose_slot`).
+///
 /// All operations are free functions: `store(mem, ...) -> mem`,
 /// `retrieve(&mem, ...) -> result`, `consolidate(mem) -> (mem, stats)`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,7 +143,9 @@ pub struct EpisodicMemory {
     keys: Vec<f32>,
     trajectories: Vec<f32>,
     meta: Vec<EpisodeMeta>,
-    write_ptr: usize,
+    /// Slots in use so far (high-water mark, never shrinks). Slots below
+    /// `count` may be dead (`alive == false`) after eviction or merging;
+    /// [`store`] reuses those first.
     pub count: usize,
     next_store_id: u64,
 }
@@ -162,7 +167,6 @@ impl EpisodicMemory {
                 valence: 0.0, loss_at_storage: 0.0,
                 prediction_confidence: 0.0, was_correct: false,
             }).collect(),
-            write_ptr: 0,
             count: 0,
             next_store_id: 0,
             config,
@@ -240,8 +244,47 @@ pub fn store(
 }
 
 /// Store with explicit valence receipt.
+///
+/// The retrieval key is derived from the trajectory's final tick. Use
+/// [`store_keyed`] when the caller retrieves with a query that is not the
+/// final tick (e.g. the observation it queried with), otherwise stored
+/// keys and later queries live in different spaces and never match.
 pub fn store_with_valence(
+    mem: EpisodicMemory,
+    trajectory: &[f32],
+    certainties: &[[f32; 2]],
+    exit_lambdas: &[f32],
+    ticks_used: usize,
+    surprise: f32,
+    receipt: Option<ValenceReceipt>,
+) -> (EpisodicMemory, bool) {
+    store_inner(mem, None, trajectory, certainties, exit_lambdas, ticks_used, surprise, receipt)
+}
+
+/// Store under an explicit retrieval key.
+///
+/// `key` must be built the same way as the queries later passed to
+/// [`retrieve`] (its first `d_model` values are used; it is normalized
+/// here). Rejected if shorter than `d_model` or all-zero, since a zero
+/// key can never be retrieved.
+#[allow(clippy::too_many_arguments)]
+pub fn store_keyed(
+    mem: EpisodicMemory,
+    key: &[f32],
+    trajectory: &[f32],
+    certainties: &[[f32; 2]],
+    exit_lambdas: &[f32],
+    ticks_used: usize,
+    surprise: f32,
+    receipt: Option<ValenceReceipt>,
+) -> (EpisodicMemory, bool) {
+    store_inner(mem, Some(key), trajectory, certainties, exit_lambdas, ticks_used, surprise, receipt)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn store_inner(
     mut mem: EpisodicMemory,
+    key: Option<&[f32]>,
     trajectory: &[f32],
     certainties: &[[f32; 2]],
     exit_lambdas: &[f32],
@@ -263,16 +306,26 @@ pub fn store_with_valence(
     let expected_len = ticks * d;
     if trajectory.len() < expected_len || d == 0 { return (mem, false); }
 
-    let slot = mem.write_ptr;
+    // Explicit key, or the final-tick activated state (legacy behaviour).
+    let key_src: &[f32] = match key {
+        Some(k) => {
+            if k.len() < d { return (mem, false); }
+            &k[..d]
+        }
+        None => {
+            let final_tick_start = (ticks - 1) * d;
+            &trajectory[final_tick_start..final_tick_start + d]
+        }
+    };
+    let norm = vec_norm(key_src);
+    if key.is_some() && norm <= 1e-8 { return (mem, false); }
+    let new_key: Vec<f32> = key_src.iter().map(|x| x / norm).collect();
 
-    // Normalized key from final-tick activated state
-    let final_tick_start = (ticks - 1) * d;
-    let final_tick = &trajectory[final_tick_start..final_tick_start + d];
-    let norm = vec_norm(final_tick);
+    let slot = choose_slot(&mem, &new_key);
+
+    // Normalized key
     let k_start = slot * d;
-    for i in 0..d {
-        mem.keys[k_start + i] = final_tick[i] / norm;
-    }
+    mem.keys[k_start..k_start + d].copy_from_slice(&new_key);
 
     // Trajectory (zero-pad unused ticks)
     let t_start = slot * mt * d;
@@ -315,84 +368,94 @@ pub fn store_with_valence(
     };
 
     mem.next_store_id += 1;
-    mem.write_ptr = (mem.write_ptr + 1) % mem.config.capacity;
-    if mem.count < mem.config.capacity {
+    if slot == mem.count {
         mem.count += 1;
     }
 
     (mem, true)
 }
 
+/// Where the next episode goes. Deterministic:
+/// 1. the lowest dead slot (freed by eviction or merging);
+/// 2. else the next unused slot, while below capacity;
+/// 3. else evict an alive episode: lowest `strength`; on an exact strength
+///    tie, the least novel one (highest cosine to the incoming key, since it
+///    is the most redundant with what is being stored); then the oldest
+///    (lowest `store_id`).
+///
+/// Strong memories (recalled, merged) therefore survive any number of new
+/// stores, which all enter at strength 1.0.
+fn choose_slot(mem: &EpisodicMemory, new_key: &[f32]) -> usize {
+    if let Some(dead) = (0..mem.count).find(|&i| !mem.meta[i].alive) {
+        return dead;
+    }
+    if mem.count < mem.config.capacity {
+        return mem.count;
+    }
+    let d = mem.config.d_model;
+    let redundancy = |i: usize| -> f32 {
+        mem.keys[i * d..(i + 1) * d].iter().zip(new_key).map(|(a, b)| a * b).sum()
+    };
+    let mut victim = 0usize;
+    for i in 1..mem.count {
+        let (a, b) = (&mem.meta[i], &mem.meta[victim]);
+        let weaker = a.strength < b.strength
+            || (a.strength == b.strength && {
+                let (ra, rb) = (redundancy(i), redundancy(victim));
+                ra > rb || (ra == rb && a.store_id < b.store_id)
+            });
+        if weaker { victim = i; }
+    }
+    victim
+}
+
 /// Pure retrieval — no side effects on memory state.
 /// Returns result with matched_indices for optional mark_retrieved.
+///
+/// Matching rule: an alive episode matches when its cosine similarity to
+/// `query` is `>= config.retrieval_threshold`. The threshold may be zero or
+/// negative; similarities are compared as-is, not clamped at 0.
+/// `best_similarity` / `best_idx` always describe the most similar alive
+/// episode, even when it is below threshold (`best_idx` is `None` only when
+/// nothing is alive or the query is unusable).
 pub fn retrieve(mem: &EpisodicMemory, query: &[f32]) -> EpisodicRetrievalResult {
     let d = mem.config.d_model;
     let mt = mem.config.max_ticks;
     let threshold = mem.config.retrieval_threshold;
 
-    let empty = || EpisodicRetrievalResult {
+    let no_match = |best: Option<(usize, f32)>| EpisodicRetrievalResult {
         blended_trajectory: vec![0.0; mt * d],
         blended_final_state: vec![0.0; d],
-        best_similarity: 0.0,
-        best_idx: None,
+        best_similarity: best.map_or(0.0, |(_, s)| s),
+        best_idx: best.map(|(i, _)| i),
         n_matches: 0,
         expected_depth: 0.0,
         matched_indices: Vec::new(),
         blended_valence: 0.0,
     };
 
-    if mem.count == 0 || query.len() < d { return empty(); }
+    let Some(sims) = similarities(mem, query) else { return no_match(None) };
+    let best = best_of(&sims);
+    let Some((_, best_sim)) = best else { return no_match(None) };
+    if best_sim < threshold { return no_match(best); }
 
-    let q_norm = vec_norm(query);
-    if q_norm < 1e-8 { return empty(); }
-
-    // Compute similarities
-    let mut best_sim = 0.0f32;
-    let mut best_idx = 0usize;
-    let mut sims = vec![0.0f32; mem.count];
-
-    for i in 0..mem.count {
-        if !mem.meta[i].alive { continue; }
-        let k_start = i * d;
-        let mut dot = 0.0f32;
-        for j in 0..d {
-            dot += mem.keys[k_start + j] * query[j];
-        }
-        let sim = dot / q_norm;
-        sims[i] = sim;
-        if sim > best_sim {
-            best_sim = sim;
-            best_idx = i;
-        }
-    }
-
-    if best_sim < threshold {
-        return EpisodicRetrievalResult {
-            blended_trajectory: vec![0.0; mt * d],
-            blended_final_state: vec![0.0; d],
-            best_similarity: best_sim,
-            best_idx: Some(best_idx),
-            n_matches: 0,
-            expected_depth: 0.0,
-            matched_indices: Vec::new(),
-            blended_valence: 0.0,
-        };
-    }
-
-    // Soft-attention over matching episodes
+    // Soft-attention over matching episodes. Weights are relative to the
+    // threshold, so they are positive for every match regardless of sign.
     let temperature = 0.1f32;
     let mut weights = vec![0.0f32; mem.count];
     let mut weight_sum = 0.0f32;
     let mut n_matches = 0usize;
     let mut matched_indices = Vec::new();
 
-    for i in 0..mem.count {
-        if sims[i] > threshold && mem.meta[i].alive {
-            let w = ((sims[i] - threshold) / temperature).exp() * mem.meta[i].strength;
-            weights[i] = w;
-            weight_sum += w;
-            n_matches += 1;
-            matched_indices.push(i);
+    for (i, sim) in sims.iter().enumerate() {
+        if let Some(sim) = *sim {
+            if sim >= threshold {
+                let w = ((sim - threshold) / temperature).exp() * mem.meta[i].strength;
+                weights[i] = w;
+                weight_sum += w;
+                n_matches += 1;
+                matched_indices.push(i);
+            }
         }
     }
 
@@ -422,7 +485,7 @@ pub fn retrieve(mem: &EpisodicMemory, query: &[f32]) -> EpisodicRetrievalResult 
         blended_trajectory: blended,
         blended_final_state,
         best_similarity: best_sim,
-        best_idx: Some(best_idx),
+        best_idx: best.map(|(i, _)| i),
         n_matches,
         expected_depth,
         matched_indices,
@@ -430,36 +493,41 @@ pub fn retrieve(mem: &EpisodicMemory, query: &[f32]) -> EpisodicRetrievalResult 
     }
 }
 
-/// Pure best-match retrieval. No side effects.
+/// Pure best-match retrieval. No side effects. Same matching rule as
+/// [`retrieve`]: the best alive episode, if its similarity is
+/// `>= retrieval_threshold`.
 pub fn retrieve_best(mem: &EpisodicMemory, query: &[f32]) -> Option<(usize, f32)> {
+    let best = best_of(&similarities(mem, query)?)?;
+    (best.1 >= mem.config.retrieval_threshold).then_some(best)
+}
+
+/// Cosine similarity of `query` to every slot's key (`None` for dead
+/// slots). `None` overall when the memory is empty or the query is
+/// shorter than `d_model` or all-zero.
+fn similarities(mem: &EpisodicMemory, query: &[f32]) -> Option<Vec<Option<f32>>> {
     let d = mem.config.d_model;
-    if mem.count == 0 || query.len() < d { return None; }
-
+    if mem.count == 0 || d == 0 || query.len() < d { return None; }
+    let query = &query[..d];
     let q_norm = vec_norm(query);
-    if q_norm < 1e-8 { return None; }
+    if q_norm <= 1e-8 { return None; }
 
-    let mut best_sim = 0.0f32;
-    let mut best_idx = 0usize;
+    Some((0..mem.count).map(|i| {
+        if !mem.meta[i].alive { return None; }
+        let key = &mem.keys[i * d..(i + 1) * d];
+        let dot: f32 = key.iter().zip(query).map(|(k, q)| k * q).sum();
+        Some(dot / q_norm)
+    }).collect())
+}
 
-    for i in 0..mem.count {
-        if !mem.meta[i].alive { continue; }
-        let k_start = i * d;
-        let mut dot = 0.0f32;
-        for j in 0..d {
-            dot += mem.keys[k_start + j] * query[j];
-        }
-        let sim = dot / q_norm;
-        if sim > best_sim {
-            best_sim = sim;
-            best_idx = i;
+/// Highest similarity among alive slots; ties keep the lowest index.
+fn best_of(sims: &[Option<f32>]) -> Option<(usize, f32)> {
+    let mut best: Option<(usize, f32)> = None;
+    for (i, s) in sims.iter().enumerate() {
+        if let Some(s) = *s {
+            if best.map_or(true, |(_, b)| s > b) { best = Some((i, s)); }
         }
     }
-
-    if best_sim >= mem.config.retrieval_threshold {
-        Some((best_idx, best_sim))
-    } else {
-        None
-    }
+    best
 }
 
 /// Explicit reconsolidation: boost strength of retrieved episodes.
@@ -581,14 +649,11 @@ pub fn consolidate(mut mem: EpisodicMemory) -> (EpisodicMemory, ConsolidationRes
                         + w_kill * mem.trajectories[t_kill + e];
                 }
 
+                // Keep the stronger slot's key. Rebuilding it from the merged
+                // trajectory's final tick would silently move explicitly-keyed
+                // episodes (see `store_keyed`) out of their query space. The
+                // two keys are already within `consolidation_threshold`.
                 let ticks = mem.meta[keep].ticks_used.max(mem.meta[kill].ticks_used);
-                let final_tick = (ticks.min(mt) - 1).max(0);
-                let ft_start = t_keep + final_tick * d;
-                let norm = vec_norm(&mem.trajectories[ft_start..ft_start + d]);
-                let k_keep = keep * d;
-                for n in 0..d {
-                    mem.keys[k_keep + n] = mem.trajectories[ft_start + n] / norm;
-                }
 
                 mem.meta[keep].merge_count += mem.meta[kill].merge_count + 1;
                 mem.meta[keep].strength += mem.meta[kill].strength * 0.5;
@@ -745,6 +810,81 @@ mod tests {
         assert!(result.best_similarity > 0.99, "sim={}", result.best_similarity);
     }
 
+    /// A caller that queries with its observation (not the final tick) must
+    /// be able to find what it stored. With max_ticks > 1 and a short
+    /// observation, the legacy final-tick key is all zeros and never matches.
+    #[test]
+    fn keyed_store_retrieves_with_same_query() {
+        let (d, ticks) = (8, 4);
+        let obs: Vec<f32> = (0..d).map(|i| (i as f32 * 0.7).cos()).collect();
+        let mut padded = vec![0.0f32; d * ticks];
+        padded[..d].copy_from_slice(&obs);
+        let cert = fake_certainties(ticks);
+
+        // Legacy path: key from the zero final tick -> unreachable.
+        let (legacy, stored) = store(EpisodicMemory::new(make_config(d, ticks)), &padded, &cert, &[], ticks, 1.0);
+        assert!(stored);
+        assert_eq!(retrieve(&legacy, &obs).n_matches, 0, "legacy key should not match the observation");
+
+        // Keyed path: same query finds it.
+        let (mem, stored) = store_keyed(EpisodicMemory::new(make_config(d, ticks)), &obs, &padded, &cert, &[], ticks, 1.0, None);
+        assert!(stored);
+        let r = retrieve(&mem, &obs);
+        assert_eq!(r.n_matches, 1);
+        assert!(r.best_similarity > 0.99, "sim={}", r.best_similarity);
+    }
+
+    #[test]
+    fn keyed_store_rejects_unusable_keys() {
+        let (d, ticks) = (8, 4);
+        let traj = fake_trajectory(d, ticks, 0.0);
+        let cert = fake_certainties(ticks);
+        let (mem, stored) = store_keyed(EpisodicMemory::new(make_config(d, ticks)), &[0.0; 8], &traj, &cert, &[], ticks, 1.0, None);
+        assert!(!stored, "zero key must be rejected");
+        let (mem, stored) = store_keyed(mem, &[1.0; 4], &traj, &cert, &[], ticks, 1.0, None);
+        assert!(!stored, "short key must be rejected");
+        assert_eq!(mem.len(), 0);
+    }
+
+    #[test]
+    fn keyed_memory_survives_serde_round_trip() {
+        let (d, ticks) = (8, 4);
+        let key: Vec<f32> = (0..d).map(|i| i as f32 + 1.0).collect();
+        let traj = fake_trajectory(d, ticks, 0.3);
+        let cert = fake_certainties(ticks);
+        let (mem, _) = store_keyed(EpisodicMemory::new(make_config(d, ticks)), &key, &traj, &cert, &[], ticks, 1.0, None);
+
+        let bytes = bincode::serialize(&mem).unwrap();
+        let back: EpisodicMemory = bincode::deserialize(&bytes).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(retrieve(&back, &key).n_matches, 1);
+    }
+
+    /// Merging two keyed episodes must keep a key in the query space,
+    /// not rebuild it from the merged trajectory's final tick.
+    #[test]
+    fn consolidation_keeps_keyed_episodes_retrievable() {
+        let (d, ticks) = (8, 4);
+        let key: Vec<f32> = (0..d).map(|i| (i as f32 * 0.4).sin() + 1.0).collect();
+        let key2: Vec<f32> = key.iter().map(|x| x * 1.001).collect();
+        // Short observation-like trajectories: final tick is zero.
+        let mut t1 = vec![0.0f32; d * ticks];
+        t1[..d].copy_from_slice(&key);
+        let mut t2 = vec![0.0f32; d * ticks];
+        t2[..d].copy_from_slice(&key2);
+        let cert = fake_certainties(ticks);
+
+        let mem = EpisodicMemory::new(make_config(d, ticks));
+        let (mem, _) = store_keyed(mem, &key, &t1, &cert, &[], ticks, 1.0, None);
+        let (mem, _) = store_keyed(mem, &key2, &t2, &cert, &[], ticks, 1.0, None);
+        let (mem, stats) = consolidate(mem);
+        assert_eq!(stats.merges, 1);
+
+        let r = retrieve(&mem, &key);
+        assert_eq!(r.n_matches, 1, "merged episode must stay retrievable");
+        assert!(r.best_similarity > 0.99, "sim={}", r.best_similarity);
+    }
+
     #[test]
     fn salience_gate_rejects_trivial() {
         let cfg = make_config(8, 4);
@@ -837,6 +977,70 @@ mod tests {
         assert_eq!(mem.next_store_id, 20);
     }
 
+    fn unit_key(d: usize, i: usize) -> Vec<f32> {
+        // Distinct, non-degenerate keys.
+        (0..d).map(|j| ((i * 7 + j * 3) as f32 * 0.37).sin() + 0.1 * j as f32).collect()
+    }
+
+    /// Recalled (strengthened) episodes must survive a flood of new, weak
+    /// stores. The old ring buffer overwrote by age, so they were gone after
+    /// one wrap.
+    #[test]
+    fn strong_memories_survive_flood() {
+        let (d, ticks) = (4, 2);
+        let cfg = make_config(d, ticks); // capacity 16
+        let cap = cfg.capacity;
+        let traj = fake_trajectory(d, ticks, 0.0);
+        let cert = fake_certainties(ticks);
+        let mut mem = EpisodicMemory::new(cfg);
+        for i in 0..cap {
+            mem = store_keyed(mem, &unit_key(d, i), &traj, &cert, &[], ticks, 1.0, None).0;
+        }
+        let strong = [2usize, 7, 11];
+        for _ in 0..3 { mem = mark_retrieved(mem, &strong); }
+
+        for i in cap..cap * 11 {
+            let (m, stored) = store_keyed(mem, &unit_key(d, i), &traj, &cert, &[], ticks, 1.0, None);
+            assert!(stored);
+            mem = m;
+        }
+        assert_eq!(mem.len(), cap);
+        for &s in &strong {
+            assert!(mem.meta(s).unwrap().alive, "strong slot {s} was evicted");
+            assert_eq!(mem.meta(s).unwrap().retrieval_count, 3);
+            let best = retrieve_best(&mem, &unit_key(d, s)).expect("still retrievable");
+            assert_eq!(best.0, s);
+        }
+    }
+
+    /// Slots freed by eviction or merging are reused before anything alive
+    /// is overwritten.
+    #[test]
+    fn dead_slots_are_reused_first() {
+        let (d, ticks) = (4, 2);
+        let mut cfg = make_config(d, ticks);
+        cfg.capacity = 4;
+        let traj = fake_trajectory(d, ticks, 0.0);
+        let cert = fake_certainties(ticks);
+        let mut mem = EpisodicMemory::new(cfg);
+        for i in 0..4 {
+            mem = store_keyed(mem, &unit_key(d, i), &traj, &cert, &[], ticks, 1.0, None).0;
+        }
+        // Kill slot 2 (as eviction/merge would) and make slot 0 the weakest.
+        mem.meta[2].alive = false;
+        mem.meta[0].strength = 0.5;
+
+        let (mem, _) = store_keyed(mem, &unit_key(d, 99), &traj, &cert, &[], ticks, 1.0, None);
+        assert!(mem.meta(2).unwrap().alive, "dead slot must be reused");
+        assert_eq!(mem.meta(2).unwrap().store_id, 4);
+        assert_eq!(mem.meta(0).unwrap().store_id, 0, "alive episode kept while a dead slot existed");
+
+        // Full and nothing dead: the weakest (slot 0) goes, not the oldest.
+        let (mem, _) = store_keyed(mem, &unit_key(d, 100), &traj, &cert, &[], ticks, 1.0, None);
+        assert_eq!(mem.meta(0).unwrap().store_id, 5);
+        assert_eq!(mem.meta(1).unwrap().store_id, 1);
+    }
+
     #[test]
     fn retrieve_best_respects_threshold() {
         let cfg = make_config(8, 4);
@@ -849,6 +1053,50 @@ mod tests {
         let unrelated: Vec<f32> = (0..8).map(|i| (i as f32 * 7.7).cos()).collect();
         assert!(retrieve_best(&mem, &unrelated).is_none() ||
             retrieve_best(&mem, &unrelated).unwrap().1 < 0.5);
+    }
+
+    /// Similarities at or below zero are real values, not "no match", and
+    /// the threshold is inclusive in both `retrieve` and `retrieve_best`.
+    #[test]
+    fn retrieve_threshold_is_explicit() {
+        let (d, ticks) = (4, 2);
+        let key = [1.0f32, 0.0, 0.0, 0.0];
+        let traj = fake_trajectory(d, ticks, 0.0);
+        let cert = fake_certainties(ticks);
+        let keyed = |threshold: f32| {
+            let mut cfg = make_config(d, ticks);
+            cfg.retrieval_threshold = threshold;
+            store_keyed(EpisodicMemory::new(cfg), &key, &traj, &cert, &[], ticks, 1.0, None).0
+        };
+        let anti = [-0.3f32, 0.9, 0.0, 0.0]; // cos ≈ -0.316
+
+        // Negative threshold: the anti-correlated episode matches and the
+        // reported best similarity is its real (negative) value.
+        let mem = keyed(-0.5);
+        let r = retrieve(&mem, &anti);
+        assert_eq!(r.n_matches, 1);
+        assert!(r.best_similarity < -0.3, "best_similarity={}", r.best_similarity);
+        assert_eq!(r.best_idx, Some(0));
+        assert!(retrieve_best(&mem, &anti).is_some());
+
+        // Positive threshold, below it: no match, but best_* still describe
+        // the closest episode instead of a fake 0.0 / slot 0.
+        let mem = keyed(0.5);
+        let r = retrieve(&mem, &anti);
+        assert_eq!(r.n_matches, 0);
+        assert!(r.best_similarity < -0.3, "best_similarity={}", r.best_similarity);
+        assert!(retrieve_best(&mem, &anti).is_none());
+
+        // Exactly at the threshold counts as a match in both functions.
+        let mut mem = keyed(0.5);
+        let q = [0.6f32, 0.8, 0.0, 0.0];
+        mem.config.retrieval_threshold = retrieve(&mem, &q).best_similarity;
+        assert_eq!(retrieve(&mem, &q).n_matches, 1);
+        assert!(retrieve_best(&mem, &q).is_some());
+
+        // Nothing alive: no best index.
+        let empty = EpisodicMemory::new(make_config(d, ticks));
+        assert_eq!(retrieve(&empty, &q).best_idx, None);
     }
 
     #[test]

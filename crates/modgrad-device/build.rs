@@ -122,9 +122,15 @@ fn compile_hipcc_kernels(rocm: &str) {
             .and_then(|s| s.to_str())
             .expect("kernel src has utf-8 file stem");
         let obj = format!("{out_dir}/{stem}.o");
+        // Pass --rocm-path explicitly: on some ROCm 7.x packagings
+        // (e.g. Arch hip-runtime-amd 7.2) hipcc's clang does not infer
+        // the HIP include dir and fails with "hip/hip_runtime.h file
+        // not found", which silently disables every custom kernel.
+        let rocm_path_arg = format!("--rocm-path={rocm}");
         let status = Command::new(&hipcc)
             .args([
                 "--offload-arch=gfx1102",
+                rocm_path_arg.as_str(),
                 "-O3",
                 "-fPIC",
                 "-c",

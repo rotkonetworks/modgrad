@@ -6,11 +6,14 @@
 //!
 //! ```text
 //! k = W_k x   q = W_q x   v = W_v x
-//! err = v − S_{t-1} k                      # surprise = ∇ of ½‖S k − v‖²
 //! β = σ(w_β·x)   α = σ(w_α·x)   g = σ(w_g·x)
+//! err = v − α·S_{t-1} k                    # surprise on the decayed state
 //! S_t = α·S_{t-1} + β·(err kᵀ)             # gated-delta write
+//!     = α·S_{t-1}(I − β k kᵀ) + β v kᵀ     # (Gated DeltaNet form)
 //! o   = g·(S_t q)                          # read, primed by g
 //! ```
+//!
+//! See [`crate::gated_delta`] for the no-overshoot bound (`βκ ≤ 1`).
 //!
 //! **Step API.** The write must interleave with the CTM tick loop (the read
 //! `o_t` primes the *next* tick), so the primitives are per-tick:
@@ -47,6 +50,7 @@ pub struct Step {
     k: Vec<f32>,      // d
     q: Vec<f32>,      // d
     err: Vec<f32>,    // d
+    sk: Vec<f32>,     // d   (S_{t-1} k, before the α decay)
     beta: f32,
     alpha: f32,
     gate: f32,
@@ -165,15 +169,15 @@ impl<D: Device> GatedDeltaMemory<D> {
         let (beta, alpha, gate) = (sigmoid(bz), sigmoid(az), sigmoid(gz));
 
         let s_prev = s.to_vec();
+        let mut sk = vec![0.0f32; d];
         let mut err = vec![0.0f32; d];
         for i in 0..d {
-            let mut sk = 0.0f32;
             for j in 0..d {
-                sk += s[i * d + j] * k[j];
+                sk[i] += s[i * d + j] * k[j];
             }
-            err[i] = v[i] - sk;
+            err[i] = v[i] - alpha * sk[i];
         }
-        // Gated-delta write: S = α·S + β·(err kᵀ).
+        // Gated-delta write: S = α·S + β·(err kᵀ) = α·S(I − β k kᵀ) + β v kᵀ.
         for i in 0..d {
             for j in 0..d {
                 s[i * d + j] = alpha * s[i * d + j] + beta * err[i] * k[j];
@@ -189,7 +193,7 @@ impl<D: Device> GatedDeltaMemory<D> {
             o[i] = gate * sq;
         }
 
-        Ok((o, Step { x: x.to_vec(), k, q, err, beta, alpha, gate, s_prev }))
+        Ok((o, Step { x: x.to_vec(), k, q, err, sk, beta, alpha, gate, s_prev }))
     }
 
     /// One tick backward, in reverse tick order. `d_o` is the cotangent on this
@@ -207,7 +211,7 @@ impl<D: Device> GatedDeltaMemory<D> {
         assert_eq!(ds_carry.len(), d * d);
         let (wk, wq, wv) = (self.wk.to_vec()?, self.wq.to_vec()?, self.wv.to_vec()?);
         let (wb, wa, wg) = (self.wb.to_vec()?, self.wa.to_vec()?, self.wg.to_vec()?);
-        let (k, q, err, x, s_prev) = (&step.k, &step.q, &step.err, &step.x, &step.s_prev);
+        let (k, q, err, sk, x, s_prev) = (&step.k, &step.q, &step.err, &step.sk, &step.x, &step.s_prev);
         let (beta, alpha, gate) = (step.beta, step.alpha, step.gate);
 
         // Recompute S_t = α·S_prev + β·(err kᵀ).
@@ -253,10 +257,12 @@ impl<D: Device> GatedDeltaMemory<D> {
                 d_k[j] += d_outer * err[i];
             }
         }
-        // err = v − S_prev k  ⇒  d_v = d_err ; d_sk = −d_err.
+        // err = v − α·(S_prev k)  ⇒  d_v = d_err ; d_α −= d_err·sk ;
+        // d_sk = −α·d_err.
         let d_v = d_err.clone();
         for i in 0..d {
-            let d_sk = -d_err[i];
+            d_alpha -= d_err[i] * sk[i];
+            let d_sk = -alpha * d_err[i];
             for j in 0..d {
                 ds_prev[i * d + j] += d_sk * k[j];
                 d_k[j] += d_sk * s_prev[i * d + j];
@@ -344,6 +350,8 @@ mod tests {
         let tape_outs: Vec<f32> = rec.outs.iter().flat_map(|o| tape.val(*o).data.clone()).collect();
         let (rec2, grads) = p.grads(&xs, ticks);
         let tape_dwv = grads.get(rec2.wv).data.clone();
+        let tape_dwk = grads.get(rec2.wk).data.clone();
+        let tape_dwa = grads.get(rec2.wa).data.clone();
 
         let mut dev = device_from(&p);
         let (dev_outs, steps) = dev.forward(&xs, ticks).unwrap();
@@ -353,8 +361,39 @@ mod tests {
         for (a, b) in tape_outs.iter().zip(&dev_outs) {
             assert!((a - b).abs() < 1e-5, "forward mismatch: tape={a} dev={b}");
         }
-        for (i, (a, b)) in tape_dwv.iter().zip(&dev.g_wv).enumerate() {
-            assert!((a - b).abs() < 1e-4, "d_wv[{i}] mismatch: tape={a} dev={b}");
+        for (name, tape_g, dev_g) in [("wv", &tape_dwv, &dev.g_wv), ("wk", &tape_dwk, &dev.g_wk), ("wa", &tape_dwa, &dev.g_wa)] {
+            for (i, (a, b)) in tape_g.iter().zip(dev_g).enumerate() {
+                assert!((a - b).abs() < 1e-4, "d_{name}[{i}] mismatch: tape={a} dev={b}");
+            }
+        }
+    }
+
+    /// The write is the published Gated DeltaNet update
+    /// `S_t = α·S_{t-1}(I − β k kᵀ) + β v kᵀ` (α also scales the erase term),
+    /// checked against that formula directly on a non-zero `S_{t-1}` with a
+    /// strong forget (α ≈ 0.14) so the two forms can't coincide.
+    #[test]
+    fn write_is_gated_deltanet_form() {
+        let dim = 4usize;
+        let ident: Vec<f32> = (0..dim * dim).map(|i| if i / dim == i % dim { 1.0 } else { 0.0 }).collect();
+        let mem = GatedDeltaMemory::<Cpu>::from_host(
+            dim, dim, &ident, &ident, &ident, &[1.0; 4], &[-1.0; 4], &[0.0; 4],
+        ).unwrap();
+        let mut s = mem.new_state();
+        mem.step_forward(&mut s, &[0.6, 0.5, 0.4, 0.3]).unwrap();
+        let x1 = [0.2f32, -0.4, 0.5, 0.1]; // v = k = x1 (identity projections)
+        let (_, st) = mem.step_forward(&mut s, &x1).unwrap();
+        assert!(st.alpha < 0.5, "test needs a strong forget, alpha={}", st.alpha);
+
+        for i in 0..dim {
+            for j in 0..dim {
+                // [S_prev (I − β k kᵀ)]_ij = S_prev_ij − β (S_prev k)_i k_j
+                let s_prev_k: f32 = (0..dim).map(|m| st.s_prev[i * dim + m] * x1[m]).sum();
+                let erased = st.s_prev[i * dim + j] - st.beta * s_prev_k * x1[j];
+                let want = st.alpha * erased + st.beta * x1[i] * x1[j];
+                let got = s[i * dim + j];
+                assert!((got - want).abs() < 1e-6, "S[{i},{j}]: got {got}, Gated DeltaNet {want}");
+            }
         }
     }
 

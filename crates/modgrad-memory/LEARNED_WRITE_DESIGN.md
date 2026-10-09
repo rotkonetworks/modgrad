@@ -47,18 +47,29 @@ k_t = ℓ2( W_k x_t )          # key   (d_k)
 q_t = ℓ2( W_q x_t )          # query (d_k)
 v_t =     W_v x_t            # value (d_v)
 
-err_t = v_t − S_{t-1} k_t    # prediction error == SURPRISE
-β_t   = σ( W_β · [x_t ; ‖err_t‖] )     # write strength / step size  ∈ (0,1)
 α_t   = σ( W_α ·  x_t )                # forget gate                  ∈ (0,1)
+err_t = v_t − α_t S_{t-1} k_t          # prediction error of the decayed state == SURPRISE
+β_t   = σ( W_β · [x_t ; ‖err_t‖] )     # write strength / step size  ∈ (0,1)
 
 S_t   = α_t · S_{t-1} (I − β_t k_t k_tᵀ) + β_t v_t k_tᵀ      # gated delta write
+      = α_t · S_{t-1} + β_t err_t k_tᵀ                       # same thing: decay, then delta step
 o_t   = S_t q_t                                             # read
 ```
 
+Along `k_t` the residual after the write is `(1 − β_t κ) err_t` with `κ = ‖k_t‖²`, so the
+write never overshoots while `β_t κ ≤ 1`; with ℓ2-normalized keys that holds for any
+`β_t ∈ (0,1)`, independent of `α_t`.
+
+**Implemented so far** (`gated_delta.rs`, `gated_delta_device.rs`): this write and read,
+plus the priming gate `g_t` of §3.1. **Not yet:** ℓ2 normalization of `k_t`/`q_t` (so `κ`
+is unbounded and `β_t κ ≤ 1` is not guaranteed), and the `‖err_t‖` input to `β_t`
+(`β_t = σ(w_β · x_t)` today).
+
 Why this is exactly the convergent recipe:
 
-- `∂/∂S ‖S k − v‖² = 2 (S k − v) kᵀ`. The delta term `β_t (v_t − S_{t-1}k_t) k_tᵀ`
-  **is a gradient step** on the recall loss with step size `β_t`. Surprise `err_t` is
+- `∂/∂S ‖S k − v‖² = 2 (S k − v) kᵀ`. The delta term `β_t (v_t − α_t S_{t-1}k_t) k_tᵀ`
+  **is a gradient step** on the recall loss of the decayed state `α_t S_{t-1}`, with step
+  size `β_t`. Surprise `err_t` is
   literally that gradient's residual.
 - `α_t` is weight decay toward zero — **forgetting**, made data-dependent.
 - Read `o_t = S_t q_t` is linear-attention retrieval; can be upgraded to a learned-β

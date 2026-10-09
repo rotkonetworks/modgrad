@@ -22,6 +22,7 @@ use crate::memory::episodic::{
     self, EpisodicConfig, EpisodicMemory, EpisodicRetrievalResult, ValenceReceipt,
 };
 use crate::plural::{self, PluralSystem, SwitchPolicy, SwitchTrigger};
+use serde::{Deserialize, Serialize};
 
 // ─── Configuration ───────────────────────────────────────────
 
@@ -128,8 +129,22 @@ pub struct Organism {
     // Per-sample accumulator
     position_valences: Vec<f32>,
 
+    // Retrieval key from the last `before_sample` query. `after_sample`
+    // stores the episode under this key so a later query built the same
+    // way can find it (see `episodic::store_keyed`).
+    pending_key: Option<Vec<f32>>,
+
     // Splitting state
     steps_in_red: usize,
+}
+
+/// Serializable snapshot of an organism's long-lived memory, for
+/// persisting it across process restarts. Plural organisms persist the
+/// whole plural system so each alter keeps its own memory and temperament.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum MemoryState {
+    Single(EpisodicMemory),
+    Plural(PluralSystem),
 }
 
 impl Organism {
@@ -152,6 +167,7 @@ impl Organism {
             prev_loss: 0.0,
             plural,
             position_valences: Vec::new(),
+            pending_key: None,
             steps_in_red: 0,
             step: 0,
             config,
@@ -196,6 +212,12 @@ impl Organism {
         self.position_valences.clear();
         let d_model = self.config.d_model;
         let pain_cfg = self.config.pain.clone();
+        let query_len = d_model.min(query.len());
+
+        // Remember the query so `after_sample` stores under the same key.
+        // Done before the empty-memory early return, or the first episode
+        // would never be keyed.
+        self.pending_key = if query.is_empty() { None } else { Some(query[..query_len].to_vec()) };
 
         let (h, n, mem) = active_state_of(
             &mut self.plural, &mut self.homeostasis, &mut self.neuromod, &mut self.memory,
@@ -204,10 +226,13 @@ impl Organism {
             return BeforeSample { retrieval: None, retrieval_valence: 0.0, exit_bias: 0.0 };
         }
 
-        let query_len = d_model.min(query.len());
         let result = episodic::retrieve(mem, &query[..query_len]);
 
         if result.n_matches > 0 {
+            // Reconsolidation: recalled episodes get stronger and count
+            // toward semantic collapse. Strength stays capped at 2.0.
+            *mem = episodic::mark_retrieved(std::mem::take(mem), &result.matched_indices);
+
             let valence = result.blended_valence;
             let resp = pain::on_retrieval(h, n, valence, &pain_cfg);
             BeforeSample {
@@ -255,12 +280,40 @@ impl Organism {
     }
 
     /// Called after all positions for one sample. Stores to episodic memory.
+    ///
+    /// `loss` is the sample's scalar loss in the caller's own unit (mazes:
+    /// the per-sample `StepwiseCE` value, already a mean over positions).
+    /// It is stored unchanged as both the episode's `surprise` and its
+    /// `loss_at_storage`; dream replay and reappraisal compare it against
+    /// losses the caller's `dream_fn` returns, so that closure must use the
+    /// same unit. `n_correct / n_total` only sets confidence/correctness.
+    ///
+    /// `observation` becomes the episode's stored value, zero-padded to
+    /// `d_model * max_ticks` and recorded as `max_ticks` ticks long. To store
+    /// real per-tick CTM states, use [`Organism::after_sample_episode`].
     pub fn after_sample(
         &mut self,
         loss: f32,
         n_correct: usize,
         n_total: usize,
         observation: &[f32],
+    ) -> AfterSample {
+        let max_ticks = self.config.max_ticks;
+        self.after_sample_episode(loss, n_correct, n_total, observation, max_ticks)
+    }
+
+    /// Like [`Organism::after_sample`], but `value` is `ticks_used` ticks of
+    /// `d_model`-wide state (`[ticks_used * d_model]`, tick-major), e.g. the
+    /// CTM's per-tick activations for this sample. The episode is keyed by
+    /// the query `before_sample` saw, and retrieval's `blended_final_state`
+    /// is then the recalled final tick, not padding.
+    pub fn after_sample_episode(
+        &mut self,
+        loss: f32,
+        n_correct: usize,
+        n_total: usize,
+        value: &[f32],
+        ticks_used: usize,
     ) -> AfterSample {
         if !self.is_active() {
             self.baseline.update(loss / self.config.n_positions.max(1) as f32);
@@ -275,24 +328,34 @@ impl Organism {
         let max_ticks = self.config.max_ticks;
         let ecfg = self.config.episodic.clone();
 
+        let ticks_used = ticks_used.clamp(1, max_ticks);
         let traj_len = d_model * max_ticks;
         let mut traj = vec![0.0f32; traj_len];
-        let copy_len = traj_len.min(observation.len());
-        traj[..copy_len].copy_from_slice(&observation[..copy_len]);
+        let copy_len = (d_model * ticks_used).min(value.len());
+        traj[..copy_len].copy_from_slice(&value[..copy_len]);
 
         let cert = vec![[1.0 - acc, acc]; max_ticks];
         let receipt = ValenceReceipt {
             valence: avg_valence,
-            loss: loss / n_total.max(1) as f32,
+            loss,
             confidence: acc,
             correct: acc > 0.5,
         };
 
+        let key = self.pending_key.take();
         let (_, _, mem) = active_state_of(
             &mut self.plural, &mut self.homeostasis, &mut self.neuromod, &mut self.memory,
         );
         let taken = std::mem::replace(mem, EpisodicMemory::new(ecfg));
-        let (m, _) = episodic::store_with_valence(taken, &traj, &cert, &[], max_ticks, loss, Some(receipt));
+        let (m, _) = match key {
+            // Key the episode by the query `before_sample` retrieved with.
+            Some(k) if k.len() >= d_model => episodic::store_keyed(
+                taken, &k, &traj, &cert, &[], ticks_used, loss, Some(receipt),
+            ),
+            // No usable query (empty or shorter than d_model): legacy
+            // final-tick key.
+            _ => episodic::store_with_valence(taken, &traj, &cert, &[], ticks_used, loss, Some(receipt)),
+        };
         let (_, _, mem) = active_state_of(
             &mut self.plural, &mut self.homeostasis, &mut self.neuromod, &mut self.memory,
         );
@@ -302,6 +365,12 @@ impl Organism {
     }
 
     /// Called after all samples in a batch. Returns lr scale, sleep/split status.
+    ///
+    /// `dream_fn(idx, value)` replays a stored episode when the organism
+    /// sleeps. `value` is what `after_sample` stored as the episode's
+    /// observation (zero-padded to `d_model * max_ticks`); the closure
+    /// rebuilds its forward input from it and returns `(loss, correct)` in
+    /// the same unit as `after_sample`'s `loss`. See `dream::dream_replay`.
     pub fn after_batch(
         &mut self,
         avg_loss: f32,
@@ -416,6 +485,58 @@ impl Organism {
     /// Get mutable access to the plural system (for forced switching, monarch ops).
     pub fn plural_system_mut(&mut self) -> Option<&mut PluralSystem> { self.plural.as_mut() }
 
+    /// Snapshot the long-lived memory for persistence.
+    pub fn memory_state(&self) -> MemoryState {
+        match self.plural {
+            Some(ref sys) => MemoryState::Plural(sys.clone()),
+            None => MemoryState::Single(self.memory.clone()),
+        }
+    }
+
+    /// Restore memory saved by [`Organism::memory_state`].
+    ///
+    /// Refuses (leaving the organism untouched) when the snapshot's shape
+    /// doesn't match this organism: plural vs single, episodic `d_model` /
+    /// `max_ticks`, or region count. Loading mismatched keys would make
+    /// every stored episode unretrievable.
+    pub fn restore_memory_state(&mut self, state: MemoryState) -> Result<(), String> {
+        let want = &self.config.episodic;
+        let check = |m: &EpisodicMemory, who: &str| -> Result<(), String> {
+            if m.config.d_model != want.d_model || m.config.max_ticks != want.max_ticks {
+                return Err(format!(
+                    "{who}: memory shape d_model={} max_ticks={} != organism d_model={} max_ticks={}",
+                    m.config.d_model, m.config.max_ticks, want.d_model, want.max_ticks,
+                ));
+            }
+            Ok(())
+        };
+        match (state, self.plural.is_some()) {
+            (MemoryState::Single(m), false) => {
+                check(&m, "single")?;
+                self.memory = m;
+                Ok(())
+            }
+            (MemoryState::Plural(sys), true) => {
+                if sys.n_regions != self.config.n_regions {
+                    return Err(format!(
+                        "plural: n_regions={} != organism n_regions={}",
+                        sys.n_regions, self.config.n_regions,
+                    ));
+                }
+                if sys.personalities.is_empty() || sys.active >= sys.personalities.len() {
+                    return Err("plural: snapshot has no valid active personality".into());
+                }
+                for p in &sys.personalities {
+                    check(&p.memory, &format!("alter {} \"{}\"", p.id, p.name))?;
+                }
+                self.plural = Some(sys);
+                Ok(())
+            }
+            (MemoryState::Single(_), true) => Err("snapshot is single but organism is plural".into()),
+            (MemoryState::Plural(_), false) => Err("snapshot is plural but organism is single".into()),
+        }
+    }
+
     /// Self-report string with key telemetry.
     pub fn report(&self) -> String {
         let (h, n, mem_count) = if let Some(ref sys) = self.plural {
@@ -503,6 +624,131 @@ mod tests {
         let batch = org.after_batch(2.0, None);
         assert!(batch.lr_scale > 0.0);
         assert!(!batch.did_split);
+    }
+
+    /// Callers (isis, mazes) pass the same short vector to `before_sample`
+    /// and `after_sample`. With max_ticks > 1 the old final-tick key was all
+    /// zeros, so nothing stored this way was ever retrieved.
+    #[test]
+    fn short_query_is_recalled_next_time() {
+        let mut org = Organism::new(test_config()); // d_model 8, max_ticks 4
+        for _ in 0..3 { org.begin_step(); }
+        let q: Vec<f32> = (0..8).map(|i| (i as f32 * 0.9).sin() + 0.5).collect();
+
+        let first = org.before_sample(&q);
+        assert!(first.retrieval.is_none(), "memory starts empty");
+        org.after_position(0, true, 0.8, 0.0);
+        org.after_sample(1.0, 1, 1, &q);
+
+        org.begin_step();
+        let again = org.before_sample(&q);
+        let r = again.retrieval.expect("retrieval ran");
+        assert!(r.n_matches > 0, "stored episode must be recalled (best_sim={})", r.best_similarity);
+        assert!(r.best_similarity > 0.99);
+    }
+
+    /// The episode's surprise and its reappraisal receipt must be in the
+    /// same unit (the caller's loss). It used to store loss for one and
+    /// loss / n_total for the other.
+    #[test]
+    fn surprise_and_receipt_loss_share_a_unit() {
+        let mut org = Organism::new(test_config());
+        for _ in 0..3 { org.begin_step(); }
+        let q = [1.0f32, -2.0, 3.0, 0.5, 1.0, 2.0, -1.0, 0.25];
+        org.before_sample(&q);
+        org.after_sample(2.0, 1, 4, &q);
+        let MemoryState::Single(mem) = org.memory_state() else { panic!("single organism") };
+        let m = mem.meta(0).unwrap();
+        assert_eq!(m.surprise, 2.0);
+        assert_eq!(m.loss_at_storage, 2.0);
+        assert_eq!(m.prediction_confidence, 0.25);
+    }
+
+    /// Storing real per-tick states: recall returns the recalled episode's
+    /// final tick (not padding), keyed by the query before_sample saw.
+    #[test]
+    fn episode_states_are_recalled_by_query() {
+        let mut org = Organism::new(test_config()); // d_model 8, max_ticks 4
+        for _ in 0..3 { org.begin_step(); }
+        let q: Vec<f32> = (0..8).map(|i| (i as f32 * 0.6).cos() + 0.2).collect();
+        // Two ticks of state, different from the query.
+        let states: Vec<f32> = (0..16).map(|i| i as f32 * 0.1 - 0.5).collect();
+
+        org.before_sample(&q);
+        org.after_sample_episode(1.0, 1, 1, &states, 2);
+
+        let r = org.before_sample(&q).retrieval.expect("retrieval ran");
+        assert_eq!(r.n_matches, 1);
+        assert_eq!(r.expected_depth, 2.0);
+        assert_eq!(r.blended_final_state, states[8..16].to_vec(), "final recalled tick");
+        assert_eq!(&r.blended_trajectory[..16], &states[..]);
+    }
+
+    #[test]
+    fn recall_reconsolidates() {
+        let mut org = Organism::new(test_config());
+        for _ in 0..3 { org.begin_step(); }
+        let q = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+        org.before_sample(&q);
+        org.after_sample(1.0, 1, 1, &q);
+        org.before_sample(&q);
+        org.after_sample(1.0, 1, 1, &q);
+
+        let MemoryState::Single(mem) = org.memory_state() else { panic!("single organism") };
+        let counts: Vec<u32> = (0..mem.len()).map(|i| mem.meta(i).unwrap().retrieval_count).collect();
+        assert_eq!(counts[0], 1, "first episode was recalled once: {counts:?}");
+        assert!(mem.meta(0).unwrap().strength > 1.0, "recall must strengthen");
+    }
+
+    #[test]
+    fn memory_survives_restart() {
+        let q: Vec<f32> = (0..8).map(|i| i as f32 - 3.5).collect();
+        let saved = {
+            let mut org = Organism::new(test_config());
+            for _ in 0..3 { org.begin_step(); }
+            org.before_sample(&q);
+            org.after_sample(1.0, 1, 1, &q);
+            serde_json::to_string(&org.memory_state()).unwrap()
+        };
+
+        let mut org = Organism::new(test_config());
+        org.restore_memory_state(serde_json::from_str(&saved).unwrap()).unwrap();
+        for _ in 0..3 { org.begin_step(); }
+        let r = org.before_sample(&q).retrieval.expect("retrieval ran");
+        assert!(r.n_matches > 0, "memory from the previous process must be recalled");
+    }
+
+    #[test]
+    fn restore_rejects_mismatched_shape() {
+        let mut other = test_config();
+        other.d_model = 16;
+        other.episodic.d_model = 16;
+        let src = Organism::new(other);
+        let mut org = Organism::new(test_config());
+        assert!(org.restore_memory_state(src.memory_state()).is_err());
+
+        let mut plural_cfg = test_config();
+        plural_cfg.plural = true;
+        let plural = Organism::new(plural_cfg);
+        assert!(org.restore_memory_state(plural.memory_state()).is_err());
+    }
+
+    #[test]
+    fn plural_memory_round_trips() {
+        let mut cfg = test_config();
+        cfg.plural = true;
+        let q = [0.5f32, -1.0, 2.0, 0.25, 1.5, -0.75, 3.0, 1.0];
+        let saved = {
+            let mut org = Organism::new(cfg.clone());
+            for _ in 0..3 { org.begin_step(); }
+            org.before_sample(&q);
+            org.after_sample(1.0, 1, 1, &q);
+            serde_json::to_string(&org.memory_state()).unwrap()
+        };
+        let mut org = Organism::new(cfg);
+        org.restore_memory_state(serde_json::from_str(&saved).unwrap()).unwrap();
+        let sys = org.plural_system().unwrap();
+        assert_eq!(sys.personalities[sys.active].memory.len(), 1);
     }
 
     #[test]
