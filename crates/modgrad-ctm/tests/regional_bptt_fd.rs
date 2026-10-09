@@ -333,10 +333,10 @@ fn run(path: Path, ticks: usize) {
 #[test] fn train_step_fd_2_ticks() { run(Path::TrainStep, 2); }
 #[test] fn train_step_fd_3_ticks() { run(Path::TrainStep, 3); }
 #[test] fn train_step_fd_4_ticks() { run(Path::TrainStep, 4); }
-#[test] #[ignore = "typed BPTT lands in the next commit"] fn typed_fd_1_tick() { run(Path::TypedBatched, 1); }
-#[test] #[ignore = "typed BPTT lands in the next commit"] fn typed_fd_2_ticks() { run(Path::TypedBatched, 2); }
-#[test] #[ignore = "typed BPTT lands in the next commit"] fn typed_fd_3_ticks() { run(Path::TypedBatched, 3); }
-#[test] #[ignore = "typed BPTT lands in the next commit"] fn typed_fd_4_ticks() { run(Path::TypedBatched, 4); }
+#[test] fn typed_fd_1_tick() { run(Path::TypedBatched, 1); }
+#[test] fn typed_fd_2_ticks() { run(Path::TypedBatched, 2); }
+#[test] fn typed_fd_3_ticks() { run(Path::TypedBatched, 3); }
+#[test] fn typed_fd_4_ticks() { run(Path::TypedBatched, 4); }
 
 /// The three paths must run the SAME forward (the typed path and the
 /// deployed inference forward reset the per-region sync accumulators each
@@ -357,7 +357,6 @@ fn forwards_agree_across_paths() {
 
 /// Typed and untyped gradients must agree element-wise.
 #[test]
-#[ignore = "typed BPTT lands in the next commit"]
 fn typed_matches_untyped_gradients() {
     for ticks in 1..=4 {
         let w = make_weights(ticks);
@@ -377,5 +376,35 @@ fn typed_matches_untyped_gradients() {
         }
         eprintln!("T={ticks}: worst brain-vs-other rel {:.4} at {} ({})", worst.0, worst.1, worst.2);
         assert!(worst.0 < 1e-3, "T={ticks}: gradients disagree: {:?}", worst);
+    }
+}
+
+/// Every trainable tensor gets a gradient, except the ones that provably
+/// cannot affect the regional loss in this (non-spatial, no local head)
+/// config: per-region `out_proj` / `exit_gate` / `decay_out` (the region's
+/// own `sync_out` only feeds its discarded per-region predictions),
+/// `q_proj` / `decay_action` (with ONE kv token, attention ignores the
+/// query), and `obs_proj` (every region has an incoming connection). The FD
+/// tests above confirm those are zero by FD as well.
+#[test]
+fn only_structurally_dead_groups_have_zero_gradient() {
+    let structural = |n: &str| {
+        n.ends_with(".out_proj.w") || n.ends_with(".out_proj.b")
+            || n.ends_with(".exit_gate.w") || n.ends_with(".exit_gate.b")
+            || n.ends_with(".decay_out") || n.ends_with(".decay_action")
+            || n.ends_with(".q_proj.w") || n.ends_with(".q_proj.b")
+            || n.starts_with("obs_proj.")
+    };
+    for path in [Path::Brain, Path::TrainStep, Path::TypedBatched] {
+        let w = make_weights(3);
+        let g = analytic(path, &w, &d_preds(3));
+        let mut off = 0;
+        let mut bad = Vec::new();
+        for (name, len) in groups(&w) {
+            let zero = g[off..off + len].iter().all(|&x| x == 0.0);
+            if zero != structural(&name) { bad.push(format!("{name} (zero={zero})")); }
+            off += len;
+        }
+        assert!(bad.is_empty(), "{path:?}: unexpected gradient presence: {bad:?}");
     }
 }

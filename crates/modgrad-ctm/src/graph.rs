@@ -5385,6 +5385,16 @@ pub struct BatchedRegionTickCacheTyped<D: TensorDeviceG> {
     pub gs_post_update: Vec<f32>,             // [batch × n_sync]
 }
 
+/// Borrowed per-outer-tick view shared by the per-sample and batched typed
+/// caches (everything the outer reverse walk reads besides the region caches).
+struct TypedTickView<'a> {
+    conn_inputs: &'a [Vec<f32>],
+    all_act: &'a [f32],
+    global_alpha_pre: &'a [f32],
+    global_beta_pre: &'a [f32],
+    gs_post_update: &'a [f32],
+}
+
 /// Batched top-level regional cache (M1 GPU engine).
 pub struct BatchedRegionCacheTyped<D: TensorDeviceG> {
     pub obs: TensorG<D>,
@@ -5915,22 +5925,13 @@ impl<D: TensorDeviceG> RegionalWeightsTyped<D> {
         Ok((predictions, cache))
     }
 
-    /// Multi-region backward — composes everything in reverse-tick.
-    /// For each outer tick (reverse):
-    ///   1. output_proj backward → d_gs
-    ///   2. global_sync_reverse → d_all_act (per-region d_activated)
-    ///   3. For each region: ctm_backward_typed → d_region_obs
-    ///   4. For each connection: Linear<D>::backward → d_conn_input
-    ///      Aggregate d_conn_input back into d_prev_outputs[from_idx]
-    ///      and d_obs if the connection receives_observation
+    /// Multi-region backward (per-sample) — full BPTT over the outer ticks.
+    /// Same algorithm as [`Self::regional_backward_typed_batched`] (batch =
+    /// 1); see there and the untyped `regional_bptt` for the carries.
     ///
     /// **Output convention:** all weight grads ACCUMULATE. `d_observation`
     /// is OVERWRITTEN with the gradient flowing back into the raw
     /// observation tensor — useful for upstream encoder backprop.
-    ///
-    /// Existing callers that don't need `d_observation` should call
-    /// `regional_backward_typed` instead, which allocates and discards
-    /// the buffer internally.
     pub fn regional_backward_typed_with_d_obs(
         &self,
         cache: &RegionCacheTyped<D>,
@@ -5938,239 +5939,252 @@ impl<D: TensorDeviceG> RegionalWeightsTyped<D> {
         grads: &mut RegionalGradientsTyped<D>,
         d_observation: &mut TensorG<D>,
     ) -> Result<(), BackendErrorG> {
+        let n_regions = self.config.regions.len();
+        let views: Vec<TypedTickView<'_>> = cache.ticks.iter().map(|t| TypedTickView {
+            conn_inputs: &t.conn_inputs,
+            all_act: &t.all_act,
+            global_alpha_pre: &t.global_alpha_pre,
+            global_beta_pre: &t.global_beta_pre,
+            gs_post_update: &t.gs_post_update,
+        }).collect();
+        let (init_act, init_trace): (Vec<Vec<f32>>, Vec<Vec<f32>>) = match cache.ticks.first() {
+            Some(t0) => (0..n_regions).map(|r| {
+                let c = &t0.region_ctm_caches[r];
+                c.ticks.first()
+                    .map(|k| (k.activated_pre_tick.clone(), k.trace_pre_tick.clone()))
+                    .unwrap_or_default()
+            }).unzip(),
+            None => (vec![Vec::new(); n_regions], vec![Vec::new(); n_regions]),
+        };
+        let d_obs_host = self.regional_bptt_typed(
+            &views, d_predictions, 1, &cache.obs, &init_act, &init_trace, grads,
+            |this, tick, r, d_act, d_trace, g| {
+                let rc = &cache.ticks[tick].region_ctm_caches[r];
+                let mut d_obs_r = TensorG::<D>::zeros(rc.raw_input_dim)?;
+                let (da, dt) = crate::forward::ctm_backward_from_d_activated_bptt::<D>(
+                    &this.regions[r], rc, d_act, Some(d_trace),
+                    &mut g.regions[r], &mut g.region_unets[r], &mut d_obs_r)?;
+                Ok((d_obs_r.to_vec()?, da, dt))
+            },
+        )?;
+        *d_observation = TensorG::<D>::from_slice(&d_obs_host)?;
+        Ok(())
+    }
+
+    /// Shared outer-tick reverse walk for the typed regional backwards
+    /// (per-sample = batch 1, and batched). Mirrors the untyped
+    /// `regional_bptt`: carries d(region output) through the next tick's
+    /// connections, d(region CTM state: activated, trace) through the
+    /// region BPTT, and d(global alpha / beta) through the sync recurrence
+    /// (with the beta term in `global_decay`'s gradient). After tick 0 the
+    /// incoming-state gradient is credited to `start_activated` /
+    /// `start_trace` for every example whose incoming state was exactly the
+    /// start state. Returns d(observation) `[batch × raw_obs_dim]`.
+    #[allow(clippy::too_many_arguments)]
+    fn regional_bptt_typed(
+        &self,
+        ticks: &[TypedTickView<'_>],
+        d_predictions: &[Vec<f32>],
+        batch: usize,
+        obs: &TensorG<D>,
+        init_act: &[Vec<f32>],
+        init_trace: &[Vec<f32>],
+        grads: &mut RegionalGradientsTyped<D>,
+        mut region_bwd: impl FnMut(&Self, usize, usize, &[f32], &[f32], &mut RegionalGradientsTyped<D>)
+            -> Result<(Vec<f32>, Vec<f32>, Vec<f32>), BackendErrorG>,
+    ) -> Result<Vec<f32>, BackendErrorG> {
         let cfg = &self.config;
         let n_regions = cfg.regions.len();
         let n_sync = cfg.n_global_sync;
-        let n_outer = cfg.outer_ticks.min(d_predictions.len()).min(cache.ticks.len());
-
-        // Host-side d_observation accumulator. Two sources contribute:
-        //   1. Per-connection tail bytes after the from-segments of each
-        //      `conn` with `receives_observation = true` — sliced into
-        //      d_obs_host[s..s+len] per `cfg.obs_scale_slice(scale)`.
-        //   2. obs_proj backward when any region falls back to obs_proj
-        //      (no incoming connection at this tick) — adds the full
-        //      d_x_t of length raw_obs_dim.
+        let n_outer = cfg.outer_ticks.min(d_predictions.len()).min(ticks.len());
         let raw_obs_dim = cfg.raw_obs_dim;
-        let mut d_obs_host = vec![0.0f32; raw_obs_dim];
+        let total_neurons: usize = cfg.regions.iter().map(|r| r.d_model).sum();
+        let dims: Vec<usize> = self.regions.iter().map(|r| r.config.d_model).collect();
+        let mems: Vec<usize> = self.regions.iter()
+            .map(|r| r.config.d_model * r.config.memory_length).collect();
 
-        // Pre-build incoming-connection list per region.
+        let mut d_obs_host = vec![0.0f32; batch * raw_obs_dim];
         let mut incoming: Vec<Vec<usize>> = vec![Vec::new(); n_regions];
         for (ci, conn) in cfg.connections.iter().enumerate() {
             if conn.to < n_regions { incoming[conn.to].push(ci); }
         }
-
-        // Cache global_decay host-side once (was being read every tick).
         let global_decay_h: Vec<f32> = self.global_decay.to_vec()?;
+        let mut d_decay_host = vec![0.0f32; n_sync];
 
-        // d_decay_host accumulates the brain-level decay-parameter
-        // gradient across every outer tick. Forward:
-        //   alpha_post[i] = decay * alpha_pre[i] + product
-        //   decay = exp(-clamp(decay_param, 0, 15))
-        // Dominant chain (alpha path; matches the alpha-only convention
-        // used by sync_update_reverse_host):
-        //   d alpha_post / d decay      = alpha_pre
-        //   d decay      / d decay_param = -decay  (within clamp range)
-        // ⇒ d_decay_param[i] += -d_alpha * decay * alpha_pre[i]
-        let mut d_decay_host: Vec<f32> = vec![0.0f32; n_sync];
+        // Carries (all [batch × …]).
+        let mut d_out_carry: Vec<Vec<f32>> = dims.iter().map(|&d| vec![0.0f32; batch * d]).collect();
+        let mut d_state_act: Vec<Vec<f32>> = dims.iter().map(|&d| vec![0.0f32; batch * d]).collect();
+        let mut d_state_trace: Vec<Vec<f32>> = mems.iter().map(|&n| vec![0.0f32; batch * n]).collect();
+        let mut d_ga = vec![0.0f32; batch * n_sync];
+        let mut d_gb = vec![0.0f32; batch * n_sync];
 
-        // Cross-tick carry of d_activated_post for each region: written
-        // by the connection-synapse backward at tick T and consumed at
-        // tick T-1 (added on top of d_per_region from sync_update_reverse).
-        let mut carry_d_prev: Vec<Vec<f32>> = (0..n_regions)
-            .map(|r| vec![0.0f32; self.regions[r].config.d_model])
-            .collect();
-
-        // Accumulator for the obs_proj fallback path. d_obs_proj_h
-        // accumulates contributions from any region that fell back to
-        // obs_proj (had no incoming connection at this tick), summed
-        // over all ticks. We run obs_proj.backward once after the loop.
         let obs_proj_out_dim = self.obs_proj.out_dim;
-        let mut d_obs_proj_h_acc = vec![0.0f32; obs_proj_out_dim];
+        let mut d_obs_proj_acc = vec![0.0f32; batch * obs_proj_out_dim];
         let mut obs_proj_active = false;
 
         for tick_idx in (0..n_outer).rev() {
-            let tick_cache = &cache.ticks[tick_idx];
+            let tc = &ticks[tick_idx];
 
             // 1. output_proj backward.
             let d_pred_t = TensorG::<D>::from_slice(&d_predictions[tick_idx])?;
-            let gs_t = TensorG::<D>::from_slice(&tick_cache.gs_post_update)?;
-            let mut d_gs = TensorG::<D>::zeros(n_sync)?;
-            self.output_proj.backward(
+            let gs_t = TensorG::<D>::from_slice(tc.gs_post_update)?;
+            let mut d_gs = TensorG::<D>::zeros(batch * n_sync)?;
+            self.output_proj.backward_batched(
                 &d_pred_t, &gs_t,
                 &mut grads.output_proj.d_w, &mut grads.output_proj.d_b,
-                &mut d_gs,
+                &mut d_gs, batch,
             )?;
             let d_gs_h: Vec<f32> = d_gs.to_vec()?;
 
-            // 2. Global sync reverse — scatter d_gs into d_all_act and
-            // accumulate the per-pair decay-parameter gradient.
-            // Forward: gs[i] = alpha[i]/sqrt(beta[i]) where
-            //   alpha[i] = decay·alpha_prev + activated[left]·activated[right]
-            // Dominant gradient (matches sync_update_reverse_host):
-            //   d_alpha[i] = d_gs[i] / sqrt(beta[i])
-            //   d_act[left]  += d_alpha · activated[right]
-            //   d_act[right] += d_alpha · activated[left]
-            //   d_decay_param[i] += -d_alpha · decay · alpha_pre[i]
-            let total_neurons: usize = cfg.regions.iter().map(|r| r.d_model).sum();
-            let mut d_all_act = vec![0.0f32; total_neurons];
-            for i in 0..n_sync {
-                let l = self.global_sync_left[i];
-                let r = self.global_sync_right[i];
-                if l >= total_neurons || r >= total_neurons { continue; }
-                let raw = global_decay_h[i];
-                let decay = (-raw.clamp(0.0, 15.0)).exp();
-                let beta_post = decay * tick_cache.global_beta_pre[i] + 1.0;
-                let inv_sqrt_beta = 1.0 / beta_post.max(1e-8).sqrt();
-                let d_alpha = d_gs_h[i] * inv_sqrt_beta;
-                d_all_act[l] += d_alpha * tick_cache.all_act[r];
-                d_all_act[r] += d_alpha * tick_cache.all_act[l];
-                // Decay grad — only flows in the unclamped interior.
-                if raw > 0.0 && raw < 15.0 {
-                    d_decay_host[i] += -d_alpha * decay * tick_cache.global_alpha_pre[i];
+            // 2. Global sync reverse with alpha/beta carries.
+            let mut d_all_act = vec![0.0f32; batch * total_neurons];
+            for b in 0..batch {
+                let ao = b * total_neurons;
+                let so = b * n_sync;
+                for i in 0..n_sync {
+                    let (l, r) = (self.global_sync_left[i], self.global_sync_right[i]);
+                    let raw = global_decay_h[i];
+                    let decay = (-raw.clamp(0.0, 15.0)).exp();
+                    let in_range = l < total_neurons && r < total_neurons;
+                    let (a_pre, b_pre) = (tc.global_alpha_pre[so + i], tc.global_beta_pre[so + i]);
+                    let beta_post = if in_range { decay * b_pre + 1.0 } else { b_pre };
+                    let sb = beta_post.sqrt().max(1e-8);
+                    let alpha_post = tc.gs_post_update[so + i] * sb;
+                    let da = d_gs_h[so + i] / sb + d_ga[so + i];
+                    let db = -0.5 * d_gs_h[so + i] * alpha_post / (sb * sb * sb) + d_gb[so + i];
+                    if in_range {
+                        d_all_act[ao + l] += da * tc.all_act[ao + r];
+                        d_all_act[ao + r] += da * tc.all_act[ao + l];
+                        if raw > 0.0 && raw < 15.0 {
+                            d_decay_host[i] += -decay * (da * a_pre + db * b_pre);
+                        }
+                        d_ga[so + i] = decay * da;
+                        d_gb[so + i] = decay * db;
+                    } else {
+                        d_ga[so + i] = da;
+                        d_gb[so + i] = db;
+                    }
                 }
             }
 
-            // Split d_all_act per-region; add cross-tick carry from
-            // tick T+1 (= what was the next iteration's connection-synapse
-            // backward output, indexed back into this tick's outputs).
-            let mut d_per_region: Vec<Vec<f32>> = Vec::with_capacity(n_regions);
-            let mut offset = 0;
-            for r in 0..n_regions {
-                let d = self.regions[r].config.d_model;
-                let mut slice = d_all_act[offset..offset + d].to_vec();
-                for i in 0..d { slice[i] += carry_d_prev[r][i]; }
-                d_per_region.push(slice);
-                offset += d;
-            }
-
-            // Reset carry — we'll overwrite it below as the connection
-            // backward produces new d_prev_outputs splits for tick T-1.
-            for v in carry_d_prev.iter_mut() {
-                v.iter_mut().for_each(|x| *x = 0.0);
-            }
-
-            // 3. Per-region ctm_backward_from_d_activated → d_obs_per_region.
-            // Each region emits a d_obs vector of shape = the region's
-            // input dim (= region_obs[r].len() in forward = obs_proj_out_dim
-            // for fallback, or connection_synapses[ci].out_dim for connected).
+            // 3. Per-region d(final activated) = global sync + next tick's
+            // connections (output carry) + next tick's region state carry.
+            let mut roff = 0;
             let mut d_obs_per_region: Vec<Vec<f32>> = Vec::with_capacity(n_regions);
             for r in 0..n_regions {
-                let region_cache = &tick_cache.region_ctm_caches[r];
-                let region_input_dim = region_cache.raw_input_dim;
-                let d_act_t = TensorG::<D>::from_slice(&d_per_region[r])?;
-                let mut d_obs_r = TensorG::<D>::zeros(region_input_dim)?;
-                crate::forward::ctm_backward_from_d_activated::<D>(
-                    &self.regions[r],
-                    region_cache,
-                    &d_act_t,
-                    &mut grads.regions[r],
-                    &mut grads.region_unets[r],
-                    &mut d_obs_r,
-                )?;
-                d_obs_per_region.push(d_obs_r.to_vec()?);
+                let d = dims[r];
+                let mut d_act = vec![0.0f32; batch * d];
+                for b in 0..batch {
+                    for i in 0..d {
+                        d_act[b * d + i] = d_all_act[b * total_neurons + roff + i]
+                            + d_out_carry[r][b * d + i] + d_state_act[r][b * d + i];
+                    }
+                }
+                roff += d;
+                // 4. Region BPTT.
+                let (d_obs_r, da_in, dt_in) =
+                    region_bwd(self, tick_idx, r, &d_act, &d_state_trace[r], grads)?;
+                d_state_act[r] = da_in;
+                d_state_trace[r] = dt_in;
+                d_obs_per_region.push(d_obs_r);
             }
 
-            // 4. Per-connection Linear backward — accumulate d_w/d_b for
-            // every connection that contributed to its target region;
-            // split d_src into carry_d_prev[from_idx] for tick T-1.
-            // Regions without any incoming connection at this tick had
-            // their region_obs filled by obs_proj_h — route d_obs_per_region[r]
-            // into the obs_proj_h accumulator instead.
+            // 5. Connections (sources = previous tick's outputs) / obs_proj.
+            let mut next_out_carry: Vec<Vec<f32>> =
+                dims.iter().map(|&d| vec![0.0f32; batch * d]).collect();
             for r in 0..n_regions {
+                let d_obs_r = &d_obs_per_region[r];
                 if incoming[r].is_empty() {
-                    let d_obs_r = &d_obs_per_region[r];
-                    let n = d_obs_r.len().min(d_obs_proj_h_acc.len());
-                    for i in 0..n { d_obs_proj_h_acc[i] += d_obs_r[i]; }
+                    let per = if batch > 0 { d_obs_r.len() / batch } else { 0 };
+                    for b in 0..batch {
+                        for i in 0..per.min(obs_proj_out_dim) {
+                            d_obs_proj_acc[b * obs_proj_out_dim + i] += d_obs_r[b * per + i];
+                        }
+                    }
                     obs_proj_active = true;
                     continue;
                 }
-                let d_proj_r = &d_obs_per_region[r];
-                if d_proj_r.is_empty() { continue; }
-
+                if d_obs_r.is_empty() { continue; }
                 for &ci in &incoming[r] {
                     let conn = &cfg.connections[ci];
-                    let conn_input_h = &tick_cache.conn_inputs[ci];
-                    if conn_input_h.is_empty() { continue; }
-
-                    // d_y is shared across all incoming connections (forward
-                    // accumulated `slot += proj`), so each ci sees the same
-                    // d_proj for region r.
-                    let d_y_t = TensorG::<D>::from_slice(d_proj_r)?;
-                    let x_t = TensorG::<D>::from_slice(conn_input_h)?;
-                    let mut d_x_t = TensorG::<D>::zeros(conn_input_h.len())?;
+                    let x_h = &tc.conn_inputs[ci];
+                    if x_h.is_empty() { continue; }
+                    let per_in = x_h.len() / batch;
+                    let d_y_t = TensorG::<D>::from_slice(d_obs_r)?;
+                    let x_t = TensorG::<D>::from_slice(x_h)?;
+                    let mut d_x_t = TensorG::<D>::zeros(x_h.len())?;
                     let cg = &mut grads.connection_synapses[ci];
-                    self.connection_synapses[ci].backward(
-                        &d_y_t, &x_t,
-                        &mut cg.d_w, &mut cg.d_b,
-                        &mut d_x_t,
+                    self.connection_synapses[ci].backward_batched(
+                        &d_y_t, &x_t, &mut cg.d_w, &mut cg.d_b, &mut d_x_t, batch,
                     )?;
                     let d_x_h: Vec<f32> = d_x_t.to_vec()?;
-
-                    // Split d_x_h into per-from segments + optional
-                    // observation tail. Layout matches forward's
-                    // `src.extend_from_slice(&prev_outputs[fi])` for each fi.
-                    let mut off = 0;
-                    for &fi in &conn.from {
-                        if fi >= n_regions { break; }
-                        let d_from = self.regions[fi].config.d_model;
-                        if off + d_from > d_x_h.len() { break; }
-                        for i in 0..d_from {
-                            carry_d_prev[fi][i] += d_x_h[off + i];
+                    for b in 0..batch {
+                        let base = b * per_in;
+                        let mut off = 0;
+                        for &fi in &conn.from {
+                            if fi >= n_regions { break; }
+                            let d_from = dims[fi];
+                            if off + d_from > per_in { break; }
+                            for i in 0..d_from {
+                                next_out_carry[fi][b * d_from + i] += d_x_h[base + off + i];
+                            }
+                            off += d_from;
                         }
-                        off += d_from;
-                    }
-                    // receives_observation tail: d_x_h[off..off+len]
-                    // feeds the raw-observation slice for this connection's
-                    // scale. Forward did `src.extend_from_slice(&observation[s..s+len])`,
-                    // so backward routes the same range back into d_obs_host.
-                    if conn.receives_observation {
-                        let (s, len) = cfg.obs_scale_slice(conn.observation_scale);
-                        let avail = d_x_h.len().saturating_sub(off);
-                        let n = len.min(avail).min(d_obs_host.len().saturating_sub(s));
-                        for i in 0..n {
-                            d_obs_host[s + i] += d_x_h[off + i];
+                        if conn.receives_observation {
+                            let (s, len) = cfg.obs_scale_slice(conn.observation_scale);
+                            let avail = per_in.saturating_sub(off);
+                            let n = len.min(avail).min(raw_obs_dim.saturating_sub(s));
+                            for i in 0..n {
+                                d_obs_host[b * raw_obs_dim + s + i] += d_x_h[base + off + i];
+                            }
                         }
                     }
                 }
             }
+            d_out_carry = next_out_carry;
         }
 
-        // After tick loop: obs_proj backward (one-shot) if any region
-        // fell back to obs_proj across any tick. Forward did
-        // `obs_proj_t = obs_proj.forward(obs)` once before the tick loop,
-        // so backward is a single Linear::backward against the cached
-        // raw obs.
+        // obs_proj backward (one-shot) if any region fell back to it.
         if obs_proj_active {
-            let d_y_t = TensorG::<D>::from_slice(&d_obs_proj_h_acc)?;
-            let mut d_x_t = TensorG::<D>::zeros(cache.obs.len())?;
-            self.obs_proj.backward(
-                &d_y_t, &cache.obs,
+            let d_y_t = TensorG::<D>::from_slice(&d_obs_proj_acc)?;
+            let mut d_x_t = TensorG::<D>::zeros(obs.len())?;
+            self.obs_proj.backward_batched(
+                &d_y_t, obs,
                 &mut grads.obs_proj.d_w, &mut grads.obs_proj.d_b,
-                &mut d_x_t,
+                &mut d_x_t, batch,
             )?;
-            // d_x_t covers the full observation; add it to d_obs_host.
             let d_x_h: Vec<f32> = d_x_t.to_vec()?;
             let n = d_x_h.len().min(d_obs_host.len());
             for i in 0..n { d_obs_host[i] += d_x_h[i]; }
         }
 
-        // Flush accumulated decay-parameter gradient into grads.global_decay
-        // via add_assign. The optimiser will then step `w.global_decay`
-        // with this signal (RegionalAdamWTyped::step uses weight_decay=0
-        // for it). Per-region decay_params_out / decay_params_action stay
-        // on the same v0 alpha-only approximation as before.
         let n_decay = grads.global_decay.len().min(d_decay_host.len());
         if n_decay > 0 {
-            let d_decay_t = TensorG::<D>::from_slice(&d_decay_host)?;
-            tensor_typed_g::add_assign::<D>(&mut grads.global_decay, &d_decay_t, n_decay)?;
+            let t = TensorG::<D>::from_slice(&d_decay_host)?;
+            tensor_typed_g::add_assign::<D>(&mut grads.global_decay, &t, n_decay)?;
         }
 
-        // Write the host-side d_observation accumulator into the caller's
-        // tensor. Overwrite semantics: replace the buffer with the
-        // accumulated gradient (caller can chain encoder backward on it).
-        *d_observation = TensorG::<D>::from_slice(&d_obs_host)?;
+        // Incoming state → start parameters, per example, only when the
+        // example started from the start state (region outputs at tick 0 ARE
+        // the incoming activated state on the typed path).
+        for r in 0..n_regions {
+            let (d, n) = (dims[r], mems[r]);
+            let sa = self.regions[r].start_activated.to_vec()?;
+            let st = self.regions[r].start_trace.to_vec()?;
+            let mut ga = vec![0.0f32; d];
+            let mut gt = vec![0.0f32; n];
+            for b in 0..batch {
+                let fresh = init_act.get(r).map_or(false, |v| v.len() >= (b + 1) * d && v[b * d..(b + 1) * d] == sa[..])
+                    && init_trace.get(r).map_or(false, |v| v.len() >= (b + 1) * n && v[b * n..(b + 1) * n] == st[..]);
+                if !fresh { continue; }
+                for i in 0..d { ga[i] += d_state_act[r][b * d + i] + d_out_carry[r][b * d + i]; }
+                for i in 0..n { gt[i] += d_state_trace[r][b * n + i]; }
+            }
+            tensor_typed_g::add_assign::<D>(&mut grads.regions[r].d_start_activated, &TensorG::<D>::from_slice(&ga)?, d)?;
+            tensor_typed_g::add_assign::<D>(&mut grads.regions[r].d_start_trace, &TensorG::<D>::from_slice(&gt)?, n)?;
+        }
 
-        Ok(())
+        Ok(d_obs_host)
     }
 
     /// Convenience wrapper that calls `regional_backward_typed_with_d_obs`
@@ -6190,7 +6204,8 @@ impl<D: TensorDeviceG> RegionalWeightsTyped<D> {
     /// cascade of `regional_forward_typed_batched_with_cache`, matching
     /// `regional_backward_typed_with_d_obs` per-example: grads accumulate over
     /// the batch (as B separate per-sample calls would), and `d_observation`
-    /// is written per-example as `[batch × raw_obs_dim]`.
+    /// is written per-example as `[batch × raw_obs_dim]`. Full BPTT over the
+    /// outer ticks (see `regional_bptt_typed`).
     ///
     /// `d_predictions[tick]` is `[batch × pred_dim]`.
     pub fn regional_backward_typed_batched(
@@ -6200,181 +6215,35 @@ impl<D: TensorDeviceG> RegionalWeightsTyped<D> {
         grads: &mut RegionalGradientsTyped<D>,
         d_observation: &mut TensorG<D>,
     ) -> Result<(), BackendErrorG> {
-        let cfg = &self.config;
-        let n_regions = cfg.regions.len();
-        let n_sync = cfg.n_global_sync;
+        let n_regions = self.config.regions.len();
         let batch = cache.batch;
-        let n_outer = cfg.outer_ticks.min(d_predictions.len()).min(cache.ticks.len());
-        let raw_obs_dim = cfg.raw_obs_dim;
-        let total_neurons: usize = cfg.regions.iter().map(|r| r.d_model).sum();
-
-        let mut d_obs_host = vec![0.0f32; batch * raw_obs_dim];
-
-        let mut incoming: Vec<Vec<usize>> = vec![Vec::new(); n_regions];
-        for (ci, conn) in cfg.connections.iter().enumerate() {
-            if conn.to < n_regions { incoming[conn.to].push(ci); }
-        }
-
-        let global_decay_h: Vec<f32> = self.global_decay.to_vec()?;
-        let mut d_decay_host: Vec<f32> = vec![0.0f32; n_sync];
-
-        // Cross-tick carry per region: [batch × d_model_r].
-        let mut carry_d_prev: Vec<Vec<f32>> = (0..n_regions)
-            .map(|r| vec![0.0f32; batch * self.regions[r].config.d_model])
-            .collect();
-
-        let obs_proj_out_dim = self.obs_proj.out_dim;
-        let mut d_obs_proj_h_acc = vec![0.0f32; batch * obs_proj_out_dim];
-        let mut obs_proj_active = false;
-
-        for tick_idx in (0..n_outer).rev() {
-            let tick_cache = &cache.ticks[tick_idx];
-
-            // 1. output_proj backward (batched).
-            let d_pred_t = TensorG::<D>::from_slice(&d_predictions[tick_idx])?;
-            let gs_t = TensorG::<D>::from_slice(&tick_cache.gs_post_update)?;
-            let mut d_gs = TensorG::<D>::zeros(batch * n_sync)?;
-            self.output_proj.backward_batched(
-                &d_pred_t, &gs_t,
-                &mut grads.output_proj.d_w, &mut grads.output_proj.d_b,
-                &mut d_gs, batch,
-            )?;
-            let d_gs_h: Vec<f32> = d_gs.to_vec()?;
-
-            // 2. Global sync reverse — per-example scatter into d_all_act,
-            // decay grad summed across the batch.
-            let mut d_all_act = vec![0.0f32; batch * total_neurons];
-            for b in 0..batch {
-                let ao = b * total_neurons;
-                let so = b * n_sync;
-                for i in 0..n_sync {
-                    let l = self.global_sync_left[i];
-                    let r = self.global_sync_right[i];
-                    if l >= total_neurons || r >= total_neurons { continue; }
-                    let raw = global_decay_h[i];
-                    let decay = (-raw.clamp(0.0, 15.0)).exp();
-                    let beta_post = decay * tick_cache.global_beta_pre[so + i] + 1.0;
-                    let inv_sqrt_beta = 1.0 / beta_post.max(1e-8).sqrt();
-                    let d_alpha = d_gs_h[so + i] * inv_sqrt_beta;
-                    d_all_act[ao + l] += d_alpha * tick_cache.all_act[ao + r];
-                    d_all_act[ao + r] += d_alpha * tick_cache.all_act[ao + l];
-                    if raw > 0.0 && raw < 15.0 {
-                        d_decay_host[i] += -d_alpha * decay * tick_cache.global_alpha_pre[so + i];
-                    }
-                }
-            }
-
-            // Split d_all_act per-region ([batch × d_r]) + cross-tick carry.
-            let mut d_per_region: Vec<Vec<f32>> = Vec::with_capacity(n_regions);
-            let mut roff = 0;
-            for r in 0..n_regions {
-                let d = self.regions[r].config.d_model;
-                let mut slice = vec![0.0f32; batch * d];
-                for b in 0..batch {
-                    let src = b * total_neurons + roff;
-                    for i in 0..d {
-                        slice[b * d + i] = d_all_act[src + i] + carry_d_prev[r][b * d + i];
-                    }
-                }
-                d_per_region.push(slice);
-                roff += d;
-            }
-            for v in carry_d_prev.iter_mut() { v.iter_mut().for_each(|x| *x = 0.0); }
-
-            // 3. Per-region batched from-d_activated backward → d_obs_r.
-            let mut d_obs_per_region: Vec<Vec<f32>> = Vec::with_capacity(n_regions);
-            for r in 0..n_regions {
-                let region_cache = &tick_cache.region_ctm_caches[r];
-                let region_input_dim = region_cache.d_input;
-                let mut d_obs_r = TensorG::<D>::zeros(batch * region_input_dim)?;
-                crate::forward::ctm_backward_from_d_activated_batched::<D>(
-                    &self.regions[r],
-                    region_cache,
-                    &d_per_region[r],
-                    &mut grads.regions[r],
-                    &mut grads.region_unets[r],
-                    &mut d_obs_r,
-                )?;
-                d_obs_per_region.push(d_obs_r.to_vec()?);
-            }
-
-            // 4. Per-connection batched Linear backward; split per example.
-            for r in 0..n_regions {
-                if incoming[r].is_empty() {
-                    let d_obs_r = &d_obs_per_region[r];
-                    let per = if batch > 0 { d_obs_r.len() / batch } else { 0 };
-                    for b in 0..batch {
-                        let n = per.min(obs_proj_out_dim);
-                        for i in 0..n {
-                            d_obs_proj_h_acc[b * obs_proj_out_dim + i] += d_obs_r[b * per + i];
-                        }
-                    }
-                    obs_proj_active = true;
-                    continue;
-                }
-                let d_proj_r = &d_obs_per_region[r];
-                if d_proj_r.is_empty() { continue; }
-
-                for &ci in &incoming[r] {
-                    let conn = &cfg.connections[ci];
-                    let conn_input_h = &tick_cache.conn_inputs[ci];
-                    if conn_input_h.is_empty() { continue; }
-                    let per_in = conn_input_h.len() / batch;
-
-                    let d_y_t = TensorG::<D>::from_slice(d_proj_r)?;
-                    let x_t = TensorG::<D>::from_slice(conn_input_h)?;
-                    let mut d_x_t = TensorG::<D>::zeros(conn_input_h.len())?;
-                    let cg = &mut grads.connection_synapses[ci];
-                    self.connection_synapses[ci].backward_batched(
-                        &d_y_t, &x_t, &mut cg.d_w, &mut cg.d_b, &mut d_x_t, batch,
-                    )?;
-                    let d_x_h: Vec<f32> = d_x_t.to_vec()?;
-
-                    for b in 0..batch {
-                        let base = b * per_in;
-                        let mut off = 0;
-                        for &fi in &conn.from {
-                            if fi >= n_regions { break; }
-                            let d_from = self.regions[fi].config.d_model;
-                            if off + d_from > per_in { break; }
-                            for i in 0..d_from {
-                                carry_d_prev[fi][b * d_from + i] += d_x_h[base + off + i];
-                            }
-                            off += d_from;
-                        }
-                        if conn.receives_observation {
-                            let (s, len) = cfg.obs_scale_slice(conn.observation_scale);
-                            let avail = per_in.saturating_sub(off);
-                            let n = len.min(avail).min(raw_obs_dim.saturating_sub(s));
-                            for i in 0..n {
-                                d_obs_host[b * raw_obs_dim + s + i] += d_x_h[base + off + i];
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // obs_proj backward (one-shot, batched) if any fallback occurred.
-        if obs_proj_active {
-            let d_y_t = TensorG::<D>::from_slice(&d_obs_proj_h_acc)?;
-            let mut d_x_t = TensorG::<D>::zeros(cache.obs.len())?;
-            self.obs_proj.backward_batched(
-                &d_y_t, &cache.obs,
-                &mut grads.obs_proj.d_w, &mut grads.obs_proj.d_b,
-                &mut d_x_t, batch,
-            )?;
-            let d_x_h: Vec<f32> = d_x_t.to_vec()?;
-            let n = d_x_h.len().min(d_obs_host.len());
-            for i in 0..n { d_obs_host[i] += d_x_h[i]; }
-        }
-
-        let n_decay = grads.global_decay.len().min(d_decay_host.len());
-        if n_decay > 0 {
-            let d_decay_t = TensorG::<D>::from_slice(&d_decay_host)?;
-            tensor_typed_g::add_assign::<D>(&mut grads.global_decay, &d_decay_t, n_decay)?;
-        }
-
+        let views: Vec<TypedTickView<'_>> = cache.ticks.iter().map(|t| TypedTickView {
+            conn_inputs: &t.conn_inputs,
+            all_act: &t.all_act,
+            global_alpha_pre: &t.global_alpha_pre,
+            global_beta_pre: &t.global_beta_pre,
+            gs_post_update: &t.gs_post_update,
+        }).collect();
+        let (init_act, init_trace): (Vec<Vec<f32>>, Vec<Vec<f32>>) = match cache.ticks.first() {
+            Some(t0) => (0..n_regions).map(|r| {
+                let c = &t0.region_ctm_caches[r];
+                c.ticks.first()
+                    .map(|k| (k.activated_pre_tick.clone(), k.trace_pre_tick.clone()))
+                    .unwrap_or_default()
+            }).unzip(),
+            None => (vec![Vec::new(); n_regions], vec![Vec::new(); n_regions]),
+        };
+        let d_obs_host = self.regional_bptt_typed(
+            &views, d_predictions, batch, &cache.obs, &init_act, &init_trace, grads,
+            |this, tick, r, d_act, d_trace, g| {
+                let rc = &cache.ticks[tick].region_ctm_caches[r];
+                let mut d_obs_r = TensorG::<D>::zeros(batch * rc.d_input)?;
+                let (da, dt) = crate::forward::ctm_backward_from_d_activated_batched_bptt::<D>(
+                    &this.regions[r], rc, d_act, Some(d_trace),
+                    &mut g.regions[r], &mut g.region_unets[r], &mut d_obs_r)?;
+                Ok((d_obs_r.to_vec()?, da, dt))
+            },
+        )?;
         *d_observation = TensorG::<D>::from_slice(&d_obs_host)?;
         Ok(())
     }
