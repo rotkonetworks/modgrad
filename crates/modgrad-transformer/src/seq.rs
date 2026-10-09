@@ -588,49 +588,53 @@ pub fn llama_family_model(
     })
 }
 
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17;
+        ((self.0 >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0
+    }
+    fn vec(&mut self, n: usize, s: f32) -> Vec<f32> { (0..n).map(|_| self.next() * s).collect() }
+}
+
+/// Tiny Llama-family model (D=32, GQA 4/2, 3 layers, layer 2 NoPE, vocab 50)
+/// with random weights — for tests of code built on this module.
+pub fn tiny_llama_model(seed: u64) -> GptModel {
+    use super::config::*;
+    use super::dims::*;
+    let (d, nh, nkv, hd, f, vocab, nl) = (32, 4, 2, 8, 48, 50, 3);
+    let mut overrides = vec![LayerOverride::default(); nl];
+    overrides[2].no_rope = true;
+    let config = GptConfig {
+        model_dim: ModelDim::new(d), num_heads: NumHeads::new(nh), num_kv_heads: NumKvHeads::new(nkv),
+        head_dim: HeadDim::new(hd), num_layers: NumLayers::new(nl), vocab_size: VocabSize::new(vocab),
+        mlp_dim: MlpDim::new(f), max_seq_len: SeqLen::new(64), rope_base: 10_000.0,
+        qk_norm_scale: 1.0, use_qk_norm: false, window_pattern: WindowPattern::Full,
+        mlp_activation: MlpActivation::SwiGlu, layer_overrides: overrides, tie_embeddings: true,
+        logit_cap: 0.0, recurrent_steps: 1, has_exit_gate: false,
+        value_embed: ValueEmbedConfig::default(),
+        residual: ResidualConfig { resid_start: 1.0, resid_end: 1.0, x0_start: 0.0, x0_end: 0.0, backout_lambda: 0.0 },
+        smear: SmearConfig::default(), precision: Precision::F32, norm_eps: 1e-6,
+    };
+    let mut r = Rng(seed);
+    let layers = (0..nl).map(|_| LlamaLayerWeights {
+        wq: r.vec(d * d, 0.4), wk: r.vec(nkv * hd * d, 0.4), wv: r.vec(nkv * hd * d, 0.4),
+        wo: r.vec(d * d, 0.2), gate: r.vec(f * d, 0.3), up: r.vec(f * d, 0.3), down: r.vec(d * f, 0.2),
+        attn_norm: (0..d).map(|_| 1.0 + 0.3 * r.next()).collect(),
+        mlp_norm: (0..d).map(|_| 1.0 + 0.3 * r.next()).collect(),
+    }).collect();
+    let embed = r.vec(vocab * d, 1.0);
+    let fnorm = (0..d).map(|_| 1.0 + 0.3 * r.next()).collect();
+    llama_family_model(config, embed, fnorm, None, layers).unwrap()
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use crate::config::*;
-    use crate::dims::*;
-
-    struct Rng(u64);
-    impl Rng {
-        fn next(&mut self) -> f32 {
-            self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17;
-            ((self.0 >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0
-        }
-        fn vec(&mut self, n: usize, s: f32) -> Vec<f32> { (0..n).map(|_| self.next() * s).collect() }
-    }
-
-    /// Tiny Llama-family model: GQA 4/2, layer 2 NoPE, random weights.
-    pub(crate) fn tiny_model(seed: u64) -> GptModel {
-        let (d, nh, nkv, hd, f, vocab, nl) = (32, 4, 2, 8, 48, 50, 3);
-        let mut overrides = vec![LayerOverride::default(); nl];
-        overrides[2].no_rope = true;
-        let config = GptConfig {
-            model_dim: ModelDim::new(d), num_heads: NumHeads::new(nh), num_kv_heads: NumKvHeads::new(nkv),
-            head_dim: HeadDim::new(hd), num_layers: NumLayers::new(nl), vocab_size: VocabSize::new(vocab),
-            mlp_dim: MlpDim::new(f), max_seq_len: SeqLen::new(64), rope_base: 10_000.0,
-            qk_norm_scale: 1.0, use_qk_norm: false, window_pattern: WindowPattern::Full,
-            mlp_activation: MlpActivation::SwiGlu, layer_overrides: overrides, tie_embeddings: true,
-            logit_cap: 0.0, recurrent_steps: 1, has_exit_gate: false,
-            value_embed: ValueEmbedConfig::default(),
-            residual: ResidualConfig { resid_start: 1.0, resid_end: 1.0, x0_start: 0.0, x0_end: 0.0, backout_lambda: 0.0 },
-            smear: SmearConfig::default(), precision: Precision::F32, norm_eps: 1e-6,
-        };
-        let mut r = Rng(seed);
-        let layers = (0..nl).map(|_| LlamaLayerWeights {
-            wq: r.vec(d * d, 0.4), wk: r.vec(nkv * hd * d, 0.4), wv: r.vec(nkv * hd * d, 0.4),
-            wo: r.vec(d * d, 0.2), gate: r.vec(f * d, 0.3), up: r.vec(f * d, 0.3), down: r.vec(d * f, 0.2),
-            attn_norm: (0..d).map(|_| 1.0 + 0.3 * r.next()).collect(),
-            mlp_norm: (0..d).map(|_| 1.0 + 0.3 * r.next()).collect(),
-        }).collect();
-        let embed = r.vec(vocab * d, 1.0);
-        let fnorm = (0..d).map(|_| 1.0 + 0.3 * r.next()).collect();
-        llama_family_model(config, embed, fnorm, None, layers).unwrap()
-    }
+    pub(crate) use super::tiny_llama_model as tiny_model;
 
     /// The batched seq path and the existing per-token host decode path
     /// (forward_one, now honouring use_qk_norm=false + NoPE + norm scales +
