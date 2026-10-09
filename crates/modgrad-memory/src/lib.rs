@@ -1,12 +1,15 @@
 //! Memory primitives for CTM systems. One implementation per tier
 //! (docs/design/memory-tiers.md):
 //!
-//! - `episodic`: long-lived episode store (one-shot write, evict by strength)
+//! - `episode`: the episodic store (bound facets, sparse index, partial-cue
+//!   recall). Replaces `episodic` once its consumers migrate.
+//! - `episodic`: legacy slot store, still used by ctm organism/plural/dream
 //! - `gated_delta`, `gated_delta_device`: fast weights (gated delta rule)
 
 // Threading prelude shim: rayon on native, serial fallback on wasm32.
 pub mod rayon_shim;
 
+pub mod episode;
 pub mod episodic;
 
 // Family B: learned, differentiable, test-time-written memory (Gated DeltaNet).

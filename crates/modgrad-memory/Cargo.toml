@@ -15,6 +15,9 @@ modgrad-autograd = { path = "../modgrad-autograd" }
 # Typed device substrate for the `Tensor<D>` port of the Family-B memory
 # (`gated_delta_device`), so it shares a substrate with the CTM tick loop.
 modgrad-device = { path = "../modgrad-device" }
+# SimpleRng for the episode store's fixed index projection (already a
+# transitive dep through modgrad-autograd).
+modgrad-compute = { path = "../modgrad-compute" }
 
 # rayon has no threads on wasm32-unknown-unknown; the rayon_shim module
 # provides a serial fallback there, so rayon is native-only.

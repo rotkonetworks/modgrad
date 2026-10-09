@@ -2,7 +2,7 @@
 //!
 //! The SDK provides types and evaluation. Runtimes provide the loop.
 //!
-//! ```rust
+//! ```ignore
 //! // Runtime code — NOT in the SDK:
 //! let tests = load_tests("bigrams.json");
 //! loop {
@@ -49,7 +49,7 @@ pub struct TestCase {
 /// This is the general-purpose evaluator. Works for any modality, any language,
 /// any task. The runtime provides the test cases.
 ///
-/// ```rust
+/// ```ignore
 /// let tests = vec![
 ///     TestCase { context: vec![116, 104], accept: vec![101] },  // "th" → "e"
 ///     TestCase { context: vec![32, 116], accept: vec![104] },   // " t" → "h"
