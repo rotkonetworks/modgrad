@@ -4,12 +4,12 @@
 //! so a comparison between the two measures the memory and nothing else.
 //!
 //! Per inner tick `t` (one input row `x_t [batch, d_in]` per tick):
-//!   pre_t = GLU(W_s · [z_{t-1}; x_t] + b_s)            synapse  → [batch, d]
+//!   pre_t = LN(GLU(W_s · [z_{t-1}; x_t] + b_s))        synapse  → [batch, d]
 //!   A     ← push(pre_t), keep the last `M_S`            STM window
 //!   Ã     = memory.update(A)  (every `cadence` ticks; else Ã = A)
 //!   z_t   = NLM(Ã)   per-neuron 2-stage grouped GLU MLP over the window
-//!   α     ← r ⊙ α + z[l] ⊙ z[r]                         sync, `SyncNorm::Linear`
-//!   y_t   = W_o · α + b_o                                logits for tick t
+//!   α     ← r ⊙ α + z[l] ⊙ z[r],  β ← r ⊙ β + 1        sync accumulators
+//!   y_t   = W_o · (α / β) + b_o                         logits (`SyncNorm::Linear`)
 //!
 //! The synapse is a single gated linear layer rather than the U-Net of the
 //! main CTM: both arms share it, and the question here is the memory.
@@ -40,6 +40,7 @@ pub struct Ctm<M: WorkingMemory> {
     pub cfg: CtmCoreConfig,
     pub mem: M,
     syn_w: P, syn_b: P,
+    syn_ln_g: P, syn_ln_b: P,
     z0: P, a0: P,
     nlm1_w: P, nlm1_b: P,
     nlm2_w: P, nlm2_b: P,
@@ -49,72 +50,144 @@ pub struct Ctm<M: WorkingMemory> {
     pairs_r: Vec<usize>,
 }
 
+/// Per-episode state of one block, carried from tick to tick.
+pub struct BlockState<V: Clone, MS> {
+    /// Post-activations `[batch, d]` after the last tick (what other blocks read).
+    pub z: V,
+    stm: Vec<V>,
+    alpha: Option<V>,
+    /// Decay-weighted count `β ← r ⊙ β + 1`, so the readout α/β is a
+    /// weighted MEAN of the pair products (`SyncNorm::Linear`), bounded in
+    /// the number of ticks. (A raw sum grows with ticks and broke
+    /// run-longer: parity 99% at the trained 8 ticks, 51% at 32.)
+    beta: Option<V>,
+    r: V,
+    mem: MS,
+    t: usize,
+}
+
+/// `n` distinct sync pairs `(l, r)` over `d` neurons with `l != r`.
+/// Invariant (tested): no self-pairs and no repeated pair. Self-pairs make
+/// the readout a squared activation rather than a synchronisation.
+pub fn distinct_pairs(d: usize, n: usize, rng: &mut SimpleRng) -> (Vec<usize>, Vec<usize>) {
+    assert!(d >= 2, "sync pairs need d >= 2 neurons, got {d}");
+    assert!(n <= d * (d - 1), "{n} distinct ordered pairs requested from {d} neurons");
+    let mut seen = std::collections::HashSet::with_capacity(n);
+    let (mut l, mut r) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    while l.len() < n {
+        let (a, b) = (rng.below(d), rng.below(d));
+        if a != b && seen.insert((a, b)) { l.push(a); r.push(b); }
+    }
+    (l, r)
+}
+
+/// Fixed-point ("settle") penalty `μ · mean((z_k − z_{k−1})²)` on the last
+/// tick's state change. Training with it plus a random answer tick makes the
+/// tick map contractive, so running longer does not change the answer
+/// (tests/block_invariants.rs: without it 1 of 3 seeds expands, ρ_z 1.028,
+/// and another loses 3 points at 4× the trained horizon; with μ = 1 all
+/// three contract, ρ_z 0.92–0.98, and stay at 100% to 4×).
+pub fn settle_penalty<O: Ops>(o: &mut O, z_prev: &O::Val, z_last: &O::Val, mu: f32) -> O::Val {
+    let (r, c) = o.shape(z_last);
+    let dz = o.sub(z_last, z_prev);
+    let sq = o.mul(&dz, &dz);
+    let s = o.sum(&sq);
+    o.scalar_mul(&s, mu / (r * c) as f32)
+}
+
 impl<M: WorkingMemory> Ctm<M> {
-    /// Register every parameter (core + memory) into `store`.
+    /// Register every parameter (core + memory) into `store` under `ctm.*`.
     pub fn build(cfg: CtmCoreConfig, mem_cfg: &M::Config, store: &mut ParamStore, rng: &mut SimpleRng) -> Self {
+        Self::build_prefixed("ctm", cfg, mem_cfg, store, rng)
+    }
+
+    /// Like [`Self::build`] with parameter names under `{prefix}.*`, so several
+    /// blocks can share one [`ParamStore`].
+    pub fn build_prefixed(prefix: &str, cfg: CtmCoreConfig, mem_cfg: &M::Config, store: &mut ParamStore, rng: &mut SimpleRng) -> Self {
         let (d, di, ms, h, ns) = (cfg.d, cfg.d_in, cfg.m_s, cfg.nlm_hidden, cfg.n_sync);
-        let syn_w = store.add("ctm.syn.w", 2 * d, d + di, Init::Normal(1.0 / ((d + di) as f32).sqrt()), rng);
-        let syn_b = store.add("ctm.syn.b", 1, 2 * d, Init::Zeros, rng);
-        let z0 = store.add("ctm.z0", 1, d, Init::Normal(0.1), rng);
-        let a0 = store.add("ctm.a0", ms, d, Init::Normal(0.1), rng);
-        let nlm1_w = store.add("ctm.nlm1.w", d, 2 * h * ms, Init::Normal(1.0 / (ms as f32).sqrt()), rng);
-        let nlm1_b = store.add("ctm.nlm1.b", 1, d * 2 * h, Init::Zeros, rng);
-        let nlm2_w = store.add("ctm.nlm2.w", d, 2 * h, Init::Normal(1.0 / (h as f32).sqrt()), rng);
-        let nlm2_b = store.add("ctm.nlm2.b", 1, d * 2, Init::Zeros, rng);
-        let decay = store.add("ctm.sync.decay", 1, ns, Init::Zeros, rng);
-        let out_w = store.add("ctm.out.w", cfg.out_dims, ns, Init::Normal(1.0 / (ns as f32).sqrt()), rng);
-        let out_b = store.add("ctm.out.b", 1, cfg.out_dims, Init::Zeros, rng);
-        let pairs_l = (0..ns).map(|_| rng.below(d)).collect();
-        let pairs_r = (0..ns).map(|_| rng.below(d)).collect();
+        let n = |x: &str| format!("{prefix}.{x}");
+        let syn_w = store.add(n("syn.w"), 2 * d, d + di, Init::Normal(1.0 / ((d + di) as f32).sqrt()), rng);
+        let syn_b = store.add(n("syn.b"), 1, 2 * d, Init::Zeros, rng);
+        let syn_ln_g = store.add(n("syn.ln.g"), 1, d, Init::Ones, rng);
+        let syn_ln_b = store.add(n("syn.ln.b"), 1, d, Init::Zeros, rng);
+        let z0 = store.add(n("z0"), 1, d, Init::Normal(0.1), rng);
+        let a0 = store.add(n("a0"), ms, d, Init::Normal(0.1), rng);
+        let nlm1_w = store.add(n("nlm1.w"), d, 2 * h * ms, Init::Normal(1.0 / (ms as f32).sqrt()), rng);
+        let nlm1_b = store.add(n("nlm1.b"), 1, d * 2 * h, Init::Zeros, rng);
+        let nlm2_w = store.add(n("nlm2.w"), d, 2 * h, Init::Normal(1.0 / (h as f32).sqrt()), rng);
+        let nlm2_b = store.add(n("nlm2.b"), 1, d * 2, Init::Zeros, rng);
+        let decay = store.add(n("sync.decay"), 1, ns, Init::Zeros, rng);
+        let out_w = store.add(n("out.w"), cfg.out_dims, ns, Init::Normal(1.0 / (ns as f32).sqrt()), rng);
+        let out_b = store.add(n("out.b"), 1, cfg.out_dims, Init::Zeros, rng);
+        let (pairs_l, pairs_r) = distinct_pairs(d, ns, rng);
         let mem = M::build(mem_cfg, d, ms, store, rng);
-        Ctm { cfg, mem, syn_w, syn_b, z0, a0, nlm1_w, nlm1_b, nlm2_w, nlm2_b, decay, out_w, out_b, pairs_l, pairs_r }
+        Ctm { cfg, mem, syn_w, syn_b, syn_ln_g, syn_ln_b, z0, a0, nlm1_w, nlm1_b, nlm2_w, nlm2_b, decay, out_w, out_b, pairs_l, pairs_r }
+    }
+
+    /// The sync pairs `(left, right)`.
+    pub fn pairs(&self) -> (&[usize], &[usize]) { (&self.pairs_l, &self.pairs_r) }
+
+    /// Fresh episode state.
+    pub fn init<O: Ops>(&self, o: &mut O, p: &[O::Val], batch: usize, reset: &Reset<'_>) -> BlockState<O::Val, M::State<O::Val>> {
+        let ms = self.cfg.m_s;
+        let mem = self.mem.init(o, p, batch, reset);
+        let z = o.repeat_rows(&p[self.z0.0], batch);
+        let stm = (0..ms)
+            .map(|t| { let row = o.slice_rows(&p[self.a0.0], t, 1); o.repeat_rows(&row, batch) })
+            .collect();
+        let r = o.exp_neg_clamp(&p[self.decay.0], 0.0, 15.0);
+        BlockState { z, stm, alpha: None, beta: None, r, mem, t: 0 }
+    }
+
+    /// One tick with input `x [batch, d_in]`; returns this tick's logits.
+    pub fn step<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>, x: &O::Val, batch: usize) -> O::Val {
+        let (d, ms, h) = (self.cfg.d, self.cfg.m_s, self.cfg.nlm_hidden);
+        let zx = o.hcat(&st.z, x);
+        let s = o.linear(&zx, &p[self.syn_w.0], None);
+        let s = o.bias_add(&s, &p[self.syn_b.0]);
+        let pre = o.grouped_glu(&s, 1, d);
+        // Normalise what enters the recurrence. Without it z grew without
+        // bound (×~1.5 every two ticks) and nothing survived past the
+        // trained horizon; the main CTM's U-Net synapse has the same LNs.
+        let pre = o.layer_norm(&pre, &p[self.syn_ln_g.0], &p[self.syn_ln_b.0], 1e-5);
+        st.stm.remove(0);
+        st.stm.push(pre);
+        let read = if st.t % self.mem.cadence().get() as usize == 0 {
+            self.mem.update(o, p, &mut st.mem, &st.stm, batch, None)
+        } else {
+            st.stm.clone()
+        };
+        st.t += 1;
+        // [batch, M_S·d] time-major → [batch, d·M_S] neuron-major.
+        let mut win = read[0].clone();
+        for v in &read[1..] { win = o.hcat(&win, v); }
+        let win = o.permute4(&win, [batch, ms, d, 1], [0, 2, 1, 3]);
+        let win = o.reshape(&win, batch, d * ms);
+        let h1 = o.grouped_linear(&win, &p[self.nlm1_w.0], &p[self.nlm1_b.0], d, ms, 2 * h);
+        let h1 = o.grouped_glu(&h1, d, h);
+        let h2 = o.grouped_linear(&h1, &p[self.nlm2_w.0], &p[self.nlm2_b.0], d, h, 2);
+        st.z = o.grouped_glu(&h2, d, 1);
+        let zl = o.gather_cols(&st.z, &self.pairs_l);
+        let zr = o.gather_cols(&st.z, &self.pairs_r);
+        let prod = o.mul(&zl, &zr);
+        st.alpha = Some(match st.alpha.take() {
+            None => prod,
+            Some(a) => { let ra = o.mul_row(&a, &st.r); o.add(&ra, &prod) }
+        });
+        st.beta = Some(match st.beta.take() {
+            None => { let z = o.scalar_mul(&st.r, 0.0); o.add_scalar(&z, 1.0) }
+            Some(b) => { let rb = o.mul(&b, &st.r); o.add_scalar(&rb, 1.0) }
+        });
+        let inv = o.recip(st.beta.as_ref().unwrap());
+        let sync = o.mul_row(st.alpha.as_ref().unwrap(), &inv);
+        o.linear(&sync, &p[self.out_w.0], Some(&p[self.out_b.0]))
     }
 
     /// Run one episode. `xs[t]` is the input at tick `t` (`[batch, d_in]`);
     /// returns logits per tick (`[batch, out_dims]`).
     pub fn forward<O: Ops>(&self, o: &mut O, p: &[O::Val], xs: &[O::Val], batch: usize, reset: &Reset<'_>) -> Vec<O::Val> {
-        let (d, ms, h) = (self.cfg.d, self.cfg.m_s, self.cfg.nlm_hidden);
-        let mut mstate = self.mem.init(o, p, batch, reset);
-        let mut z = o.repeat_rows(&p[self.z0.0], batch);
-        let mut stm: Vec<O::Val> = (0..ms)
-            .map(|t| { let row = o.slice_rows(&p[self.a0.0], t, 1); o.repeat_rows(&row, batch) })
-            .collect();
-        let r = o.exp_neg_clamp(&p[self.decay.0], 0.0, 15.0);
-        let mut alpha: Option<O::Val> = None;
-        let cadence = self.mem.cadence().get() as usize;
-        let mut out = Vec::with_capacity(xs.len());
-        for (t, x) in xs.iter().enumerate() {
-            let zx = o.hcat(&z, x);
-            let s = o.linear(&zx, &p[self.syn_w.0], None);
-            let s = o.bias_add(&s, &p[self.syn_b.0]);
-            let pre = o.grouped_glu(&s, 1, d);
-            stm.remove(0);
-            stm.push(pre);
-            let read = if t % cadence == 0 {
-                self.mem.update(o, p, &mut mstate, &stm, batch, None)
-            } else {
-                stm.clone()
-            };
-            // [batch, M_S·d] time-major → [batch, d·M_S] neuron-major.
-            let mut win = read[0].clone();
-            for v in &read[1..] { win = o.hcat(&win, v); }
-            let win = o.permute4(&win, [batch, ms, d, 1], [0, 2, 1, 3]);
-            let win = o.reshape(&win, batch, d * ms);
-            let h1 = o.grouped_linear(&win, &p[self.nlm1_w.0], &p[self.nlm1_b.0], d, ms, 2 * h);
-            let h1 = o.grouped_glu(&h1, d, h);
-            let h2 = o.grouped_linear(&h1, &p[self.nlm2_w.0], &p[self.nlm2_b.0], d, h, 2);
-            z = o.grouped_glu(&h2, d, 1);
-            let zl = o.gather_cols(&z, &self.pairs_l);
-            let zr = o.gather_cols(&z, &self.pairs_r);
-            let prod = o.mul(&zl, &zr);
-            alpha = Some(match alpha {
-                None => prod,
-                Some(a) => { let ra = o.mul_row(&a, &r); o.add(&ra, &prod) }
-            });
-            let y = o.linear(alpha.as_ref().unwrap(), &p[self.out_w.0], Some(&p[self.out_b.0]));
-            out.push(y);
-        }
-        out
+        let mut st = self.init(o, p, batch, reset);
+        xs.iter().map(|x| self.step(o, p, &mut st, x, batch)).collect()
     }
 
     /// Convenience: lift a `[batch, d_in]` host slice as a constant input.
@@ -186,6 +259,12 @@ mod tests {
             let mut store = ParamStore::new();
             let m: Ctm<M> = Ctm::build(cfg(), mem_cfg, &mut store, &mut rng);
             if gate { for e in &store.entries.clone() { if e.name.ends_with("gamma") { store.data[e.offset] = 0.5; } } }
+            // Sync decay starts AT the clamp bound 0 (the gradient there is
+            // the inclusive one-sided slope; a central difference straddles
+            // the kink). Check away from it.
+            for e in &store.entries.clone() {
+                if e.name.ends_with("sync.decay") { for v in &mut store.data[e.offset..e.offset + e.rows * e.cols] { *v = 0.3; } }
+            }
             let xs = inputs(2, 4, 3);
             let (_, g) = loss_and_grads(&m, &store, &xs, 2);
             let mut probe = SimpleRng::new(3);

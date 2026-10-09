@@ -548,7 +548,9 @@ impl Tape {
                 Node::ExpNegClamp { x, lo: l, hi } => {
                     let (vx, y) = (&self.vals[x].data, &self.vals[i].data);
                     for t in 0..gi.len() {
-                        if vx[t] > l && vx[t] < hi { lo[x].data[t] -= gi[t] * y[t]; }
+                        // Inclusive like torch.clamp: a parameter initialised AT a
+                        // bound (CTM sync decay starts at 0) must still get gradient.
+                        if vx[t] >= l && vx[t] <= hi { lo[x].data[t] -= gi[t] * y[t]; }
                     }
                 }
                 Node::VCat { list } => {
