@@ -47,6 +47,7 @@ pub use buffer::{DeviceBuffer, HostBuffer};
 //   `use modgrad_device::backend::{BatchedOptimizer, CpuBatchedOptimizer};`
 // without reaching into the sub-module.
 pub use optim::{BatchedOptimizer, CpuBatchedOptimizer};
+pub use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 #[cfg(not(target_arch = "wasm32"))]
 pub use optim::KfdBatchedOptimizer;
 // `BufferBackend` + `ComputeCtx` are defined below in this file.

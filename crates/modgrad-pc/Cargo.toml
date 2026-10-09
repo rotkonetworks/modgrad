@@ -8,4 +8,5 @@ license = "MIT"
 # Standalone on purpose: reproduce-before-integrate. No dependency on the
 # brain / compute stack; plain CPU f32.
 [dependencies]
+modgrad-traits = { path = "../modgrad-traits" }
 rayon = "1"

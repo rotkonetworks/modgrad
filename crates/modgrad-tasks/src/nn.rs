@@ -193,16 +193,9 @@ impl AdamHyper {
 
 /// One AdamW update of `w` with gradient `g·scale` (scale = clip factor).
 pub fn adamw_slice(w: &mut [f32], g: &[f32], m: &mut [f32], v: &mut [f32], h: &AdamHyper, scale: f32, decay: bool) {
-    let bc1 = 1.0 - h.b1.powi(h.t as i32);
-    let bc2 = 1.0 - h.b2.powi(h.t as i32);
+    let (bc1_inv, bc2_inv) = modgrad_device::backend::adam_bias_correction(h.b1, h.b2, h.t);
     let wd = if decay { h.wd } else { 0.0 };
-    for i in 0..w.len() {
-        let gi = g[i] * scale;
-        m[i] = h.b1 * m[i] + (1.0 - h.b1) * gi;
-        v[i] = h.b2 * v[i] + (1.0 - h.b2) * gi * gi;
-        let upd = (m[i] / bc1) / ((v[i] / bc2).sqrt() + h.eps);
-        w[i] -= h.lr * (upd + wd * w[i]);
-    }
+    modgrad_device::backend::adamw_update(w, g, m, v, h.lr, h.b1, h.b2, h.eps, wd, bc1_inv, bc2_inv, scale);
 }
 
 /// Per-task linear head `d_feat -> n_classes`.

@@ -8,6 +8,7 @@
 //!   let lr = scheduler.get_lr(step);
 //!   opt_state = Adam::step(&mut weights, &grads, opt_state, lr, clip);
 
+use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 use serde::{Deserialize, Serialize};
 
 // ─── Optimizer trait ──────────────────────────────────────────
@@ -125,21 +126,10 @@ impl Optimizer for Adam {
         lr: f32, grad_clip: f32,
     ) -> AdamState {
         state.t += 1;
-        let b1 = state.beta1;
-        let b2 = state.beta2;
-        let eps = state.eps;
-        let bc1 = 1.0 - b1.powi(state.t as i32);
-        let bc2 = 1.0 - b2.powi(state.t as i32);
+        let (bc1_inv, bc2_inv) = adam_bias_correction(state.beta1, state.beta2, state.t as u32);
         let scale = clip_scale(grads, grad_clip);
-
-        for i in 0..weights.len() {
-            let g = grads[i] * scale;
-            state.m[i] = b1 * state.m[i] + (1.0 - b1) * g;
-            state.v[i] = b2 * state.v[i] + (1.0 - b2) * g * g;
-            let m_hat = state.m[i] / bc1;
-            let v_hat = state.v[i] / bc2;
-            weights[i] -= lr * m_hat / (v_hat.sqrt() + eps);
-        }
+        adamw_update(weights, grads, &mut state.m, &mut state.v,
+            lr, state.beta1, state.beta2, state.eps, 0.0, bc1_inv, bc2_inv, scale);
         state
     }
 }
@@ -181,22 +171,10 @@ impl Optimizer for AdamW {
         lr: f32, grad_clip: f32,
     ) -> AdamWState {
         state.t += 1;
-        let b1 = state.beta1;
-        let b2 = state.beta2;
-        let eps = state.eps;
-        let wd = state.weight_decay;
-        let bc1 = 1.0 - b1.powi(state.t as i32);
-        let bc2 = 1.0 - b2.powi(state.t as i32);
+        let (bc1_inv, bc2_inv) = adam_bias_correction(state.beta1, state.beta2, state.t as u32);
         let scale = clip_scale(grads, grad_clip);
-
-        for i in 0..weights.len() {
-            let g = grads[i] * scale;
-            state.m[i] = b1 * state.m[i] + (1.0 - b1) * g;
-            state.v[i] = b2 * state.v[i] + (1.0 - b2) * g * g;
-            let m_hat = state.m[i] / bc1;
-            let v_hat = state.v[i] / bc2;
-            weights[i] -= lr * (m_hat / (v_hat.sqrt() + eps) + wd * weights[i]);
-        }
+        adamw_update(weights, grads, &mut state.m, &mut state.v,
+            lr, state.beta1, state.beta2, state.eps, state.weight_decay, bc1_inv, bc2_inv, scale);
         state
     }
 }

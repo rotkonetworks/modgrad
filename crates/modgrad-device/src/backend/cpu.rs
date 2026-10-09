@@ -676,15 +676,8 @@ fn adamw(args: &mut AdamWArgs<'_>) {
         w, g, m, v,
         lr, beta1, beta2, eps, weight_decay, bc1_inv, bc2_inv,
     } = args;
-    let (lr, beta1, beta2, eps, weight_decay, bc1_inv, bc2_inv) =
-        (*lr, *beta1, *beta2, *eps, *weight_decay, *bc1_inv, *bc2_inv);
-    for i in 0..w.len() {
-        m[i] = beta1 * m[i] + (1.0 - beta1) * g[i];
-        v[i] = beta2 * v[i] + (1.0 - beta2) * g[i] * g[i];
-        let m_hat = m[i] * bc1_inv;
-        let v_hat = v[i] * bc2_inv;
-        w[i] -= lr * (m_hat / (v_hat.sqrt() + eps) + weight_decay * w[i]);
-    }
+    modgrad_traits::optim::adamw_update(w, g, m, v,
+        *lr, *beta1, *beta2, *eps, *weight_decay, *bc1_inv, *bc2_inv, 1.0);
 }
 
 fn super_linear_fwd(

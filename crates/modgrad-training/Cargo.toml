@@ -14,7 +14,6 @@ license = "MIT"
 [features]
 default = ["full"]
 full = [
-    "dep:modgrad-traits",
     "dep:modgrad-compute",
     "dep:modgrad-data",
     "dep:modgrad-persist",
@@ -27,7 +26,8 @@ full = [
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-modgrad-traits = { path = "../modgrad-traits", optional = true }
+# Shared AdamW arithmetic (serde-only crate, wasm-safe).
+modgrad-traits = { path = "../modgrad-traits" }
 modgrad-compute = { path = "../modgrad-compute", optional = true }
 modgrad-data = { path = "../modgrad-data", optional = true }
 modgrad-persist = { path = "../modgrad-persist", optional = true }

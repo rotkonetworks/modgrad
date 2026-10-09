@@ -273,16 +273,10 @@ impl Adam {
     /// Update params in-place given gradients.
     pub fn step(&mut self, params: &mut [f32], grads: &[f32]) {
         self.t += 1;
-        let bc1 = 1.0 - self.beta1.powi(self.t as i32);
-        let bc2 = 1.0 - self.beta2.powi(self.t as i32);
-
-        for i in 0..params.len().min(grads.len()) {
-            self.m[i] = self.beta1 * self.m[i] + (1.0 - self.beta1) * grads[i];
-            self.v[i] = self.beta2 * self.v[i] + (1.0 - self.beta2) * grads[i] * grads[i];
-            let m_hat = self.m[i] / bc1;
-            let v_hat = self.v[i] / bc2;
-            params[i] -= self.lr * m_hat / (v_hat.sqrt() + self.eps);
-        }
+        let (bc1_inv, bc2_inv) = modgrad_device::backend::adam_bias_correction(self.beta1, self.beta2, self.t as u32);
+        let n = params.len().min(grads.len());
+        modgrad_device::backend::adamw_update(&mut params[..n], &grads[..n], &mut self.m, &mut self.v,
+            self.lr, self.beta1, self.beta2, self.eps, 0.0, bc1_inv, bc2_inv, 1.0);
     }
 }
 

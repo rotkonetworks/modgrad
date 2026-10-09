@@ -625,17 +625,10 @@ impl Adam {
     }
     pub fn step(&mut self, net: &mut Net, g: &[Vec<f32>]) {
         self.t += 1;
-        let c1 = 1.0 - self.b1.powi(self.t);
-        let c2 = 1.0 - self.b2.powi(self.t);
+        let (c1_inv, c2_inv) = modgrad_traits::optim::adam_bias_correction(self.b1, self.b2, self.t as u32);
         for k in 0..net.w.len() {
-            for i in 0..net.w[k].len() {
-                let gi = g[k][i];
-                let m = &mut self.m[k][i];
-                let v = &mut self.v[k][i];
-                *m = self.b1 * *m + (1.0 - self.b1) * gi;
-                *v = self.b2 * *v + (1.0 - self.b2) * gi * gi;
-                net.w[k][i] -= self.lr * (*m / c1) / ((*v / c2).sqrt() + self.eps);
-            }
+            modgrad_traits::optim::adamw_update(&mut net.w[k], &g[k], &mut self.m[k], &mut self.v[k],
+                self.lr, self.b1, self.b2, self.eps, 0.0, c1_inv, c2_inv, 1.0);
         }
         net.sync();
     }

@@ -57,26 +57,12 @@ impl AdamW {
         debug_assert_eq!(params.len(), self.m.len());
 
         self.t += 1;
-        let bc1 = 1.0 - self.beta1.powi(self.t as i32);
-        let bc2 = 1.0 - self.beta2.powi(self.t as i32);
-
-        for i in 0..params.len() {
-            let g = grads[i];
-
-            // Moment updates
-            self.m[i] = self.beta1 * self.m[i] + (1.0 - self.beta1) * g;
-            self.v[i] = self.beta2 * self.v[i] + (1.0 - self.beta2) * g * g;
-
-            // Bias correction
-            let m_hat = self.m[i] / bc1;
-            let v_hat = self.v[i] / bc2;
-
-            // Weight decay (decoupled)
-            params[i] -= self.lr * self.weight_decay * params[i];
-
-            // Adam update
-            params[i] -= self.lr * m_hat / (v_hat.sqrt() + self.eps);
-        }
+        // Decoupled weight decay; `w(1 − lr·wd) − lr·adam` (the previous
+        // two-step form) is the same update as `w − lr·(adam + wd·w)`.
+        let (bc1_inv, bc2_inv) =
+            modgrad_device::backend::adam_bias_correction(self.beta1, self.beta2, self.t as u32);
+        modgrad_device::backend::adamw_update(params, grads, &mut self.m, &mut self.v,
+            self.lr, self.beta1, self.beta2, self.eps, self.weight_decay, bc1_inv, bc2_inv, 1.0);
     }
 
     /// Reset state (for learning rate warmup restarts, etc).

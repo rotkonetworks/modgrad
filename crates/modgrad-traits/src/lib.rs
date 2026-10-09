@@ -13,6 +13,7 @@
 pub mod param_iter;
 pub use param_iter::ParamIter;
 
+pub mod optim;
 pub mod vjp;
 pub use vjp::Vjp;
 
