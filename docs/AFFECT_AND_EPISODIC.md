@@ -1,0 +1,162 @@
+# Affect and episodic memory: primitives and plumbing
+
+Status: design, 2026-10-09. Nothing here is implemented unless the migration table says so.
+House style follows `bio/pain.rs`: types first, every claim ends in a type, an invariant, or a test.
+
+## 0. The one fact that drives this design
+
+Every affect signal in the SDK today is driven by the **training loss**.
+`Organism::after_batch` ticks homeostasis with `avg_loss`; `pain` measures loss against a
+`LossBaseline`; `three_factor` uses externally supplied reward. isis passes output entropy,
+which is closer to right.
+
+A signal computed from the label does not exist at deployment, because there is no label.
+So the current organism cannot feel anything while it acts; it can only be graded afterwards.
+**Rule 0: affect is computed from signals the agent has at inference time. It never reads the training loss.**
+
+## 1. Clocks
+
+Three clocks. Every signal declares exactly one.
+
+```rust
+struct Tick(u32);      // inner CTM iteration
+struct Sample(u64);    // one episode / one forward over an input
+struct Sleep(u64);     // one consolidation cycle
+struct PerTick<T>(T);  struct PerSample<T>(T);  struct PerSleep<T>(T);
+```
+
+- **Invariant:** an aggregate is converted explicitly between clocks (`PerTick<f32>` → `PerSample<f32>` via a named reduction). The surprise-vs-`receipt.loss` unit bug becomes a type error.
+- **Invariant:** the store keeps a persisted logical clock (`Sample` count). It never uses wall time; `ReplayBuffer` does today, which makes replay order and tests nondeterministic.
+
+## 2. Affect: a typed vector, computed internally
+
+```rust
+struct Interoception {          // raw internal signals, PerTick
+    prediction_error: f32,      // SurpriseModel: predicted next state vs actual
+    rpe: Option<f32>,           // BG critic: V(s') + r - V(s). None until a critic exists in the brain
+                                // (the BG "value" binding is a label today; the VIN value is a separate planner)
+    uncertainty: f32,           // policy entropy / exit-gate disagreement
+    effort: f32,                // ticks used / tick budget
+}
+struct Affect {                 // PerSample, relative to running baselines
+    valence: f32,               // signed, from RPE history
+    arousal: f32,               // >= 0, from |prediction error| + |RPE|
+    confidence: f32,            // 1 - normalised uncertainty
+}
+trait Appraise { fn appraise(&mut self, i: &[PerTick<Interoception>]) -> PerSample<Affect>; }
+```
+
+Affect is not a report. It is an input to exactly these consumers, each one a function of `Affect` alone:
+
+| Consumer | Uses | Kind | Exists? |
+|---|---|---|---|
+| encoding strength of the episode | `arousal` | rule | new (store has `valence`/`strength` fields) |
+| consolidation priority in sleep | `arousal × |valence|` | rule | `consolidation.rs`, rewire |
+| learning-rate scale | `valence`, `arousal` | rule | `pain::lr_scale`, rewire input |
+| tick budget (think longer when surprised) | `arousal` | rule | `surprise_tick_budget`, test-only today |
+| retrieval cue | the whole vector | rule | new |
+| insula input tokens | the whole vector | **learned** | new |
+
+**Rule** consumers are fixed functions: testable now, no gradient needed. **Learned** consumers only matter once the brain has learned to use them, which trains through the multi-tick backward pass that is currently wrong (see §8).
+
+- **Invariant (DAG):** within one tick, data flows Interoception → Affect → consumers. Nothing a consumer writes is read back into Interoception on the same tick, so there are no cycles.
+- **Invariants inherited from `pain.rs`:** affect is relative to a running baseline, transient (decays to baseline), and monotone (pain never causes relief).
+- **Welfare bound:** `valence` is bounded, decays without input, and some action available to the agent reduces it. Negative valence that the agent cannot act on is a configuration error.
+- **Ablation test:** zeroing `Affect` changes at least one consumer's measurable output (memory strength, LR, ticks, recall). If it changes nothing, the signal is decorative and gets cut.
+
+## 3. Region roles are types, and roles must be consumed
+
+```rust
+enum RegionRole { Input, Attention, Output, Motor, Cerebellum, BasalGanglia, Insula, Hippocampus }
+enum Organ { Mouth /* frozen language expert, e.g. SmolLM3 */, Reflexes /* CRI */ }
+```
+
+This replaces `name.contains("hippocampus")` and the `cereb_idx` string search with `unwrap_or(4)`.
+
+**Naming decision:** `Cerebellum` means the forward model (next-state predictor), because that is what the cerebellum does. The frozen language model is the **Mouth**, not a cerebellum. `modgrad-traits::cerebellum::FrozenCerebellum` (the frozen-LM mount) is renamed `FrozenExpert` in the migration. One name, one job.
+
+| Role | Wired to | Earned-name test (delete the wiring → behaviour changes) |
+|---|---|---|
+| BasalGanglia | outputs V(s); the critic feeding `rpe` | value ablation changes RPE and the LR |
+| Insula | receives `Affect` as input tokens every tick | affect ablation changes the motor output |
+| Hippocampus | state seeded from the store before tick 0; output written back after the episode | memory on/off changes the decision on a recall task |
+| Cerebellum | `SurpriseModel` (next-state predictor) | prediction ablation changes the tick budget |
+
+- **Invariant:** a biological name with no consumer and no ablation test is renamed to what it does. Today `HippocampalCAM` (no callers), the VIN "hippocampus head" (label only) and the per-episode KV buffer fail this test.
+
+## 4. An episode is bound facets; the index is not the content
+
+```rust
+struct EncoderId { model: &'static str, layer: u16, precision: Precision, version: u32 }
+struct Facet<T> { enc: EncoderId, v: T }
+struct Episode {
+    what:    Facet<Vec<f32>>,   // pooled frozen-encoder (SmolLM3) states; NOT the final token alone
+    where_:  Facet<Vec<f32>>,   // context: task, map, game phase, conversation/topic/speaker
+    when:    Vec<f32>,          // temporal-context vector at encoding (drifts per Sample)
+    feeling: Affect,
+    outcome: Option<Vec<f32>>,  // what happened next. Written by the store at Sample t+1, the one
+                                // deliberate exception to the per-tick DAG (it is a cross-Sample write)
+    brain:   Option<Vec<f32>>,  // CTM state; advisory only, it drifts with training
+    at: Sample, strength: f32, retrievals: u32,
+}
+struct Index(SparseCode);       // index = kWTA(P · concat(mask(facets)))
+```
+
+- **Index (pattern separation):** `P` is a **fixed** random projection, drawn once and persisted; `kWTA` keeps the top-k units (dentate-gyrus style). The index is computed from content, not drawn per episode, so a partial cue can reach it.
+- **Masking rule (how "feeling alone retrieves the scene" works):** a cue projects the facets it has; absent facets are zeroed and their projection columns excluded from the norm, so matching uses only the present facets' share of the code. Pattern completion = attention of the masked cue code over stored codes, then the winner's full facets are reinstated.
+- **Per-domain `what` encoder:** chess = the gym's 69-token board encoder; mazes = maze tokens (both deterministic and frozen, ideal `EncoderId`s); language = pooled SmolLM3 states. SmolLM3 is not in every loop.
+
+- **Temporal context:** `c_{t+1} = ρ·c_t + (1−ρ)·f(input_t)`. Neighbouring samples are similar, so recalling one episode reinstates `when`, which cues its neighbours.
+- **Retrieval** takes a partial cue (any non-empty subset of facets) and returns `Recall::{Hit{id, margin}, Ambiguous{top2}, Miss}`. It is attention over the index: pattern completion, best match with margin, **never a soft average**, so no hybrid memories. Consumers treat `Ambiguous` as `Miss`; it is logged for the pattern-separation test.
+- **Invariant:** cue and stored facet must have the same `EncoderId` (model, layer, precision, version), or the match is refused. That is CRI's precision and backbone lock-in, enforced.
+- **Invariant:** `what` is never the final-token state alone. CRI showed final-token states are dominated by local context.
+- **Eviction:** reuse dead slots first, then the lowest `strength × recency` slot. Never evict by write pointer.
+
+## 5. Ownership
+
+- **One store:** `episodic.rs` implements `trait EpisodeStore { store, recall, evict, persist }`. `HippocampalCAM` and `ReplayBuffer` are deleted; prioritized replay becomes `recall` ordered by `arousal × |valence|` during sleep.
+- **Reflexes are separate:** `trait Reflex` (CRI) sits at the mouth's logits, shares only `EncoderId`/the key encoder, and is used for hard constraints such as legal moves and formats.
+- **Brain → mouth:** goes through the gated cross-attention bridge, never through logit injection.
+  **Faithfulness gate:** swap the brain's state or affect → the mouth's explanation changes; change only the prompt wording → it doesn't.
+
+## 6. Persistence boundary
+
+| Survives across samples and restarts | Resets every sample |
+|---|---|
+| store + logical clock, affect baselines, temporal context, homeostasis, reflex bank | CTM activations, traces, per-episode KV buffer |
+
+Persist with a format version plus every `EncoderId` used. On mismatch, move the file aside (`*.rejected`); never silently overwrite it. That logic already exists in isis `plural_nc.rs`.
+
+## 7. Properties: tests that must fail on today's code
+
+Each runs with memory on and memory off, on held-out material, across restarts.
+**Pre-registered before running:** minimum effect size, ≥N episodes and ≥k seeds (seed changes init, not just data order), test material hash-disjoint from everything stored, and a fixed logical-clock schedule. Without that, the first "fingerprint" will be noise (see the 322-maze finding).
+
+1. Single-facet recall: `where_` alone or `feeling` alone retrieves the episode.
+2. Temporal contiguity: after recalling episode *t*, *t±1* is more likely next than *t±5*.
+3. Emotional enhancement: high-`arousal` episodes beat matched low-arousal ones after N interfering samples.
+4. Pattern separation: two near-duplicate episodes stay distinct (`Recall::Hit` gives the right one, margin > θ).
+5. Encoding specificity: a matching `where_` at recall improves hit rate.
+6. Reconsolidation: a recalled episode's facets update; an unrecalled one's don't.
+7. Payoff: memory on beats memory off on a decision task where the answer was shown once, earlier.
+8. Affect ablation (§2) and region ablations (§3).
+9. Mouth faithfulness gate (§5).
+
+## 8. Migration
+
+| Component | Status | Action |
+|---|---|---|
+| `SurpriseModel` + `LinearSurprise` (`traits/surprise.rs`, `ctm/latent.rs`) | exists, unused in the brain | wire to Cerebellum role; feeds `prediction_error` |
+| BG critic V(s) | **does not exist** in the brain (BG binding is a label; VIN value is a standalone planner) | new; `rpe = None` until then |
+| `FrozenCerebellum` trait | frozen-LM mount | rename `FrozenExpert`; SmolLM3 is the Mouth |
+| `Neuromodulators`, `pain`, `Homeostasis` | exist, loss-driven | re-source from `Interoception`; keep the invariants |
+| `surprise_tick_budget` | test-only | consumer of `arousal` |
+| `episodic.rs` | being fixed on `fix/episodic-recall` | becomes `EpisodeStore`; facets, `Index`, `Recall` |
+| `HippocampalCAM`, `ReplayBuffer` | no callers | delete |
+| region name strings | string matching | `RegionRole` enum |
+| CRI `EpisodicFilter`/`MemoryBank` | exists | `Reflex` trait, mouth-side only |
+| SmolLM3 mouth + bridge | in progress (`feat/smollm3-mouth`) | `what`/`where_` encoder; faithfulness gate |
+
+**Dependency:** anything learned through the multi-outer-tick brain gradient waits for the backward fix (see the SDK review). The store, `Appraise`, local rules and the frozen-encoder facets do not, so they can be built now.
+
+**First slice (unblocks everything else, needs no brain gradient):** `Interoception` from `SurpriseModel` + entropy + effort (`rpe = None`), `Appraise` → `Affect` with the `pain.rs` invariants, the `RegionRole`/`Organ` enums, and the four **rule** consumers (encoding strength, consolidation priority, LR scale, tick budget), with §2's ablation test on those rule consumers. The learned consumers (Insula input, the brain using recall) come after the multi-tick backward fix. Until affect is computed at inference time and provably consumed, nothing above it means anything.
