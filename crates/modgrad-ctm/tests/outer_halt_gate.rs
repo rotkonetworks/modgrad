@@ -28,8 +28,8 @@ fn inputs(n: usize) -> Vec<Vec<f32>> {
 }
 
 /// Multi-seed: the effect is real but seed-dependent. Measured on seeds
-/// 1–4, 7 (2026-10-10): easy-vs-hard gaps 0.97, 0.75, 0.53, 0.12, 0.02
-/// ticks. A single pinned seed (7) passed only under the old init and broke
+/// 1–4, 7 under the legacy sync norm (2026-10-10): easy-vs-hard gaps 0.97,
+/// 0.75, 0.53, 0.12, 0.02 ticks. A single pinned seed (7) passed only under the old init and broke
 /// when `new_seeded` began seeding the heads from the run seed, so the claim
 /// is now "on most seeds, by a clear margin on average".
 #[test]
@@ -76,7 +76,11 @@ fn trained_halting(seed: u64) -> (f32, f32) {
 
     // Train only the outer gate (brain frozen) via the training backward.
     let zero_dp = vec![vec![0.0f32; OUT]; TICKS];
-    let lr = 0.2f32;
+    // 1.0 since the CMM sync normalisation (SyncNorm::Linear, the default for
+    // new configs) shrank the gate's input: at 0.2 only 1 of 4 seeds kept a
+    // clear gap, at 0.02/0.05 the gate never learned to halt in 100 epochs,
+    // at 1.0 the gaps are 1.33/0.44/0.29/0.69 (2026-10-10).
+    let lr = 1.0f32;
     for _epoch in 0..100 {
         for x in &xs {
             let input = TokenInput { tokens: x.clone(), n_tokens: 1, token_dim: OBS_DIM };
