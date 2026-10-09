@@ -6,7 +6,9 @@ One note per concern, one source of truth each. If two notes disagree, that's a 
 |---|---|
 | [`../AFFECT_AND_EPISODIC.md`](../AFFECT_AND_EPISODIC.md) | clocks, affect, episodic store, the bus, plasticity (§0–§10) |
 | [`memory-tiers.md`](memory-tiers.md) | every memory in the system, one row each: timescale, owner, write rule, reset |
-| [`perception.md`](perception.md) | perception by querying, two-timescale sync, predictive glimpses, transsaccadic memory |
+| [`perception.md`](perception.md) | perception by querying, two-timescale sync, predictive glimpses, transsaccadic memory, depth |
+| [`sdk.md`](sdk.md) | SDK layers, one owner per primitive, features/tests, migration phases (draft) |
+| [`inventory-2026-10-09.md`](inventory-2026-10-09.md) | factual survey the SDK design is based on |
 
 ## Rules every note follows
 
