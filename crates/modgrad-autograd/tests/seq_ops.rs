@@ -84,4 +84,6 @@ fn seq_ops_eager_equals_tape_and_gradcheck() {
     op_check!("slice_rows", vec![(5, 3)], |o, x| o.slice_rows(&x[0], 1, 3));
     op_check!("reshape", vec![(4, 3)], |o, x| o.reshape(&x[0], 2, 6));
     op_check!("hcat", vec![(3, 2), (3, 4)], |o, x| o.hcat(&x[0], &x[1]));
+    op_check!("slice_cols", vec![(3, 6)], |o, x| o.slice_cols(&x[0], 2, 3));
+    op_check!("scale_by", vec![(3, 4), (1, 1)], |o, x| o.scale_by(&x[0], &x[1]));
 }

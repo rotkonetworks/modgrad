@@ -1,0 +1,321 @@
+//! Working memory: what runs between the CTM's STM write and its NLM read.
+//!
+//! [`WorkingMemory`] is the composition point: `Ctm<M>` calls `update` once
+//! per inner tick (subject to the cadence) with the raw STM window and feeds
+//! the NLMs whatever it returns. [`NoMemory`] returns the window unchanged,
+//! so `Ctm<NoMemory>` IS the CTM. [`CmmMemory`] is the Continuous Memory
+//! Machine's long-term store (Regan et al., arXiv 2610.07907, §3.2 and
+//! App. A.1): a matrix LTM `B` jointly updated with the STM by `J` pre-norm,
+//! bias-free transformer blocks over `[sink; B; A]`.
+//!
+//! The LTM bank lives in the per-episode `State`, never in the weights;
+//! [`Reset`] is the explicit episode-start policy.
+
+use std::num::NonZeroU32;
+
+use modgrad_autograd::{Ops, Tensor};
+use modgrad_compute::neuron::SimpleRng;
+use serde::{Deserialize, Serialize};
+
+use super::params::{Init, ParamStore, P};
+
+/// Episode-start policy for the LTM bank.
+#[derive(Debug, Clone)]
+pub enum Reset<'a> {
+    /// `B ← B0` (learned initial bank).
+    Learned,
+    /// `B ← B0 + α · facets`, `α` a learned scalar initialised to 0, so a
+    /// seeded reset starts out identical to [`Reset::Learned`]. `facets` is
+    /// `[k × d]`, `k ≤ M_L` rows (the hook for `EpisodeStore` recall).
+    Seeded(&'a [f32]),
+}
+
+/// Analytic cost of one inner tick (see `Ctm::cost`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Cost {
+    /// Multiply-adds ×2 per inner tick, for the whole batch.
+    pub flops_per_tick: u64,
+    /// Bytes of recurrent state carried between ticks, whole batch.
+    pub state_bytes: u64,
+    /// Bytes of activations retained for backward over `ticks` ticks
+    /// (tape values; gradient buffers double it at the peak).
+    pub peak_bwd_bytes: u64,
+}
+
+impl std::ops::Add for Cost {
+    type Output = Cost;
+    fn add(self, o: Cost) -> Cost {
+        Cost {
+            flops_per_tick: self.flops_per_tick + o.flops_per_tick,
+            state_bytes: self.state_bytes + o.state_bytes,
+            peak_bwd_bytes: self.peak_bwd_bytes + o.peak_bwd_bytes,
+        }
+    }
+}
+
+/// Per-block attention probabilities of one memory update, recorded when a
+/// trace is requested: each entry is `[batch·heads·S, S]` (rows = queries).
+#[derive(Debug, Clone, Default)]
+pub struct MemoryAttnTrace {
+    pub blocks: Vec<Tensor>,
+    pub batch: usize,
+    pub heads: usize,
+    pub m_l: usize,
+    pub m_s: usize,
+}
+
+/// A memory that reads and rewrites the CTM's short-term window.
+///
+/// Token layout everywhere: token-major, `[tokens·batch, d]`; the STM is a
+/// `Vec` of `M_S` values `[batch, d]`, oldest first.
+pub trait WorkingMemory {
+    /// Construction-time configuration.
+    type Config: Clone;
+    /// Per-episode state, generic over the backend value type.
+    type State<V: Clone>: Clone;
+
+    /// Register parameters into `store` and return the memory.
+    fn build(cfg: &Self::Config, d: usize, m_s: usize, store: &mut ParamStore, rng: &mut SimpleRng) -> Self;
+
+    /// Fresh episode state.
+    fn init<O: Ops>(&self, o: &mut O, p: &[O::Val], batch: usize, reset: &Reset<'_>) -> Self::State<O::Val>;
+
+    /// One update. Returns the STM the NLMs read (`M_S` values `[batch, d]`).
+    fn update<O: Ops>(
+        &self, o: &mut O, p: &[O::Val], state: &mut Self::State<O::Val>, stm: &[O::Val], batch: usize,
+        trace: Option<&mut MemoryAttnTrace>,
+    ) -> Vec<O::Val>;
+
+    /// Update cadence in inner ticks.
+    fn cadence(&self) -> NonZeroU32;
+
+    /// Cost of one update for `batch` examples, retained over `ticks` ticks.
+    fn cost(&self, batch: usize, ticks: usize) -> Cost;
+}
+
+// ─── NoMemory: the identity ─────────────────────────────────
+
+/// No working memory: the NLMs read the raw STM. `Ctm<NoMemory>` is the CTM.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoMemory;
+
+impl WorkingMemory for NoMemory {
+    type Config = ();
+    type State<V: Clone> = ();
+    fn build(_: &(), _: usize, _: usize, _: &mut ParamStore, _: &mut SimpleRng) -> Self { NoMemory }
+    fn init<O: Ops>(&self, _: &mut O, _: &[O::Val], _: usize, _: &Reset<'_>) {}
+    fn update<O: Ops>(
+        &self, _: &mut O, _: &[O::Val], _: &mut (), stm: &[O::Val], _: usize, _: Option<&mut MemoryAttnTrace>,
+    ) -> Vec<O::Val> {
+        stm.to_vec()
+    }
+    fn cadence(&self) -> NonZeroU32 { NonZeroU32::MIN }
+    fn cost(&self, _: usize, _: usize) -> Cost { Cost::default() }
+}
+
+// ─── CMM long-term memory ───────────────────────────────────
+
+/// Residual form of each block (CMM App. A.1, "Residual Gate").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Residual {
+    /// `γ_j = 1` fixed (CMM's default).
+    Plain,
+    /// Learned scalar `γ_j` per block, zero-initialised: every block starts as
+    /// the identity (CMM's Maze/Parity setting).
+    Gated,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CmmConfig {
+    /// LTM tokens `M_L`.
+    pub m_l: usize,
+    /// Transformer blocks `J`.
+    pub blocks: usize,
+    pub heads: usize,
+    pub residual: Residual,
+    /// Update every `cadence` inner ticks (1 = every tick, as in CMM).
+    pub cadence: NonZeroU32,
+}
+
+impl Default for CmmConfig {
+    fn default() -> Self {
+        Self { m_l: 4, blocks: 1, heads: 1, residual: Residual::Gated, cadence: NonZeroU32::MIN }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Block {
+    ln1_g: P, ln1_b: P,
+    wq: P, wk: P, wv: P, wo: P,
+    ln2_g: P, ln2_b: P,
+    w1: P, w2: P,
+    gamma: Option<P>,
+}
+
+/// The CMM memory-update transformer and its LTM bank.
+#[derive(Debug, Clone)]
+pub struct CmmMemory {
+    pub cfg: CmmConfig,
+    d: usize,
+    m_s: usize,
+    b0: P,
+    sink: P,
+    pos: P,
+    blocks: Vec<Block>,
+    out_ln_g: P, out_ln_b: P,
+    seed_alpha: P,
+}
+
+/// LTM bank, token-major `[M_L·batch, d]`.
+#[derive(Debug, Clone)]
+pub struct CmmState<V> {
+    pub b: V,
+}
+
+impl CmmMemory {
+    pub fn tokens(&self) -> usize { 1 + self.cfg.m_l + self.m_s }
+
+    /// Value mask: zero on the sink token's rows (`[S·batch, d]`). The sink
+    /// has no value parameter; this is what makes its value 0 in every block.
+    fn value_mask(&self, batch: usize) -> Tensor {
+        let s = self.tokens();
+        let mut m = vec![1.0f32; s * batch * self.d];
+        for v in m[..batch * self.d].iter_mut() { *v = 0.0; }
+        Tensor::from_slice(&m, s * batch, self.d)
+    }
+
+    /// One pre-norm, bias-free block (CMM eqs. 7–12) on token-major `x`.
+    fn block<O: Ops>(
+        &self, o: &mut O, p: &[O::Val], blk: &Block, x: &O::Val, pos: &O::Val, vmask: &O::Val,
+        batch: usize, trace: Option<&mut MemoryAttnTrace>,
+    ) -> O::Val {
+        let (s, d, h) = (self.tokens(), self.d, self.cfg.heads);
+        let dh = d / h;
+        // X̄ = LN(X); Q,K see X̄ + P; V sees X̄ only; sink value zeroed.
+        let xb = o.layer_norm(x, &p[blk.ln1_g.0], &p[blk.ln1_b.0], 1e-5);
+        let xp = o.add(&xb, pos);
+        let q = o.linear(&xp, &p[blk.wq.0], None);
+        let k = o.linear(&xp, &p[blk.wk.0], None);
+        let v = o.linear(&xb, &p[blk.wv.0], None);
+        let v = o.mul(&v, vmask);
+        // [S, B, H, dh] → [B, H, S, dh]
+        let to_heads = [1, 2, 0, 3];
+        let dims = [s, batch, h, dh];
+        let qh = o.permute4(&q, dims, to_heads);
+        let kh = o.permute4(&k, dims, to_heads);
+        let vh = o.permute4(&v, dims, to_heads);
+        let e = batch * h;
+        let sc = o.bmm(&qh, &kh, e, s, dh, s, true);
+        let sc = o.scalar_mul(&sc, 1.0 / (dh as f32).sqrt());
+        let att = o.softmax_rows(&sc);
+        if let Some(t) = trace { t.blocks.push(o.to_tensor(&att)); }
+        let oh = o.bmm(&att, &vh, e, s, s, dh, false); // [B·H·S, dh]
+        // [B, H, S, dh] → [S, B, H, dh]
+        let ot = o.permute4(&oh, [batch, h, s, dh], [2, 0, 1, 3]);
+        let ot = o.reshape(&ot, s * batch, d);
+        let a = o.linear(&ot, &p[blk.wo.0], None);
+        let a = match blk.gamma { Some(g) => o.scale_by(&a, &p[g.0]), None => a };
+        let x1 = o.add(x, &a);
+        // FFN: W2 · SiLU(W1 · LN(X'))
+        let xn = o.layer_norm(&x1, &p[blk.ln2_g.0], &p[blk.ln2_b.0], 1e-5);
+        let f = o.linear(&xn, &p[blk.w1.0], None);
+        let sg = o.sigmoid(&f);
+        let f = o.mul(&f, &sg);
+        let f = o.linear(&f, &p[blk.w2.0], None);
+        let f = match blk.gamma { Some(g) => o.scale_by(&f, &p[g.0]), None => f };
+        o.add(&x1, &f)
+    }
+}
+
+impl WorkingMemory for CmmMemory {
+    type Config = CmmConfig;
+    type State<V: Clone> = CmmState<V>;
+
+    fn build(cfg: &CmmConfig, d: usize, m_s: usize, st: &mut ParamStore, rng: &mut SimpleRng) -> Self {
+        assert!(cfg.heads >= 1 && d % cfg.heads == 0, "CMM: d={d} not divisible by heads={}", cfg.heads);
+        let s = 1 + cfg.m_l + m_s;
+        // App. A.1: B0 ~ N(0, 0.01²); sink token zero-init; P ~ N(0, 0.02²).
+        let b0 = st.add("cmm.b0", cfg.m_l, d, Init::Normal(0.01), rng);
+        let sink = st.add("cmm.sink", 1, d, Init::Zeros, rng);
+        let pos = st.add("cmm.pos", s, d, Init::Normal(0.02), rng);
+        let std = 1.0 / (d as f32).sqrt();
+        let blocks = (0..cfg.blocks).map(|j| {
+            let n = |x: &str| format!("cmm.block{j}.{x}");
+            Block {
+                ln1_g: st.add(n("ln1.g"), 1, d, Init::Ones, rng),
+                ln1_b: st.add(n("ln1.b"), 1, d, Init::Zeros, rng),
+                wq: st.add(n("wq"), d, d, Init::Normal(std), rng),
+                wk: st.add(n("wk"), d, d, Init::Normal(std), rng),
+                wv: st.add(n("wv"), d, d, Init::Normal(std), rng),
+                wo: st.add(n("wo"), d, d, Init::Normal(std), rng),
+                ln2_g: st.add(n("ln2.g"), 1, d, Init::Ones, rng),
+                ln2_b: st.add(n("ln2.b"), 1, d, Init::Zeros, rng),
+                w1: st.add(n("w1"), d, d, Init::Normal(std), rng),
+                w2: st.add(n("w2"), d, d, Init::Normal(std), rng),
+                gamma: match cfg.residual {
+                    Residual::Gated => Some(st.add(n("gamma"), 1, 1, Init::Zeros, rng)),
+                    Residual::Plain => None,
+                },
+            }
+        }).collect();
+        let out_ln_g = st.add("cmm.out_ln.g", 1, d, Init::Ones, rng);
+        let out_ln_b = st.add("cmm.out_ln.b", 1, d, Init::Zeros, rng);
+        let seed_alpha = st.add("cmm.seed_alpha", 1, 1, Init::Zeros, rng);
+        CmmMemory { cfg: cfg.clone(), d, m_s, b0, sink, pos, blocks, out_ln_g, out_ln_b, seed_alpha }
+    }
+
+    fn init<O: Ops>(&self, o: &mut O, p: &[O::Val], batch: usize, reset: &Reset<'_>) -> CmmState<O::Val> {
+        let b0 = match reset {
+            Reset::Learned => p[self.b0.0].clone(),
+            Reset::Seeded(f) => {
+                let (m_l, d) = (self.cfg.m_l, self.d);
+                assert!(f.len() % d == 0 && f.len() / d <= m_l, "facets must be [k ≤ M_L, d]");
+                let mut padded = vec![0.0f32; m_l * d];
+                padded[..f.len()].copy_from_slice(f);
+                let fac = o.constant(Tensor::from_slice(&padded, m_l, d));
+                let s = o.scale_by(&fac, &p[self.seed_alpha.0]);
+                o.add(&p[self.b0.0], &s)
+            }
+        };
+        CmmState { b: o.repeat_rows(&b0, batch) }
+    }
+
+    fn update<O: Ops>(
+        &self, o: &mut O, p: &[O::Val], state: &mut CmmState<O::Val>, stm: &[O::Val], batch: usize,
+        mut trace: Option<&mut MemoryAttnTrace>,
+    ) -> Vec<O::Val> {
+        let (m_l, m_s, d) = (self.cfg.m_l, self.m_s, self.d);
+        assert_eq!(stm.len(), m_s);
+        if let Some(t) = trace.as_deref_mut() {
+            t.batch = batch; t.heads = self.cfg.heads; t.m_l = m_l; t.m_s = m_s;
+        }
+        // X = [sink; B; A], token-major.
+        let sink = o.repeat_rows(&p[self.sink.0], batch);
+        let mut parts = vec![sink, state.b.clone()];
+        parts.extend(stm.iter().cloned());
+        let mut x = o.vcat(&parts);
+        let pos = o.repeat_rows(&p[self.pos.0], batch);
+        let vmask = o.constant(self.value_mask(batch));
+        for blk in &self.blocks {
+            x = self.block(o, p, blk, &x, &pos, &vmask, batch, trace.as_deref_mut());
+        }
+        // B ← LN(B̃); Ã → NLMs (discarded after).
+        let bt = o.slice_rows(&x, batch, m_l * batch);
+        state.b = o.layer_norm(&bt, &p[self.out_ln_g.0], &p[self.out_ln_b.0], 1e-5);
+        let _ = d;
+        (0..m_s).map(|t| o.slice_rows(&x, (1 + m_l + t) * batch, batch)).collect()
+    }
+
+    fn cadence(&self) -> NonZeroU32 { self.cfg.cadence }
+
+    fn cost(&self, batch: usize, ticks: usize) -> Cost {
+        let (s, d, j) = (self.tokens() as u64, self.d as u64, self.cfg.blocks as u64);
+        let b = batch as u64;
+        // per block: 6 d×d projections on S tokens (q,k,v,o,w1,w2) + 2·S²·d attention
+        let macs = j * (6 * s * d * d + 2 * s * s * d) * b;
+        let state = (self.cfg.m_l as u64) * d * b * 4;
+        // retained per block: ~14 [S·B, d] tensors + H·S² probabilities
+        let act = j * (14 * s * d + 2 * self.cfg.heads as u64 * s * s) * b * 4;
+        Cost { flops_per_tick: 2 * macs, state_bytes: state, peak_bwd_bytes: act * ticks as u64 }
+    }
+}

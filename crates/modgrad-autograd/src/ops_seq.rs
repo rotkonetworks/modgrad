@@ -78,6 +78,12 @@ impl Tape {
         self.push(v, Node::VCat { list })
     }
 
+    /// Columns `[start, start+len)` of every row.
+    pub fn slice_cols(&mut self, x: Var, start: usize, len: usize) -> Var {
+        let v = k::slice_cols(&self.vals[x.0], start, len);
+        self.push(v, Node::SliceCols { x: x.0, start, len })
+    }
+
     /// Repeat each row `times` times consecutively.
     pub fn repeat_rows(&mut self, x: Var, times: usize) -> Var {
         let v = k::repeat_rows(&self.vals[x.0], times);

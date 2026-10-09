@@ -8,6 +8,7 @@
 //! Reference: arxiv 2505.05522
 
 // Threading prelude shim: rayon on native, serial fallback on wasm32.
+pub mod cmm;
 pub mod rayon_shim;
 
 pub mod config;

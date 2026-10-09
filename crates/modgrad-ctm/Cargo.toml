@@ -36,6 +36,10 @@ modgrad-compute = { path = "../modgrad-compute" }
 modgrad-device = { path = "../modgrad-device" }
 modgrad-persist = { path = "../modgrad-persist" }
 modgrad-memory = { path = "../modgrad-memory" }
+# The one gradient system for the Ops-generic sequence core (`cmm`): forward
+# written once over `Ops`; `Eager` evaluates (inference / wasm, no tape),
+# `Tape` records (training).
+modgrad-autograd = { path = "../modgrad-autograd" }
 # Optional: pulled in by the `rocm` feature for `QwenCerebellum`. The
 # adapter wraps `GptModelResident` (resident transformer stack) as a
 # `FrozenCerebellum`. Default builds don't link against modgrad-transformer

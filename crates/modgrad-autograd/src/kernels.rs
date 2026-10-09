@@ -239,6 +239,15 @@ pub fn layer_norm(x: &Tensor, scale: &Tensor, bias: &Tensor, eps: f32) -> Tensor
     owned(data, n, d)
 }
 
+/// Columns `[start, start+len)` of every row.
+pub fn slice_cols(x: &Tensor, start: usize, len: usize) -> Tensor {
+    let (r, c) = (x.rows, x.cols);
+    assert!(start + len <= c, "slice_cols out of range");
+    let mut data = Vec::with_capacity(r * len);
+    for i in 0..r { data.extend_from_slice(&x.data[i * c + start..i * c + start + len]); }
+    owned(data, r, len)
+}
+
 pub fn softplus(x: &Tensor) -> Tensor {
     owned(x.data.iter().map(|&v| v.max(0.0) + (-v.abs()).exp().ln_1p()).collect(), x.rows, x.cols)
 }

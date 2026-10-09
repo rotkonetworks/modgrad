@@ -97,6 +97,8 @@ pub enum Node {
     VCat { list: usize },
     /// Each row repeated `times` times consecutively.
     RepeatRows { x: usize, times: usize },
+    /// Columns `[start, start+len)`.
+    SliceCols { x: usize, start: usize, len: usize },
 }
 
 /// Gradient buffers, one per tape value (indexed by `Var` id).
@@ -564,6 +566,12 @@ impl Tape {
                             let o = (ii * times + t) * c;
                             for j in 0..c { lo[x].data[ii * c + j] += gi[o + j]; }
                         }
+                    }
+                }
+                Node::SliceCols { x, start, len } => {
+                    let c = self.vals[x].cols;
+                    for r in 0..self.vals[x].rows {
+                        for j in 0..len { lo[x].data[r * c + start + j] += gi[r * len + j]; }
                     }
                 }
                 Node::SoftmaxCe { x, tgt, rows, c } => {

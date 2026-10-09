@@ -59,6 +59,12 @@ pub trait Ops {
     /// Reinterpret with a new `[rows, cols]` (data unchanged).
     fn reshape(&mut self, x: &Self::Val, rows: usize, cols: usize) -> Self::Val;
     fn hcat(&mut self, a: &Self::Val, b: &Self::Val) -> Self::Val;
+    fn slice_cols(&mut self, x: &Self::Val, start: usize, len: usize) -> Self::Val;
+    /// `x · s` with `s` a `[1,1]` value that carries gradient.
+    fn scale_by(&mut self, x: &Self::Val, s: &Self::Val) -> Self::Val;
+    /// Read a value out (copy). Lets diagnostics inspect the real forward on
+    /// either backend.
+    fn to_tensor(&self, x: &Self::Val) -> Tensor;
 }
 
 /// Eager backend: computes values immediately (inference). Reuses `backend::ops`
@@ -157,6 +163,12 @@ impl Ops for Eager {
         }
         owned(d, n, ca + cb)
     }
+    fn slice_cols(&mut self, x: &Tensor, start: usize, len: usize) -> Tensor { k::slice_cols(x, start, len) }
+    fn scale_by(&mut self, x: &Tensor, s: &Tensor) -> Tensor {
+        assert_eq!(s.data.len(), 1, "scale_by: scalar must be [1,1]");
+        owned(x.data.iter().map(|v| v * s.data[0]).collect(), x.rows, x.cols)
+    }
+    fn to_tensor(&self, x: &Tensor) -> Tensor { x.clone() }
 }
 
 /// Tape backend: records each op (training). Delegates to the tape's builder
@@ -224,4 +236,7 @@ impl Ops for Tape {
     }
     fn reshape(&mut self, x: &Var, rows: usize, cols: usize) -> Var { Tape::reshape(self, *x, rows, cols) }
     fn hcat(&mut self, a: &Var, b: &Var) -> Var { Tape::hcat(self, *a, *b) }
+    fn slice_cols(&mut self, x: &Var, start: usize, len: usize) -> Var { Tape::slice_cols(self, *x, start, len) }
+    fn scale_by(&mut self, x: &Var, s: &Var) -> Var { Tape::broadcast_scalar_mul(self, *x, *s) }
+    fn to_tensor(&self, x: &Var) -> Tensor { self.vals[x.0].clone() }
 }
