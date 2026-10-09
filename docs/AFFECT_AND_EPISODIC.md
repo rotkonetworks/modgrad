@@ -251,3 +251,12 @@ struct WorkingMemory { b: Mat /* M_L × d_mem, learned init B0 */, sink: Vec<f32
 - B lives in per-episode state; `Reset::{Learned, Seeded(&[Facet])}` is the episodic-store hook.
 - Versioned, field-named checkpoints; missing `sync_norm` ⇒ `LegacySqrt`.
 - `cost()` is API; the budget for the wasm config is asserted in tests.
+
+## 12. Perception by querying: the brain builds its own model of the world
+
+The CTM/CMM never sees the input directly. Its **action-sync** state forms queries over a bank of features (frozen backbone, or `ExpertMemory` tokens on the bus); what it reads each tick is what it chose to look at ("looking around"). Its **out-sync** forms decisions. What persists is not the image but the brain's own accumulated model of it: the working memory (§11) and, across episodes, the `EpisodeStore`.
+
+- **Keep the split:** action-sync (queries) and out-sync (outputs) are separate pair sets (`SyncSets::Split`, default; `Shared` is an ablation).
+- **Make looking predictive (the world-model step):** before reading at a location/key, the brain predicts the feature it will get; the error is the Cerebellum-style surprise → `Interoception.prediction_error` (§2) and a learning signal. A model that can predict what it will see where it looks *is* a world model of the scene; attention maps become testable predictions, not just pictures.
+- **Video:** the bank is per frame (frozen vision encoder features), Sheaf keeps it spatiotemporally consistent (§9), the CTM looks around across space and time, and the working memory holds the scene model between frames.
+- **Test:** glimpse-prediction error falls as the brain explores a scene, and stays low when revisiting; ablating working memory makes revisits as surprising as first looks.
