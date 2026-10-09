@@ -17,6 +17,8 @@ pub struct LmFacetEncoder<'a> {
     /// Number of decoder blocks run before pooling (`1..=n_blocks`).
     layer: usize,
     id: EncoderId,
+    /// Subtracted from every pooled state (see [`Self::calibrated`]).
+    center: Option<Vec<f32>>,
 }
 
 impl<'a> LmFacetEncoder<'a> {
@@ -27,14 +29,40 @@ impl<'a> LmFacetEncoder<'a> {
         assert!(layer >= 1 && layer <= lm.blocks.len(),
             "LmFacetEncoder: layer {layer} not in 1..={}", lm.blocks.len());
         let id = EncoderId { model: model.to_string(), layer: layer as u16, precision, version };
-        Self { lm, layer, id }
+        Self { lm, layer, id, center: None }
+    }
+
+    /// Subtract the mean pooled state of `calibration` texts from every
+    /// facet. Pooled LM states share a large common direction (anisotropy),
+    /// which makes all episodes look alike to the index; centering removes
+    /// it. The calibration set is part of the encoder: bump `version` when
+    /// it changes. Use text disjoint from anything stored or cued.
+    pub fn calibrated(mut self, calibration: &[&[u32]]) -> Self {
+        assert!(!calibration.is_empty(), "LmFacetEncoder::calibrated: empty calibration set");
+        let mut mean = vec![0.0f32; self.dim()];
+        for t in calibration {
+            for (m, x) in mean.iter_mut().zip(self.pooled(t)) { *m += x; }
+        }
+        let inv = 1.0 / calibration.len() as f32;
+        mean.iter_mut().for_each(|m| *m *= inv);
+        self.center = Some(mean);
+        self
     }
 
     pub fn id(&self) -> &EncoderId { &self.id }
     pub fn dim(&self) -> usize { self.lm.config.model_dim.get() }
 
-    /// Mean-pooled hidden state after `layer` blocks over `tokens`.
+    /// Mean-pooled hidden state after `layer` blocks over `tokens`, minus the
+    /// calibration center if one is set.
     pub fn facet(&self, tokens: &[u32]) -> Facet {
+        let mut v = self.pooled(tokens);
+        if let Some(c) = &self.center {
+            v.iter_mut().zip(c).for_each(|(x, m)| *x -= m);
+        }
+        Facet { enc: self.id.clone(), v }
+    }
+
+    fn pooled(&self, tokens: &[u32]) -> Vec<f32> {
         assert!(!tokens.is_empty(), "LmFacetEncoder::facet: empty token sequence");
         let d = self.dim();
         let mut h = self.lm.embed_seq(tokens);
@@ -48,7 +76,7 @@ impl<'a> LmFacetEncoder<'a> {
         }
         let inv = 1.0 / tokens.len() as f32;
         v.iter_mut().for_each(|a| *a *= inv);
-        Facet { enc: self.id.clone(), v }
+        v
     }
 }
 
