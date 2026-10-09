@@ -81,6 +81,7 @@ impl Backend for CpuBackend {
             Op::ActivationResident { .. } => false,
             Op::GluResident { .. } => false,
             Op::PerNeuronGluBatchedResident { .. } => false,
+            Op::PerNeuronGluBwdBatchedResident { .. } => false,
             Op::OpTensorResident { .. } => false,
             Op::LayerNormBackwardResident { .. } => false,
             Op::SoftmaxBackwardResident { .. } => false,
@@ -217,6 +218,10 @@ impl Backend for CpuBackend {
             }),
             Op::PerNeuronGluBatchedResident { .. } => Err(BackendError::Unsupported {
                 op: "per_neuron_glu_batched_resident",
+                backend: "cpu",
+            }),
+            Op::PerNeuronGluBwdBatchedResident { .. } => Err(BackendError::Unsupported {
+                op: "per_neuron_glu_bwd_batched_resident",
                 backend: "cpu",
             }),
             Op::OpTensorResident { .. } => Err(BackendError::Unsupported {

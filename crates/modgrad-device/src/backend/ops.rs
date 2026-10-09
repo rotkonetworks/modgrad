@@ -753,6 +753,29 @@ pub unsafe fn per_neuron_glu_batched_resident(
     Ok(())
 }
 
+/// Device-resident per-neuron batched GLU backward.
+/// See [`Op::PerNeuronGluBwdBatchedResident`](super::Op::PerNeuronGluBwdBatchedResident).
+///
+/// # Safety
+/// - All pointers are valid hip-device pointers from the same context.
+/// - `x_dev` and `dx_dev` cover `n_neurons * 2 * half_size` floats,
+///   `dy_dev` covers `n_neurons * half_size` floats.
+/// - `dx_dev` does not alias `x_dev` or `dy_dev`.
+#[inline]
+pub unsafe fn per_neuron_glu_bwd_batched_resident(
+    x_dev: *const f32,
+    dy_dev: *const f32,
+    dx_dev: *mut f32,
+    n_neurons: usize,
+    half_size: usize,
+) -> Result<(), BackendError> {
+    let mut op = Op::PerNeuronGluBwdBatchedResident {
+        x_dev, dy_dev, dx_dev, n_neurons, half_size,
+    };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
 /// Device-resident binary element-wise op:
 /// `c = op(alpha1 * a, alpha2 * b) + beta * c`.
 /// See [`Op::OpTensorResident`](super::Op::OpTensorResident) and

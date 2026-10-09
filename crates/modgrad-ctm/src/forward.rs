@@ -3503,6 +3503,52 @@ mod typed_forward_tests {
             "d_W1 all zero — outer product accumulation failed");
     }
 
+    /// NLM backward (per-neuron GLU) must agree between CPU and ROCm.
+    /// Regression: the ROCm `glu_bwd` used MIOpen's whole-buffer GLU, so
+    /// with more than one neuron the GPU paired the wrong values and gates.
+    #[cfg(feature = "rocm")]
+    #[test]
+    fn cpu_and_rocm_typed_nlm_backward_match() {
+        fn run<D: TensorDevice>(w: &CtmWeights) -> Result<(Vec<f32>, Vec<f32>), BackendError> {
+            let typed = CtmWeightsTyped::<D>::from_untyped(w)?;
+            let s1 = &typed.nlm_stage1;
+            let s2 = typed.nlm_stage2.as_ref();
+            let n = s1.n_neurons;
+            let trace: Vec<f32> = (0..n * s1.in_per).map(|i| ((i as f32) * 0.13).sin()).collect();
+            let trace_t = Tensor::<D>::from_slice(&trace)?;
+            let (out, cache) = nlm_forward_with_cache(&trace_t, s1, s2, n)?;
+            let d_act: Vec<f32> = (0..out.len()).map(|i| ((i as f32) * 0.29).cos()).collect();
+            let d_act_t = Tensor::<D>::from_slice(&d_act)?;
+            let mut dw1 = Tensor::<D>::zeros(n * s1.in_per * s1.out_per)?;
+            let mut db1 = Tensor::<D>::zeros(n * s1.out_per)?;
+            let (mut dw2, mut db2) = match s2 {
+                Some(s2) => (Some(Tensor::<D>::zeros(n * s2.in_per * s2.out_per)?),
+                             Some(Tensor::<D>::zeros(n * s2.out_per)?)),
+                None => (None, None),
+            };
+            let mut d_trace = Tensor::<D>::zeros(n * s1.in_per)?;
+            nlm_backward_typed_helper(&d_act_t, &cache, s1, s2, &mut dw1, &mut db1,
+                dw2.as_mut(), db2.as_mut(), &mut d_trace)?;
+            Ok((d_trace.to_vec()?, dw1.to_vec()?))
+        }
+        let cfg = small_cfg();
+        let w = CtmWeights::new(cfg, 6);
+        let (cpu_dt, cpu_dw) = run::<Cpu>(&w).unwrap();
+        let (rocm_dt, rocm_dw) = match run::<Rocm>(&w) {
+            Ok(v) => v,
+            Err(BackendError::Runtime(msg)) if msg.contains("hipMalloc") => return,
+            Err(BackendError::Unsupported { .. }) => return,
+            Err(e) => panic!("rocm nlm backward failed: {:?}", e),
+        };
+        for (name, a, b) in [("d_trace", &cpu_dt, &rocm_dt), ("d_w1", &cpu_dw, &rocm_dw)] {
+            assert_eq!(a.len(), b.len());
+            for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+                assert!((x - y).abs() < 1e-3 * (1.0 + x.abs()),
+                    "{name}[{i}] CPU vs Rocm disagree: cpu={x} rocm={y}");
+            }
+        }
+    }
+
     #[cfg(feature = "rocm")]
     #[test]
     fn cpu_and_rocm_typed_ctm_forward_match() {

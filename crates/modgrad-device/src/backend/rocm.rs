@@ -547,6 +547,17 @@ pub mod ffi {
             half_size: c_int,
         ) -> hipError_t;
 
+        // Per-neuron batched GLU backward (adjoint of the above), same
+        // layout. `dx` is overwritten. See
+        // `kernels/per_neuron_glu_batched.hip`.
+        pub fn launch_per_neuron_glu_bwd_batched(
+            x: *const f32,
+            dy: *const f32,
+            dx: *mut f32,
+            n_neurons: c_int,
+            half_size: c_int,
+        ) -> hipError_t;
+
         // RoPE backward (rotary-embedding adjoint). `dx_post` and
         // `dx_pre` are `[num_heads, head_dim]` row-major; `cos` and
         // `sin` are length-`head_dim/2` (already indexed at the
@@ -1561,6 +1572,7 @@ impl Backend for RocmBackend {
                 // per-neuron MIOpen GLU dispatch loop in the CTM
                 // forward path with a single launch.
                 Op::PerNeuronGluBatchedResident { .. } => rms_norm_kernel_present(),
+                Op::PerNeuronGluBwdBatchedResident { .. } => rms_norm_kernel_present(),
                 // RoPE backward lives in the same archive — same gate.
                 Op::RopeBackwardResident { .. } => rms_norm_kernel_present(),
                 Op::MatmulNN { m, k, n, .. }
@@ -1818,6 +1830,11 @@ impl Backend for RocmBackend {
                     x_dev, y_dev, n_neurons, half_size,
                 } => self.per_neuron_glu_batched_resident_f32(
                     *x_dev, *y_dev, *n_neurons, *half_size,
+                ),
+                Op::PerNeuronGluBwdBatchedResident {
+                    x_dev, dy_dev, dx_dev, n_neurons, half_size,
+                } => self.per_neuron_glu_bwd_batched_resident_f32(
+                    *x_dev, *dy_dev, *dx_dev, *n_neurons, *half_size,
                 ),
                 Op::GatherRowsResident { x_dev, idx_dev, out_dev, e, d } => unsafe {
                     super::sheaf_hip::gather_rows(*x_dev, *idx_dev, *out_dev, *e, *d)
@@ -3151,6 +3168,44 @@ impl RocmBackend {
     ) -> Result<(), BackendError> {
         Err(BackendError::Unsupported {
             op: "per_neuron_glu_batched_resident",
+            backend: "rocm",
+        })
+    }
+
+    #[cfg(modgrad_hipcc_kernels)]
+    fn per_neuron_glu_bwd_batched_resident_f32(
+        &self,
+        x_dev: *const f32,
+        dy_dev: *const f32,
+        dx_dev: *mut f32,
+        n_neurons: usize,
+        half_size: usize,
+    ) -> Result<(), BackendError> {
+        let n_i32 = as_i32(n_neurons, "n_neurons")?;
+        let h_i32 = as_i32(half_size, "half_size")?;
+        let err = unsafe {
+            ffi::launch_per_neuron_glu_bwd_batched(x_dev, dy_dev, dx_dev, n_i32, h_i32)
+        };
+        if err != 0 {
+            return Err(BackendError::Runtime(format!(
+                "launch_per_neuron_glu_bwd_batched(n_neurons={n_neurons}, half_size={half_size}): {}",
+                ffi::hip_err_str(err),
+            )));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(modgrad_hipcc_kernels))]
+    fn per_neuron_glu_bwd_batched_resident_f32(
+        &self,
+        _x_dev: *const f32,
+        _dy_dev: *const f32,
+        _dx_dev: *mut f32,
+        _n_neurons: usize,
+        _half_size: usize,
+    ) -> Result<(), BackendError> {
+        Err(BackendError::Unsupported {
+            op: "per_neuron_glu_bwd_batched_resident",
             backend: "rocm",
         })
     }

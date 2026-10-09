@@ -616,18 +616,22 @@ impl Device for Cpu {
 
     fn glu(
         x: &HostBuffer, out: &mut HostBuffer,
-        _n_rows: usize, _half_size: usize,
+        n_rows: usize, half_size: usize,
     ) -> Result<(), BackendError> {
         use super::Backend;
-        // `Op::GluFwd` only takes (x, out). Caller's _n_rows /
-        // _half_size are inferred from buffer shape; the CPU kernel
-        // already validates internally. Path-C signature still asks
-        // for them so Rocm path can pass them along.
-        let mut op = super::Op::GluFwd {
-            x: x.as_slice(),
-            out: out.as_mut_slice(),
-        };
-        super::CpuBackend::new().dispatch(&mut op)
+        // Per-row GLU, matching `glu_bwd`: each row of `x` is
+        // [half value | half gate]. `Op::GluFwd` is a single flat GLU
+        // (half = len/2), so apply it row by row.
+        let (xs, ys) = (x.as_slice(), out.as_mut_slice());
+        let backend = super::CpuBackend::new();
+        for r in 0..n_rows {
+            let mut op = super::Op::GluFwd {
+                x: &xs[r * 2 * half_size..(r + 1) * 2 * half_size],
+                out: &mut ys[r * half_size..(r + 1) * half_size],
+            };
+            backend.dispatch(&mut op)?;
+        }
+        Ok(())
     }
 
     fn embedding_lookup(
@@ -1146,8 +1150,12 @@ mod rocm_impl {
             x: &HipBuffer, out: &mut HipBuffer,
             n_rows: usize, half_size: usize,
         ) -> Result<(), BackendError> {
+            // Per-row GLU: each row of `x` is [half value | half gate], the
+            // same contract as the CPU impl. MIOpen's GLU (`glu_resident`)
+            // splits the WHOLE buffer in half instead, which pairs row 0's
+            // values with row n/2's gates when n_rows > 1.
             unsafe {
-                super::super::ops::glu_resident(
+                super::super::ops::per_neuron_glu_batched_resident(
                     x.device_ptr() as *const f32,
                     out.device_ptr() as *mut f32,
                     n_rows, half_size,
@@ -1319,8 +1327,10 @@ mod rocm_impl {
             d_out: &HipBuffer, x: &HipBuffer, d_x: &mut HipBuffer,
             n_rows: usize, half_size: usize,
         ) -> Result<(), BackendError> {
+            // Per-row adjoint (see `glu` above for why not MIOpen's GLU).
+            // The typed CTM backward (ctm forward.rs) relies on this layout.
             unsafe {
-                super::super::ops::glu_backward_resident(
+                super::super::ops::per_neuron_glu_bwd_batched_resident(
                     x.device_ptr() as *const f32,
                     d_out.device_ptr() as *const f32,
                     d_x.device_ptr() as *mut f32,
@@ -3616,6 +3626,36 @@ mod tests {
         assert!((v[1] - 1.0).abs() < 1e-3);
         assert!((v[2] - 0.25).abs() < 1e-3);
         assert!(v[3].abs() < 1e-3);
+    }
+
+    /// Multi-row: `glu` and `glu_bwd` must agree on the per-row layout,
+    /// so `glu_bwd` equals the finite-difference gradient of `glu`.
+    /// (Regression: `glu` used to split the whole buffer while `glu_bwd`
+    /// split per row.)
+    #[test]
+    fn cpu_glu_bwd_is_gradient_of_glu_multi_row() {
+        let (n_rows, half) = (3, 4);
+        let x: Vec<f32> = (0..n_rows * 2 * half).map(|i| ((i as f32) * 0.37).sin()).collect();
+        let w: Vec<f32> = (0..n_rows * half).map(|i| ((i as f32) * 0.21).cos()).collect();
+        let loss = |x: &[f32]| -> f32 {
+            let xt = Tensor::<Cpu>::from_slice(x).unwrap();
+            let mut y = Tensor::<Cpu>::zeros(n_rows * half).unwrap();
+            glu(&xt, &mut y, n_rows, half).unwrap();
+            y.to_vec().unwrap().iter().zip(&w).map(|(a, b)| a * b).sum()
+        };
+        let xt = Tensor::<Cpu>::from_slice(&x).unwrap();
+        let wt = Tensor::<Cpu>::from_slice(&w).unwrap();
+        let mut dx = Tensor::<Cpu>::zeros(x.len()).unwrap();
+        glu_bwd(&wt, &xt, &mut dx, n_rows, half).unwrap();
+        let dx = dx.to_vec().unwrap();
+        let eps = 1e-3;
+        for i in 0..x.len() {
+            let (mut xp, mut xm) = (x.clone(), x.clone());
+            xp[i] += eps;
+            xm[i] -= eps;
+            let fd = (loss(&xp) - loss(&xm)) / (2.0 * eps);
+            assert!((fd - dx[i]).abs() < 2e-3, "i={i} fd={fd} analytic={}", dx[i]);
+        }
     }
 
     #[cfg(feature = "rocm")]

@@ -687,6 +687,20 @@ pub enum Op<'a> {
         half_size: usize,
     },
 
+    /// **Device-resident** per-neuron batched GLU backward: the adjoint of
+    /// [`Op::PerNeuronGluBatchedResident`]. `x_dev`/`dx_dev` are
+    /// `[n_neurons, 2 * half_size]` (value half then gate half within each
+    /// neuron), `dy_dev` is `[n_neurons, half_size]`. `dx_dev` is
+    /// overwritten. Custom hipcc kernel (`kernels/per_neuron_glu_batched.hip`);
+    /// MIOpen's GLU splits the whole buffer and cannot express this layout.
+    PerNeuronGluBwdBatchedResident {
+        x_dev: *const f32,
+        dy_dev: *const f32,
+        dx_dev: *mut f32,
+        n_neurons: usize,
+        half_size: usize,
+    },
+
     /// **Device-resident** binary element-wise op.
     ///
     /// `c = op(alpha1 * a, alpha2 * b) + beta * c`, applied element-wise
@@ -1235,6 +1249,7 @@ impl<'a> Op<'a> {
             Op::ActivationResident { .. } => "activation_resident",
             Op::GluResident { .. } => "glu_resident",
             Op::PerNeuronGluBatchedResident { .. } => "per_neuron_glu_batched_resident",
+            Op::PerNeuronGluBwdBatchedResident { .. } => "per_neuron_glu_bwd_batched_resident",
             Op::OpTensorResident { .. } => "op_tensor_resident",
             Op::LayerNormBackwardResident { .. } => "layer_norm_backward_resident",
             Op::SoftmaxBackwardResident { .. } => "softmax_backward_resident",

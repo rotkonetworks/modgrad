@@ -80,4 +80,47 @@ hipError_t launch_per_neuron_glu_batched(
     return hipGetLastError();
 }
 
+// Per-neuron GLU backward. Same layout as the forward: `x` and `dx` are
+// `[n_neurons, 2 * half_size]` (value half then gate half within each
+// neuron); `dy` is `[n_neurons, half_size]`. One thread per (n, i) writes
+// both dx[value_i] and dx[gate_i], so dx is fully overwritten.
+__global__ void per_neuron_glu_bwd_batched_kernel(
+    const float* __restrict__ x,
+    const float* __restrict__ dy,
+    float* __restrict__ dx,
+    int n_neurons,
+    int half_size)
+{
+    int total = n_neurons * half_size;
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+
+    int n = idx / half_size;
+    int i = idx - n * half_size;
+    int base = n * 2 * half_size;
+    float v = x[base + i];
+    float g = x[base + half_size + i];
+    float s = 1.0f / (1.0f + expf(-g));
+    float d = dy[idx];
+    dx[base + i] = d * s;
+    dx[base + half_size + i] = d * v * s * (1.0f - s);
+}
+
+hipError_t launch_per_neuron_glu_bwd_batched(
+    const float* x,
+    const float* dy,
+    float* dx,
+    int n_neurons,
+    int half_size)
+{
+    if (n_neurons <= 0 || half_size <= 0) {
+        return hipErrorInvalidValue;
+    }
+    int total = n_neurons * half_size;
+    int blocks = (total + PNGB_BLOCK - 1) / PNGB_BLOCK;
+    per_neuron_glu_bwd_batched_kernel<<<dim3(blocks), dim3(PNGB_BLOCK), 0, 0>>>(
+        x, dy, dx, n_neurons, half_size);
+    return hipGetLastError();
+}
+
 } // extern "C"
