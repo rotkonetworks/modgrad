@@ -20,3 +20,4 @@ wincode-derive = "0.4"
 # the hot path.
 bincode = "1"
 half = "2"
+ciborium = "0.2"

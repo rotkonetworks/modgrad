@@ -5,8 +5,21 @@
 //! than JSON, and writes directly into the final heap allocation
 //! on deserialize — no intermediate staging buffer.
 //!
-//! File format detection: `.bin` → wincode, `.json` → JSON.
+//! File format detection: `.bin` → binary, `.json` → JSON.
 //! Unknown extension → binary (the default for new code).
+//!
+//! **Binary versions** (byte 4 after the `ISIS` magic):
+//!
+//! | version | payload | fields | written by |
+//! |---|---|---|---|
+//! | 1 | wincode (bincode-1 wire format) | **positional** | old builds (read-only now) |
+//! | 2 | CBOR via serde | **by name** | `save` / `save_to_bytes` |
+//!
+//! v1 is positional: adding a field to any persisted struct shifts every
+//! byte after it, so old v1 files can only be read if the new field is
+//! `#[wincode(skip = ...)]` (it then takes its legacy default). v2 is
+//! self-describing, so `#[serde(default = ...)]` handles a missing field
+//! by name and new fields round-trip. New writes are always v2.
 //!
 //! **Wire-compat note**: wincode produces identical bytes to
 //! bincode 1.x's default encoding, so any `.bin` files that
@@ -26,7 +39,12 @@ use wincode::len::UseIntLen;
 /// Magic header for isis binary files. Prevents deserializing
 /// random data or files from other programs as brain weights.
 const MAGIC: &[u8; 4] = b"ISIS";
-const VERSION: u8 = 1;
+/// Positional wincode payload (legacy; still readable, no longer written).
+const VERSION_POSITIONAL: u8 = 1;
+/// Self-describing CBOR payload: fields by name, serde defaults apply.
+const VERSION_NAMED: u8 = 2;
+/// Highest version this build reads.
+const VERSION: u8 = VERSION_NAMED;
 
 /// Wincode config used for all modgrad persistence. Raises the
 /// preallocation-size ceiling from wincode's default 4 MiB (intended
@@ -70,14 +88,38 @@ where
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         std::fs::write(path, data)
     } else {
-        let payload = wincode::config::serialize(value, MODGRAD_CONFIG)
+        std::fs::write(path, save_to_bytes(value)?)
+    }
+}
+
+/// Write the v2 (named-field CBOR) binary payload with its ISIS header.
+fn encode_named<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
+    let mut data = Vec::with_capacity(1 << 16);
+    data.extend_from_slice(MAGIC);
+    data.push(VERSION_NAMED);
+    ciborium::into_writer(value, &mut data)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData,
+            format!("cbor serialize: {e}")))?;
+    Ok(data)
+}
+
+/// Decode an ISIS binary blob (header included), dispatching on version.
+fn decode_isis<T>(data: &[u8]) -> io::Result<T>
+where
+    T: DeserializeOwned + for<'de> wincode::SchemaRead<'de, ModgradConfig, Dst = T>,
+{
+    if data.len() < 5 || &data[..4] != MAGIC {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "missing ISIS magic header"));
+    }
+    match data[4] {
+        VERSION_POSITIONAL => wincode::config::deserialize(&data[5..], MODGRAD_CONFIG)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData,
-                format!("wincode serialize: {e:?}")))?;
-        let mut data = Vec::with_capacity(5 + payload.len());
-        data.extend_from_slice(MAGIC);
-        data.push(VERSION);
-        data.extend_from_slice(&payload);
-        std::fs::write(path, data)
+                format!("wincode (v1, positional) deserialize: {e:?}"))),
+        VERSION_NAMED => ciborium::from_reader(&data[5..])
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData,
+                format!("cbor (v2, named) deserialize: {e}"))),
+        v => Err(io::Error::new(io::ErrorKind::InvalidData,
+            format!("file version {} > supported {}", v, VERSION))),
     }
 }
 
@@ -87,35 +129,16 @@ pub fn save_to_bytes<T>(value: &T) -> io::Result<Vec<u8>>
 where
     T: Serialize + wincode::SchemaWrite<ModgradConfig, Src = T>,
 {
-    let payload = wincode::config::serialize(value, MODGRAD_CONFIG)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData,
-            format!("wincode serialize: {e:?}")))?;
-    let mut data = Vec::with_capacity(5 + payload.len());
-    data.extend_from_slice(MAGIC);
-    data.push(VERSION);
-    data.extend_from_slice(&payload);
-    Ok(data)
+    encode_named(value)
 }
 
 /// Deserialize from in-memory bytes (binary, ISIS magic header).
 /// The filesystem-free twin of `load`, used by wasm / in-browser builds.
 pub fn load_from_bytes<T>(data: &[u8]) -> io::Result<T>
 where
-    T: for<'de> wincode::SchemaRead<'de, ModgradConfig, Dst = T>,
+    T: DeserializeOwned + for<'de> wincode::SchemaRead<'de, ModgradConfig, Dst = T>,
 {
-    if data.len() >= 5 && &data[..4] == MAGIC {
-        let version = data[4];
-        if version > VERSION {
-            return Err(io::Error::new(io::ErrorKind::InvalidData,
-                format!("file version {} > supported {}", version, VERSION)));
-        }
-        wincode::config::deserialize(&data[5..], MODGRAD_CONFIG)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData,
-                format!("wincode deserialize: {e:?}")))
-    } else {
-        Err(io::Error::new(io::ErrorKind::InvalidData,
-            "missing ISIS magic header"))
-    }
+    decode_isis(data)
 }
 
 /// Load any type from a file.
@@ -133,14 +156,7 @@ where
         serde_json::from_slice(&data)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     } else if data.len() >= 5 && &data[..4] == MAGIC {
-        let version = data[4];
-        if version > VERSION {
-            return Err(io::Error::new(io::ErrorKind::InvalidData,
-                format!("file version {} > supported {}", version, VERSION)));
-        }
-        wincode::config::deserialize(&data[5..], MODGRAD_CONFIG)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData,
-                format!("wincode deserialize: {e:?}")))
+        decode_isis(&data)
     } else {
         // No magic header — try JSON fallback for legacy files
         serde_json::from_slice(&data)
@@ -212,7 +228,7 @@ mod tests {
         let payload = bincode::serialize(&w).unwrap();
         let mut bytes = Vec::with_capacity(5 + payload.len());
         bytes.extend_from_slice(MAGIC);
-        bytes.push(VERSION);
+        bytes.push(VERSION_POSITIONAL);
         bytes.extend_from_slice(&payload);
         std::fs::write(&path, bytes).unwrap();
 
@@ -269,5 +285,57 @@ mod tests {
         eprintln!("  JSON: {} bytes, bincode: {} bytes, ratio: {:.1}×",
             json_size, bin_size, json_size as f64 / bin_size as f64);
         assert!(bin_size < json_size / 2, "bincode should be at least 2× smaller");
+    }
+
+    // ── Versioning: new fields vs old files ───────────────────────
+
+    /// Shape of a type before a field was added.
+    #[derive(Debug, PartialEq, Serialize, Deserialize, SchemaRead, SchemaWrite)]
+    struct ProbeOld { data: Vec<f32>, d_model: u32 }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, SchemaRead, SchemaWrite)]
+    enum Mode { #[default] Legacy, New }
+
+    /// Same type after adding `mode`. `serde(default)` covers v2 (by name),
+    /// `wincode(skip)` covers v1 (positional: the field was never written).
+    #[derive(Debug, PartialEq, Serialize, Deserialize, SchemaRead, SchemaWrite)]
+    struct ProbeNew {
+        data: Vec<f32>,
+        d_model: u32,
+        #[serde(default)]
+        #[wincode(skip)]
+        mode: Mode,
+    }
+
+    #[test]
+    fn v1_positional_file_loads_new_field_as_legacy_default() {
+        let old = ProbeOld { data: vec![1.5, -2.0], d_model: 64 };
+        let mut bytes = MAGIC.to_vec();
+        bytes.push(VERSION_POSITIONAL);
+        bytes.extend_from_slice(&bincode::serialize(&old).unwrap());
+        let new: ProbeNew = load_from_bytes(&bytes).unwrap();
+        assert_eq!(new, ProbeNew { data: old.data.clone(), d_model: 64, mode: Mode::Legacy });
+    }
+
+    #[test]
+    fn v2_named_file_missing_field_loads_legacy_and_new_field_roundtrips() {
+        // Old-shape value written in the named format: field absent → default.
+        let old = ProbeOld { data: vec![0.25], d_model: 8 };
+        let new: ProbeNew = load_from_bytes(&save_to_bytes(&old).unwrap()).unwrap();
+        assert_eq!(new.mode, Mode::Legacy);
+        // A non-default value survives a round-trip (v1 would silently drop it).
+        let n = ProbeNew { data: vec![3.0, f32::MIN_POSITIVE, -0.0], d_model: 9, mode: Mode::New };
+        let bytes = save_to_bytes(&n).unwrap();
+        assert_eq!(bytes[4], VERSION_NAMED);
+        let back: ProbeNew = load_from_bytes(&bytes).unwrap();
+        assert_eq!(back, n);
+        for (a, b) in back.data.iter().zip(&n.data) { assert_eq!(a.to_bits(), b.to_bits()); }
+    }
+
+    #[test]
+    fn future_version_is_rejected() {
+        let mut bytes = save_to_bytes(&ProbeOld { data: vec![], d_model: 1 }).unwrap();
+        bytes[4] = VERSION + 1;
+        assert!(load_from_bytes::<ProbeOld>(&bytes).is_err());
     }
 }
