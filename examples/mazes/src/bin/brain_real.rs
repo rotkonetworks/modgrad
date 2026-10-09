@@ -48,7 +48,7 @@
 
 #[path = "../maze_gen.rs"]
 mod maze_gen;
-use maze_gen::{Maze, MazeRng, generate_maze, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT};
+use maze_gen::{Maze, MazeRng, generate_maze_legacy, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT};
 
 use modgrad_codec::genome::{Genome, ExpressedBrain};
 use modgrad_ctm::config::{CtmConfig, ExitStrategy};
@@ -216,7 +216,7 @@ fn quick_eval(w: &RegionalWeights, size: usize, n_mazes: usize, seed: u64) -> (f
     let mut solved = 0usize;
     let mut label_counts = [0usize; OUT_DIMS];
     for _ in 0..n_mazes {
-        let maze = generate_maze(size, &mut erng);
+        let maze = generate_maze_legacy(size, &mut erng);
         let dist = dist_to_goal(&maze.grid, size, maze.end);
         for _ in 0..4 {
             if let Some(cell) = random_open_cell(&maze, &dist, &mut erng) {
@@ -238,7 +238,7 @@ fn quick_eval(w: &RegionalWeights, size: usize, n_mazes: usize, seed: u64) -> (f
 /// of OUTPUT's activated vector across several agent positions in one maze.
 fn output_region_variation(w: &RegionalWeights, size: usize, seed: u64) -> f32 {
     let mut rng = MazeRng::new(seed);
-    let maze = generate_maze(size, &mut rng);
+    let maze = generate_maze_legacy(size, &mut rng);
     let dist = dist_to_goal(&maze.grid, size, maze.end);
     let cells: Vec<(usize, usize)> = (0..size * size)
         .filter(|&i| !maze.grid[i] && dist[i] != u32::MAX)
@@ -284,7 +284,7 @@ fn mean_std(vecs: &[Vec<f32>]) -> f32 {
 /// plus the spread of the resulting move logits.
 fn output_sync_variation(w: &RegionalWeights, size: usize, seed: u64) -> (f32, f32, f32) {
     let mut rng = MazeRng::new(seed);
-    let maze = generate_maze(size, &mut rng);
+    let maze = generate_maze_legacy(size, &mut rng);
     let dist = dist_to_goal(&maze.grid, size, maze.end);
     let cells: Vec<(usize, usize)> = (0..size * size)
         .filter(|&i| !maze.grid[i] && dist[i] != u32::MAX)
@@ -399,7 +399,7 @@ fn main() {
 
     // Invariants: both spatial regions read RAW_DIM per token.
     {
-        let probe = generate_maze(size, &mut MazeRng::new(1));
+        let probe = generate_maze_legacy(size, &mut MazeRng::new(1));
         let obs = encode(&probe, probe.start);
         assert_eq!(obs.len(), od, "encode len {} != obs_dim {od}", obs.len());
         assert_eq!(w.regions[INPUT].kv_proj.in_dim, RAW_DIM,
@@ -428,7 +428,7 @@ fn main() {
             let mut grads = RegionalGradients::zeros(&w);
             let mut filled = 0;
             while filled < BATCH {
-                let maze = generate_maze(size, &mut rng0);
+                let maze = generate_maze_legacy(size, &mut rng0);
                 let dist = dist_to_goal(&maze.grid, size, maze.end);
                 let Some(cell) = random_open_cell(&maze, &dist, &mut rng0) else { continue };
                 let Some(target) = optimal_move(&dist, &maze.grid, size, cell) else { continue };
@@ -458,7 +458,7 @@ fn main() {
         let mut filled = 0;
         let mut batch_loss = 0.0f32;
         while filled < BATCH {
-            let maze = generate_maze(size, &mut rng);
+            let maze = generate_maze_legacy(size, &mut rng);
             let dist = dist_to_goal(&maze.grid, size, maze.end);
             let Some(cell) = random_open_cell(&maze, &dist, &mut rng) else { continue };
             let Some(target) = optimal_move(&dist, &maze.grid, size, cell) else { continue };

@@ -17,7 +17,7 @@ use modgrad_ctm::vin::{VinReadout, DIR_OFFSETS};
 
 #[path = "../maze_gen.rs"]
 mod maze_gen;
-use maze_gen::{generate_maze, Maze, MazeRng};
+use maze_gen::{generate_maze_legacy, Maze, MazeRng};
 
 fn bfs_dist_to_goal(maze: &Maze) -> Vec<u32> {
     let s = maze.grid_size;
@@ -176,7 +176,7 @@ fn eval(
     let (mut solved, mut wall_hits, mut total_sweeps, mut total_steps) = (0usize, 0u32, 0u64, 0u64);
     for i in 0..n {
         let mut rng = MazeRng::new(9_700_000 + size as u64 * 10_000 + i as u64);
-        let maze = generate_maze(size, &mut rng);
+        let maze = generate_maze_legacy(size, &mut rng);
         let _ = bfs_dist_to_goal(&maze); // (kept for parity with trainer eval path)
         let (s, wh, sw, st) = solve(vin, &maze, raw_dim, adaptive, min_it, max_it, floor);
         solved += s as usize;

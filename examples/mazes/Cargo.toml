@@ -45,6 +45,14 @@ name = "vin_ripples"
 path = "src/bin/vin_ripples.rs"
 
 [[bin]]
+name = "brain_eval"
+path = "src/bin/brain_eval.rs"
+
+[[bin]]
+name = "maze_space"
+path = "src/bin/maze_space.rs"
+
+[[bin]]
 name = "vin_vs_sheaf"
 path = "src/bin/vin_vs_sheaf.rs"
 

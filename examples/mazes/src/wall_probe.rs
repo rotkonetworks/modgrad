@@ -15,7 +15,7 @@
 //! per direction, trained on 80% / tested on 20% (maze-disjoint split).
 
 use crate::maze_gen::{
-    generate_maze, render_maze_with_agent, Maze, MazeRng,
+    generate_maze_legacy, render_maze_with_agent, Maze, MazeRng,
 };
 use modgrad_codec::genome::Genome;
 use modgrad_codec::retina::VisualCortex;
@@ -250,7 +250,7 @@ fn collect_samples(
     let steps_per_maze = 24usize; // wander length to cover diverse cells
 
     while samples.len() < n_samples {
-        let maze = generate_maze(maze_size, &mut rng);
+        let maze = generate_maze_legacy(maze_size, &mut rng);
         // Carry CTM state across the wander, like closed-loop deployment.
         let mut state = RegionalBrain::init_state(weights);
         let (mut ar, mut ac) = maze.start;
@@ -358,7 +358,7 @@ pub fn run_wall_probe(
     let probe_input = {
         let dummy_maze = {
             let mut r = MazeRng::new(seed);
-            generate_maze(maze_size, &mut r)
+            generate_maze_legacy(maze_size, &mut r)
         };
         let px = render_maze_with_agent(&dummy_maze, dummy_maze.start);
         encoder.encode(&px)

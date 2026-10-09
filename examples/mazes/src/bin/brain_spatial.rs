@@ -33,7 +33,7 @@
 
 #[path = "../maze_gen.rs"]
 mod maze_gen;
-use maze_gen::{Maze, MazeRng, generate_maze, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT};
+use maze_gen::{Maze, MazeRng, generate_maze_legacy, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT};
 
 use modgrad_codec::genome::{Genome, ExpressedBrain};
 use modgrad_ctm::graph::{
@@ -194,7 +194,7 @@ fn quick_eval(w: &RegionalWeights, size: usize, n_mazes: usize, seed: u64) -> (f
     let (mut mv_c, mut mv_t) = (0usize, 0usize);
     let mut solved = 0usize;
     for _ in 0..n_mazes {
-        let maze = generate_maze(size, &mut erng);
+        let maze = generate_maze_legacy(size, &mut erng);
         let dist = dist_to_goal(&maze.grid, size, maze.end);
         for _ in 0..4 {
             if let Some(cell) = random_open_cell(&maze, &dist, &mut erng) {
@@ -255,7 +255,7 @@ fn main() {
 
     // Invariant: the spatial INPUT region's kv_proj reads RAW_DIM per token.
     {
-        let probe = generate_maze(size, &mut MazeRng::new(1));
+        let probe = generate_maze_legacy(size, &mut MazeRng::new(1));
         let obs = encode(&probe, probe.start);
         assert_eq!(obs.len(), od, "spatial encode len {} != obs_dim {od}", obs.len());
         assert_eq!(w.regions[0].kv_proj.in_dim, RAW_DIM,
@@ -278,7 +278,7 @@ fn main() {
         let mut filled = 0;
         let mut batch_loss = 0.0f32;
         while filled < BATCH {
-            let maze = generate_maze(size, &mut rng);
+            let maze = generate_maze_legacy(size, &mut rng);
             let dist = dist_to_goal(&maze.grid, size, maze.end);
             let Some(cell) = random_open_cell(&maze, &dist, &mut rng) else { continue };
             let Some(target) = optimal_move(&dist, &maze.grid, size, cell) else { continue };

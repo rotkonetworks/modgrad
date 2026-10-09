@@ -1692,6 +1692,36 @@ pub struct RegionalWeights {
     pub(crate) generation: u64,
 }
 
+/// How `RegionalWeights` initialises its tensors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegionalInit {
+    /// Historical init: every tensor seeds from its dimensions, so the
+    /// result is independent of any run seed and identically-configured
+    /// regions are byte-identical clones. Reproduces old checkpoints.
+    Legacy,
+    /// Seed-dependent, but identically-configured regions / same-shaped
+    /// connections still start as identical clones (keyed by shape, not by
+    /// index). Keeps the symmetric prior that the legacy init accidentally
+    /// provided while making different run seeds give different inits.
+    Symmetric(u64),
+    /// Seed-dependent and instance-keyed: every region / connection starts
+    /// distinct. (`new_seeded`.)
+    Decorrelated(u64),
+}
+
+impl RegionalInit {
+    fn base(&self) -> Option<u64> {
+        match *self { Self::Legacy => None, Self::Symmetric(b) | Self::Decorrelated(b) => Some(b) }
+    }
+}
+
+/// FNV-1a over a string — shape fingerprint for symmetric seeding.
+fn fnv64(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.bytes() { h ^= b as u64; h = h.wrapping_mul(0x0000_0100_0000_01b3); }
+    h
+}
+
 impl RegionalWeights {
     /// Legacy constructor — kept byte-identical to the historical init:
     /// every layer seeds from its dimensions, so identically-configured
@@ -1699,7 +1729,12 @@ impl RegionalWeights {
     /// regions of the maze brain are clones at init). Training loops
     /// should prefer `new_seeded`, which de-correlates instances.
     pub fn new(config: RegionalConfig) -> Self {
-        Self::new_impl(config, None)
+        Self::new_impl(config, RegionalInit::Legacy)
+    }
+
+    /// Construct with an explicit init policy (see [`RegionalInit`]).
+    pub fn new_with_init(config: RegionalConfig, init: RegionalInit) -> Self {
+        Self::new_impl(config, init)
     }
 
     /// Like `new`, but every region / connection synapse init RNG is
@@ -1707,11 +1742,20 @@ impl RegionalWeights {
     /// instances start with distinct weights and distinct random sync
     /// topology. Opt-in: default `new` stays byte-compatible.
     pub fn new_seeded(config: RegionalConfig, base: u64) -> Self {
-        Self::new_impl(config, Some(base))
+        Self::new_impl(config, RegionalInit::Decorrelated(base))
     }
 
-    fn new_impl(config: RegionalConfig, seed: Option<u64>) -> Self {
-        let mut rng = SimpleRng::new(42);
+    fn new_impl(config: RegionalConfig, init: RegionalInit) -> Self {
+        use modgrad_compute::neuron::mix_seed;
+        let seed = init.base();
+        // Embeddings + global-sync pairings: fixed 42 under Legacy,
+        // run-seed-derived otherwise.
+        let mut rng = SimpleRng::new(match seed { Some(b) => mix_seed(b, 42), None => 42 });
+        // Head / projection Linear: dimension-seeded under Legacy,
+        // (run seed, role tag)-seeded otherwise.
+        let head = |i: usize, o: usize, tag: u64| -> Linear {
+            match seed { Some(b) => Linear::new_seeded(i, o, mix_seed(b, tag)), None => Linear::new(i, o) }
+        };
 
         // Build embedding table: vocab_size × raw_obs_dim
         let vocab_size = config.out_dims; // out_dims = vocab_size for language models
@@ -1758,10 +1802,14 @@ impl RegionalWeights {
                     Some((_n, rd)) => rd,
                     None => cfg.d_input,
                 };
-                match seed {
-                    Some(base) => CtmWeights::new_seeded(cfg.clone(), raw_input_dim,
-                        modgrad_compute::neuron::mix_seed(base, 100 + r as u64)),
-                    None => CtmWeights::new(cfg.clone(), raw_input_dim),
+                match init {
+                    RegionalInit::Decorrelated(base) => CtmWeights::new_seeded(cfg.clone(), raw_input_dim,
+                        mix_seed(base, 100 + r as u64)),
+                    // Keyed by the region's full config + input width, so
+                    // identical regions stay identical clones.
+                    RegionalInit::Symmetric(base) => CtmWeights::new_seeded(cfg.clone(), raw_input_dim,
+                        mix_seed(base, fnv64(&format!("region:{cfg:?}:{raw_input_dim}")))),
+                    RegionalInit::Legacy => CtmWeights::new(cfg.clone(), raw_input_dim),
                 }
             })
             .collect();
@@ -1780,17 +1828,20 @@ impl RegionalWeights {
                     src_dim += len;
                 }
                 let tgt_dim = regions[conn.to].config.d_input;
-                match seed {
+                match init {
                     // Index-keyed: same-shaped connections (e.g. the three
                     // cortical-chain links) must not start byte-identical.
-                    Some(base) => Linear::new_seeded(src_dim, tgt_dim,
-                        modgrad_compute::neuron::mix_seed(base, 200 + ci as u64)),
-                    None => Linear::new(src_dim, tgt_dim),
+                    RegionalInit::Decorrelated(base) => Linear::new_seeded(src_dim, tgt_dim,
+                        mix_seed(base, 200 + ci as u64)),
+                    // Shape-keyed: same-shaped connections stay clones.
+                    RegionalInit::Symmetric(base) => Linear::new_seeded(src_dim, tgt_dim,
+                        mix_seed(base, fnv64(&format!("conn:{src_dim}x{tgt_dim}")))),
+                    RegionalInit::Legacy => Linear::new(src_dim, tgt_dim),
                 }
             }).collect();
 
         // Observation projection
-        let obs_proj = Linear::new(config.raw_obs_dim, config.regions[0].d_input);
+        let obs_proj = head(config.raw_obs_dim, config.regions[0].d_input, 300);
 
         // Global sync pairs span ALL regions
         let total_neurons: usize = config.regions.iter().map(|r| r.d_model).sum();
@@ -1802,18 +1853,18 @@ impl RegionalWeights {
         let global_decay = vec![1.0f32; n_sync];
 
         // Output projection (head 0: next byte)
-        let output_proj = Linear::new(n_sync, config.out_dims);
+        let output_proj = head(n_sync, config.out_dims, 301);
 
         // OUTPUT-local move head — sized to the chosen region's own
         // sync_out readout. Only built when the config opts in.
         let output_local_head = config.output_local_region.map(|r| {
             let n_synch_out = config.regions[r].n_synch_out;
-            Linear::new(n_synch_out, config.out_dims)
+            head(n_synch_out, config.out_dims, 302)
         });
 
         // Outer-level adaptive exit gate
         let outer_exit_gate = if config.exit_strategy.has_gate() {
-            Some(Linear::new(n_sync, 1))
+            Some(head(n_sync, 1, 303))
         } else {
             None
         };
@@ -1822,7 +1873,7 @@ impl RegionalWeights {
         // Default: 7 extra heads (8 total, like EvaByte)
         let n_extra = 7;
         let extra_heads: Vec<Linear> = (0..n_extra)
-            .map(|_| Linear::new(n_sync, config.out_dims))
+            .map(|k| head(n_sync, config.out_dims, 310 + k as u64))
             .collect();
 
         // Auxiliary prediction heads
@@ -1834,7 +1885,7 @@ impl RegionalWeights {
                 .find(|(_, n)| n.contains("cerebellum"))
                 .map(|(c, _)| c.d_model)
                 .unwrap_or(8);
-            Some(Linear::new(cereb_d, obs_dim))
+            Some(head(cereb_d, obs_dim, 304))
         } else {
             None
         };
@@ -1846,7 +1897,7 @@ impl RegionalWeights {
                 .find(|(_, n)| n.contains("basal"))
                 .map(|(c, _)| c.d_model)
                 .unwrap_or(8);
-            Some(Linear::new(bg_d, 1))
+            Some(head(bg_d, 1, 305))
         } else {
             None
         };

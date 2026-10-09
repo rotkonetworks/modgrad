@@ -6,7 +6,7 @@
 //!   splits, 1000 mazes each — in-dist 19×19, OOD-2× 37×37, OOD-4× 73×73
 //!   (`benchmarks/maze_vs_sakana_v1/eval10k_*.json`, see export_eval_sets.py).
 //!   Random start/goal on open cells, shortest path ≥ 18.
-//! - VIN distribution (VIN's home): `maze_gen::generate_maze` — start (1,1),
+//! - VIN distribution (VIN's home): `maze_gen::generate_maze_legacy` — start (1,1),
 //!   goal (s-2,s-2) — sizes 9 (VIN train size), 11, 13, 19; 1000 mazes each,
 //!   seeds 9_700_000 + 10_000·size + i (the first 200 are vin_finetune's
 //!   eval_block mazes, so the 9×9 row anchors to its reported solve rate).
@@ -67,7 +67,7 @@ use rayon::prelude::*;
 #[path = "../maze_gen.rs"]
 #[allow(dead_code)]
 mod maze_gen;
-use maze_gen::{MazeRng, generate_maze};
+use maze_gen::{MazeRng, generate_maze_legacy};
 
 const BENCH: &str = "/steam/rotko/modgrad/benchmarks/maze_vs_sakana_v1";
 const PLANNER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/modgrad-wasm/testdata/planner_solver.json");
@@ -171,7 +171,7 @@ impl EMaze {
 
     fn from_vin_gen(size: usize, seed: u64) -> EMaze {
         let mut rng = MazeRng::new(seed);
-        let mz = generate_maze(size, &mut rng);
+        let mz = generate_maze_legacy(size, &mut rng);
         let s = mz.grid_size;
         let mut t: Vec<u8> = mz.grid.iter().map(|&w| if w { WALL } else { EMPTY }).collect();
         t[mz.start.0 * s + mz.start.1] = START;
@@ -187,7 +187,7 @@ impl EMaze {
     /// Same lattice generator, random start/goal over open cells.
     fn from_vin_gen_random(size: usize, seed: u64) -> EMaze {
         let mut rng = MazeRng::new(seed);
-        let mz = generate_maze(size, &mut rng);
+        let mz = generate_maze_legacy(size, &mut rng);
         let s = mz.grid_size;
         let open_cells: Vec<usize> = (0..s * s).filter(|&i| !mz.grid[i]).collect();
         let mut x = seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
