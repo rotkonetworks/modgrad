@@ -32,7 +32,7 @@ fn main() {
         let nh = 4; let hd = 64; let pos = 5; let base = 10000.0f32;
         let data: Vec<f32> = (0..nh * hd).map(|i| (i as f32 * 0.03).sin()).collect();
         let dd = up(&data);
-        unsafe { kern::rope_neox(dd.f32_at(0), pos, nh, hd, base).unwrap(); }
+        unsafe { kern::rope_neox(dd.f32_at(0), pos, nh, hd, base, std::ptr::null()).unwrap(); }
         kern::hip_sync().unwrap();
         let got = dn(&dd, nh * hd);
         let mut cpu = data.clone();
