@@ -320,56 +320,6 @@ fn ctm_forward_with_kv_inner(
     let sync_out = sync_read(w.config.sync_norm, &state.alpha_out, &state.beta_out);
     CtmOutput { predictions, certainties, sync_out, exit_lambdas, ticks_used, trajectory }
 }
-// ─── Episodic memory bridge ────────────────────────────────
-
-/// Store a CtmOutput as an episodic memory entry.
-///
-/// Requires the forward pass to have run with `config.collect_trajectories = true`;
-/// panics on an empty trajectory to fail loudly on misconfigured callers rather
-/// than silently storing zero-length episodes.
-pub fn store_episodic_from_output(
-    mem: modgrad_memory::episodic::EpisodicMemory,
-    output: &CtmOutput,
-    surprise: f32,
-) -> (modgrad_memory::episodic::EpisodicMemory, bool) {
-    assert!(
-        !output.trajectory.is_empty(),
-        "store_episodic_from_output: CtmOutput.trajectory is empty — \
-         set config.collect_trajectories = true before the forward pass"
-    );
-    modgrad_memory::episodic::store(
-        mem,
-        &output.trajectory,
-        &output.certainties,
-        &output.exit_lambdas,
-        output.ticks_used,
-        surprise,
-    )
-}
-
-/// Store a CtmOutput with an explicit valence receipt.
-pub fn store_episodic_from_output_with_valence(
-    mem: modgrad_memory::episodic::EpisodicMemory,
-    output: &CtmOutput,
-    surprise: f32,
-    receipt: Option<modgrad_memory::episodic::ValenceReceipt>,
-) -> (modgrad_memory::episodic::EpisodicMemory, bool) {
-    assert!(
-        !output.trajectory.is_empty(),
-        "store_episodic_from_output_with_valence: CtmOutput.trajectory is empty — \
-         set config.collect_trajectories = true before the forward pass"
-    );
-    modgrad_memory::episodic::store_with_valence(
-        mem,
-        &output.trajectory,
-        &output.certainties,
-        &output.exit_lambdas,
-        output.ticks_used,
-        surprise,
-        receipt,
-    )
-}
-
 // ─── Sync (random-pairing) ─────────────────────────────────
 
 /// Initialize sync accumulators from current activations.
