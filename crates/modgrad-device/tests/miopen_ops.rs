@@ -733,3 +733,58 @@ fn silu_resident_two_step_chain_matches_host() {
     y_buf.copy_to_host(&mut got).unwrap();
     assert_close(&got, &expected, "silu_resident_two_step_chain");
 }
+
+/// The hipcc AdamW kernel (`Op::AdamWResident`) must match the CPU
+/// `Op::AdamW` reference over several steps: weights, first and second
+/// moments. Covers sizes that are not a multiple of the block size.
+#[test]
+fn adamw_resident_matches_cpu_over_steps() {
+    use modgrad_device::backend::{AdamWArgs, CpuBackend};
+    let Some(be) = RocmBackend::try_new() else {
+        eprintln!("adamw_resident: no ROCm runtime; skipping");
+        return;
+    };
+    let probe = Op::AdamWResident {
+        w_dev: std::ptr::null_mut(), g_dev: std::ptr::null(), m_dev: std::ptr::null_mut(),
+        v_dev: std::ptr::null_mut(), n: 0, lr: 0.0, beta1: 0.0, beta2: 0.0, eps: 0.0,
+        weight_decay: 0.0, bc1_inv: 0.0, bc2_inv: 0.0,
+    };
+    if !be.supports(&probe) {
+        eprintln!("adamw_resident: hipcc kernels not built; skipping");
+        return;
+    }
+    let cpu = CpuBackend::new();
+    for &n in &[1usize, 255, 1000, 4097] {
+        let mut w: Vec<f32> = (0..n).map(|i| ((i as f32) * 0.37).sin()).collect();
+        let (mut m, mut v) = (vec![0.0f32; n], vec![0.0f32; n]);
+        let w_buf = upload(&w).unwrap();
+        let m_buf = upload(&m).unwrap();
+        let v_buf = upload(&v).unwrap();
+        let (lr, b1, b2, eps, wd) = (1e-2f32, 0.9f32, 0.999f32, 1e-8f32, 0.01f32);
+        for step in 1..=5 {
+            let g: Vec<f32> = (0..n).map(|i| ((i * step) as f32 * 0.21).cos()).collect();
+            let bc1 = 1.0 / (1.0 - b1.powi(step as i32));
+            let bc2 = 1.0 / (1.0 - b2.powi(step as i32));
+            let mut op = Op::AdamW(AdamWArgs {
+                w: &mut w, g: &g, m: &mut m, v: &mut v,
+                lr, beta1: b1, beta2: b2, eps, weight_decay: wd, bc1_inv: bc1, bc2_inv: bc2,
+            });
+            cpu.dispatch(&mut op).unwrap();
+            let g_buf = upload(&g).unwrap();
+            let _batch = HipBatch::new();
+            let mut op = Op::AdamWResident {
+                w_dev: w_buf.device_ptr() as *mut f32, g_dev: g_buf.device_ptr() as *const f32,
+                m_dev: m_buf.device_ptr() as *mut f32, v_dev: v_buf.device_ptr() as *mut f32,
+                n, lr, beta1: b1, beta2: b2, eps, weight_decay: wd, bc1_inv: bc1, bc2_inv: bc2,
+            };
+            be.dispatch(&mut op).expect("adamw_resident dispatch");
+        }
+        let mut got = vec![0.0f32; n];
+        w_buf.copy_to_host(&mut got).unwrap();
+        assert_close(&got, &w, &format!("adamw w (n={n})"));
+        m_buf.copy_to_host(&mut got).unwrap();
+        assert_close(&got, &m, &format!("adamw m (n={n})"));
+        v_buf.copy_to_host(&mut got).unwrap();
+        assert_close(&got, &v, &format!("adamw v (n={n})"));
+    }
+}
