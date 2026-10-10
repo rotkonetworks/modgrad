@@ -267,6 +267,42 @@ mod tests {
         assert!(worst <= 1e-6, "differs from maze_spatial trace by {worst}");
     }
 
+    /// Same check on the shipped S2 checkpoint (best seed, s1) against the
+    /// trace the experiment exported from it (4 × 17s, 68 ticks).
+    #[test]
+    fn reproduces_maze_spatial_trace_s2() {
+        let runs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runs/maze_spatial_s2");
+        let (ck, fx) = (format!("{runs}/S2_spatial_11_s1.ckpt.json"), format!("{runs}/S2_s1_trace_17s.json"));
+        if !std::path::Path::new(&ck).exists() || !std::path::Path::new(&fx).exists() {
+            eprintln!("SKIP: S2 checkpoint or trace absent");
+            return;
+        }
+        let json = std::fs::read_to_string(&ck).unwrap();
+        let m = ConvMaze::from_bytes(&pack_conv_ckpt(&json).unwrap()).unwrap();
+        let fx: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&fx).unwrap()).unwrap();
+        let mut worst = 0.0f32;
+        let recs = fx.as_array().unwrap();
+        assert!(recs.len() >= 4);
+        for rec in recs {
+            let (side, open, s, g) = maze_of(rec);
+            let pp = rec["p_path"].as_array().unwrap();
+            let o = m.forward(side, &open, s, g, pp.len()).unwrap();
+            assert_eq!(o.most_certain_tick, rec["most_certain_tick"].as_u64().unwrap() as usize);
+            let want: Vec<u8> = rec["route"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u8).collect();
+            assert_eq!(o.routes[o.most_certain_tick], want);
+            assert_eq!(o.solved[o.most_certain_tick], rec["solved"].as_bool().unwrap());
+            let n = side * side;
+            for (key, got) in [("p_path", &o.p_path), ("activity", &o.activity)] {
+                for (t, row) in rec[key].as_array().unwrap().iter().enumerate() {
+                    for (i, v) in row.as_array().unwrap().iter().enumerate() {
+                        worst = worst.max((got[t * n + i] - v.as_f64().unwrap() as f32).abs());
+                    }
+                }
+            }
+        }
+        assert!(worst <= 1e-6, "differs from maze_spatial trace by {worst}");
+    }
+
     #[test]
     fn walk_follows_only_the_mask() {
         // 5×5 pixels = 2×2 cells, all open; mask marks right then down.
