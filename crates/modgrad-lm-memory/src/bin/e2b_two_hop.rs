@@ -19,6 +19,12 @@
 //!   the pooled std across sets; loses on the mirror; else no difference.
 //!   If ITER stays > 10 points below ORACLE, a learned recall loop (CTM bet)
 //!   has room to earn its place.
+//!
+//! STOPPED 2026-10-10 after set 0 (direction change, llm-memory.md §0c: text
+//! read is RAG, demoted to an oracle arm). Set 0: QA single 7/30, iter 8/30,
+//! oracle 30/30; fact recalled single 0/30, iter 0/30. Partial, one set, no
+//! verdict, but clear: token MaxSim finds nothing without a shared surface
+//! token, and query expansion doesn't bridge the hop.
 
 use std::path::PathBuf;
 
