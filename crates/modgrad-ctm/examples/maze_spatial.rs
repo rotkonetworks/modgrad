@@ -506,6 +506,206 @@ fn trace(ckpt: &str, out: &str, set: &str, n: usize, ticks: Option<usize>) {
     eprintln!("wrote {} mazes ({set}), {nt} ticks of p(on-path) + activity, to {out}", recs.len());
 }
 
+
+// ───────────────────────── B2: verifier-only self-improvement ─────────────────────────
+
+const PREREG_B2: &str = r#"
+PRE-REGISTRATION B2 — self-improvement of the spatial CTM from its own
+verified successes (2026-10-10, before any B2 run). B (route CTM, v1 starts)
+was FLAT (+8.4 ± 1.9 at 13×13, +2.3 ± 1.1 at 17×17) and stays as recorded.
+Starts: the 3 S2 checkpoints (S2_spatial_11 seeds 0,1,2; trained on 11×11 only).
+Sizes and fixed tick budget: 25×25 and 33×33, any distance ≥ 4, T = 40 ticks
+for decoding, training and evaluation (chosen from pilot S1 so the start
+rate is in the 20–70% band: S1 at T40 solved 65.7% at 25×25, 45.3% at 33×33).
+Held-out: the 25a/33a eval sets (300 mazes each). Unlabelled pool: 2,000
+mazes per size, any distance ≥ 4, disjoint from held-out by grid hash. No BFS
+on the pool, ever.
+Loop (as B): before optimizer step 0 and every 50 steps, decode the next 400
+pool mazes (rotating) at the most-certain tick: the greedy mask walk + 4
+stochastic walks (each step picks an unvisited neighbour with probability
+∝ min(p_gap, p_cell) among those with that value > 0.1). A walk that the
+maze rules verify becomes the maze's label as a per-pixel path mask (cells
+and gaps along the walked route), replacing an older label only if shorter.
+Optimizer steps: batch 16 uniformly from labelled pool mazes, random dihedral
+transform, per-pixel CE with the dual-tick selection at T = 40, AdamW lr
+1e-4 constant, clip 1.0, fresh optimizer state.
+Report: held-out walk-solve (primary) and mask-exact at steps 0, 50, 100,
+150, 250, 500, 1000; mean ± std over the 3 starts. Deviation from B: the run
+stops at 1,000 steps (B also went to 2,000) because a 33×33 step costs ~10×
+an 11×11 one; the decision step (1,000) is unchanged.
+Rule (per size): SELF-IMPROVES if solve@1000 − solve@0 > 10 points AND > 2×
+the std across starts of that difference; DEGRADES if the mirror; else FLAT.
+Also: native train-step and decode time at 1 and 4 threads at T = 40.
+"#;
+
+fn route_mask(m: &Maze, route: &[u8]) -> Vec<u8> {
+    let s = m.side();
+    let mut mask = vec![0u8; s * s];
+    let mut c = m.start;
+    mask[(2 * c.0 + 1) * s + 2 * c.1 + 1] = 1;
+    for &mv in route.iter().take_while(|&&x| x != WAIT) {
+        let (gy, gx) = ((2 * c.0 + 1) as i64 + DY[mv as usize], (2 * c.1 + 1) as i64 + DX[mv as usize]);
+        mask[gy as usize * s + gx as usize] = 1;
+        c = m.can_move(c, mv as usize).unwrap();
+        mask[(2 * c.0 + 1) * s + 2 * c.1 + 1] = 1;
+    }
+    mask
+}
+
+fn stochastic_walk(m: &Maze, p: &[f32], rng: &mut SimpleRng) -> Vec<u8> {
+    let (s, k) = (m.side(), m.k);
+    let mut c = m.start;
+    let mut seen = vec![false; k * k];
+    seen[c.0 * k + c.1] = true;
+    let mut r = Vec::new();
+    while c != m.goal && r.len() < k * k {
+        let mut cands: Vec<(f32, usize, (usize, usize))> = Vec::new();
+        for mv in 0..4 {
+            let (ny, nx) = (c.0 as i64 + DY[mv], c.1 as i64 + DX[mv]);
+            if ny < 0 || nx < 0 || ny >= k as i64 || nx >= k as i64 || seen[ny as usize * k + nx as usize] { continue; }
+            let gp = p[((2 * c.0 + 1) as i64 + DY[mv]) as usize * s + ((2 * c.1 + 1) as i64 + DX[mv]) as usize];
+            let cp = p[(2 * ny as usize + 1) * s + 2 * nx as usize + 1];
+            let q = gp.min(cp);
+            if q > 0.1 { cands.push((q, mv, (ny as usize, nx as usize))); }
+        }
+        if cands.is_empty() { break; }
+        let mut u = rng.next_f32() * cands.iter().map(|x| x.0).sum::<f32>();
+        let mut pick = cands[cands.len() - 1];
+        for x in &cands { if u < x.0 { pick = *x; break; } u -= x.0; }
+        r.push(pick.1 as u8); seen[pick.2 .0 * k + pick.2 .1] = true; c = pick.2;
+    }
+    r.push(WAIT);
+    r
+}
+
+#[derive(Serialize, Deserialize)]
+struct B2Result { ckpt: String, side: usize, ticks: usize, curve: Vec<(usize, EvalRes, usize)>, wall_s: f64, train_step_s: f64, decode_s_per_maze: f64 }
+
+fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, out: &str) {
+    let ck: Ckpt = serde_json::from_str(&std::fs::read_to_string(ckpt).unwrap()).unwrap();
+    let cfg = ck.cfg.clone();
+    let _ = c;
+    let (model, mut store) = build(&cfg, ck.seed);
+    store.load_named(&ck.params).unwrap();
+    let d = data(&cfg);
+    let set_name = format!("{}a", 2 * k + 1);
+    let held = d.evals.iter().find(|(n, _)| *n == set_name).expect("held-out set").1.clone();
+    let hh: HashSet<u64> = held.iter().map(|m| m.grid_hash()).collect();
+    let pool = gen_set(2000, k, 4, 100_000, 0xB2B2_0000 + k as u64, &hh);
+    let n = store.len();
+    let (mut mo, mut vo) = (vec![0.0f32; n], vec![0.0f32; n]);
+    let mut labels: Vec<Option<(usize, Vec<u8>)>> = vec![None; pool.len()];
+    let mut rng = SimpleRng::new(0xB2_5EED ^ ck.seed ^ ((k as u64) << 32));
+    let mut cursor = 0usize;
+    let marks = [0usize, 50, 100, 150, 250, 500, 1000];
+    let mut curve: Vec<(usize, EvalRes, usize)> = Vec::new();
+    let (mut train_s, mut dec_s, mut dec_n) = (0.0f64, 0.0f64, 0usize);
+    let t0 = Instant::now();
+    let mut step = 0usize;
+    let base = std::path::Path::new(ckpt).file_name().unwrap().to_str().unwrap().replace(".ckpt.json", "");
+    loop {
+        if marks.contains(&step) && curve.last().map_or(true, |x| x.0 != step) {
+            let r = evaluate(&model, &store, &held, &[nt]).remove(0).1;
+            let nl = labels.iter().filter(|x| x.is_some()).count();
+            eprintln!("B2 {base} {}x{}: step {step} solve {:.3} exact {:.3} labels {nl} ({:.0}s)", 2 * k + 1, 2 * k + 1, r.solve, r.exact, t0.elapsed().as_secs_f64());
+            curve.push((step, r, nl));
+            if step == 1000 { break; }
+        }
+        let empty = labels.iter().all(|x| x.is_none());
+        if step % 50 == 0 || empty {
+            let idx: Vec<usize> = (0..400).map(|j| (cursor + j) % pool.len()).collect();
+            cursor = (cursor + 400) % pool.len();
+            let td = Instant::now();
+            for ch in idx.chunks(32) {
+                let refs: Vec<&Maze> = ch.iter().map(|&i| &pool[i]).collect();
+                let pr = infer(&model, &store, &refs, nt);
+                for (b, &i) in ch.iter().enumerate() {
+                    let t = (0..nt).min_by(|&x, &y| entropy(&pr[x][b]).partial_cmp(&entropy(&pr[y][b])).unwrap()).unwrap();
+                    let p = &pr[t][b];
+                    let mut cands = vec![walk(&pool[i], p)];
+                    for _ in 0..4 { cands.push(stochastic_walk(&pool[i], p, &mut rng)); }
+                    if let Some((used, r)) = cands.iter().filter_map(|r| verify(&pool[i], r).map(|u| (u, r))).min_by_key(|x| x.0) {
+                        if labels[i].as_ref().map_or(true, |(u, _)| used < *u) { labels[i] = Some((used, route_mask(&pool[i], r))); }
+                    }
+                }
+            }
+            dec_s += td.elapsed().as_secs_f64(); dec_n += idx.len();
+            if labels.iter().all(|x| x.is_none()) { continue; }
+        }
+        let ts = Instant::now();
+        let have: Vec<usize> = (0..pool.len()).filter(|&i| labels[i].is_some()).collect();
+        let batch: Vec<(Maze, Vec<u8>)> = (0..16).map(|_| {
+            let i = have[rng.below(have.len())];
+            let g = rng.below(8);
+            // Transform the maze and its mask together: re-derive the mask from the transformed route.
+            let (_, route) = (labels[i].as_ref().unwrap().0, mask_route(&pool[i], &labels[i].as_ref().unwrap().1));
+            let (tm, tr) = dihedral(&pool[i], &route, g);
+            let mk = route_mask(&tm, &tr);
+            (tm, mk)
+        }).collect();
+        let parts: Vec<(Vec<f32>, f32)> = batch.par_chunks(4).map(|ch| {
+            let ms: Vec<&Maze> = ch.iter().map(|(m, _)| m).collect();
+            let ls: Vec<&Vec<u8>> = ch.iter().map(|(_, r)| r).collect();
+            shard_grad(&model, &store, &ms, &ls, 16, nt)
+        }).collect();
+        let mut g = vec![0.0f32; n];
+        for (pg, _) in &parts { for (a, b) in g.iter_mut().zip(pg) { *a += b; } }
+        let norm = g.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let scale = if norm > 1.0 { 1.0 / norm } else { 1.0 };
+        let (c1, c2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
+        adamw_update(&mut store.data, &g, &mut mo, &mut vo, 1e-4, 0.9, 0.999, 1e-8, 0.0, c1, c2, scale);
+        train_s += ts.elapsed().as_secs_f64();
+        step += 1;
+    }
+    let res = B2Result { ckpt: ckpt.into(), side: 2 * k + 1, ticks: nt, curve, wall_s: t0.elapsed().as_secs_f64(), train_step_s: train_s / 1000.0, decode_s_per_maze: dec_s / dec_n.max(1) as f64 };
+    std::fs::write(format!("{out}/b2_{base}_{}.json", 2 * k + 1), serde_json::to_string_pretty(&res).unwrap()).unwrap();
+}
+
+/// Recover the route (moves) from a path mask that is a simple path from start to goal.
+fn mask_route(m: &Maze, mask: &[u8]) -> Vec<u8> {
+    let (s, k) = (m.side(), m.k);
+    let mut c = m.start;
+    let mut prev: Option<(usize, usize)> = None;
+    let mut r = Vec::new();
+    while c != m.goal {
+        let mv = (0..4).find(|&mv| {
+            let (ny, nx) = (c.0 as i64 + DY[mv], c.1 as i64 + DX[mv]);
+            if ny < 0 || nx < 0 || ny >= k as i64 || nx >= k as i64 { return false; }
+            let n = (ny as usize, nx as usize);
+            Some(n) != prev && mask[((2 * c.0 + 1) as i64 + DY[mv]) as usize * s + ((2 * c.1 + 1) as i64 + DX[mv]) as usize] == 1
+        }).expect("label mask is a path");
+        prev = Some(c);
+        c = m.can_move(c, mv).expect("label path is wall-free");
+        r.push(mv as u8);
+    }
+    r.push(WAIT);
+    r
+}
+
+fn b2_report(dir: &str) {
+    let rs: Vec<B2Result> = std::fs::read_dir(dir).unwrap().filter_map(|e| {
+        let p = e.ok()?.path();
+        let nm = p.file_name()?.to_str()?.to_string();
+        if nm.starts_with("b2_") && nm.ends_with(".json") { serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok() } else { None }
+    }).collect();
+    let stat = |v: &[f64]| { let m = v.iter().sum::<f64>() / v.len() as f64; let s = if v.len() > 1 { (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len() - 1) as f64).sqrt() } else { 0.0 }; (m, s) };
+    let mut sides: Vec<usize> = rs.iter().map(|r| r.side).collect(); sides.sort(); sides.dedup();
+    for side in sides {
+        let v: Vec<&B2Result> = rs.iter().filter(|r| r.side == side).collect();
+        println!("\n### {side}x{side} any distance, T = {} ({} starts)\n| step | walk-solve % | mask-exact % | self-labels |\n|---|---|---|---|", v[0].ticks, v.len());
+        for i in 0..v[0].curve.len() {
+            let (m, s) = stat(&v.iter().map(|r| 100.0 * r.curve[i].1.solve).collect::<Vec<_>>());
+            let (em, es) = stat(&v.iter().map(|r| 100.0 * r.curve[i].1.exact).collect::<Vec<_>>());
+            println!("| {} | {m:.1} ± {s:.1} | {em:.1} ± {es:.1} | {} |", v[0].curve[i].0, v.iter().map(|r| r.curve[i].2.to_string()).collect::<Vec<_>>().join("/"));
+        }
+        let i1000 = v[0].curve.iter().position(|x| x.0 == 1000).unwrap();
+        let (dm, ds) = stat(&v.iter().map(|r| 100.0 * (r.curve[i1000].1.solve - r.curve[0].1.solve)).collect::<Vec<_>>());
+        let verdict = if dm > 10.0 && dm > 2.0 * ds { "SELF-IMPROVES" } else if -dm > 10.0 && -dm > 2.0 * ds { "DEGRADES" } else { "FLAT" };
+        println!("solve@1000 − solve@0 = {dm:.1} ± {ds:.1} → {verdict}; train step {:.3}s, decode {:.4}s/maze (4 threads)",
+            v.iter().map(|r| r.train_step_s).sum::<f64>() / v.len() as f64, v.iter().map(|r| r.decode_s_per_maze).sum::<f64>() / v.len() as f64);
+    }
+}
+
 fn steptime(c: &Cfg) {
     let d = data(c);
     let (model, store) = build(c, 0);
@@ -541,6 +741,13 @@ fn main() {
         }
         Some("report") => report(a.get(2).expect("dir")),
         Some("steptime") => steptime(&c),
+        Some("selfimprove") => {
+            let out = arg("--out").unwrap_or("runs".into());
+            std::fs::create_dir_all(&out).unwrap();
+            std::fs::write(format!("{out}/PREREG_B2.txt"), PREREG_B2).unwrap();
+            self_improve(&c, &arg("--ckpt").expect("--ckpt"), arg("--k").expect("--k").parse().unwrap(), arg("--ticks").map(|x| x.parse().unwrap()).unwrap_or(40), &out)
+        }
+        Some("b2-report") => b2_report(a.get(2).expect("dir")),
         Some("trace") => trace(a.get(2).expect("ckpt"), a.get(3).expect("out"), a.get(4).map(|s| s.as_str()).unwrap_or("11s"), a.get(5).and_then(|x| x.parse().ok()).unwrap_or(4), a.get(6).and_then(|x| x.parse().ok())),
         _ => eprintln!("usage: maze_spatial run --seed S --out DIR | report DIR | steptime | trace CKPT OUT.json [SET] [N] [TICKS]"),
     }
