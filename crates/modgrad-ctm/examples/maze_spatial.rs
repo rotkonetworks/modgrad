@@ -509,6 +509,38 @@ fn trace(ckpt: &str, out: &str, set: &str, n: usize, ticks: Option<usize>) {
 
 // ───────────────────────── B2: verifier-only self-improvement ─────────────────────────
 
+const PREREG_B3: &str = r#"
+PRE-REGISTRATION B3 (2026-10-11, before any B3 run). It replaces B2, which
+was STOPPED EARLY with no verdict: fine-tuning at T=40 was below the ticks
+25×25 paths need (runs/maze_spatial_b2/STOPPED.md).
+Question: does the oracle-free verifier signal improve the spatial CTM beyond
+its trained regime (trained on 11×11 only)?
+Starts: the 3 S2 checkpoints (S2_spatial_11 s0, s1, s2).
+Size: 41×41, any distance ≥ 4. Its start rate at 4·side ticks (s0) is 70.3%,
+in or at the edge of the 20–70% band; 33×33 (77–80%) and 25×25 (89%) are
+above the band.
+Ticks: decode and eval at T = 164 (4·side). Training ticks per step are
+uniform in [82, 164] = [2·side, 4·side]. Justification: the 25×25 pilot with
+K∈[2s,4s] went 89.3 → 94.0 → 94.3 → 92.3 with no dip, against a dip to 39.0
+with K∈[20,4s] (runs/maze_spatial_b3_pilot/PILOTS.md).
+Held-out: the 41a set (300 mazes). Pool: 2,000 41×41 mazes, any distance,
+disjoint from held-out by grid hash; no BFS on the pool.
+Loop and labels: as B2. Every 50 steps (and before step 0), decode 400 pool
+mazes: the greedy mask walk + 4 stochastic walks, at the most-certain tick
+within T. A verified walk becomes a per-pixel path-mask label, replaced only
+by a shorter one. Optimizer steps: batch 16, dihedral transforms, per-pixel
+CE with dual-tick selection, AdamW lr 1e-4 constant, clip 1.0, fresh state,
+1 maze per gradient shard (memory).
+Report: walk-solve (primary) and mask-exact at steps 0, 50, 100, 150, 250;
+mean ± std over the 3 starts.
+DEVIATION from B/B2 (cost): the run stops at 250 steps and the rule is
+evaluated at 250 instead of 1000. At 41×41 a training step costs ~13–15 s at
+4 threads (49 s single-thread; one maze at 164 ticks peaks at 5.6 GB), so
+1,000 steps × 3 starts would take ~12 h or more.
+Rule: SELF-IMPROVES if solve@250 − solve@0 > 10 points AND > 2× the std
+across starts of that difference; DEGRADES on the mirror; otherwise FLAT.
+"#;
+
 const PREREG_B2: &str = r#"
 PRE-REGISTRATION B2 — self-improvement of the spatial CTM from its own
 verified successes (2026-10-10, before any B2 run). B (route CTM, v1 starts)
@@ -646,7 +678,10 @@ fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, train_lo: usize, train
             let mk = route_mask(&tm, &tr);
             (tm, mk)
         }).collect();
-        let parts: Vec<(Vec<f32>, f32)> = batch.par_chunks(4).map(|ch| {
+        // Mazes per shard (B2: 4). Big boards use 1 to bound the live tapes
+        // (one 41×41 maze at 164 ticks peaks at ~5.6 GB).
+        let per: usize = get(&BTreeMap::new(), "SHARD_MAZES", 4usize);
+        let parts: Vec<(Vec<f32>, f32)> = batch.par_chunks(per).map(|ch| {
             let ms: Vec<&Maze> = ch.iter().map(|(m, _)| m).collect();
             let ls: Vec<&Vec<u8>> = ch.iter().map(|(_, r)| r).collect();
             shard_grad(&model, &store, &ms, &ls, 16, tk)
@@ -689,7 +724,7 @@ fn b2_report(dir: &str) {
     let rs: Vec<B2Result> = std::fs::read_dir(dir).unwrap().filter_map(|e| {
         let p = e.ok()?.path();
         let nm = p.file_name()?.to_str()?.to_string();
-        if nm.starts_with("b2_") && nm.ends_with(".json") { serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok() } else { None }
+        if (nm.starts_with("b2_") || nm.starts_with("B3_")) && nm.ends_with(".json") { serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok() } else { None }
     }).collect();
     let stat = |v: &[f64]| { let m = v.iter().sum::<f64>() / v.len() as f64; let s = if v.len() > 1 { (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len() - 1) as f64).sqrt() } else { 0.0 }; (m, s) };
     let mut sides: Vec<usize> = rs.iter().map(|r| r.side).collect(); sides.sort(); sides.dedup();
@@ -701,10 +736,10 @@ fn b2_report(dir: &str) {
             let (em, es) = stat(&v.iter().map(|r| 100.0 * r.curve[i].1.exact).collect::<Vec<_>>());
             println!("| {} | {m:.1} ± {s:.1} | {em:.1} ± {es:.1} | {} |", v[0].curve[i].0, v.iter().map(|r| r.curve[i].2.to_string()).collect::<Vec<_>>().join("/"));
         }
-        let i1000 = v[0].curve.iter().position(|x| x.0 == 1000).unwrap();
+        let i1000 = v[0].curve.len() - 1; // decision at the last pre-registered step (B2: 1000, B3: 250)
         let (dm, ds) = stat(&v.iter().map(|r| 100.0 * (r.curve[i1000].1.solve - r.curve[0].1.solve)).collect::<Vec<_>>());
         let verdict = if dm > 10.0 && dm > 2.0 * ds { "SELF-IMPROVES" } else if -dm > 10.0 && -dm > 2.0 * ds { "DEGRADES" } else { "FLAT" };
-        println!("solve@1000 − solve@0 = {dm:.1} ± {ds:.1} → {verdict}; train step {:.3}s, decode {:.4}s/maze (4 threads)",
+        println!("solve@{} − solve@0 = {dm:.1} ± {ds:.1} → {verdict}; train step {:.3}s, decode {:.4}s/maze (4 threads)", v[0].curve[i1000].0,
             v.iter().map(|r| r.train_step_s).sum::<f64>() / v.len() as f64, v.iter().map(|r| r.decode_s_per_maze).sum::<f64>() / v.len() as f64);
     }
 }
@@ -754,6 +789,7 @@ fn main() {
             let last: usize = arg("--last").map(|x| x.parse().unwrap()).unwrap_or(1000);
             let tag = arg("--tag").unwrap_or("b2".into());
             if tag == "b2" { std::fs::write(format!("{out}/PREREG_B2.txt"), PREREG_B2).unwrap(); }
+            if tag == "B3" { std::fs::write(format!("{out}/PREREG_B3.txt"), PREREG_B3).unwrap(); }
             self_improve(&c, &arg("--ckpt").expect("--ckpt"), k, nt, lo, hi, last, &tag, &out)
         }
         Some("b2-report") => b2_report(a.get(2).expect("dir")),
