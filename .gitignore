@@ -100,3 +100,7 @@ benchmarks/**/*.pkl
 
 # Downloaded engine binaries (e.g. Stockfish for modgrad-chess); never commit
 /tools/
+
+# maze_label_fraction checkpoints (results JSON are committed)
+runs/**/*.ckpt.json
+runs/**/stderr.log
