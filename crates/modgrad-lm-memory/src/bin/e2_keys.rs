@@ -12,6 +12,12 @@
 //!   QA accuracy with TextRead on the top-3 (E1 protocol) for each retriever.
 //! - Decision: LATE wins if mean recall@3 − POOLED's > 10 points and > 2× the
 //!   pooled std across sets; loses on the mirror; otherwise no difference.
+//!
+//! RESULT 2026-10-10: POOLED recall@1 15.6, @3 22.2, QA 40.0; LATE recall@1
+//! 94.4, @3 97.8, QA 97.8 (± ~2) → LATE WINS (+75.6, pooled std 3.0).
+//! Caveat: questions share the person's name with the statement, so this
+//! shows lexical-entity matching works; a no-shared-token (descriptor,
+//! two-hop) split is the real test (E2b).
 
 use std::path::PathBuf;
 
