@@ -1,0 +1,504 @@
+//! Maze CTM with a SPATIAL readout (cmm::ConvCtm): the Ctm block runs on the
+//! pixel lattice and every pixel outputs on-path / off-path from its own
+//! synchronisation. Lever 6 of the "decent maze" push: is the fixed-length
+//! route squeezed through one global sync vector the bottleneck?
+//!
+//!   cargo build --release -p modgrad-ctm --example maze_spatial
+//!   CFG=<name> RAYON_NUM_THREADS=4 target/release/examples/maze_spatial run --seed S --out DIR
+//!   target/release/examples/maze_spatial report DIR
+//!   target/release/examples/maze_spatial trace CKPT OUT.json SET [N] [TICKS]
+//!
+//! Configurations are pre-registered in `PREREGS` before their 3-seed runs;
+//! `run` refuses an unregistered CFG unless PILOT=1.
+//!
+//! Metrics on held-out mazes (prediction at the most-certain tick within the
+//! tick budget; no solver, no fallback):
+//!   - mask exact: the thresholded (p > 0.5) path mask equals the BFS path
+//!     mask on every pixel (the DeepThinking comparator's metric);
+//!   - walk solve: the route obtained by walking the predicted mask from the
+//!     start (each move to the unvisited neighbouring cell whose gap and cell
+//!     pixels have the highest min-probability > 0.5; stop when none) reaches
+//!     the goal without a wall hit under the maze verifier. The walk reads only
+//!     the model's mask, never the walls; a wrong mask fails verification.
+
+use std::collections::{BTreeMap, HashSet};
+use std::io::Write as _;
+use std::time::Instant;
+
+use modgrad_autograd::{Eager, Ops, Tape, Tensor};
+use modgrad_compute::neuron::SimpleRng;
+use modgrad_ctm::cmm::{ConvCtm, ConvCtmConfig, CtmCoreConfig, ParamStore};
+use modgrad_ctm::maze::*;
+use modgrad_traits::optim::{adam_bias_correction, adamw_update};
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+/// (name, preset "KEY=VAL ...", pre-registration text)
+const PREREGS: &[(&str, &str, &str)] = &[];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Cfg {
+    name: String,
+    train_ks: Vec<usize>,
+    /// Training endpoint distance range [d_min, d_max] for sizes other than
+    /// 11×11 (11×11 uses the v1 pool, [4,16]).
+    d_min: usize,
+    d_max: usize,
+    ticks_min: usize,
+    ticks_max: usize,
+    eval_ticks: Vec<usize>,
+    n_train_per_size: usize,
+    n_test: usize,
+    batch: usize,
+    steps: usize,
+    lr: f32,
+    warmup: usize,
+    clip: f32,
+    backbone: Vec<usize>,
+    z_conv: usize,
+    d: usize,
+    m_s: usize,
+    nlm_hidden: usize,
+    n_sync: usize,
+}
+
+fn preset_map() -> BTreeMap<String, String> {
+    let name = std::env::var("CFG").unwrap_or_default();
+    let mut m = BTreeMap::new();
+    if let Some((_, p, _)) = PREREGS.iter().find(|(n, _, _)| *n == name) {
+        for kv in p.split_whitespace() { let (k, v) = kv.split_once('=').unwrap(); m.insert(k.into(), v.into()); }
+    }
+    m
+}
+fn get<T: std::str::FromStr>(pm: &BTreeMap<String, String>, k: &str, d: T) -> T {
+    std::env::var(k).ok().or_else(|| pm.get(k).cloned()).and_then(|v| v.parse().ok()).unwrap_or(d)
+}
+fn list(pm: &BTreeMap<String, String>, k: &str, d: &str) -> Vec<usize> {
+    let s: String = get(pm, k, d.to_string());
+    s.split(',').map(|x| x.trim().parse().unwrap()).collect()
+}
+
+impl Cfg {
+    fn load() -> Self {
+        let pm = preset_map();
+        let ticks_max = get(&pm, "TICKS_MAX", 40);
+        Cfg {
+            name: std::env::var("CFG").unwrap_or_else(|_| "pilot".into()),
+            train_ks: list(&pm, "TRAIN_KS", "5"),
+            d_min: get(&pm, "D_MIN", 4),
+            d_max: get(&pm, "D_MAX", 16),
+            ticks_min: get(&pm, "TICKS_MIN", ticks_max),
+            ticks_max,
+            eval_ticks: list(&pm, "EVAL_TICKS", "40,80"),
+            n_train_per_size: get(&pm, "N_TRAIN", 10_000),
+            n_test: get(&pm, "N_TEST", 1000),
+            batch: get(&pm, "BATCH", 16),
+            steps: get(&pm, "STEPS", 10_000),
+            lr: get(&pm, "LR", 1e-3),
+            warmup: get(&pm, "WARMUP", 200),
+            clip: get(&pm, "CLIP", 1.0),
+            backbone: list(&pm, "BACKBONE", "32,32"),
+            z_conv: get(&pm, "Z_CONV", 32),
+            d: get(&pm, "D", 32),
+            m_s: get(&pm, "M_S", 4),
+            nlm_hidden: get(&pm, "NLM_HIDDEN", 4),
+            n_sync: get(&pm, "N_SYNC", 32),
+        }
+    }
+    fn model_cfg(&self) -> ConvCtmConfig {
+        let c = *self.backbone.last().unwrap();
+        ConvCtmConfig {
+            c_in: 3, backbone: self.backbone.clone(), z_conv: self.z_conv,
+            core: CtmCoreConfig { d_in: c + self.z_conv, d: self.d, m_s: self.m_s, nlm_hidden: self.nlm_hidden, n_sync: self.n_sync, out_dims: 2 },
+        }
+    }
+}
+
+// ───────────────────────── data ─────────────────────────
+
+/// Eval sets. "11s"/"17s" are EXACTLY the v1 sets (the target's, shared with
+/// the DT comparator); "13s"/"15s"/"21s" are maze_scale's; "Na" = any distance
+/// ≥ 4 at N×N (new seeds).
+fn eval_specs() -> Vec<(String, usize, usize, u64)> {
+    let mut v = vec![("11s".to_string(), 5, 16, 0x7E57_0002u64), ("17s".to_string(), 8, 16, 0x00D0_0003)];
+    for (i, &k) in [6usize, 7, 10].iter().enumerate() { v.push((format!("{}s", 2 * k + 1), k, 16, 0xE7A1_5E70 + i as u64)); }
+    for (i, &k) in [8usize, 12, 16].iter().enumerate() { v.push((format!("{}a", 2 * k + 1), k, 100_000, 0xA11D_0000 + i as u64)); }
+    v
+}
+
+struct Data { train: BTreeMap<usize, Vec<Maze>>, evals: Vec<(String, Vec<Maze>)> }
+
+fn data(c: &Cfg) -> Data {
+    let t0 = Instant::now();
+    let v1 = gen_set(10_000, 5, 4, 16, 0x7EA1_0001, &HashSet::new());
+    let mut ex: BTreeMap<usize, HashSet<u64>> = BTreeMap::new();
+    ex.insert(5, v1.iter().map(|m| m.grid_hash()).collect());
+    let mut evals = Vec::new();
+    for (name, k, dmax, seed) in eval_specs() {
+        let excl = if name == "17s" { HashSet::new() } else { ex.get(&k).cloned().unwrap_or_default() };
+        let n = if k >= 12 { c.n_test.min(300) } else { c.n_test };
+        let set = gen_set(n, k, 4, dmax, seed, &excl);
+        ex.entry(k).or_default().extend(set.iter().map(|m| m.grid_hash()));
+        evals.push((name, set));
+    }
+    let mut train = BTreeMap::new();
+    for &k in &c.train_ks {
+        let set = if k == 5 { v1.clone() } else {
+            let ev = ex.get(&k).cloned().unwrap_or_default();
+            gen_set(c.n_train_per_size, k, c.d_min, c.d_max, 0x7EA1_5CA1 + k as u64, &ev)
+        };
+        let h: HashSet<u64> = set.iter().map(|m| m.grid_hash()).collect();
+        for (nm, es) in &evals { if es[0].k == k { assert!(es.iter().all(|m| !h.contains(&m.grid_hash())), "train {k} overlaps {nm}"); } }
+        train.insert(k, set);
+    }
+    eprintln!("data: train sizes {:?}, eval {:?}; distinct + disjoint asserted, {:.1}s",
+        c.train_ks.iter().map(|k| 2 * k + 1).collect::<Vec<_>>(), evals.iter().map(|(n, s)| format!("{n}({})", s.len())).collect::<Vec<_>>(), t0.elapsed().as_secs_f32());
+    Data { train, evals }
+}
+
+/// BFS path mask over pixels (start/goal cells, gaps and cells on the path).
+fn path_mask(m: &Maze) -> Vec<u8> {
+    let s = m.side();
+    let mut mask = vec![0u8; s * s];
+    let mut c = m.start;
+    mask[(2 * c.0 + 1) * s + 2 * c.1 + 1] = 1;
+    let route = bfs_route(m, 100_000);
+    for &mv in route.iter().take_while(|&&x| x != WAIT) {
+        let (gy, gx) = ((2 * c.0 + 1) as i64 + DY[mv as usize], (2 * c.1 + 1) as i64 + DX[mv as usize]);
+        mask[gy as usize * s + gx as usize] = 1;
+        c = m.can_move(c, mv as usize).unwrap();
+        mask[(2 * c.0 + 1) * s + 2 * c.1 + 1] = 1;
+    }
+    mask
+}
+
+/// Walk the predicted mask from the start (reads only `p`, not the walls).
+fn walk(m: &Maze, p: &[f32]) -> Vec<u8> {
+    let (s, k) = (m.side(), m.k);
+    let mut c = m.start;
+    let mut seen = vec![false; k * k];
+    seen[c.0 * k + c.1] = true;
+    let mut r = Vec::new();
+    while c != m.goal && r.len() < k * k {
+        let mut best: Option<(f32, usize, (usize, usize))> = None;
+        for mv in 0..4 {
+            let (ny, nx) = (c.0 as i64 + DY[mv], c.1 as i64 + DX[mv]);
+            if ny < 0 || nx < 0 || ny >= k as i64 || nx >= k as i64 || seen[ny as usize * k + nx as usize] { continue; }
+            let gp = p[((2 * c.0 + 1) as i64 + DY[mv]) as usize * s + ((2 * c.1 + 1) as i64 + DX[mv]) as usize];
+            let cp = p[(2 * ny as usize + 1) * s + 2 * nx as usize + 1];
+            let q = gp.min(cp);
+            if q > 0.5 && best.map_or(true, |b| q > b.0) { best = Some((q, mv, (ny as usize, nx as usize))); }
+        }
+        match best { None => break, Some((_, mv, n)) => { r.push(mv as u8); seen[n.0 * k + n.1] = true; c = n; } }
+    }
+    r.push(WAIT);
+    r
+}
+
+// ───────────────────────── model I/O ─────────────────────────
+
+fn images(mazes: &[&Maze]) -> (Vec<f32>, usize) {
+    let s = mazes[0].side();
+    let mut v = Vec::with_capacity(mazes.len() * s * s * 3);
+    for m in mazes { assert_eq!(m.side(), s); v.extend(m.image(false)); }
+    (v, s)
+}
+
+/// p(on-path) per tick per pixel: `[tick][maze][pixel]`.
+fn infer(model: &ConvCtm, store: &ParamStore, mazes: &[&Maze], ticks: usize) -> Vec<Vec<Vec<f32>>> {
+    let s = mazes[0].side();
+    let parts: Vec<Vec<Vec<Vec<f32>>>> = mazes.par_chunks(4).map(|ms| {
+        let (img, _) = images(ms);
+        let mut e = Eager;
+        let p = store.lift(&mut e);
+        let x = e.constant(Tensor::from_slice(&img, ms.len() * s * s, 3));
+        let ys = model.forward(&mut e, &p, &x, ms.len(), s, s, ticks, None);
+        (0..ms.len()).map(|b| ys.iter().map(|y| (0..s * s).map(|i| { let r = &y.data[(b * s * s + i) * 2..(b * s * s + i) * 2 + 2]; 1.0 / (1.0 + (r[0] - r[1]).exp()) }).collect()).collect()).collect()
+    }).collect();
+    let per_maze: Vec<Vec<Vec<f32>>> = parts.into_iter().flatten().collect();
+    (0..ticks).map(|t| per_maze.iter().map(|m| m[t].clone()).collect()).collect()
+}
+
+fn entropy(p: &[f32]) -> f32 {
+    p.iter().map(|&q| { let q = q.clamp(1e-7, 1.0 - 1e-7); -(q * q.ln() + (1.0 - q) * (1.0 - q).ln()) }).sum::<f32>() / p.len() as f32
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+struct EvalRes { n: usize, solve: f64, exact: f64, mean_tick: f64 }
+
+fn evaluate(model: &ConvCtm, store: &ParamStore, set: &[Maze], budgets: &[usize]) -> Vec<(usize, EvalRes)> {
+    let refs: Vec<&Maze> = set.iter().collect();
+    let tmax = *budgets.iter().max().unwrap();
+    // Chunk to bound memory on big boards.
+    let mut probs: Vec<Vec<Vec<f32>>> = vec![Vec::new(); tmax];
+    for ch in refs.chunks(64) { let p = infer(model, store, ch, tmax); for t in 0..tmax { probs[t].extend(p[t].iter().cloned()); } }
+    let masks: Vec<Vec<u8>> = set.iter().map(path_mask).collect();
+    budgets.iter().map(|&tb| {
+        let (mut solve, mut exact, mut tick) = (0usize, 0usize, 0.0f64);
+        for (b, m) in set.iter().enumerate() {
+            let t = (0..tb).min_by(|&i, &j| entropy(&probs[i][b]).partial_cmp(&entropy(&probs[j][b])).unwrap()).unwrap();
+            tick += t as f64;
+            let p = &probs[t][b];
+            if verify(m, &walk(m, p)).is_some() { solve += 1; }
+            if p.iter().zip(&masks[b]).all(|(q, &y)| (*q > 0.5) == (y == 1)) { exact += 1; }
+        }
+        let n = set.len();
+        (tb, EvalRes { n, solve: solve as f64 / n as f64, exact: exact as f64 / n as f64, mean_tick: tick / n as f64 })
+    }).collect()
+}
+
+// ───────────────────────── training ─────────────────────────
+
+/// Per sample: per-tick mean pixel CE; the paper's dual-tick selection
+/// (min-CE tick + most-certain tick); gradient via the surrogate Σ_t
+/// sum(logits_t ⊙ G_t).
+fn shard_grad(model: &ConvCtm, store: &ParamStore, mazes: &[&Maze], masks: &[&Vec<u8>], global_batch: usize, nt: usize) -> (Vec<f32>, f32) {
+    let nb = mazes.len();
+    let (img, s) = images(mazes);
+    let np = s * s;
+    let mut t = Tape::new();
+    let leaves = store.lift_tape(&mut t);
+    let x = t.constant(Tensor::from_slice(&img, nb * np, 3));
+    let ys = model.forward(&mut t, &leaves, &x, nb, s, s, nt, None);
+    let mut g: Vec<Vec<f32>> = (0..nt).map(|_| vec![0.0f32; nb * np * 2]).collect();
+    let mut loss = 0.0f32;
+    for b in 0..nb {
+        let mut ce = vec![0.0f32; nt];
+        let mut ent = vec![0.0f32; nt];
+        for ti in 0..nt {
+            let y = &t.vals[ys[ti].0].data;
+            for i in 0..np {
+                let r = &y[(b * np + i) * 2..(b * np + i) * 2 + 2];
+                let m = r[0].max(r[1]);
+                let lse = m + ((r[0] - m).exp() + (r[1] - m).exp()).ln();
+                let (l0, l1) = (r[0] - lse, r[1] - lse);
+                ce[ti] -= if masks[b][i] == 1 { l1 } else { l0 };
+                ent[ti] -= l0.exp() * l0 + l1.exp() * l1;
+            }
+            ce[ti] /= np as f32; ent[ti] /= np as f32;
+        }
+        let t1 = (0..nt).min_by(|&i, &j| ce[i].partial_cmp(&ce[j]).unwrap()).unwrap();
+        let t2 = (0..nt).min_by(|&i, &j| ent[i].partial_cmp(&ent[j]).unwrap()).unwrap();
+        loss += 0.5 * (ce[t1] + ce[t2]);
+        let w = 0.5 / (np as f32 * global_batch as f32);
+        for &ti in &[t1, t2] {
+            let y = &t.vals[ys[ti].0].data;
+            for i in 0..np {
+                let r = &y[(b * np + i) * 2..(b * np + i) * 2 + 2];
+                let p1 = 1.0 / (1.0 + (r[0] - r[1]).exp());
+                let tgt = masks[b][i] as f32;
+                g[ti][(b * np + i) * 2] += w * ((1.0 - p1) - (1.0 - tgt));
+                g[ti][(b * np + i) * 2 + 1] += w * (p1 - tgt);
+            }
+        }
+    }
+    let mut root = None;
+    for ti in 0..nt {
+        let gc = t.constant(Tensor::from_slice(&g[ti], nb * np, 2));
+        let pr = t.mul(ys[ti], gc);
+        let sm = t.sum(pr);
+        root = Some(match root { None => sm, Some(a) => t.add(a, sm) });
+    }
+    let grads = t.backward(root.unwrap());
+    (store.collect_grads(&grads, &leaves), loss)
+}
+
+fn lr_at(c: &Cfg, step: usize) -> f32 {
+    if step < c.warmup { return c.lr * (step + 1) as f32 / c.warmup as f32; }
+    let p = (step - c.warmup) as f32 / (c.steps - c.warmup).max(1) as f32;
+    c.lr * 0.5 * (1.0 + (std::f32::consts::PI * p).cos())
+}
+
+fn build(c: &Cfg, seed: u64) -> (ConvCtm, ParamStore) {
+    let mut rng = SimpleRng::new(0x5BA7 ^ seed.wrapping_mul(0x9E3779B97F4A7C15));
+    let mut store = ParamStore::new();
+    let m = ConvCtm::build(c.model_cfg(), &mut store, &mut rng);
+    (m, store)
+}
+
+#[derive(Serialize, Deserialize)]
+struct Ckpt { cfg: Cfg, seed: u64, step: usize, params: Vec<(String, Vec<f32>)> }
+
+#[derive(Serialize, Deserialize)]
+struct RunResult { cfg: String, seed: u64, params: usize, steps: usize, wall_s: f64, step_s: f64, evals: BTreeMap<String, Vec<(usize, EvalRes)>>, curve: Vec<(usize, f64, f64)> }
+
+fn save_ckpt(c: &Cfg, seed: u64, step: usize, store: &ParamStore, path: &str) {
+    let ck = Ckpt { cfg: c.clone(), seed, step, params: store.to_named() };
+    let tmp = format!("{path}.tmp");
+    std::fs::write(&tmp, serde_json::to_string(&ck).unwrap()).unwrap();
+    std::fs::rename(&tmp, path).unwrap();
+}
+
+fn run(c: &Cfg, seed: u64, out_dir: &str) {
+    let d = data(c);
+    let masks: BTreeMap<usize, Vec<Vec<u8>>> = d.train.iter().map(|(k, v)| (*k, v.iter().map(path_mask).collect())).collect();
+    let (model, mut store) = build(c, seed);
+    let n = store.len();
+    let tag = format!("{}_s{seed}", c.name);
+    let mut logf = std::fs::OpenOptions::new().create(true).append(true).open(format!("{out_dir}/{tag}.log")).unwrap();
+    let _ = writeln!(logf, "{c:?}\nparams {n}");
+    eprintln!("{tag}: params {n}");
+    let (mut mo, mut vo) = (vec![0.0f32; n], vec![0.0f32; n]);
+    let mut brng = SimpleRng::new(0xBA7C_0000 + seed);
+    let probes: Vec<(String, Vec<Maze>)> = ["11s", "17s"].iter().map(|nm| (nm.to_string(), d.evals.iter().find(|(x, _)| x == nm).unwrap().1[..128].to_vec())).collect();
+    let every: usize = get(&BTreeMap::new(), "LOG_EVERY", 1000usize);
+    let shards: usize = get(&BTreeMap::new(), "SHARDS", 4usize);
+    let probe_ticks = *c.eval_ticks.iter().max().unwrap();
+    let mut curve = Vec::new();
+    let t0 = Instant::now();
+    let mut train_s = 0.0;
+    let (mut acc_loss, mut acc_n) = (0.0f32, 0usize);
+    for step in 0..c.steps {
+        let ts = Instant::now();
+        let k = c.train_ks[brng.below(c.train_ks.len())];
+        let nt = c.ticks_min + brng.below(c.ticks_max - c.ticks_min + 1);
+        let pool = &d.train[&k];
+        let batch: Vec<(Maze, Vec<u8>)> = (0..c.batch).map(|_| {
+            let i = brng.below(pool.len());
+            let (m, _) = dihedral(&pool[i], &[], brng.below(8));
+            let mk = path_mask(&m);
+            debug_assert_eq!(mk.iter().map(|&x| x as usize).sum::<usize>(), masks[&k][i].iter().map(|&x| x as usize).sum::<usize>());
+            (m, mk)
+        }).collect();
+        let per = c.batch.div_ceil(shards);
+        let parts: Vec<(Vec<f32>, f32)> = batch.par_chunks(per).map(|ch| {
+            let ms: Vec<&Maze> = ch.iter().map(|(m, _)| m).collect();
+            let ls: Vec<&Vec<u8>> = ch.iter().map(|(_, r)| r).collect();
+            shard_grad(&model, &store, &ms, &ls, c.batch, nt)
+        }).collect();
+        let mut g = vec![0.0f32; n];
+        for (pg, l) in &parts { for (a, b) in g.iter_mut().zip(pg) { *a += b; } acc_loss += l; }
+        acc_n += c.batch;
+        let norm = g.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let scale = if norm > c.clip { c.clip / norm } else { 1.0 };
+        let (c1, c2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
+        adamw_update(&mut store.data, &g, &mut mo, &mut vo, lr_at(c, step), 0.9, 0.999, 1e-8, 0.0, c1, c2, scale);
+        train_s += ts.elapsed().as_secs_f64();
+        if (step + 1) % every == 0 || step + 1 == c.steps {
+            let mut line = format!("step {} loss {:.4} gnorm {:.3} lr {:.2e} |", step + 1, acc_loss / acc_n as f32, norm, lr_at(c, step));
+            let mut pv = [0.0; 2];
+            for (i, (nm, ps)) in probes.iter().enumerate() {
+                let r = evaluate(&model, &store, ps, &[probe_ticks]).remove(0).1;
+                pv[i] = r.solve;
+                line += &format!(" {nm} solve {:.3} exact {:.3} t{:.0}", r.solve, r.exact, r.mean_tick);
+            }
+            curve.push((step + 1, pv[0], pv[1]));
+            line += &format!(" | {:.0}s ({:.3}s/step)", t0.elapsed().as_secs_f64(), train_s / (step + 1) as f64);
+            eprintln!("{tag} {line}");
+            let _ = writeln!(logf, "{line}");
+            acc_loss = 0.0; acc_n = 0;
+            if (step + 1) % (every * 5) == 0 { save_ckpt(c, seed, step + 1, &store, &format!("{out_dir}/{tag}.ckpt.json")); }
+        }
+    }
+    let wall = t0.elapsed().as_secs_f64();
+    save_ckpt(c, seed, c.steps, &store, &format!("{out_dir}/{tag}.ckpt.json"));
+    let mut evals = BTreeMap::new();
+    for (nm, set) in &d.evals {
+        let mut b = c.eval_ticks.clone();
+        if set[0].k >= 10 { let mx = *b.iter().max().unwrap(); b.push(mx * 2); }
+        let r = evaluate(&model, &store, set, &b);
+        let line = format!("FINAL {nm}: {}", r.iter().map(|(t, e)| format!("T{t} solve {:.3} exact {:.3}", e.solve, e.exact)).collect::<Vec<_>>().join("  "));
+        eprintln!("{tag} {line}");
+        let _ = writeln!(logf, "{line}");
+        evals.insert(nm.clone(), r);
+    }
+    let res = RunResult { cfg: c.name.clone(), seed, params: n, steps: c.steps, wall_s: wall, step_s: train_s / c.steps as f64, evals, curve };
+    std::fs::write(format!("{out_dir}/{tag}.json"), serde_json::to_string_pretty(&res).unwrap()).unwrap();
+}
+
+fn report(dir: &str) {
+    let mut rs: Vec<RunResult> = std::fs::read_dir(dir).unwrap().filter_map(|e| {
+        let p = e.ok()?.path();
+        let name = p.file_name()?.to_str()?.to_string();
+        if name.ends_with(".json") && !name.ends_with(".ckpt.json") && !name.contains("trace") { serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok() } else { None }
+    }).collect();
+    rs.sort_by(|a, b| (a.cfg.clone(), a.seed).cmp(&(b.cfg.clone(), b.seed)));
+    let mut cfgs: Vec<String> = rs.iter().map(|r| r.cfg.clone()).collect();
+    cfgs.dedup();
+    let stat = |v: &[f64]| { let m = v.iter().sum::<f64>() / v.len() as f64; let s = if v.len() > 1 { (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len() - 1) as f64).sqrt() } else { 0.0 }; (m, s) };
+    for cf in cfgs {
+        let v: Vec<&RunResult> = rs.iter().filter(|r| r.cfg == cf).collect();
+        let reg = PREREGS.iter().any(|(n, _, _)| *n == cf);
+        println!("\n### {cf} ({} seeds, {} params, {:.3} s/step){}", v.len(), v[0].params, v[0].step_s, if reg { "" } else { " [pilot]" });
+        println!("| set | ticks | walk-solve % | mask-exact % | per-seed solve |\n|---|---|---|---|---|");
+        for (set, rows) in &v[0].evals {
+            for (i, (tb, _)) in rows.iter().enumerate() {
+                let sv: Vec<f64> = v.iter().map(|r| 100.0 * r.evals[set][i].1.solve).collect();
+                let ev: Vec<f64> = v.iter().map(|r| 100.0 * r.evals[set][i].1.exact).collect();
+                let (m, s) = stat(&sv); let (em, es) = stat(&ev);
+                println!("| {set} | {tb} | {m:.1} ± {s:.1} | {em:.1} ± {es:.1} | {} |", sv.iter().map(|x| format!("{x:.1}")).collect::<Vec<_>>().join(", "));
+            }
+        }
+    }
+}
+
+/// Per-tick p(on-path) maps (and the per-pixel mean activation) for N mazes
+/// of eval set SET — the spatial model's "where is it thinking" trace.
+fn trace(ckpt: &str, out: &str, set: &str, n: usize, ticks: Option<usize>) {
+    let ck: Ckpt = serde_json::from_str(&std::fs::read_to_string(ckpt).unwrap()).unwrap();
+    let c = ck.cfg;
+    let (model, mut store) = build(&c, ck.seed);
+    store.load_named(&ck.params).unwrap();
+    let d = data(&c);
+    let mazes = &d.evals.iter().find(|(nm, _)| nm == set).expect("set").1;
+    let nt = ticks.unwrap_or(*c.eval_ticks.iter().max().unwrap());
+    let mut recs = Vec::new();
+    for m in mazes.iter().take(n) {
+        let s = m.side();
+        let mut e = Eager;
+        let p = store.lift(&mut e);
+        let x = e.constant(Tensor::from_slice(&m.image(false), s * s, 3));
+        let mut tr = Vec::new();
+        let ys = model.forward(&mut e, &p, &x, 1, s, s, nt, Some(&mut tr));
+        let probs: Vec<Vec<f32>> = ys.iter().map(|y| (0..s * s).map(|i| 1.0 / (1.0 + (y.data[2 * i] - y.data[2 * i + 1]).exp())).collect()).collect();
+        let t = (0..nt).min_by(|&i, &j| entropy(&probs[i]).partial_cmp(&entropy(&probs[j])).unwrap()).unwrap();
+        let route = walk(m, &probs[t]);
+        recs.push(serde_json::json!({
+            "side": s, "open": m.open, "start": [m.start.0, m.start.1], "goal": [m.goal.0, m.goal.1],
+            "route": route, "solved": verify(m, &route).is_some(), "most_certain_tick": t,
+            "p_path": probs, "activity": tr.iter().map(|a| a.data.clone()).collect::<Vec<_>>(),
+        }));
+    }
+    std::fs::write(out, serde_json::to_string(&recs).unwrap()).unwrap();
+    eprintln!("wrote {} mazes ({set}), {nt} ticks of p(on-path) + activity, to {out}", recs.len());
+}
+
+fn steptime(c: &Cfg) {
+    let d = data(c);
+    let (model, store) = build(c, 0);
+    for &k in &c.train_ks {
+        let ms: Vec<&Maze> = d.train[&k].iter().take(c.batch).collect();
+        let mk: Vec<Vec<u8>> = ms.iter().map(|m| path_mask(m)).collect();
+        let ls: Vec<&Vec<u8>> = mk.iter().collect();
+        let per = c.batch.div_ceil(rayon::current_num_threads());
+        let t0 = Instant::now();
+        let reps = 3;
+        for _ in 0..reps { let _: Vec<_> = ms.par_chunks(per).zip(ls.par_chunks(per)).map(|(a, b)| shard_grad(&model, &store, a, b, c.batch, c.ticks_max)).collect(); }
+        let st = t0.elapsed().as_secs_f64() / reps as f64;
+        let t1 = Instant::now();
+        let _ = infer(&model, &store, &ms, c.ticks_max);
+        println!("threads {} size {}x{} ticks {} params {}: train step (batch {}) {:.3}s, inference {:.4}s/maze",
+            rayon::current_num_threads(), 2 * k + 1, 2 * k + 1, c.ticks_max, store.len(), c.batch, st, t1.elapsed().as_secs_f64() / ms.len() as f64);
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let c = Cfg::load();
+    let arg = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
+    match a.get(1).map(|s| s.as_str()) {
+        Some("run") => {
+            let out = arg("--out").unwrap_or("runs".into());
+            std::fs::create_dir_all(&out).unwrap();
+            let seed: u64 = arg("--seed").expect("--seed").parse().unwrap();
+            let pre = PREREGS.iter().find(|(n, _, _)| *n == c.name);
+            if pre.is_none() && std::env::var("PILOT").is_err() { panic!("CFG={} not pre-registered; PILOT=1 for a pilot", c.name); }
+            std::fs::write(format!("{out}/PREREG_{}.txt", c.name), format!("{}\n\n{c:#?}\n", pre.map(|p| p.2).unwrap_or("PILOT (not pre-registered)"))).unwrap();
+            run(&c, seed, &out)
+        }
+        Some("report") => report(a.get(2).expect("dir")),
+        Some("steptime") => steptime(&c),
+        Some("trace") => trace(a.get(2).expect("ckpt"), a.get(3).expect("out"), a.get(4).map(|s| s.as_str()).unwrap_or("11s"), a.get(5).and_then(|x| x.parse().ok()).unwrap_or(4), a.get(6).and_then(|x| x.parse().ok())),
+        _ => eprintln!("usage: maze_spatial run --seed S --out DIR | report DIR | steptime | trace CKPT OUT.json [SET] [N] [TICKS]"),
+    }
+}
