@@ -62,6 +62,8 @@ pub struct LmInputs {
     /// Residual-stream reinstatement: `(layer, vector)` added to every row
     /// after block `layer` (a stored past state blended into the present).
     pub steer: Vec<(usize, Vec<f32>)>,
+    /// Episodic FFN neurons, applied after their block (§0d).
+    pub episodic: Option<std::sync::Arc<crate::neurons::EpisodicLayer>>,
 }
 
 pub struct FrozenLm {
@@ -93,6 +95,7 @@ impl FrozenLm {
             } else {
                 blk.forward_seq_mem(h, segs, &self.model.rope, &self.model.lambdas, mem, None, None);
             }
+            if let Some(ep) = inputs.episodic.as_ref().filter(|ep| ep.layer == i) { ep.apply(h); }
             for (_, v) in inputs.steer.iter().filter(|(l, _)| *l == i) {
                 for seg in segs {
                     for row in h[seg.start * v.len()..(seg.start + seg.len) * v.len()].chunks_mut(v.len()) {
@@ -137,7 +140,7 @@ impl FrozenLm {
     /// `inputs.kv` injected at its NoPE layers), using a per-layer KV cache.
     /// Stops at a newline, `max_new` tokens, or `stop` token ids.
     pub fn generate(&self, prompt: &[u32], inputs: &LmInputs, max_new: usize, stop: &[u32]) -> String {
-        assert!(inputs.steer.is_empty(), "residual reinstatement is not wired into generate yet");
+        assert!(inputs.steer.is_empty() && inputs.episodic.is_none(), "residual reinstatement is not wired into generate yet");
         let d = self.model.config.model_dim.get();
         let vocab = self.model.config.vocab_size.get();
         let mut caches: Vec<LayerCache> = vec![LayerCache::default(); self.model.blocks.len()];
