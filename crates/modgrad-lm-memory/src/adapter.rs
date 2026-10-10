@@ -1,39 +1,65 @@
 //! The trained interface between the frozen LM and its episodes (llm-memory.md
-//! §0e): a low-rank read after block `layer` over stored episode token
-//! states, with a null slot so "no memory applies" is a choice. The LM stays
-//! frozen; this adapter learns the LM's representation (E4/E5 showed raw
-//! cosine keys and raw stored states don't line up with it).
+//! §0e): a multi-head low-rank read after block `layer` over stored episode
+//! token states, with a null slot per head so "no memory applies" is a
+//! choice. The LM stays frozen; this adapter learns (or borrows) the LM's
+//! representation (E4/E5 showed raw cosine keys and raw stored states don't
+//! line up with it).
 //!
-//! For each token row `h_t` and memory rows `m_j` (both standardised per
-//! dimension with fixed calibration statistics, which removes the massive
-//! outlier dimensions that made raw cosines all ≈ 1):
-//!   q = Wq h̃, k_j = Wk m̃_j, v_j = Wv m̃_j, s_j = q·k_j/√r, s_0 = b (null, v_0 = 0)
-//!   a = softmax(s), Δh_t = Wo Σ_j a_j v_j     (Wo starts at zero: Δh = 0)
+//! For each token row `h_t` and memory rows `m_j`, both normalised by `norm`:
+//!   per head e: q = Wq_e h̃, k_j = Wk_e m̃_j, v_j = Wv_e m̃_j,
+//!   s_j = q·k_j/√r, s_0 = b_e (null, v_0 = 0), a = softmax(s), o_e = Σ a_j v_j
+//!   Δh_t = Σ_e Wo_e o_e
+//! Two initialisations: `new` (random Wq/Wk/Wv, Wo = 0, so Δh = 0) and
+//! `from_heads` (Wq/Wk/Wv/Wo copied from the model's own attention heads that
+//! retrieve in context, with content-only scores: no RoPE on memory).
 
 use serde::{Deserialize, Serialize};
+
+use modgrad_transformer::model::GptModel;
+use modgrad_transformer::seq::query_scale;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum InNorm {
+    /// Per-dimension standardisation with fixed calibration statistics.
+    Standardise { mu: Vec<f32>, inv_sigma: Vec<f32> },
+    /// The block's own RMSNorm (as its attention sees its input).
+    Rms { gamma: Vec<f32>, eps: f32 },
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryAdapter {
     pub layer: usize,
     pub d: usize,
+    /// Per-head rank.
     pub r: usize,
-    pub mu: Vec<f32>,
-    pub inv_sigma: Vec<f32>,
-    /// `[r × d]` each.
+    pub heads: usize,
+    pub norm: InNorm,
+    /// `[heads·r × d]` each.
     pub wq: Vec<f32>,
     pub wk: Vec<f32>,
     pub wv: Vec<f32>,
-    /// `[d × r]`.
+    /// `[d × heads·r]`.
     pub wo: Vec<f32>,
-    /// Null-slot score.
-    pub b: f32,
+    /// Null-slot score per head.
+    pub b: Vec<f32>,
 }
 
 /// Gradients, same shapes as the parameters.
 #[derive(Debug, Clone)]
-pub struct AdapterGrads { pub wq: Vec<f32>, pub wk: Vec<f32>, pub wv: Vec<f32>, pub wo: Vec<f32>, pub b: f32 }
+pub struct AdapterGrads { pub wq: Vec<f32>, pub wk: Vec<f32>, pub wv: Vec<f32>, pub wo: Vec<f32>, pub b: Vec<f32> }
 
-/// Memory prepared for reading: standardised rows and their keys/values.
+impl AdapterGrads {
+    pub fn add(&mut self, o: &AdapterGrads) {
+        for (a, b) in [(&mut self.wq, &o.wq), (&mut self.wk, &o.wk), (&mut self.wv, &o.wv), (&mut self.wo, &o.wo), (&mut self.b, &o.b)] {
+            for (x, y) in a.iter_mut().zip(b) { *x += y; }
+        }
+    }
+    pub fn scale(&mut self, s: f32) {
+        for a in [&mut self.wq, &mut self.wk, &mut self.wv, &mut self.wo, &mut self.b] { a.iter_mut().for_each(|x| *x *= s); }
+    }
+}
+
+/// Memory prepared for reading: normalised rows and their keys/values.
 #[derive(Debug, Clone)]
 pub struct PreparedMemory { pub n: usize, pub m: Vec<f32>, pub k: Vec<f32>, pub v: Vec<f32> }
 
@@ -46,28 +72,72 @@ fn matvec(w: &[f32], x: &[f32], rows: usize) -> Vec<f32> {
 }
 
 impl MemoryAdapter {
-    /// Random Wq/Wk/Wv (N(0, 1/d) via a fixed-seed LCG), zero Wo, b = 0.
+    /// One random head over standardised states: N(0, 1/d) Wq/Wk/Wv, Wo = 0.
     pub fn new(layer: usize, mu: Vec<f32>, sigma: &[f32], r: usize, seed: u64) -> Self {
-        let d = mu.len();
+        Self::random(layer, InNorm::Standardise { inv_sigma: sigma.iter().map(|s| 1.0 / s.max(1e-6)).collect(), mu }, 1, r, seed)
+    }
+
+    pub fn random(layer: usize, norm: InNorm, heads: usize, r: usize, seed: u64) -> Self {
+        let d = match &norm { InNorm::Standardise { mu, .. } => mu.len(), InNorm::Rms { gamma, .. } => gamma.len() };
         let mut rng = modgrad_compute::neuron::SimpleRng::new(seed);
         let s = (1.0 / d as f32).sqrt();
         let mut init = |n: usize| -> Vec<f32> { (0..n).map(|_| rng.next_normal() * s).collect() };
-        let (wq, wk, wv) = (init(r * d), init(r * d), init(r * d));
-        MemoryAdapter { layer, d, r, inv_sigma: sigma.iter().map(|s| 1.0 / s.max(1e-6)).collect(), mu,
-            wq, wk, wv, wo: vec![0.0; d * r], b: 0.0 }
+        let hr = heads * r;
+        let (wq, wk, wv) = (init(hr * d), init(hr * d), init(hr * d));
+        MemoryAdapter { layer, d, r, heads, norm, wq, wk, wv, wo: vec![0.0; d * hr], b: vec![0.0; heads] }
     }
 
-    pub fn standardise(&self, row: &[f32]) -> Vec<f32> {
-        row.iter().zip(&self.mu).zip(&self.inv_sigma).map(|((x, m), s)| (x - m) * s).collect()
+    /// Copy query heads `heads` of block `layer + 1` (which reads the state
+    /// after block `layer`): its RMSNorm, Q/K/V rows (K/V from the head's
+    /// KV group) and its slice of the output projection. Scores are
+    /// content-only (no RoPE). Null scores start at `null_b`.
+    pub fn from_heads(model: &GptModel, layer: usize, heads: &[usize], null_b: f32) -> Self {
+        let blk = &model.blocks[layer + 1];
+        let (nh, nkv, hd) = blk.attn.head_dims();
+        let d = model.config.model_dim.get();
+        let w = &blk.attn.weights;
+        let (wq_all, wk_all, wv_all, wo_all) = (w.wq.as_slice(), w.wk.as_slice(), w.wv.as_slice(), w.wo.as_slice());
+        let group = nh / nkv;
+        // Our score divides by √r; the model scales q by query_scale(hd).
+        let qs = query_scale(hd) * (hd as f32).sqrt();
+        let (mut wq, mut wk, mut wv) = (Vec::new(), Vec::new(), Vec::new());
+        for &h in heads {
+            wq.extend(wq_all[h * hd * d..(h + 1) * hd * d].iter().map(|x| x * qs));
+            let g = h / group;
+            wk.extend_from_slice(&wk_all[g * hd * d..(g + 1) * hd * d]);
+            wv.extend_from_slice(&wv_all[g * hd * d..(g + 1) * hd * d]);
+        }
+        let qd = nh * hd;
+        let hr = heads.len() * hd;
+        let mut wo = vec![0.0f32; d * hr];
+        for i in 0..d {
+            for (e, &h) in heads.iter().enumerate() {
+                wo[i * hr + e * hd..i * hr + (e + 1) * hd].copy_from_slice(&wo_all[i * qd + h * hd..i * qd + (h + 1) * hd]);
+            }
+        }
+        MemoryAdapter { layer, d, r: hd, heads: heads.len(),
+            norm: InNorm::Rms { gamma: blk.attn_norm_scale.clone().expect("llama block"), eps: blk.norm_eps() },
+            wq, wk, wv, wo, b: vec![null_b; heads.len()] }
+    }
+
+    pub fn normalise(&self, row: &[f32]) -> Vec<f32> {
+        match &self.norm {
+            InNorm::Standardise { mu, inv_sigma } => row.iter().zip(mu).zip(inv_sigma).map(|((x, m), s)| (x - m) * s).collect(),
+            InNorm::Rms { gamma, eps } => {
+                let inv = 1.0 / (row.iter().map(|x| x * x).sum::<f32>() / row.len() as f32 + eps).sqrt();
+                row.iter().zip(gamma).map(|(x, g)| x * inv * g).collect()
+            }
+        }
     }
 
     pub fn prepare(&self, states: &[f32]) -> PreparedMemory {
         let n = states.len() / self.d;
-        let mut p = PreparedMemory { n, m: Vec::with_capacity(states.len()), k: Vec::with_capacity(n * self.r), v: Vec::with_capacity(n * self.r) };
+        let hr = self.heads * self.r;
+        let mut p = PreparedMemory { n, m: Vec::with_capacity(states.len()), k: Vec::with_capacity(n * hr), v: Vec::with_capacity(n * hr) };
         for row in states.chunks(self.d) {
-            let m = self.standardise(row);
-            p.k.extend(matvec(&self.wk, &m, self.r));
-            p.v.extend(matvec(&self.wv, &m, self.r));
+            let m = self.normalise(row);
+            p.k.extend(matvec(&self.wk, &m, hr));
+            p.v.extend(matvec(&self.wv, &m, hr));
             p.m.extend(m);
         }
         p
@@ -75,88 +145,106 @@ impl MemoryAdapter {
 
     /// Δh for every row of `h` (`[T × d]`), and the cache for backward.
     pub fn forward(&self, h: &[f32], mem: &PreparedMemory) -> (Vec<f32>, ReadCache) {
-        let (d, r) = (self.d, self.r);
+        let (d, r, nh, n) = (self.d, self.r, self.heads, mem.n);
+        let hr = nh * r;
         let scale = 1.0 / (r as f32).sqrt();
         let t = h.len() / d;
-        let mut cache = ReadCache { x: Vec::with_capacity(h.len()), q: Vec::with_capacity(t * r), a: Vec::with_capacity(t * (mem.n + 1)), o: Vec::with_capacity(t * r) };
+        let mut cache = ReadCache { x: Vec::with_capacity(h.len()), q: Vec::with_capacity(t * hr), a: Vec::with_capacity(t * nh * (n + 1)), o: Vec::with_capacity(t * hr) };
         let mut delta = vec![0.0f32; h.len()];
         for (ti, row) in h.chunks(d).enumerate() {
-            let x = self.standardise(row);
-            let q = matvec(&self.wq, &x, r);
-            let mut s = Vec::with_capacity(mem.n + 1);
-            s.push(self.b);
-            for kj in mem.k.chunks(r) { s.push(q.iter().zip(kj).map(|(a, b)| a * b).sum::<f32>() * scale); }
-            let mx = s.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let mut a: Vec<f32> = s.iter().map(|v| (v - mx).exp()).collect();
-            let z: f32 = a.iter().sum();
-            a.iter_mut().for_each(|v| *v /= z);
-            let mut o = vec![0.0f32; r];
-            for (aj, vj) in a[1..].iter().zip(mem.v.chunks(r)) { for (oo, vv) in o.iter_mut().zip(vj) { *oo += aj * vv; } }
+            let x = self.normalise(row);
+            let q = matvec(&self.wq, &x, hr);
+            let mut o = vec![0.0f32; hr];
+            for e in 0..nh {
+                let qe = &q[e * r..(e + 1) * r];
+                let mut s = Vec::with_capacity(n + 1);
+                s.push(self.b[e]);
+                for j in 0..n {
+                    let kj = &mem.k[j * hr + e * r..j * hr + (e + 1) * r];
+                    s.push(qe.iter().zip(kj).map(|(a, b)| a * b).sum::<f32>() * scale);
+                }
+                let mx = s.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                let mut a: Vec<f32> = s.iter().map(|v| (v - mx).exp()).collect();
+                let z: f32 = a.iter().sum();
+                a.iter_mut().for_each(|v| *v /= z);
+                let oe = &mut o[e * r..(e + 1) * r];
+                for j in 0..n {
+                    let vj = &mem.v[j * hr + e * r..j * hr + (e + 1) * r];
+                    for (oo, vv) in oe.iter_mut().zip(vj) { *oo += a[j + 1] * vv; }
+                }
+                cache.a.extend(a);
+            }
             let dh = &mut delta[ti * d..(ti + 1) * d];
-            for (i, out) in dh.iter_mut().enumerate() { *out = self.wo[i * r..(i + 1) * r].iter().zip(&o).map(|(w, x)| w * x).sum(); }
-            cache.x.extend(x); cache.q.extend(q); cache.a.extend(a); cache.o.extend(o);
+            for (i, out) in dh.iter_mut().enumerate() { *out = self.wo[i * hr..(i + 1) * hr].iter().zip(&o).map(|(w, x)| w * x).sum(); }
+            cache.x.extend(x); cache.q.extend(q); cache.o.extend(o);
         }
         (delta, cache)
     }
 
     /// Gradients of the parameters given `g = dL/dΔh` (`[T × d]`).
     pub fn backward(&self, mem: &PreparedMemory, cache: &ReadCache, g: &[f32]) -> AdapterGrads {
-        let (d, r, n) = (self.d, self.r, mem.n);
+        let (d, r, nh, n) = (self.d, self.r, self.heads, mem.n);
+        let hr = nh * r;
         let scale = 1.0 / (r as f32).sqrt();
-        let mut gr = AdapterGrads { wq: vec![0.0; r * d], wk: vec![0.0; r * d], wv: vec![0.0; r * d], wo: vec![0.0; d * r], b: 0.0 };
-        let mut dk = vec![0.0f32; n * r];
-        let mut dv = vec![0.0f32; n * r];
+        let mut gr = AdapterGrads { wq: vec![0.0; hr * d], wk: vec![0.0; hr * d], wv: vec![0.0; hr * d], wo: vec![0.0; d * hr], b: vec![0.0; nh] };
+        let mut dk = vec![0.0f32; n * hr];
+        let mut dv = vec![0.0f32; n * hr];
         for (ti, gt) in g.chunks(d).enumerate() {
-            let o = &cache.o[ti * r..(ti + 1) * r];
-            let q = &cache.q[ti * r..(ti + 1) * r];
-            let a = &cache.a[ti * (n + 1)..(ti + 1) * (n + 1)];
+            let o = &cache.o[ti * hr..(ti + 1) * hr];
+            let q = &cache.q[ti * hr..(ti + 1) * hr];
             let x = &cache.x[ti * d..(ti + 1) * d];
-            let mut dout = vec![0.0f32; r];
+            let mut dout = vec![0.0f32; hr];
             for (i, gi) in gt.iter().enumerate() {
                 if *gi == 0.0 { continue; }
-                for k in 0..r { gr.wo[i * r + k] += gi * o[k]; dout[k] += gi * self.wo[i * r + k]; }
+                let wrow = &self.wo[i * hr..(i + 1) * hr];
+                let grow = &mut gr.wo[i * hr..(i + 1) * hr];
+                for k in 0..hr { grow[k] += gi * o[k]; dout[k] += gi * wrow[k]; }
             }
-            let mut da = vec![0.0f32; n + 1];
-            for j in 0..n {
-                let vj = &mem.v[j * r..(j + 1) * r];
-                da[j + 1] = dout.iter().zip(vj).map(|(x, y)| x * y).sum();
-                for k in 0..r { dv[j * r + k] += a[j + 1] * dout[k]; }
+            let mut dq = vec![0.0f32; hr];
+            for e in 0..nh {
+                let a = &cache.a[(ti * nh + e) * (n + 1)..(ti * nh + e + 1) * (n + 1)];
+                let de = &dout[e * r..(e + 1) * r];
+                let mut da = vec![0.0f32; n + 1];
+                for j in 0..n {
+                    let vj = &mem.v[j * hr + e * r..j * hr + (e + 1) * r];
+                    da[j + 1] = de.iter().zip(vj).map(|(x, y)| x * y).sum();
+                    for k in 0..r { dv[j * hr + e * r + k] += a[j + 1] * de[k]; }
+                }
+                let dot: f32 = a.iter().zip(&da).map(|(x, y)| x * y).sum();
+                gr.b[e] += a[0] * (da[0] - dot);
+                let qe = &q[e * r..(e + 1) * r];
+                for j in 0..n {
+                    let c = a[j + 1] * (da[j + 1] - dot) * scale;
+                    let kj = &mem.k[j * hr + e * r..j * hr + (e + 1) * r];
+                    for k in 0..r { dq[e * r + k] += c * kj[k]; dk[j * hr + e * r + k] += c * qe[k]; }
+                }
             }
-            let dot: f32 = a.iter().zip(&da).map(|(x, y)| x * y).sum();
-            let ds: Vec<f32> = a.iter().zip(&da).map(|(aj, dj)| aj * (dj - dot)).collect();
-            gr.b += ds[0];
-            let mut dq = vec![0.0f32; r];
-            for j in 0..n {
-                let kj = &mem.k[j * r..(j + 1) * r];
-                let c = ds[j + 1] * scale;
-                for k in 0..r { dq[k] += c * kj[k]; dk[j * r + k] += c * q[k]; }
-            }
-            for k in 0..r { for i in 0..d { gr.wq[k * d + i] += dq[k] * x[i]; } }
+            for k in 0..hr { if dq[k] != 0.0 { for i in 0..d { gr.wq[k * d + i] += dq[k] * x[i]; } } }
         }
         for j in 0..n {
             let m = &mem.m[j * d..(j + 1) * d];
-            for k in 0..r {
-                let (ck, cv) = (dk[j * r + k], dv[j * r + k]);
+            for k in 0..hr {
+                let (ck, cv) = (dk[j * hr + k], dv[j * hr + k]);
                 for i in 0..d { gr.wk[k * d + i] += ck * m[i]; gr.wv[k * d + i] += cv * m[i]; }
             }
         }
         gr
     }
 
-    /// Attention weights `[T × (1 + n)]` (null slot first), for diagnostics.
+    /// Attention weights `[T × heads × (1 + n)]` (null slot first), for diagnostics.
     pub fn attention(&self, h: &[f32], mem: &PreparedMemory) -> Vec<f32> { self.forward(h, mem).1.a }
 
-    pub fn params_mut(&mut self) -> [&mut Vec<f32>; 4] { [&mut self.wq, &mut self.wk, &mut self.wv, &mut self.wo] }
+    pub fn params_mut(&mut self) -> [&mut Vec<f32>; 5] { [&mut self.wq, &mut self.wk, &mut self.wv, &mut self.wo, &mut self.b] }
 }
 
 /// Adam over the adapter's parameters.
-pub struct AdapterAdam { m: Vec<Vec<f32>>, v: Vec<Vec<f32>>, mb: (f32, f32), t: i32, pub lr: f32 }
+pub struct AdapterAdam { m: Vec<Vec<f32>>, v: Vec<Vec<f32>>, t: i32, pub lr: f32 }
 
 impl AdapterAdam {
     pub fn new(a: &MemoryAdapter, lr: f32) -> Self {
         let z = |n: usize| vec![0.0f32; n];
-        AdapterAdam { m: vec![z(a.wq.len()), z(a.wk.len()), z(a.wv.len()), z(a.wo.len())],
-            v: vec![z(a.wq.len()), z(a.wk.len()), z(a.wv.len()), z(a.wo.len())], mb: (0.0, 0.0), t: 0, lr }
+        let sizes = [a.wq.len(), a.wk.len(), a.wv.len(), a.wo.len(), a.b.len()];
+        AdapterAdam { m: sizes.iter().map(|&n| z(n)).collect(), v: sizes.iter().map(|&n| z(n)).collect(), t: 0, lr }
     }
 
     pub fn step(&mut self, a: &mut MemoryAdapter, g: &AdapterGrads) {
@@ -164,7 +252,7 @@ impl AdapterAdam {
         self.t += 1;
         let (c1, c2) = (1.0 - b1.powi(self.t), 1.0 - b2.powi(self.t));
         let lr = self.lr;
-        let grads = [&g.wq, &g.wk, &g.wv, &g.wo];
+        let grads = [&g.wq, &g.wk, &g.wv, &g.wo, &g.b];
         for (pi, p) in a.params_mut().into_iter().enumerate() {
             let (m, v) = (&mut self.m[pi], &mut self.v[pi]);
             for i in 0..p.len() {
@@ -174,9 +262,6 @@ impl AdapterAdam {
                 p[i] -= lr * (m[i] / c1) / ((v[i] / c2).sqrt() + eps);
             }
         }
-        self.mb.0 = b1 * self.mb.0 + (1.0 - b1) * g.b;
-        self.mb.1 = b2 * self.mb.1 + (1.0 - b2) * g.b * g.b;
-        a.b -= lr * (self.mb.0 / c1) / ((self.mb.1 / c2).sqrt() + eps);
     }
 }
 
@@ -184,48 +269,42 @@ impl AdapterAdam {
 mod tests {
     use super::*;
 
-    /// Finite differences on L = Σ w ⊙ Δh, in f64-sized steps on f32 params.
+    /// Finite differences on L = Σ w ⊙ Δh, for one and for two heads.
     #[test]
     fn backward_matches_finite_differences() {
-        let (d, r) = (6usize, 3usize);
-        let mut ad = MemoryAdapter::new(0, vec![0.1; d], &vec![0.7; d], r, 7);
-        let mut rng = modgrad_compute::neuron::SimpleRng::new(3);
-        ad.wo.iter_mut().for_each(|w| *w = rng.next_normal() * 0.5);
-        ad.b = 0.3;
-        let h: Vec<f32> = (0..2 * d).map(|_| rng.next_normal()).collect();
-        let mem: Vec<f32> = (0..4 * d).map(|_| rng.next_normal()).collect();
-        let w: Vec<f32> = (0..2 * d).map(|_| rng.next_normal()).collect();
-        let loss = |a: &MemoryAdapter| -> f64 {
-            let (dh, _) = a.forward(&h, &a.prepare(&mem));
-            dh.iter().zip(&w).map(|(x, y)| (*x as f64) * (*y as f64)).sum()
-        };
-        let p = ad.prepare(&mem);
-        let (_, cache) = ad.forward(&h, &p);
-        let g = ad.backward(&p, &cache, &w);
-        let eps = 1e-3f32;
-        let check = |name: &str, analytic: &[f32], which: usize| {
-            for i in 0..analytic.len() {
-                let mut a1 = ad.clone();
-                let mut a2 = ad.clone();
-                a1.params_mut()[which][i] += eps;
-                a2.params_mut()[which][i] -= eps;
-                let fd = (loss(&a1) - loss(&a2)) / (2.0 * eps as f64);
-                assert!((fd - analytic[i] as f64).abs() < 2e-3 * (1.0 + fd.abs()), "{name}[{i}]: fd {fd} vs {}", analytic[i]);
+        for (heads, norm) in [(1usize, InNorm::Standardise { mu: vec![0.1; 6], inv_sigma: vec![1.4; 6] }),
+                              (2, InNorm::Rms { gamma: vec![0.9; 6], eps: 1e-5 })] {
+            let (d, r) = (6usize, 3usize);
+            let mut ad = MemoryAdapter::random(0, norm, heads, r, 7);
+            let mut rng = modgrad_compute::neuron::SimpleRng::new(3);
+            ad.wo.iter_mut().for_each(|w| *w = rng.next_normal() * 0.5);
+            ad.b.iter_mut().for_each(|b| *b = rng.next_normal() * 0.3);
+            let h: Vec<f32> = (0..2 * d).map(|_| rng.next_normal()).collect();
+            let mem: Vec<f32> = (0..4 * d).map(|_| rng.next_normal()).collect();
+            let w: Vec<f32> = (0..2 * d).map(|_| rng.next_normal()).collect();
+            let loss = |a: &MemoryAdapter| -> f64 {
+                let (dh, _) = a.forward(&h, &a.prepare(&mem));
+                dh.iter().zip(&w).map(|(x, y)| (*x as f64) * (*y as f64)).sum()
+            };
+            let p = ad.prepare(&mem);
+            let (_, cache) = ad.forward(&h, &p);
+            let g = ad.backward(&p, &cache, &w);
+            let eps = 1e-3f32;
+            for (which, analytic) in [&g.wq, &g.wk, &g.wv, &g.wo, &g.b].into_iter().enumerate() {
+                for i in 0..analytic.len() {
+                    let (mut a1, mut a2) = (ad.clone(), ad.clone());
+                    a1.params_mut()[which][i] += eps;
+                    a2.params_mut()[which][i] -= eps;
+                    let fd = (loss(&a1) - loss(&a2)) / (2.0 * eps as f64);
+                    assert!((fd - analytic[i] as f64).abs() < 2e-3 * (1.0 + fd.abs()), "heads {heads} param {which}[{i}]: fd {fd} vs {}", analytic[i]);
+                }
             }
-        };
-        check("wq", &g.wq, 0);
-        check("wk", &g.wk, 1);
-        check("wv", &g.wv, 2);
-        check("wo", &g.wo, 3);
-        let (mut a1, mut a2) = (ad.clone(), ad.clone());
-        a1.b += eps; a2.b -= eps;
-        let fd = (loss(&a1) - loss(&a2)) / (2.0 * eps as f64);
-        assert!((fd - g.b as f64).abs() < 2e-3 * (1.0 + fd.abs()), "b: fd {fd} vs {}", g.b);
+        }
     }
 
     #[test]
     fn zero_output_projection_reads_nothing() {
-        let ad = MemoryAdapter::new(0, vec![0.0; 4], &vec![1.0; 4], 2, 1);
+        let ad = MemoryAdapter::new(0, vec![0.0; 4], &[1.0; 4], 2, 1);
         let (dh, _) = ad.forward(&[1.0, 2.0, 3.0, 4.0], &ad.prepare(&[0.5; 8]));
         assert!(dh.iter().all(|x| *x == 0.0));
     }

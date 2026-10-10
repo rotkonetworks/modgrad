@@ -124,7 +124,7 @@ fn main() {
         let (loss, g) = answer_nll(&lm, &ad, &ex, Some(&ms), true);
         opt.step(&mut ad, g.as_ref().unwrap());
         run = if step == 1 { loss } else { 0.98 * run + 0.02 * loss };
-        if step % 100 == 0 { eprintln!("step {step}: train answer NLL (ema) {run:.3}, null bias {:.3}", ad.b); }
+        if step % 100 == 0 { eprintln!("step {step}: train answer NLL (ema) {run:.3}, null bias {:.3}", ad.b[0]); }
         if step % 1000 == 0 {
             let (w, wo) = held_eval(&ad);
             eprintln!("step {step}: held-out in-distribution answer NLL with memory {w:.3}, without {wo:.3}");
