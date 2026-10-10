@@ -105,3 +105,4 @@ benchmarks/**/*.pkl
 runs/**/*.ckpt.json
 runs/**/stderr.log
 /target-prof
+/target-pilot

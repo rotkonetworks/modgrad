@@ -615,7 +615,14 @@ struct B2Result { ckpt: String, side: usize, ticks: usize, curve: Vec<(usize, Ev
 
 /// `nt`: decode + eval tick budget; training ticks per step uniform in
 /// [train_lo, train_hi] (B2: both = nt). Runs to `last` (B2: 1000).
+/// Pilot knobs (env): SI_LR (default 1e-4), SI_WARMUP steps (default 0),
+/// SI_REPLAY fraction of each batch drawn from the original supervised
+/// 11×11 pool with its BFS masks (default 0).
 fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, train_lo: usize, train_hi: usize, last: usize, tag: &str, out: &str) {
+    let si_lr: f32 = get(&BTreeMap::new(), "SI_LR", 1e-4f32);
+    let si_warm: usize = get(&BTreeMap::new(), "SI_WARMUP", 0usize);
+    let si_replay: f64 = get(&BTreeMap::new(), "SI_REPLAY", 0.0f64);
+    let n_replay = (16.0 * si_replay).round() as usize;
     let ck: Ckpt = serde_json::from_str(&std::fs::read_to_string(ckpt).unwrap()).unwrap();
     let cfg = ck.cfg.clone();
     let _ = c;
@@ -669,7 +676,13 @@ fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, train_lo: usize, train
         let ts = Instant::now();
         let tk = train_lo + rng.below(train_hi - train_lo + 1);
         let have: Vec<usize> = (0..pool.len()).filter(|&i| labels[i].is_some()).collect();
-        let batch: Vec<(Maze, Vec<u8>)> = (0..16).map(|_| {
+        let replay_pool = &d.train[&5];
+        let mut batch: Vec<(Maze, Vec<u8>)> = (0..n_replay).map(|_| {
+            let (m, _) = dihedral(&replay_pool[rng.below(replay_pool.len())], &[], rng.below(8));
+            let mk = path_mask(&m);
+            (m, mk)
+        }).collect();
+        batch.extend((n_replay..16).map(|_| {
             let i = have[rng.below(have.len())];
             let g = rng.below(8);
             // Transform the maze and its mask together: re-derive the mask from the transformed route.
@@ -677,7 +690,7 @@ fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, train_lo: usize, train
             let (tm, tr) = dihedral(&pool[i], &route, g);
             let mk = route_mask(&tm, &tr);
             (tm, mk)
-        }).collect();
+        }));
         // Mazes per shard (B2: 4). Big boards use 1 to bound the live tapes
         // (one 41×41 maze at 164 ticks peaks at ~5.6 GB).
         let per: usize = get(&BTreeMap::new(), "SHARD_MAZES", 4usize);
@@ -691,7 +704,8 @@ fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, train_lo: usize, train
         let norm = g.iter().map(|x| x * x).sum::<f32>().sqrt();
         let scale = if norm > 1.0 { 1.0 / norm } else { 1.0 };
         let (c1, c2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
-        adamw_update(&mut store.data, &g, &mut mo, &mut vo, 1e-4, 0.9, 0.999, 1e-8, 0.0, c1, c2, scale);
+        let lr = if si_warm > 0 { si_lr * ((step + 1) as f32 / si_warm as f32).min(1.0) } else { si_lr };
+        adamw_update(&mut store.data, &g, &mut mo, &mut vo, lr, 0.9, 0.999, 1e-8, 0.0, c1, c2, scale);
         train_s += ts.elapsed().as_secs_f64();
         step += 1;
     }
