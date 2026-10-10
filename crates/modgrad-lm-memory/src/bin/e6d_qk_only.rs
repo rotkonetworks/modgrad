@@ -22,6 +22,16 @@
 //!   rotations, AND QK − QK-removed > 10 points → TRANSFERS; else NO
 //!   TRANSFER. SECONDARY: QK vs FULL by the same 10-point / 2σ rule; n = 60
 //!   reported the same way; share of the NONE → CEILING gap closed.
+//!
+//! RESULT 2026-10-10 (270 held-out questions per memory size):
+//!   n=16: none 23.7 ± 2.3, qk 26.3 (removed 23.0), full 31.5 ± 2.3 (removed
+//!   23.7 ± 3.9), text 87.0, ceiling 74.8 → PRIMARY NO TRANSFER (QK +2.6).
+//!   n=60: none 23.7, qk 22.6 (removed 21.9), full 27.0 (removed 23.7),
+//!   ceiling 53.7.
+//! Freezing V/O does not help; it removes the small transfer the full read
+//! has (+7.8 points specific at n=16, now measurable with the larger eval:
+//! 15% of the NONE→CEILING gap). Unseen relations remain unsolved by a
+//! one-layer, 4-head read.
 
 use std::sync::Arc;
 
