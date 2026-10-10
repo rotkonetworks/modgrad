@@ -104,3 +104,4 @@ benchmarks/**/*.pkl
 # maze_label_fraction checkpoints (results JSON are committed)
 runs/**/*.ckpt.json
 runs/**/stderr.log
+/target-prof
