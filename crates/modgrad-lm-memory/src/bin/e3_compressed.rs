@@ -16,6 +16,12 @@
 //! - PRIMARY: WH beats WINDOW-64 if mean − WINDOW-64's > 10 points and > 2×
 //!   the pooled std across sets. SECONDARY (reported): WH vs WINDOW-128, and
 //!   the share of the WINDOW-64→FULL gap that WH closes.
+//!
+//! RESULT 2026-10-10: FULL 98.9 ± 1.9, WINDOW-64 22.2 ± 3.8, WH 24.4 ± 3.8,
+//! WINDOW-128 20.0 ± 5.8. PRIMARY WH − WINDOW-64 +2.2 (pooled std 3.8) → NO
+//! DIFFERENCE; WH closes 3% of the gap. Training-free heavy-hitter retention
+//! carries nothing about facts 400 tokens back: the compressed past must be
+//! learned (written), not selected.
 
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family};
 use modgrad_io::tokenizer::HfTokenizer;

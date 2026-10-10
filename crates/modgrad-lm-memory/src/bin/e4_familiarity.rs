@@ -26,6 +26,19 @@
 //!   rotations → REINSTATEMENT IS FELT AS FAMILIARITY; mirror → HURTS; else
 //!   NO EFFECT. Same rule reported for STEER (secondary). Specificity holds if
 //!   own − other > 0 by > 2σ across rotations.
+//!
+//! RESULT 2026-10-10: AUC none 0.500 ± 0.029, kv 0.464 ± 0.054, steer
+//! 0.614 ± 0.033, text 0.457 ± 0.034, trigger-cos 1.000 (θ ≈ 0.97; fires on
+//! 30/30 experienced and 16–21/30 lures). PRIMARY KV − NONE −0.036 → NO
+//! EFFECT. Secondary STEER − NONE +0.114 (pooled std 0.031) → passes the rule.
+//! Specificity (forced own − other margin): kv +0.082 ± 0.030, steer +0.121 ±
+//! 0.034 → both SPECIFIC but small (margins in nats ≈ 0.1).
+//! Reading: the trigger knows perfectly; the model barely feels it. Caveats:
+//! the probe is weak (text read is also at chance, so a 3B model doesn't make
+//! recognition judgements well), and steer's AUC may partly track the gate
+//! magnitude (lures fire with smaller g) rather than content. Raw stored state
+//! is not a value the downstream layers can read → solve the value
+//! (episodic FFN neurons, §0c).
 
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family};
 use modgrad_io::tokenizer::HfTokenizer;
