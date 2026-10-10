@@ -184,12 +184,14 @@ fn synthetic_name(rng: &mut SimpleRng) -> String {
 /// One training example for the memory interface: `n_mem` episodes (one is
 /// the target fact, the rest other training facts and filler, shuffled) and
 /// the text "Q: <question>\nA: <answer>" that depends on the target.
-pub struct TrainExample { pub episodes: Vec<String>, pub target: usize, pub prompt: String, pub answer: String }
+pub struct TrainExample { pub episodes: Vec<String>, pub target: usize, pub prompt: String, pub answer: String,
+    /// The answer's template values (correct among them), for multiple choice.
+    pub values: Vec<String> }
 
 pub fn train_example(rng: &mut SimpleRng, n_mem: usize) -> TrainExample {
     let mut episodes = Vec::with_capacity(n_mem);
     let mut used = Vec::new();
-    let mut fact = |rng: &mut SimpleRng, used: &mut Vec<String>| -> (String, String, String) {
+    let fact = |rng: &mut SimpleRng, used: &mut Vec<String>| -> (String, String, String) {
         let t = &TRAIN_TEMPLATES[rng.below(TRAIN_TEMPLATES.len())];
         let p = loop { let p = synthetic_name(rng); if !used.contains(&p) { used.push(p.clone()); break p; } };
         let x = t.values[rng.below(t.values.len())];
@@ -203,7 +205,99 @@ pub fn train_example(rng: &mut SimpleRng, n_mem: usize) -> TrainExample {
     }
     for i in (1..episodes.len()).rev() { let j = rng.below(i + 1); episodes.swap(i, j); }
     let target = episodes.iter().position(|e| e.contains(&used[0]) ).unwrap();
-    TrainExample { episodes, target, prompt: format!("Q: {q}\nA:"), answer: format!(" {a}") }
+    let values = train_values(&format!("Q: {q}")).iter().map(|v| v.to_string()).collect();
+    TrainExample { episodes, target, prompt: format!("Q: {q}\nA:"), answer: format!(" {a}"), values }
+}
+
+/// A relation with several phrasings, for training the memory interface on
+/// many kinds of fact (E6c). Disjoint from the evaluation `TEMPLATES`
+/// (pets, jobs, birth cities, colours, cars, allergies).
+struct Relation { statements: &'static [&'static str], questions: &'static [&'static str], values: &'static [&'static str] }
+
+const RELATIONS: &[Relation] = &[
+    Relation { statements: &["{P} plays the {X}.", "{P} has played the {X} for years."], questions: &["Which instrument does {P} play?", "What instrument is {P} known for playing?"],
+        values: &["violin", "cello", "flute", "trumpet", "harp", "drums", "oboe", "banjo", "saxophone", "clarinet"] },
+    Relation { statements: &["{P} lives on {X} Street.", "{P}'s flat is on {X} Street."], questions: &["On which street does {P} live?", "What street is {P}'s home on?"],
+        values: &["Maple", "Cedar", "Birch", "Willow", "Aspen", "Hazel", "Rowan", "Juniper", "Laurel", "Spruce"] },
+    Relation { statements: &["{P}'s favourite sport is {X}.", "{P} spends weekends playing {X}."], questions: &["Which sport does {P} enjoy most?", "What sport does {P} play?"],
+        values: &["tennis", "rugby", "cricket", "hockey", "rowing", "fencing", "judo", "golf", "sailing", "badminton"] },
+    Relation { statements: &["{P} speaks {X} at home.", "At home, {P} talks in {X}."], questions: &["Which language does {P} use at home?", "What language is spoken in {P}'s home?"],
+        values: &["Finnish", "Greek", "Polish", "Swahili", "Turkish", "Dutch", "Korean", "Hungarian", "Basque", "Welsh"] },
+    Relation { statements: &["{P}'s brother is called {X}.", "{P} has a brother named {X}."], questions: &["What is the name of {P}'s brother?", "Who is {P}'s brother?"],
+        values: &["Anton", "Bernd", "Casper", "Dorian", "Edvin", "Fabian", "Gideon", "Henrik", "Ivo", "Jasper"] },
+    Relation { statements: &["{P} collects {X}.", "{P} has a large collection of {X}."], questions: &["What does {P} collect?", "What kind of collection does {P} keep?"],
+        values: &["stamps", "coins", "postcards", "seashells", "fossils", "comics", "teapots", "maps", "keys", "buttons"] },
+    Relation { statements: &["{P}'s favourite fruit is {X}.", "{P} eats {X} every morning."], questions: &["Which fruit does {P} like best?", "What fruit does {P} eat most?"],
+        values: &["mango", "plum", "apricot", "cherry", "fig", "papaya", "lychee", "pear", "guava", "melon"] },
+    Relation { statements: &["{P} always orders {X}.", "{P}'s usual drink is {X}."], questions: &["What does {P} usually drink?", "Which drink does {P} order?"],
+        values: &["espresso", "lemonade", "cider", "matcha", "kefir", "cocoa", "ginger beer", "chai", "mead", "kombucha"] },
+    Relation { statements: &["{P} grows {X} in the garden.", "{P}'s garden is full of {X}."], questions: &["What flowers does {P} grow?", "Which flowers fill {P}'s garden?"],
+        values: &["tulips", "roses", "lilies", "dahlias", "peonies", "orchids", "irises", "poppies", "daisies", "marigolds"] },
+    Relation { statements: &["{P} teaches {X} at the school.", "{P} gives lessons in {X}."], questions: &["What subject does {P} teach?", "Which subject are {P}'s lessons in?"],
+        values: &["geometry", "chemistry", "history", "biology", "Latin", "geography", "physics", "algebra", "music", "economics"] },
+    Relation { statements: &["{P}'s favourite dish is {X}.", "{P} cooks {X} every Sunday."], questions: &["What dish does {P} like most?", "What does {P} cook on Sundays?"],
+        values: &["risotto", "paella", "lasagne", "goulash", "ramen", "moussaka", "couscous", "borscht", "curry", "gnocchi"] },
+    Relation { statements: &["{P}'s lucky number is {X}.", "{P} says {X} is a lucky number."], questions: &["What is {P}'s lucky number?", "Which number does {P} consider lucky?"],
+        values: &["seven", "eleven", "three", "nine", "thirteen", "four", "twenty", "eight", "five", "twelve"] },
+    Relation { statements: &["{P}'s birthday is in {X}.", "{P} celebrates a birthday every {X}."], questions: &["In which month is {P}'s birthday?", "When is {P}'s birthday?"],
+        values: &["January", "March", "April", "June", "July", "August", "October", "November", "December", "May"] },
+    Relation { statements: &["{P} spent the summer on {X}.", "{P} went on holiday to {X}."], questions: &["Where did {P} go on holiday?", "Which island did {P} visit?"],
+        values: &["Crete", "Malta", "Iceland", "Sicily", "Corsica", "Madeira", "Gotland", "Rhodes", "Skye", "Capri"] },
+    Relation { statements: &["{P}'s favourite writer is {X}.", "{P} reads everything by {X}."], questions: &["Who is {P}'s favourite writer?", "Which author does {P} read most?"],
+        values: &["Tolstoy", "Austen", "Kafka", "Borges", "Woolf", "Orwell", "Dickens", "Camus", "Chekhov", "Calvino"] },
+    Relation { statements: &["{P}'s hobby is {X}.", "In free time, {P} enjoys {X}."], questions: &["What is {P}'s hobby?", "What does {P} enjoy in free time?"],
+        values: &["knitting", "pottery", "origami", "chess", "gardening", "baking", "birdwatching", "juggling", "calligraphy", "climbing"] },
+    Relation { statements: &["{P} supports {X}.", "{P} never misses a {X} match."], questions: &["Which team does {P} support?", "What football club does {P} follow?"],
+        values: &["Arsenal", "Ajax", "Benfica", "Celtic", "Feyenoord", "Lazio", "Napoli", "Sevilla", "Galatasaray", "Rangers"] },
+    Relation { statements: &["{P} wears a {X} ring.", "{P}'s ring has a {X} in it."], questions: &["What stone is in {P}'s ring?", "Which gem does {P} wear?"],
+        values: &["ruby", "sapphire", "emerald", "opal", "topaz", "garnet", "amethyst", "pearl", "jade", "onyx"] },
+    Relation { statements: &["{P}'s sister is called {X}.", "{P} has a sister named {X}."], questions: &["What is the name of {P}'s sister?", "Who is {P}'s sister?"],
+        values: &["Agnes", "Brigit", "Clara", "Dagny", "Edda", "Frida", "Gunilla", "Hedda", "Ingrid", "Karin"] },
+    Relation { statements: &["{P} keeps the spare key under the {X}.", "{P} hides the spare key under the {X}."], questions: &["Where does {P} keep the spare key?", "Where is {P}'s spare key hidden?"],
+        values: &["doormat", "flowerpot", "stone", "bench", "mailbox", "bucket", "brick", "lantern", "rug", "crate"] },
+    Relation { statements: &["{P} always orders {X} for dessert.", "{P}'s favourite dessert is {X}."], questions: &["What dessert does {P} order?", "Which dessert does {P} like?"],
+        values: &["tiramisu", "baklava", "flan", "strudel", "pavlova", "sorbet", "cheesecake", "churros", "eclairs", "trifle"] },
+    Relation { statements: &["{P} mostly watches {X} films.", "{P}'s favourite kind of film is {X}."], questions: &["What kind of films does {P} watch?", "Which film genre does {P} prefer?"],
+        values: &["western", "horror", "noir", "comedy", "musical", "documentary", "thriller", "animated", "fantasy", "romance"] },
+    Relation { statements: &["{P} lives by the {X} river.", "{P}'s house overlooks the {X} river."], questions: &["Which river does {P} live by?", "What river is near {P}'s house?"],
+        values: &["Danube", "Rhine", "Volga", "Loire", "Elbe", "Tagus", "Vistula", "Thames", "Douro", "Oder"] },
+    Relation { statements: &["{P}'s boat is named {X}.", "{P} sails a boat called {X}."], questions: &["What is {P}'s boat called?", "What name is on {P}'s boat?"],
+        values: &["Albatross", "Seagull", "Marlin", "Nautilus", "Kestrel", "Osprey", "Petrel", "Tern", "Heron", "Puffin"] },
+    Relation { statements: &["{P} works with {X} in the workshop.", "{P} makes things out of {X}."], questions: &["What material does {P} work with?", "Which material does {P} use?"],
+        values: &["oak", "copper", "glass", "leather", "clay", "wool", "bronze", "walnut", "pewter", "bamboo"] },
+    Relation { statements: &["{P} studies {X} through a telescope.", "{P} watches {X} every clear night."], questions: &["What does {P} study through the telescope?", "Which object does {P} observe at night?"],
+        values: &["Jupiter", "Saturn", "Mars", "Venus", "Mercury", "Neptune", "Uranus", "Pluto", "Vega", "Sirius"] },
+    Relation { statements: &["{P}'s locker number is {X}.", "{P} uses locker {X}."], questions: &["What is {P}'s locker number?", "Which locker belongs to {P}?"],
+        values: &["14", "27", "33", "41", "52", "68", "75", "86", "93", "19"] },
+    Relation { statements: &["{P} is very good at {X}.", "{P} wins every game of {X}."], questions: &["Which game is {P} good at?", "What game does {P} excel at?"],
+        values: &["backgammon", "checkers", "mahjong", "go", "bridge", "poker", "dominoes", "scrabble", "cribbage", "rummy"] },
+    Relation { statements: &["{P} dances the {X}.", "{P} took lessons in the {X}."], questions: &["Which dance does {P} do?", "What dance is {P} known for?"],
+        values: &["tango", "waltz", "salsa", "polka", "foxtrot", "samba", "rumba", "flamenco", "mambo", "quickstep"] },
+];
+
+/// E6c training example: `n_mem` episodes from the 29 relations (random
+/// statement phrasing) plus filler; the question uses a random phrasing.
+pub fn train_example_v2(rng: &mut SimpleRng, n_mem: usize) -> TrainExample {
+    let mut used: Vec<String> = Vec::new();
+    let fact = |rng: &mut SimpleRng, used: &mut Vec<String>| -> (String, String, String, usize) {
+        let ri = rng.below(RELATIONS.len());
+        let r = &RELATIONS[ri];
+        let p = loop { let p = synthetic_name(rng); if !used.contains(&p) { used.push(p.clone()); break p; } };
+        let x = r.values[rng.below(r.values.len())];
+        let st = r.statements[rng.below(r.statements.len())];
+        let q = r.questions[rng.below(r.questions.len())];
+        (st.replace("{P}", &p).replace("{X}", x), q.replace("{P}", &p), x.to_string(), ri)
+    };
+    let (st, q, a, ri) = fact(rng, &mut used);
+    let mut episodes = vec![st];
+    while episodes.len() < n_mem {
+        if rng.below(3) == 0 { episodes.push(TRAIN_FILLER[rng.below(TRAIN_FILLER.len())].to_string()); }
+        else { episodes.push(fact(rng, &mut used).0); }
+    }
+    for i in (1..episodes.len()).rev() { let j = rng.below(i + 1); episodes.swap(i, j); }
+    let target = episodes.iter().position(|e| e.split(|c: char| !c.is_alphanumeric()).any(|w| w == used[0])).unwrap();
+    TrainExample { episodes, target, prompt: format!("Q: {q}\nA:"), answer: format!(" {a}"),
+        values: RELATIONS[ri].values.iter().map(|v| v.to_string()).collect() }
 }
 
 #[cfg(test)]
@@ -238,6 +332,26 @@ mod tests {
             assert!(ex.episodes[ex.target].contains(ex.answer.trim()));
             for e in &ex.episodes {
                 assert!(!NAMES.iter().any(|n| e.split(|c: char| !c.is_alphanumeric()).any(|w| w == *n)), "{e}");
+                assert!(!DISTRACTORS.contains(&e.as_str()));
+            }
+        }
+    }
+
+    #[test]
+    fn v2_examples_are_disjoint_from_evaluation() {
+        let mut rng = SimpleRng::new(2);
+        let eval_values: Vec<&str> = TEMPLATES.iter().flat_map(|t| t.values.iter().copied()).collect();
+        for _ in 0..300 {
+            let n = 8 + rng.below(57);
+            let ex = train_example_v2(&mut rng, n);
+            assert_eq!(ex.episodes.len(), n);
+            assert!(ex.episodes[ex.target].contains(ex.answer.trim()));
+            assert!(ex.values.iter().any(|v| format!(" {v}") == ex.answer));
+            for e in &ex.episodes {
+                for w in e.split(|c: char| !c.is_alphanumeric()) {
+                    assert!(!NAMES.contains(&w), "{e}");
+                    assert!(!eval_values.contains(&w), "evaluation value {w} in {e}");
+                }
                 assert!(!DISTRACTORS.contains(&e.as_str()));
             }
         }
