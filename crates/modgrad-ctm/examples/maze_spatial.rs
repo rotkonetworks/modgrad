@@ -34,7 +34,33 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// (name, preset "KEY=VAL ...", pre-registration text)
-const PREREGS: &[(&str, &str, &str)] = &[];
+const PREREGS: &[(&str, &str, &str)] = &[
+    ("S2_spatial_11", "TRAIN_KS=5 TICKS_MIN=20 TICKS_MAX=40 EVAL_TICKS=40,80,160 STEPS=4000 LR=1e-3 WARMUP=200 BATCH=16 D=32 M_S=4 NLM_HIDDEN=4 N_SYNC=32 BACKBONE=32,32 Z_CONV=32", r#"
+PRE-REGISTRATION S2 (2026-10-10, written after pilot S1, before any S2 run)
+Question: with a spatial readout, does the CTM reach a decent maze level?
+Model: cmm::ConvCtm — the unchanged Ctm block on the pixel lattice: d=32
+neurons per pixel (shared weights), M_S=4, NLM hidden 4, 32 sync pairs, input
+per tick = 2-layer 3×3 conv backbone features (32 ch, re-injected every
+tick) + 3×3 conv (32 ch) of the previous tick's state; per-pixel on/off-path
+logits from each pixel's sync. ≈27.5k params.
+Training: ONLY the v1 pool (10,000 11×11 mazes, distance 4–16, seed
+0x7EA1_0001) with random dihedral transforms — the same data as the DT
+comparator. Target = BFS path mask. Loss: per-pixel CE, the paper's dual-tick
+selection (min-CE tick + most-certain tick, averaged) per sample. Random tick
+count per batch uniform in [20,40]. 4,000 AdamW steps × batch 16, lr 1e-3,
+200 warmup, cosine, clip 1.0. Seeds 0,1,2 (seed 0 repeats pilot S1's config).
+Eval (final checkpoint, prediction at the most-certain tick within the
+budget, no solver/fallback): the exact v1 sets 11s (1,000, train-disjoint)
+and 17s (1,000, distance 4–16); also 13s/15s/21s (distance 4–16), 17a (1,000)
+and 25a/33a (300 each) any distance ≥ 4. Budgets: 40, 80, 160, 2·side, 4·side.
+Metrics: PRIMARY walk-solve (route walked from the start on the model's mask
+only, then verified by the maze rules); SECONDARY mask-exact.
+DECISION (same as the DT comparator): DECENT if mean walk-solve at 4·side
+ticks is ≥ 90% at 11×11 and ≥ 70% at 17×17 (v1 sets). Report 25a/33a at 2·side
+and 4·side, the solve-vs-ticks curve, and where it beats or trails DT
+(DT 3-seed exact-mask at 4·side: 11 100.0, 17s 99.7, 17a 93.6, 25a 66.6, 33a 37.2).
+"#),
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Cfg {
@@ -303,6 +329,15 @@ fn shard_grad(model: &ConvCtm, store: &ParamStore, mazes: &[&Maze], masks: &[&Ve
     (store.collect_grads(&grads, &leaves), loss)
 }
 
+/// Tick budgets evaluated on a set of side `s`: EVAL_TICKS ∪ {2s, 4s}.
+/// The pre-registered primary budget is 4s (the DT comparator's iterations).
+fn budgets(c: &Cfg, s: usize) -> Vec<usize> {
+    let mut b = c.eval_ticks.clone();
+    b.push(2 * s); b.push(4 * s);
+    b.sort(); b.dedup();
+    b
+}
+
 fn lr_at(c: &Cfg, step: usize) -> f32 {
     if step < c.warmup { return c.lr * (step + 1) as f32 / c.warmup as f32; }
     let p = (step - c.warmup) as f32 / (c.steps - c.warmup).max(1) as f32;
@@ -394,8 +429,7 @@ fn run(c: &Cfg, seed: u64, out_dir: &str) {
     save_ckpt(c, seed, c.steps, &store, &format!("{out_dir}/{tag}.ckpt.json"));
     let mut evals = BTreeMap::new();
     for (nm, set) in &d.evals {
-        let mut b = c.eval_ticks.clone();
-        if set[0].k >= 10 { let mx = *b.iter().max().unwrap(); b.push(mx * 2); }
+        let b = budgets(c, set[0].side());
         let r = evaluate(&model, &store, set, &b);
         let line = format!("FINAL {nm}: {}", r.iter().map(|(t, e)| format!("T{t} solve {:.3} exact {:.3}", e.solve, e.exact)).collect::<Vec<_>>().join("  "));
         eprintln!("{tag} {line}");
@@ -428,6 +462,15 @@ fn report(dir: &str) {
                 let (m, s) = stat(&sv); let (em, es) = stat(&ev);
                 println!("| {set} | {tb} | {m:.1} ± {s:.1} | {em:.1} ± {es:.1} | {} |", sv.iter().map(|x| format!("{x:.1}")).collect::<Vec<_>>().join(", "));
             }
+        }
+        // Decision (pre-registered): walk-solve at 4·side ticks.
+        let prim = |set: &str, side: usize| -> Option<f64> {
+            let rows = v[0].evals.get(set)?;
+            let i = rows.iter().position(|(t, _)| *t == 4 * side)?;
+            Some(stat(&v.iter().map(|r| 100.0 * r.evals[set][i].1.solve).collect::<Vec<_>>()).0)
+        };
+        if let (Some(a), Some(b)) = (prim("11s", 11), prim("17s", 17)) {
+            println!("\nDECISION (walk-solve @ 4·side ticks): 11x11 {a:.1}% (≥90), 17x17 {b:.1}% (≥70) → {}", if a >= 90.0 && b >= 70.0 { "DECENT" } else { "NOT DECENT" });
         }
     }
 }
