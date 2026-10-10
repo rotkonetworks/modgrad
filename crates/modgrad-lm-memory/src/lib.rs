@@ -1,0 +1,12 @@
+//! Memory for a frozen LLM (docs/design/llm-memory.md): a persistent agent
+//! that stores episodes (key facet + text + NoPE K/V), recalls them by cue,
+//! and lets the frozen model read them through a swappable `ReadPath`.
+
+pub mod agent;
+pub mod bench;
+pub mod lm;
+pub mod read;
+
+pub use agent::{Agent, AgentConfig, Manifest};
+pub use lm::{FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};
+pub use read::{KvRead, NoRead, ReadPath, Recalled, TextRead};

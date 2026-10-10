@@ -2,6 +2,7 @@
 members = [
     ".",
     "crates/modgrad-traits",
+    "crates/modgrad-lm-memory",
     "crates/modgrad-device",
     "crates/modgrad-serve",
     "crates/modgrad-gemma",

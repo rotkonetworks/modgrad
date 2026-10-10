@@ -1,0 +1,125 @@
+//! Cross-session fact benchmark (E1/E2, llm-memory.md §9, §13.5).
+//! Facts are told once; questions are paraphrases; answers are scored as
+//! multiple choice by the model's own log-probabilities.
+
+use modgrad_compute::neuron::SimpleRng;
+
+pub struct Fact {
+    /// What the agent is told.
+    pub statement: String,
+    /// A paraphrased question about it.
+    pub question: String,
+    pub answer: String,
+    /// The correct answer first, then 3 same-category distractors.
+    pub candidates: Vec<String>,
+}
+
+struct Template { statement: &'static str, question: &'static str, values: &'static [&'static str] }
+
+const TEMPLATES: &[Template] = &[
+    Template { statement: "{P}'s cat is called {X}.", question: "What name did {P} give the cat?",
+        values: &["Pepper", "Mochi", "Biscuit", "Luna", "Ziggy", "Tofu", "Pumpkin", "Nugget", "Clover", "Basil"] },
+    Template { statement: "{P} works as a {X}.", question: "What does {P} do for a living?",
+        values: &["dentist", "pilot", "carpenter", "librarian", "chemist", "plumber", "journalist", "baker", "surveyor", "nurse"] },
+    Template { statement: "{P} was born in {X}.", question: "Which city is {P} originally from?",
+        values: &["Lisbon", "Osaka", "Nairobi", "Tallinn", "Bishkek", "Quito", "Bergen", "Hanoi", "Porto", "Adelaide"] },
+    Template { statement: "{P}'s favourite colour is {X}.", question: "Which colour does {P} like the most?",
+        values: &["teal", "orange", "violet", "crimson", "olive", "amber", "indigo", "silver", "coral", "maroon"] },
+    Template { statement: "{P} drives a {X}.", question: "What make of car does {P} own?",
+        values: &["Volvo", "Subaru", "Fiat", "Skoda", "Mazda", "Peugeot", "Kia", "Saab", "Lancia", "Dacia"] },
+    Template { statement: "{P} is allergic to {X}.", question: "Which food makes {P} ill?",
+        values: &["peanuts", "shellfish", "strawberries", "sesame", "kiwi", "mustard", "celery", "eggs", "soy", "almonds"] },
+];
+
+const NAMES: &[&str] = &[
+    "Aino", "Bruno", "Chiara", "Dmitri", "Elif", "Farid", "Greta", "Hamza", "Ines", "Jonas",
+    "Kaito", "Leila", "Mateo", "Nadia", "Oskar", "Priya", "Quentin", "Rosa", "Stellan", "Tamar",
+    "Ugo", "Vera", "Wiktor", "Ximena", "Yusuf", "Zofia", "Anders", "Bea", "Cyrus", "Dalia",
+    "Emil", "Fatima", "Goran", "Hana", "Igor", "Jana", "Kofi", "Lena", "Milo", "Noor",
+    "Otto", "Paula", "Rafael", "Sanna", "Tobias", "Uma", "Viktor", "Wanda", "Yara", "Zeno",
+    "Alma", "Boris", "Carmen", "Dario", "Eva", "Felix", "Gaia", "Hugo", "Ida", "Joel",
+    "Kira", "Lars", "Maya", "Nils", "Olga", "Pavel", "Rina", "Sami", "Tea", "Ulla",
+    "Vito", "Wren", "Yuki", "Zara", "Arvid", "Beatriz", "Cosmo", "Dina", "Erik", "Freya",
+    "Gustav", "Helga", "Ilan", "Juno", "Kasimir", "Linnea", "Marek", "Nina", "Orla", "Petra",
+];
+
+/// Generic sentences with no names or facts from the templates.
+pub const DISTRACTORS: &[&str] = &[
+    "The weather was grey most of the week.", "We should water the plants on Friday.",
+    "The bus was late again this morning.", "There is a new bakery near the station.",
+    "The meeting ran over by twenty minutes.", "Someone left a scarf in the hallway.",
+    "The printer jammed twice before lunch.", "It might snow in the hills tonight.",
+    "The river was high after the rain.", "The kettle takes a while to boil.",
+    "We ran out of coffee filters.", "The library closes early on holidays.",
+    "Traffic was light on the way home.", "The garden needs weeding soon.",
+    "The lift on the third floor is broken.", "A parcel arrived without a label.",
+    "The market sells fresh fish on Tuesdays.", "Our router needs a restart now and then.",
+    "The museum has a new exhibition.", "The train to the coast was full.",
+    "Rain is forecast for the weekend.", "The heating clicks on at six.",
+    "The shop on the corner changed owners.", "We need more batteries for the torch.",
+    "The bridge is being repainted.", "The office plant finally flowered.",
+    "The streetlights came on early today.", "A dog barked all night next door.",
+    "The cafe ran out of croissants.", "The ferry timetable changed in spring.",
+];
+
+/// Calibration texts for centring keys: disjoint from facts and distractors.
+pub const CALIBRATION: &[&str] = &[
+    "It rained most of the afternoon, so we stayed inside.", "Please remember to bring the documents tomorrow.",
+    "She said the train was running about ten minutes late.", "The shop sells fresh bread every morning.",
+    "He forgot his umbrella at the office again.", "We should call them back after lunch.",
+    "The kids played football until it got dark.", "Can you send me the address of the new place?",
+    "The coffee machine at work makes terrible coffee.", "They painted the fence white last weekend.",
+    "My phone battery died in the middle of the call.", "The museum has a room full of old maps.",
+];
+
+/// 30 facts (5 per template) with names unique within the set; `set`
+/// selects a disjoint block of names (sets 0..3 never share a person).
+pub fn fact_set(set: usize) -> Vec<Fact> {
+    assert!(set < 3, "3 disjoint name blocks of 30");
+    let mut rng = SimpleRng::new(0xFAC7 + set as u64);
+    let names = &NAMES[set * 30..(set + 1) * 30];
+    let mut out = Vec::new();
+    for (ti, t) in TEMPLATES.iter().enumerate() {
+        let mut vals: Vec<&str> = t.values.to_vec();
+        for i in (1..vals.len()).rev() { let j = rng.below(i + 1); vals.swap(i, j); }
+        for k in 0..5 {
+            let p = names[ti * 5 + k];
+            let x = vals[k];
+            let mut cands = vec![x.to_string()];
+            let mut others: Vec<&str> = vals.iter().copied().filter(|v| *v != x).collect();
+            for i in (1..others.len()).rev() { let j = rng.below(i + 1); others.swap(i, j); }
+            cands.extend(others.iter().take(3).map(|s| s.to_string()));
+            out.push(Fact {
+                statement: t.statement.replace("{P}", p).replace("{X}", x),
+                question: t.question.replace("{P}", p),
+                answer: x.to_string(),
+                candidates: cands,
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sets_are_disjoint_and_well_formed() {
+        let sets: Vec<Vec<Fact>> = (0..3).map(fact_set).collect();
+        for s in &sets {
+            assert_eq!(s.len(), 30);
+            for f in s {
+                assert_eq!(f.candidates.len(), 4);
+                assert_eq!(f.candidates[0], f.answer);
+                assert!(f.statement.contains(&f.answer));
+                assert!(!f.question.contains(&f.answer));
+                let uniq: std::collections::HashSet<_> = f.candidates.iter().collect();
+                assert_eq!(uniq.len(), 4);
+            }
+        }
+        let who = |f: &Fact| f.statement.split(|c: char| c == ' ' || c == '\'').next().unwrap().to_string();
+        let a: std::collections::HashSet<String> = sets[0].iter().map(who).collect();
+        let b: std::collections::HashSet<String> = sets[1].iter().map(who).collect();
+        assert!(a.is_disjoint(&b));
+    }
+}

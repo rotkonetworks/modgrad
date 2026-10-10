@@ -1,0 +1,142 @@
+//! A persistent agent around a frozen LM: observe (store an episode with
+//! its key facet, text and NoPE K/V), recall by cue, and survive restarts.
+//! Working memory and affect consumers come later (llm-memory.md §13.6).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use modgrad_memory::episode::{Affect, Cue, EpisodeId, EpisodeStore, Precision, StoreConfig};
+use modgrad_mouth::facet::LmFacetEncoder;
+use serde::{Deserialize, Serialize};
+
+use crate::lm::{FrozenLm, LayerKv, NopeLayer};
+use crate::read::Recalled;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Manifest {
+    pub format: u32,
+    pub model: String,
+    pub key_layer: usize,
+    pub kv_layers: Vec<usize>,
+    pub key_version: u32,
+}
+
+pub struct AgentConfig {
+    /// Hidden layer whose pooled, centred state is the episode key.
+    pub key_layer: usize,
+    /// NoPE layers whose K/V are stored per episode.
+    pub kv_layers: Vec<NopeLayer>,
+    /// Calibration texts (disjoint from anything stored) for centring keys.
+    pub calibration: Vec<String>,
+    pub capacity: usize,
+}
+
+pub struct Agent<'a> {
+    lm: &'a FrozenLm,
+    enc: LmFacetEncoder<'a>,
+    cfg: AgentConfig,
+    store: EpisodeStore,
+    texts: HashMap<(u32, u32), String>,
+    kv: HashMap<(u32, u32), Vec<LayerKv>>,
+    dir: PathBuf,
+    session: u32,
+}
+
+fn id_key(id: EpisodeId) -> (u32, u32) { (id.slot, id.generation) }
+
+impl<'a> Agent<'a> {
+    fn manifest(lm: &FrozenLm, cfg: &AgentConfig) -> Manifest {
+        Manifest { format: 1, model: lm.name.clone(), key_layer: cfg.key_layer,
+                   kv_layers: cfg.kv_layers.iter().map(|l| l.index()).collect(), key_version: 1 }
+    }
+
+    /// Open (or create) an agent directory. A directory written for another
+    /// model or key/K-V layout is refused.
+    pub fn open(dir: &Path, lm: &'a FrozenLm, cfg: AgentConfig) -> Result<Agent<'a>, String> {
+        std::fs::create_dir_all(dir.join("kv")).map_err(|e| e.to_string())?;
+        let calib: Vec<Vec<u32>> = cfg.calibration.iter().map(|t| lm.encode(t)).collect();
+        let calib: Vec<&[u32]> = calib.iter().map(|v| v.as_slice()).collect();
+        let enc = LmFacetEncoder::new(&lm.model, cfg.key_layer + 1, &lm.name, Precision::F32, 1).calibrated(&calib);
+        let want = Self::manifest(lm, &cfg);
+        let mpath = dir.join("manifest.json");
+        let (store, texts, kv, session) = if mpath.exists() {
+            let have: Manifest = serde_json::from_str(&std::fs::read_to_string(&mpath).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            if have != want { return Err(format!("agent dir was written for {have:?}, not {want:?}")); }
+            let store = EpisodeStore::load_expecting(&dir.join("store.bin"), enc.id(), enc.id()).map_err(|e| e.to_string())?;
+            let texts: Vec<((u32, u32), String)> = serde_json::from_str(
+                &std::fs::read_to_string(dir.join("texts.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let mut kv = HashMap::new();
+            for (k, _) in &texts {
+                let p = dir.join("kv").join(format!("{}-{}.bin", k.0, k.1));
+                let blob: Vec<LayerKv> = bincode::deserialize(&std::fs::read(&p).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+                kv.insert(*k, blob);
+            }
+            let session: u32 = std::fs::read_to_string(dir.join("session")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            (store, texts.into_iter().collect(), kv, session + 1)
+        } else {
+            let d = enc.dim();
+            let mut sc = StoreConfig::new(cfg.capacity, enc.id().clone(), d, enc.id().clone(), d);
+            sc.index_dim = 2048;
+            sc.index_k = 64;
+            (EpisodeStore::new(sc), HashMap::new(), HashMap::new(), 0)
+        };
+        Ok(Agent { lm, enc, cfg, store, texts, kv, dir: dir.to_path_buf(), session })
+    }
+
+    pub fn session(&self) -> u32 { self.session }
+    pub fn len(&self) -> usize { self.store.len() }
+
+    /// Store `text` as an episode: key facet, session context, text, NoPE K/V.
+    pub fn observe(&mut self, text: &str) -> EpisodeId {
+        let toks = self.lm.encode(text);
+        let what = self.enc.facet(&toks);
+        let where_ = self.enc.facet(&self.lm.encode(&format!("conversation session {}", self.session)));
+        let id = self.store.store(what, where_, Affect::default()).expect("encoder ids match by construction");
+        let kv = self.lm.capture_kv(&toks, &self.cfg.kv_layers);
+        // Slot reuse: drop whatever the previous occupant left.
+        self.texts.retain(|k, _| k.0 != id.slot);
+        self.kv.retain(|k, _| k.0 != id.slot);
+        self.texts.insert(id_key(id), text.to_string());
+        self.kv.insert(id_key(id), kv);
+        id
+    }
+
+    /// The `k` best-matching episodes for `query` (by key facet).
+    pub fn recall(&self, query: &str, k: usize) -> (Vec<EpisodeId>, Recalled) {
+        let cue = Cue { what: Some(self.enc.facet(&self.lm.encode(query))), ..Default::default() };
+        let ids: Vec<EpisodeId> = self.store.nearest(&cue, k).expect("same encoder").into_iter().map(|(id, _)| id).collect();
+        let recalled = self.recalled(&ids);
+        (ids, recalled)
+    }
+
+    /// The text and K/V of specific episodes (also used for oracle arms).
+    pub fn recalled(&self, ids: &[EpisodeId]) -> Recalled {
+        let mut r = Recalled::default();
+        for id in ids {
+            if let (Some(t), Some(kv)) = (self.texts.get(&id_key(*id)), self.kv.get(&id_key(*id))) {
+                r.texts.push(t.clone());
+                r.kv.push(kv.clone());
+            }
+        }
+        r
+    }
+
+    /// Persist everything atomically (temp file + rename per file).
+    pub fn close(self) -> Result<(), String> {
+        let w = |p: PathBuf, bytes: Vec<u8>| -> Result<(), String> {
+            let tmp = p.with_extension("tmp");
+            std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+            std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+        };
+        self.store.save(&self.dir.join("store.bin")).map_err(|e| e.to_string())?;
+        let texts: Vec<(&(u32, u32), &String)> = self.texts.iter().collect();
+        w(self.dir.join("texts.json"), serde_json::to_vec(&texts).map_err(|e| e.to_string())?)?;
+        for (k, kv) in &self.kv {
+            w(self.dir.join("kv").join(format!("{}-{}.bin", k.0, k.1)), bincode::serialize(kv).map_err(|e| e.to_string())?)?;
+        }
+        w(self.dir.join("session"), self.session.to_string().into_bytes())?;
+        w(self.dir.join("manifest.json"), serde_json::to_vec_pretty(&Self::manifest(self.lm, &self.cfg)).map_err(|e| e.to_string())?)
+    }
+}

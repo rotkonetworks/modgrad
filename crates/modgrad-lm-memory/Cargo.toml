@@ -1,0 +1,16 @@
+[package]
+name = "modgrad-lm-memory"
+version = "0.1.0"
+edition = "2024"
+description = "Memory for a frozen LLM: episodic store + read paths (text, NoPE K/V) + persistent agent (docs/design/llm-memory.md)"
+license = "MIT"
+
+[dependencies]
+modgrad-transformer = { path = "../modgrad-transformer" }
+modgrad-memory = { path = "../modgrad-memory" }
+modgrad-mouth = { path = "../modgrad-mouth" }
+modgrad-io = { path = "../modgrad-io" }
+modgrad-compute = { path = "../modgrad-compute" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bincode = "1"

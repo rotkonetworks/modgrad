@@ -1,0 +1,138 @@
+//! The frozen language model and the tap points memory uses.
+
+use modgrad_io::tokenizer::HfTokenizer;
+use modgrad_transformer::model::GptModel;
+use modgrad_transformer::seq::{KvCapture, MemKv, Segment};
+
+/// A layer without positional encoding: the only kind of layer stored keys
+/// may be injected into (they carry no position). Constructed only after
+/// checking the model's config, so a RoPE layer can't be named here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NopeLayer(usize);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TapError { OutOfRange { layer: usize, layers: usize }, UsesRope(usize) }
+
+impl std::fmt::Display for TapError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "{self:?}") }
+}
+impl std::error::Error for TapError {}
+
+impl NopeLayer {
+    pub fn new(model: &GptModel, layer: usize) -> Result<Self, TapError> {
+        let n = model.blocks.len();
+        if layer >= n { return Err(TapError::OutOfRange { layer, layers: n }); }
+        if model.blocks[layer].attn.use_rope { return Err(TapError::UsesRope(layer)); }
+        Ok(NopeLayer(layer))
+    }
+
+    /// Every NoPE layer at or above `from`.
+    pub fn all_from(model: &GptModel, from: usize) -> Vec<NopeLayer> {
+        (from..model.blocks.len()).filter_map(|l| NopeLayer::new(model, l).ok()).collect()
+    }
+
+    pub fn index(self) -> usize { self.0 }
+}
+
+/// Stored K/V for one piece of text at one NoPE layer.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LayerKv { pub layer: usize, pub keys: Vec<f32>, pub values: Vec<f32>, pub rows: usize }
+
+/// What the frozen model reads besides its prompt.
+#[derive(Debug, Clone, Default)]
+pub struct LmInputs {
+    /// Tokens prepended to every scored sequence (text read).
+    pub prefix: Vec<u32>,
+    /// Memory K/V per NoPE layer (K/V read). Rows of all recalled items are
+    /// concatenated per layer.
+    pub kv: Vec<LayerKv>,
+}
+
+pub struct FrozenLm {
+    pub model: GptModel,
+    pub tok: HfTokenizer,
+    pub name: String,
+}
+
+impl FrozenLm {
+    pub fn encode(&self, text: &str) -> Vec<u32> { self.tok.encode(text).expect("tokenize") }
+
+    fn kv_dim(&self) -> usize {
+        let (_, nkv, hd) = self.model.blocks[0].attn.head_dims();
+        nkv * hd
+    }
+
+    /// Run the blocks `0..=last` over `segs` of `h`, injecting `inputs.kv` at
+    /// its layers and capturing K/V at `capture_at` layers.
+    fn run(&self, h: &mut [f32], segs: &[Segment], last: usize, inputs: &LmInputs,
+           capture_at: &[NopeLayer], captured: &mut Vec<LayerKv>) {
+        let kvd = self.kv_dim();
+        for (i, blk) in self.model.blocks.iter().enumerate().take(last + 1) {
+            let mem = inputs.kv.iter().find(|m| m.layer == i)
+                .map(|m| { debug_assert_eq!(m.keys.len(), m.rows * kvd); MemKv { keys: &m.keys, values: &m.values, n: m.rows } });
+            if capture_at.iter().any(|c| c.index() == i) {
+                let mut cap = KvCapture::default();
+                blk.forward_seq_mem(h, segs, &self.model.rope, &self.model.lambdas, mem, Some(&mut cap), None);
+                captured.push(LayerKv { layer: i, keys: cap.keys, values: cap.values, rows: cap.rows });
+            } else {
+                blk.forward_seq_mem(h, segs, &self.model.rope, &self.model.lambdas, mem, None, None);
+            }
+        }
+    }
+
+    /// Mean hidden state after `layer + 1` blocks over `toks`.
+    pub fn pooled_hidden(&self, toks: &[u32], layer: usize) -> Vec<f32> {
+        let d = self.model.config.model_dim.get();
+        let mut h = self.model.embed_seq(toks);
+        let mut sink = Vec::new();
+        self.run(&mut h, &[Segment { start: 0, len: toks.len() }], layer, &LmInputs::default(), &[], &mut sink);
+        let mut v = vec![0.0f32; d];
+        for row in h.chunks(d) { for (a, x) in v.iter_mut().zip(row) { *a += x; } }
+        let inv = 1.0 / toks.len() as f32;
+        v.iter_mut().for_each(|a| *a *= inv);
+        v
+    }
+
+    /// K/V of `toks` (processed alone) at each of `layers`.
+    pub fn capture_kv(&self, toks: &[u32], layers: &[NopeLayer]) -> Vec<LayerKv> {
+        let last = layers.iter().map(|l| l.index()).max().expect("at least one layer");
+        let mut h = self.model.embed_seq(toks);
+        let mut out = Vec::new();
+        self.run(&mut h, &[Segment { start: 0, len: toks.len() }], last, &LmInputs::default(), layers, &mut out);
+        out
+    }
+
+    /// Mean log-probability of each continuation after `prompt`, all scored
+    /// in one packed pass (one segment per candidate).
+    pub fn score(&self, prompt: &[u32], continuations: &[Vec<u32>], inputs: &LmInputs) -> Vec<f32> {
+        let d = self.model.config.model_dim.get();
+        let vocab = self.model.config.vocab_size.get();
+        let mut toks = Vec::new();
+        let mut segs = Vec::new();
+        let mut spans = Vec::new(); // (first predicting row, n target tokens, target offset)
+        for c in continuations {
+            let start = toks.len();
+            toks.extend_from_slice(&inputs.prefix);
+            toks.extend_from_slice(prompt);
+            let cont_at = toks.len();
+            toks.extend_from_slice(c);
+            segs.push(Segment { start, len: toks.len() - start });
+            spans.push((cont_at, c.len()));
+        }
+        let mut h = self.model.embed_seq(&toks);
+        let mut sink = Vec::new();
+        self.run(&mut h, &segs, self.model.blocks.len() - 1, inputs, &[], &mut sink);
+        spans.iter().map(|&(at, n)| {
+            let rows: Vec<usize> = (0..n).map(|j| at + j - 1).collect();
+            let (logits, _) = self.model.logits_rows(&h, &rows);
+            let mut total = 0.0f32;
+            for (j, row) in logits.chunks(vocab).enumerate() {
+                let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                let lse = m + row.iter().map(|x| (x - m).exp()).sum::<f32>().ln();
+                total += row[toks[at + j] as usize] - lse;
+            }
+            let _ = d;
+            total / n as f32
+        }).collect()
+    }
+}
