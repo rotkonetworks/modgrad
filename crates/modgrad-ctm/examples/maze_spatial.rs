@@ -541,6 +541,31 @@ Rule: SELF-IMPROVES if solve@250 − solve@0 > 10 points AND > 2× the std
 across starts of that difference; DEGRADES on the mirror; otherwise FLAT.
 "#;
 
+const PREREG_B4: &str = r#"
+PRE-REGISTRATION B4 (2026-10-11, before any B4 run).
+It is identical to B3 (see PREREG_B3: 41×41 any distance; T = 164 for decode
+and eval; training ticks uniform in [82, 164]; 3 starts = S2 s0, s1, s2;
+verifier-only labels on a 2,000-maze pool; AdamW lr 1e-4 constant, clip
+1.0; steps 0, 50, 100, 150, 250; rule at 250) except for one change:
+REPLAY: 8 of the 16 mazes in every batch are drawn from the ORIGINAL
+supervised 11×11 pool (the v1 10k pool S2 was trained on, with its BFS path
+masks and random dihedral transforms). The other 8 come from the
+verifier-labelled 41×41 pool. No BFS is ever run on the 41×41 pool.
+Justification (PILOTS, start s0, 150 steps; runs/maze_spatial_b3_pilot/PILOTS.md):
+B3 as registered went 70.3 → 54.7 → 4.7 → 1.3. With lr 1e-5 + warmup it went
+70.3 → 73.0 → 75.3 → 73.7. With lr 1e-4 + 50% replay it went
+70.3 → 75.0 → 74.7 → 84.0.
+B3 itself (3 starts) DEGRADED: −59.4 ± 14.0 at 250.
+Rule (unchanged): SELF-IMPROVES if solve@250 − solve@0 > 10 points AND > 2×
+the std across starts of that difference; DEGRADES on the mirror; else FLAT.
+Report the per-start curves.
+SECONDARY (no-forgetting check): after step 250, walk-solve and mask-exact
+on the exact v1 11×11 and 17×17 sets (1,000 each) at 4·side ticks (44 and 68),
+compared with each start's S2 numbers (11s @44: 99.9 / 99.8 / 98.5;
+17s @68: 97.3 / 97.7 / 94.9). FORGETS if the mean drops by > 5 points on
+either set; otherwise NO FORGETTING.
+"#;
+
 const PREREG_B2: &str = r#"
 PRE-REGISTRATION B2 — self-improvement of the spatial CTM from its own
 verified successes (2026-10-10, before any B2 run). B (route CTM, v1 starts)
@@ -611,7 +636,7 @@ fn stochastic_walk(m: &Maze, p: &[f32], rng: &mut SimpleRng) -> Vec<u8> {
 }
 
 #[derive(Serialize, Deserialize)]
-struct B2Result { ckpt: String, side: usize, ticks: usize, curve: Vec<(usize, EvalRes, usize)>, wall_s: f64, train_step_s: f64, decode_s_per_maze: f64 }
+struct B2Result { ckpt: String, side: usize, ticks: usize, curve: Vec<(usize, EvalRes, usize)>, wall_s: f64, train_step_s: f64, decode_s_per_maze: f64, #[serde(default)] after: Vec<(String, usize, EvalRes)> }
 
 /// `nt`: decode + eval tick budget; training ticks per step uniform in
 /// [train_lo, train_hi] (B2: both = nt). Runs to `last` (B2: 1000).
@@ -709,7 +734,18 @@ fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, train_lo: usize, train
         train_s += ts.elapsed().as_secs_f64();
         step += 1;
     }
-    let res = B2Result { ckpt: ckpt.into(), side: 2 * k + 1, ticks: nt, curve, wall_s: t0.elapsed().as_secs_f64(), train_step_s: train_s / last as f64, decode_s_per_maze: dec_s / dec_n.max(1) as f64 };
+    // No-forgetting check (B4): the trained-regime sets at 4·side ticks.
+    let mut after = Vec::new();
+    if get(&BTreeMap::new(), "SI_AFTER", 0usize) == 1 {
+        for nm in ["11s", "17s"] {
+            let set = &d.evals.iter().find(|(x, _)| x == nm).unwrap().1;
+            let tb = 4 * set[0].side();
+            let r = evaluate(&model, &store, set, &[tb]).remove(0).1;
+            eprintln!("{tag} {base} after: {nm} @T{tb} solve {:.3} exact {:.3}", r.solve, r.exact);
+            after.push((nm.to_string(), tb, r));
+        }
+    }
+    let res = B2Result { ckpt: ckpt.into(), side: 2 * k + 1, ticks: nt, curve, wall_s: t0.elapsed().as_secs_f64(), train_step_s: train_s / last as f64, decode_s_per_maze: dec_s / dec_n.max(1) as f64, after };
     std::fs::write(format!("{out}/{tag}_{base}_{}.json", 2 * k + 1), serde_json::to_string_pretty(&res).unwrap()).unwrap();
 }
 
@@ -738,7 +774,7 @@ fn b2_report(dir: &str) {
     let rs: Vec<B2Result> = std::fs::read_dir(dir).unwrap().filter_map(|e| {
         let p = e.ok()?.path();
         let nm = p.file_name()?.to_str()?.to_string();
-        if (nm.starts_with("b2_") || nm.starts_with("B3_")) && nm.ends_with(".json") { serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok() } else { None }
+        if (nm.starts_with("b2_") || nm.starts_with("B3_") || nm.starts_with("B4_")) && nm.ends_with(".json") { serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok() } else { None }
     }).collect();
     let stat = |v: &[f64]| { let m = v.iter().sum::<f64>() / v.len() as f64; let s = if v.len() > 1 { (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len() - 1) as f64).sqrt() } else { 0.0 }; (m, s) };
     let mut sides: Vec<usize> = rs.iter().map(|r| r.side).collect(); sides.sort(); sides.dedup();
@@ -749,6 +785,11 @@ fn b2_report(dir: &str) {
             let (m, s) = stat(&v.iter().map(|r| 100.0 * r.curve[i].1.solve).collect::<Vec<_>>());
             let (em, es) = stat(&v.iter().map(|r| 100.0 * r.curve[i].1.exact).collect::<Vec<_>>());
             println!("| {} | {m:.1} ± {s:.1} | {em:.1} ± {es:.1} | {} |", v[0].curve[i].0, v.iter().map(|r| r.curve[i].2.to_string()).collect::<Vec<_>>().join("/"));
+        }
+        for r in &v {
+            println!("per-start {}: walk-solve {}{}", r.ckpt.rsplit('/').next().unwrap_or(""),
+                r.curve.iter().map(|(st, e, _)| format!("{st}:{:.1}", 100.0 * e.solve)).collect::<Vec<_>>().join(" "),
+                if r.after.is_empty() { String::new() } else { format!(" | after: {}", r.after.iter().map(|(n, t, e)| format!("{n}@T{t} {:.1}/{:.1}", 100.0 * e.solve, 100.0 * e.exact)).collect::<Vec<_>>().join(", ")) });
         }
         let i1000 = v[0].curve.len() - 1; // decision at the last pre-registered step (B2: 1000, B3: 250)
         let (dm, ds) = stat(&v.iter().map(|r| 100.0 * (r.curve[i1000].1.solve - r.curve[0].1.solve)).collect::<Vec<_>>());
@@ -804,6 +845,7 @@ fn main() {
             let tag = arg("--tag").unwrap_or("b2".into());
             if tag == "b2" { std::fs::write(format!("{out}/PREREG_B2.txt"), PREREG_B2).unwrap(); }
             if tag == "B3" { std::fs::write(format!("{out}/PREREG_B3.txt"), PREREG_B3).unwrap(); }
+            if tag == "B4" { std::fs::write(format!("{out}/PREREG_B4.txt"), PREREG_B4).unwrap(); }
             self_improve(&c, &arg("--ckpt").expect("--ckpt"), k, nt, lo, hi, last, &tag, &out)
         }
         Some("b2-report") => b2_report(a.get(2).expect("dir")),
