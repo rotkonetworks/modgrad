@@ -19,6 +19,16 @@
 //!   episodes, chance 25%): arm − NONE > 10 points and > 2× pooled std →
 //!   USES MEMORY; mirror → HURTS; else NO EFFECT; reported for each arm with
 //!   its target-removed ablation and TEXT-ORACLE.
+//!
+//! RESULT 2026-10-10: GATE head-t all 51/100, target removed 6/100 →
+//! SPECIFIC (first specific recall from memory with the text absent);
+//! scratch 6/6, head-0 5/5, none 5. PRIMARY (held-out): none 20.0 ± 5.8,
+//! head-0 21.1, head-t 26.7 ± 14.5 (removed 24.4), scratch 21.1,
+//! text-oracle 86.7 → NO EFFECT for every arm. Borrowing the model's own
+//! retrieval heads makes recall learnable (scratch learns nothing at the same
+//! budget), but what was learned doesn't transfer to new templates and 60
+//! episodes. Post-hoc 2×2 diagnostic (templates × episode count, added after
+//! this result, not pre-registered) separates the two.
 
 use std::sync::Arc;
 
@@ -138,6 +148,34 @@ fn main() {
     }
     let (a, _) = gate(&lm, None, &held);
     eprintln!("gate NONE: {a}/100");
+    let _ = std::fs::write("/tmp/claude-1000/e6b-head-t.json", serde_json::to_vec(&head_t).unwrap());
+    let _ = std::fs::write("/tmp/claude-1000/e6b-scratch.json", serde_json::to_vec(&scratch).unwrap());
+
+    // Post-hoc diagnostic (not pre-registered): templates × episode count.
+    let held60: Vec<TrainExample> = { let mut r = SimpleRng::new(98); (0..100).map(|_| train_example(&mut r, 60)).collect() };
+    let (a, r) = gate(&lm, Some(&head_t), &held60);
+    eprintln!("diag head-t, training templates, 60 episodes: all {a}/100, target removed {r}/100");
+    let (mut c_all, mut c_rem) = (0usize, 0usize);
+    let mut drng = SimpleRng::new(97);
+    for set in 0..3 {
+        let facts = fact_set(set);
+        let pool: Vec<String> = facts.iter().map(|f| f.statement.clone()).chain(DISTRACTORS.iter().map(|s| s.to_string())).collect();
+        for (k, f) in facts.iter().enumerate() {
+            let mut others: Vec<usize> = (0..pool.len()).filter(|&i| i != k).collect();
+            for i in (1..others.len()).rev() { let j = drng.below(i + 1); others.swap(i, j); }
+            let mut ids: Vec<usize> = others[..15].to_vec();
+            ids.insert(drng.below(16), k);
+            let eps: Vec<Vec<u32>> = ids.iter().map(|&i| lm.encode(&pool[i])).collect();
+            let per = lm.token_hidden_packed(&eps, L);
+            let prompt = lm.encode(&format!("Q: {}\nA:", f.question));
+            let conts: Vec<Vec<u32>> = f.candidates.iter().map(|c| lm.encode(&format!(" {c}"))).collect();
+            let best = |states: Vec<f32>| { let inp = LmInputs { adapter: Some(Arc::new((head_t.clone(), head_t.prepare(&states)))), ..Default::default() };
+                let s = lm.score(&prompt, &conts, &inp); ((0..s.len()).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap() == 0) as usize };
+            c_all += best(per.iter().flatten().copied().collect());
+            c_rem += best(ids.iter().zip(&per).filter(|(i, _)| **i != k).flat_map(|(_, s)| s.iter().copied()).collect());
+        }
+    }
+    eprintln!("diag head-t, held-out templates, 16 episodes: all {c_all}/90, target removed {c_rem}/90 (chance 25%)");
 
     let arms: [(&str, Option<&MemoryAdapter>); 4] = [("none", None), ("head-0", Some(&head0)), ("head-t", Some(&head_t)), ("scratch", Some(&scratch))];
     let mut acc: Vec<Vec<f32>> = vec![Vec::new(); arms.len() * 2 + 1];
