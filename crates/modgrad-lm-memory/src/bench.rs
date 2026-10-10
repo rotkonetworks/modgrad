@@ -136,6 +136,70 @@ pub fn two_hop_set(set: usize) -> Vec<TwoHop> {
     }).collect()
 }
 
+/// Templates used only to *train* the memory interface (E6); disjoint from
+/// `TEMPLATES`, which are kept for evaluation.
+const TRAIN_TEMPLATES: &[Template] = &[
+    Template { statement: "{P} plays the {X}.", question: "Which instrument does {P} play?", by_desc: "",
+        values: &["violin", "cello", "flute", "trumpet", "harp", "drums", "oboe", "banjo", "saxophone", "clarinet"] },
+    Template { statement: "{P} lives on {X} Street.", question: "On which street does {P} live?", by_desc: "",
+        values: &["Maple", "Cedar", "Birch", "Willow", "Aspen", "Hazel", "Rowan", "Juniper", "Laurel", "Spruce"] },
+    Template { statement: "{P}'s favourite sport is {X}.", question: "Which sport does {P} enjoy most?", by_desc: "",
+        values: &["tennis", "rugby", "cricket", "hockey", "rowing", "fencing", "judo", "golf", "sailing", "badminton"] },
+    Template { statement: "{P} speaks {X} at home.", question: "Which language does {P} use at home?", by_desc: "",
+        values: &["Finnish", "Greek", "Polish", "Swahili", "Turkish", "Dutch", "Korean", "Hungarian", "Basque", "Welsh"] },
+    Template { statement: "{P}'s brother is called {X}.", question: "What is the name of {P}'s brother?", by_desc: "",
+        values: &["Anton", "Bernd", "Casper", "Dorian", "Edvin", "Fabian", "Gideon", "Henrik", "Ivo", "Jasper"] },
+    Template { statement: "{P} collects {X}.", question: "What does {P} collect?", by_desc: "",
+        values: &["stamps", "coins", "postcards", "seashells", "fossils", "comics", "teapots", "maps", "keys", "buttons"] },
+    Template { statement: "{P} grew up in {X}.", question: "Where did {P} spend their childhood?", by_desc: "",
+        values: &["Krakow", "Seville", "Dublin", "Tampere", "Graz", "Lyon", "Turin", "Malmo", "Riga", "Ghent"] },
+    Template { statement: "{P}'s favourite fruit is {X}.", question: "Which fruit does {P} like best?", by_desc: "",
+        values: &["mango", "plum", "apricot", "cherry", "fig", "papaya", "lychee", "pear", "guava", "melon"] },
+];
+
+/// Generic sentences for training only (disjoint from `DISTRACTORS`).
+pub const TRAIN_FILLER: &[&str] = &[
+    "The lamp in the corner flickers sometimes.", "We forgot to buy milk yesterday.", "The neighbours are painting their door.",
+    "A cold wind came in from the sea.", "The radio played old songs all evening.", "There were puddles all over the yard.",
+    "The new chairs arrived on Monday.", "Someone rang the bell and left.", "The tram stop moved one block north.",
+    "The soup needed more salt.", "Leaves blocked the gutter again.", "The clock in the kitchen runs fast.",
+];
+
+/// A synthetic name from syllables; never one of `NAMES`.
+fn synthetic_name(rng: &mut SimpleRng) -> String {
+    const A: &[&str] = &["Ka", "Lo", "Mi", "Ta", "Ve", "Ro", "Su", "Ne", "Di", "Fa", "Gu", "Be", "Zo", "Pe", "Ha"];
+    const B: &[&str] = &["ren", "lin", "vas", "dor", "mel", "tis", "gan", "rok", "sel", "vin", "mar", "lek", "dun", "pir"];
+    loop {
+        let n = format!("{}{}", A[rng.below(A.len())], B[rng.below(B.len())]);
+        if !NAMES.contains(&n.as_str()) { return n; }
+    }
+}
+
+/// One training example for the memory interface: `n_mem` episodes (one is
+/// the target fact, the rest other training facts and filler, shuffled) and
+/// the text "Q: <question>\nA: <answer>" that depends on the target.
+pub struct TrainExample { pub episodes: Vec<String>, pub target: usize, pub prompt: String, pub answer: String }
+
+pub fn train_example(rng: &mut SimpleRng, n_mem: usize) -> TrainExample {
+    let mut episodes = Vec::with_capacity(n_mem);
+    let mut used = Vec::new();
+    let mut fact = |rng: &mut SimpleRng, used: &mut Vec<String>| -> (String, String, String) {
+        let t = &TRAIN_TEMPLATES[rng.below(TRAIN_TEMPLATES.len())];
+        let p = loop { let p = synthetic_name(rng); if !used.contains(&p) { used.push(p.clone()); break p; } };
+        let x = t.values[rng.below(t.values.len())];
+        (t.statement.replace("{P}", &p).replace("{X}", x), t.question.replace("{P}", &p), x.to_string())
+    };
+    let (st, q, a) = fact(rng, &mut used);
+    episodes.push(st);
+    while episodes.len() < n_mem {
+        if rng.below(3) == 0 { episodes.push(TRAIN_FILLER[rng.below(TRAIN_FILLER.len())].to_string()); }
+        else { episodes.push(fact(rng, &mut used).0); }
+    }
+    for i in (1..episodes.len()).rev() { let j = rng.below(i + 1); episodes.swap(i, j); }
+    let target = episodes.iter().position(|e| e.contains(&used[0]) ).unwrap();
+    TrainExample { episodes, target, prompt: format!("Q: {q}\nA:"), answer: format!(" {a}") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +221,20 @@ mod tests {
         let a: std::collections::HashSet<String> = sets[0].iter().map(who).collect();
         let b: std::collections::HashSet<String> = sets[1].iter().map(who).collect();
         assert!(a.is_disjoint(&b));
+    }
+
+    #[test]
+    fn train_examples_are_disjoint_from_evaluation() {
+        let mut rng = SimpleRng::new(1);
+        for _ in 0..200 {
+            let ex = train_example(&mut rng, 16);
+            assert_eq!(ex.episodes.len(), 16);
+            assert!(ex.episodes[ex.target].contains(ex.answer.trim()));
+            for e in &ex.episodes {
+                assert!(!NAMES.iter().any(|n| e.split(|c: char| !c.is_alphanumeric()).any(|w| w == *n)), "{e}");
+                assert!(!DISTRACTORS.contains(&e.as_str()));
+            }
+        }
     }
 
     #[test]

@@ -64,6 +64,8 @@ pub struct LmInputs {
     pub steer: Vec<(usize, Vec<f32>)>,
     /// Episodic FFN neurons, applied after their block (§0d).
     pub episodic: Option<std::sync::Arc<crate::neurons::EpisodicLayer>>,
+    /// Trained memory read (§0e) over prepared episode states.
+    pub adapter: Option<std::sync::Arc<(crate::adapter::MemoryAdapter, crate::adapter::PreparedMemory)>>,
 }
 
 pub struct FrozenLm {
@@ -96,6 +98,10 @@ impl FrozenLm {
                 blk.forward_seq_mem(h, segs, &self.model.rope, &self.model.lambdas, mem, None, None);
             }
             if let Some(ep) = inputs.episodic.as_ref().filter(|ep| ep.layer == i) { ep.apply(h); }
+            if let Some(ad) = inputs.adapter.as_ref().filter(|ad| ad.0.layer == i) {
+                let (delta, _) = ad.0.forward(h, &ad.1);
+                for (x, dx) in h.iter_mut().zip(&delta) { *x += dx; }
+            }
             for (_, v) in inputs.steer.iter().filter(|(l, _)| *l == i) {
                 for seg in segs {
                     for row in h[seg.start * v.len()..(seg.start + seg.len) * v.len()].chunks_mut(v.len()) {
@@ -140,7 +146,7 @@ impl FrozenLm {
     /// `inputs.kv` injected at its NoPE layers), using a per-layer KV cache.
     /// Stops at a newline, `max_new` tokens, or `stop` token ids.
     pub fn generate(&self, prompt: &[u32], inputs: &LmInputs, max_new: usize, stop: &[u32]) -> String {
-        assert!(inputs.steer.is_empty() && inputs.episodic.is_none(), "residual reinstatement is not wired into generate yet");
+        assert!(inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none(), "residual reinstatement is not wired into generate yet");
         let d = self.model.config.model_dim.get();
         let vocab = self.model.config.vocab_size.get();
         let mut caches: Vec<LayerCache> = vec![LayerCache::default(); self.model.blocks.len()];

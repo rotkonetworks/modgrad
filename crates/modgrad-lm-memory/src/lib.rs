@@ -11,5 +11,6 @@ pub mod read;
 
 pub use agent::{Agent, AgentConfig, Manifest};
 pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};
+pub use adapter::{AdapterAdam, MemoryAdapter, PreparedMemory};
 pub use neurons::{solve_value, EpisodicLayer, Firing, Solve};
 pub use read::{KvRead, NoRead, ReadPath, Recalled, TextRead};
