@@ -752,3 +752,28 @@ fn main() {
         _ => eprintln!("usage: maze_spatial run --seed S --out DIR | report DIR | steptime | trace CKPT OUT.json [SET] [N] [TICKS]"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// B2 label pipeline: a verified route → mask → route → dihedral → mask
+    /// equals the BFS path mask of the transformed maze.
+    #[test]
+    fn b2_labels_are_exact_path_masks() {
+        let ms = gen_set(200, 12, 4, 100_000, 9, &HashSet::new());
+        for (i, m) in ms.iter().enumerate() {
+            let r = bfs_route(m, 100_000);
+            let used = verify(m, &r).unwrap();
+            let mk = route_mask(m, &as_label(&r, used));
+            assert_eq!(mk, path_mask(m));
+            let back = mask_route(m, &mk);
+            assert_eq!(verify(m, &back), Some(used));
+            let (tm, tr) = dihedral(m, &back, i % 8);
+            assert_eq!(route_mask(&tm, &tr), path_mask(&tm));
+            // The greedy walk on the true mask (as probabilities) solves it.
+            let p: Vec<f32> = mk.iter().map(|&x| x as f32).collect();
+            assert!(verify(m, &walk(m, &p)).is_some());
+        }
+    }
+}
