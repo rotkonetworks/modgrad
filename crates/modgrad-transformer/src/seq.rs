@@ -171,6 +171,18 @@ fn check_llama_block(b: &TransformerBlock, lambdas: &ResidualLambdas) {
     assert_eq!(lambdas.x0[b.layer_idx.get()], 0.0, "seq path: x0 lambda must be 0");
 }
 
+/// Memory keys/values prepended to one layer's attention: every query row
+/// attends to all `n` memory rows (no causal mask over memory) and to its
+/// own causal context, under one softmax. Shapes `[n × n_kv_heads·head_dim]`.
+/// Inference only; valid only on a NoPE layer (stored keys carry no position).
+#[derive(Clone, Copy)]
+pub struct MemKv<'a> { pub keys: &'a [f32], pub values: &'a [f32], pub n: usize }
+
+/// A layer's K/V for the processed rows (`[rows × n_kv_heads·head_dim]`),
+/// after RoPE where the layer applies it.
+#[derive(Default, Clone)]
+pub struct KvCapture { pub keys: Vec<f32>, pub values: Vec<f32>, pub rows: usize }
+
 impl TransformerBlock {
     /// Forward this block over packed rows `h` (`[T × D]`, in place).
     /// When `save` is `Some`, records what [`Self::backward_seq_input`] needs.
@@ -182,7 +194,32 @@ impl TransformerBlock {
         lambdas: &ResidualLambdas,
         save: Option<&mut BlockSaved>,
     ) {
+        self.forward_seq_mem(h, segs, rope, lambdas, None, None, save)
+    }
+
+    /// [`Self::forward_seq`] with optional memory K/V prepended to attention
+    /// and optional capture of this layer's K/V. `mem = None, capture = None`
+    /// is exactly `forward_seq`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn forward_seq_mem(
+        &self,
+        h: &mut [f32],
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+        mem: Option<MemKv<'_>>,
+        capture: Option<&mut KvCapture>,
+        save: Option<&mut BlockSaved>,
+    ) {
         check_llama_block(self, lambdas);
+        if let Some(m) = &mem {
+            assert!(!self.attn.use_rope, "memory K/V injected into a RoPE layer (layer {}): \
+                stored keys carry no position; use a NoPE layer", self.layer_idx.get());
+            assert!(save.is_none(), "memory K/V is inference-only (no backward)");
+            let kvd = self.attn.head_dims().1 * self.attn.head_dims().2;
+            assert_eq!(m.keys.len(), m.n * kvd, "MemKv keys shape");
+            assert_eq!(m.values.len(), m.n * kvd, "MemKv values shape");
+        }
         let li = self.layer_idx.get();
         let r = lambdas.resid[li];
         let (nh, nkv, hd) = self.attn.head_dims();
@@ -220,8 +257,14 @@ impl TransformerBlock {
                 }
             }
         }
+        if let Some(c) = capture {
+            *c = KvCapture { keys: k.clone(), values: v.clone(), rows: t_rows };
+        }
         let mut ctx = vec![0.0f32; t_rows * qd];
-        let probs = attn_forward(&q, &k, &v, &mut ctx, segs, nh, nkv, hd);
+        let probs = match mem {
+            None => attn_forward(&q, &k, &v, &mut ctx, segs, nh, nkv, hd),
+            Some(m) => { attn_forward_mem(&q, &k, &v, &mut ctx, segs, nh, nkv, hd, m); Vec::new() }
+        };
         let mut attn_out = vec![0.0f32; t_rows * d];
         gemm_nt(&ctx, w.wo.as_slice(), &mut attn_out, t_rows, qd, d);
         drop(ctx);
@@ -351,6 +394,62 @@ fn rms_backward_add(d_n: &[f32], x: &[f32], g: &[f32], dx: &mut [f32], d: usize,
 
 /// Causal GQA attention over packed segments. `q` is pre-scaled.
 /// Returns softmax probs per (segment, head) as `[len × len]`.
+/// Causal attention with `mem` rows visible to every query (one softmax over
+/// memory ∪ causal context). No probabilities kept: inference only.
+#[allow(clippy::too_many_arguments)]
+fn attn_forward_mem(
+    q: &[f32], k: &[f32], v: &[f32], ctx: &mut [f32], segs: &[Segment],
+    nh: usize, nkv: usize, hd: usize, mem: MemKv<'_>,
+) {
+    let qd = nh * hd;
+    let kvd = nkv * hd;
+    let jobs: Vec<(usize, usize)> = (0..segs.len()).flat_map(|si| (0..nh).map(move |h| (si, h))).collect();
+    let results: Vec<Vec<f32>> = jobs.par_iter().map(|&(si, h)| {
+        let s = segs[si];
+        let kvh = h / (nh / nkv);
+        let mut out = vec![0.0f32; s.len * hd];
+        let mut row = vec![0.0f32; mem.n + s.len];
+        for t in 0..s.len {
+            let qr = &q[(s.start + t) * qd + h * hd..][..hd];
+            let mut mx = f32::NEG_INFINITY;
+            for j in 0..mem.n {
+                let kr = &mem.keys[j * kvd + kvh * hd..][..hd];
+                let dot: f32 = qr.iter().zip(kr).map(|(a, b)| a * b).sum();
+                row[j] = dot;
+                mx = mx.max(dot);
+            }
+            for u in 0..=t {
+                let kr = &k[(s.start + u) * kvd + kvh * hd..][..hd];
+                let dot: f32 = qr.iter().zip(kr).map(|(a, b)| a * b).sum();
+                row[mem.n + u] = dot;
+                mx = mx.max(dot);
+            }
+            let used = mem.n + t + 1;
+            let mut sum = 0.0f32;
+            for x in row[..used].iter_mut() { *x = (*x - mx).exp(); sum += *x; }
+            let inv = 1.0 / sum;
+            let o = &mut out[t * hd..(t + 1) * hd];
+            for j in 0..mem.n {
+                let vr = &mem.values[j * kvd + kvh * hd..][..hd];
+                let pw = row[j] * inv;
+                for i in 0..hd { o[i] += pw * vr[i]; }
+            }
+            for u in 0..=t {
+                let vr = &v[(s.start + u) * kvd + kvh * hd..][..hd];
+                let pw = row[mem.n + u] * inv;
+                for i in 0..hd { o[i] += pw * vr[i]; }
+            }
+        }
+        out
+    }).collect();
+    for (&(si, h), out) in jobs.iter().zip(results) {
+        let s = segs[si];
+        for t in 0..s.len {
+            ctx[(s.start + t) * qd + h * hd..][..hd].copy_from_slice(&out[t * hd..(t + 1) * hd]);
+        }
+    }
+}
+
 fn attn_forward(
     q: &[f32], k: &[f32], v: &[f32], ctx: &mut [f32], segs: &[Segment],
     nh: usize, nkv: usize, hd: usize,
@@ -813,5 +912,71 @@ mod tests {
             let r: f32 = 1.0 + (0..n).map(|j| y[i * n + j] * w[j * k + p]).sum::<f32>();
             assert!((r - dx[i * k + p]).abs() < 1e-3 * (1.0 + r.abs()));
         }}
+    }
+}
+
+#[cfg(test)]
+mod mem_kv_tests {
+    use super::*;
+
+    fn rows(n: usize, d: usize, s: f32) -> Vec<f32> {
+        (0..n * d).map(|i| ((i as f32) * s).sin()).collect()
+    }
+
+    /// On a NoPE layer, B's rows in a joint [A; B] pass equal B alone with
+    /// A's captured K/V injected as memory. (One block: A's K/V depend only
+    /// on A; no positions to disagree.)
+    #[test]
+    fn nope_prefix_equivalence() {
+        let lm = tiny_llama_model(7);
+        let blk = &lm.blocks[2];
+        assert!(!blk.attn.use_rope);
+        let d = lm.config.model_dim.get();
+        let (na, nb) = (5usize, 4usize);
+        let a = rows(na, d, 0.37);
+        let b = rows(nb, d, 0.91);
+        let mut joint: Vec<f32> = a.iter().chain(&b).copied().collect();
+        blk.forward_seq(&mut joint, &[Segment { start: 0, len: na + nb }], &lm.rope, &lm.lambdas, None);
+        let mut a_h = a.clone();
+        let mut cap = KvCapture::default();
+        blk.forward_seq_mem(&mut a_h, &[Segment { start: 0, len: na }], &lm.rope, &lm.lambdas, None, Some(&mut cap), None);
+        assert_eq!(cap.rows, na);
+        let mut b_h = b.clone();
+        let mem = MemKv { keys: &cap.keys, values: &cap.values, n: na };
+        blk.forward_seq_mem(&mut b_h, &[Segment { start: 0, len: nb }], &lm.rope, &lm.lambdas, Some(mem), None, None);
+        let max = joint[na * d..].iter().zip(&b_h).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+        assert!(max < 1e-5, "joint vs injected max |Δ| {max}");
+        // And memory matters: without it B's output differs.
+        let mut b_plain = b.clone();
+        blk.forward_seq(&mut b_plain, &[Segment { start: 0, len: nb }], &lm.rope, &lm.lambdas, None);
+        let diff = joint[na * d..].iter().zip(&b_plain).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+        assert!(diff > 1e-3, "memory had no effect");
+    }
+
+    #[test]
+    fn no_memory_is_forward_seq() {
+        let lm = tiny_llama_model(3);
+        let d = lm.config.model_dim.get();
+        for blk in &lm.blocks {
+            let x = rows(6, d, 0.23);
+            let (mut p, mut q) = (x.clone(), x.clone());
+            blk.forward_seq(&mut p, &[Segment { start: 0, len: 6 }], &lm.rope, &lm.lambdas, None);
+            blk.forward_seq_mem(&mut q, &[Segment { start: 0, len: 6 }], &lm.rope, &lm.lambdas, None, None, None);
+            assert_eq!(p, q);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "RoPE layer")]
+    fn memory_on_rope_layer_is_refused() {
+        let lm = tiny_llama_model(3);
+        let blk = &lm.blocks[0];
+        assert!(blk.attn.use_rope);
+        let d = lm.config.model_dim.get();
+        let kvd = 2 * 8;
+        let (k, v) = (vec![0.1f32; kvd], vec![0.2f32; kvd]);
+        let mut h = rows(2, d, 0.5);
+        blk.forward_seq_mem(&mut h, &[Segment { start: 0, len: 2 }], &lm.rope, &lm.lambdas,
+            Some(MemKv { keys: &k, values: &v, n: 1 }), None, None);
     }
 }
