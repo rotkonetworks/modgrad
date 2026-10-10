@@ -182,3 +182,6 @@ Writes go to `*.tmp` then rename. Startup refuses a manifest whose `lm` differs 
 3. `KeyReadoutTrainer` + E2.
 4. `wm` over `gated_delta` + projections + E3/E4.
 5. `affect` consumers + E6; `LoraConsolidator` + E5; CTM controller + E7.
+
+## 14. Results log
+- **E1 (2026-10-10, f32 CPU, 3×30 facts):** NONE 28.9%, TEXT 40.0%, KV 32.2%, TEXT-ORACLE 97.8%, KV-ORACLE 63.3%, recall@3 22.2%. Pre-registered: memory helps NO, KV vs TEXT no difference → keep TextRead. Retrieval is the bottleneck: pooled keys match a question to its statement 22% of the time. Untrained K/V reads work (63%) but lose to text (98%).

@@ -19,6 +19,12 @@
 //!   points and > 2× the pooled std across sets; KV loses on the mirror;
 //!   otherwise no difference (keep TEXT, the simpler read). Recall@3 is
 //!   reported to separate retrieval failures from read failures.
+//!
+//! RESULT 2026-10-10: NONE 28.9 ± 5.1, TEXT 40.0 ± 10.0, KV 32.2 ± 10.7,
+//! TEXT-ORACLE 97.8 ± 1.9, KV-ORACLE 63.3 ± 0.0, recall@3 22.2%. Memory
+//! helps: NO (gap +11.1 < 2σ). PRIMARY: KV − TEXT −7.8, pooled std 10.4 → NO
+//! DIFFERENCE (keep TEXT). Diagnosis: retrieval is the bottleneck (given the
+//! right fact, text reads at 97.8%); untrained K/V injection reads at 63%.
 
 use std::path::PathBuf;
 
