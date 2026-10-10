@@ -100,6 +100,28 @@ pub fn fact_set(set: usize) -> Vec<Fact> {
     out
 }
 
+/// A larger evaluation set (E6d onward): all 90 names, 15 per evaluation
+/// template; `rot` (0..3) re-assigns names to templates so the three
+/// rotations ask different questions about different people (270 total).
+pub fn fact_set_large(rot: usize) -> Vec<Fact> {
+    assert!(rot < 3);
+    let mut rng = SimpleRng::new(0x1A26E + rot as u64);
+    let mut out = Vec::new();
+    for (ti, t) in TEMPLATES.iter().enumerate() {
+        for k in 0..15 {
+            let p = NAMES[(ti * 15 + k + rot * 30) % NAMES.len()];
+            let x = t.values[rng.below(t.values.len())];
+            let mut others: Vec<&str> = t.values.iter().copied().filter(|v| *v != x).collect();
+            for i in (1..others.len()).rev() { let j = rng.below(i + 1); others.swap(i, j); }
+            let mut cands = vec![x.to_string()];
+            cands.extend(others.iter().take(3).map(|s| s.to_string()));
+            out.push(Fact { statement: t.statement.replace("{P}", p).replace("{X}", x), question: t.question.replace("{P}", p),
+                answer: x.to_string(), candidates: cands });
+        }
+    }
+    out
+}
+
 const ROLES: &[&str] = &["repairs bicycles", "sells flowers", "teaches piano", "guides boat tours", "fixes old clocks",
     "runs the bakery", "drives the night bus", "coaches the youth choir", "keeps bees", "restores furniture"];
 const PLACES: &[&str] = &["near the harbour", "on Elm Street", "by the old mill", "in the market square",
@@ -360,6 +382,16 @@ mod tests {
                 }
                 assert!(!DISTRACTORS.contains(&e.as_str()));
             }
+        }
+    }
+
+    #[test]
+    fn large_eval_sets_have_unique_people() {
+        for rot in 0..3 {
+            let f = fact_set_large(rot);
+            assert_eq!(f.len(), 90);
+            let who: std::collections::HashSet<String> = f.iter().map(|x| x.statement.split(|c: char| c == ' ' || c == '\'').next().unwrap().to_string()).collect();
+            assert_eq!(who.len(), 90);
         }
     }
 
