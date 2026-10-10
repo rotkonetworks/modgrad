@@ -8,5 +8,5 @@ pub mod lm;
 pub mod read;
 
 pub use agent::{Agent, AgentConfig, Manifest};
-pub use lm::{FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};
+pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};
 pub use read::{KvRead, NoRead, ReadPath, Recalled, TextRead};

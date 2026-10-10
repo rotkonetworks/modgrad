@@ -34,6 +34,19 @@ impl NopeLayer {
     pub fn index(self) -> usize { self.0 }
 }
 
+/// How much past the KV cache keeps (docs/design/llm-memory.md §0b).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CachePolicy {
+    /// Keep everything (upper bound).
+    Full,
+    /// Keep the last `W` rows in every layer (lower bound).
+    Window(usize),
+    /// Last `window` rows everywhere, plus the `heavy` most-attended older
+    /// rows at NoPE layers (training-free compressed past, H2O-style, read by
+    /// the model's own attention).
+    WindowHeavy { window: usize, heavy: usize },
+}
+
 /// Stored K/V for one piece of text at one NoPE layer.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct LayerKv { pub layer: usize, pub keys: Vec<f32>, pub values: Vec<f32>, pub rows: usize }
@@ -137,6 +150,70 @@ impl FrozenLm {
             h = self.model.embed_seq(&[next]);
         }
         self.tok.decode(&out).unwrap_or_default().trim().to_string()
+    }
+
+    /// Stream `toks` through the model in chunks of `chunk` rows, applying
+    /// `policy` between chunks. Returns the per-layer caches.
+    pub fn stream(&self, toks: &[u32], chunk: usize, policy: CachePolicy) -> Vec<LayerCache> {
+        let mut caches: Vec<LayerCache> = vec![LayerCache::default(); self.model.blocks.len()];
+        for part in toks.chunks(chunk) {
+            let mut h = self.model.embed_seq(part);
+            for (i, blk) in self.model.blocks.iter().enumerate() {
+                blk.forward_incremental(&mut h, &self.model.rope, &self.model.lambdas, &mut caches[i], None);
+            }
+            self.enforce(&mut caches, policy);
+        }
+        caches
+    }
+
+    /// Apply a cache policy to every layer.
+    pub fn enforce(&self, caches: &mut [LayerCache], policy: CachePolicy) {
+        let kvd = self.kv_dim();
+        for (i, c) in caches.iter_mut().enumerate() {
+            let nope = !self.model.blocks[i].attn.use_rope;
+            let keep: Vec<usize> = match policy {
+                CachePolicy::Full => continue,
+                CachePolicy::Window(w) => (c.rows.saturating_sub(w)..c.rows).collect(),
+                CachePolicy::WindowHeavy { window, heavy } => {
+                    let start = c.rows.saturating_sub(window);
+                    let mut keep: Vec<usize> = if nope && heavy > 0 {
+                        let mut old: Vec<usize> = (0..start).collect();
+                        old.sort_by(|&a, &b| c.mass[b].total_cmp(&c.mass[a]));
+                        old.truncate(heavy);
+                        old
+                    } else { Vec::new() };
+                    keep.extend(start..c.rows);
+                    keep.sort_unstable();
+                    keep
+                }
+            };
+            if keep.len() < c.rows { c.retain_rows(&keep, kvd); }
+        }
+    }
+
+    /// Mean log-probability of each continuation after `prompt`, continuing
+    /// from streamed `caches` (each candidate on its own copy).
+    pub fn score_cached(&self, caches: &[LayerCache], prompt: &[u32], continuations: &[Vec<u32>]) -> Vec<f32> {
+        let d = self.model.config.model_dim.get();
+        let vocab = self.model.config.vocab_size.get();
+        continuations.iter().map(|c| {
+            let mut cs = caches.to_vec();
+            let toks: Vec<u32> = prompt.iter().chain(c).copied().collect();
+            let mut h = self.model.embed_seq(&toks);
+            for (i, blk) in self.model.blocks.iter().enumerate() {
+                blk.forward_incremental(&mut h, &self.model.rope, &self.model.lambdas, &mut cs[i], None);
+            }
+            let rows: Vec<usize> = (0..c.len()).map(|j| prompt.len() + j - 1).collect();
+            let (logits, _) = self.model.logits_rows(&h, &rows);
+            let _ = d;
+            let mut total = 0.0f32;
+            for (j, row) in logits.chunks(vocab).enumerate() {
+                let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                let lse = m + row.iter().map(|x| (x - m).exp()).sum::<f32>().ln();
+                total += row[c[j] as usize] - lse;
+            }
+            total / c.len() as f32
+        }).collect()
     }
 
     /// Mean log-probability of each continuation after `prompt`, all scored
