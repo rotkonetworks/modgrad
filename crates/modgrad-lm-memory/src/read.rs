@@ -29,7 +29,7 @@ impl ReadPath for TextRead {
     fn inputs(&self, lm: &FrozenLm, r: &Recalled) -> LmInputs {
         if r.texts.is_empty() { return LmInputs::default(); }
         let note = format!("Notes: {}\n", r.texts.join(" "));
-        LmInputs { prefix: lm.encode(&note), kv: Vec::new() }
+        LmInputs { prefix: lm.encode(&note), ..Default::default() }
     }
 }
 
@@ -51,6 +51,6 @@ impl ReadPath for KvRead {
                 }
             }
         }
-        LmInputs { prefix: Vec::new(), kv: per_layer }
+        LmInputs { kv: per_layer, ..Default::default() }
     }
 }
