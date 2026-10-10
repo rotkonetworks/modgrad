@@ -6,6 +6,26 @@ Status: design, 2026-10-10. Goal: a frozen language model that remembers situati
 A frozen LLM plus (a) a constant-size, self-rewriting working memory, (b) a sparse episodic store, and (c) sleep consolidation behaves like a learner: it uses one exposure, it carries context past its window, and what recurs becomes competence without forgetting.
 It is false if, at equal compute, any tier fails to beat its ablation on its pre-registered test (§9). A tier that fails is removed, not tuned until it passes.
 
+## 0b. Research position and tier plan (revised 2026-10-10, after E1/E2)
+**A frozen LM gains a hippocampus–neocortex loop whose memory is trained oracle-free by the LM's own predictions, and every part is judged by behavioural tests against the best known simple method.**
+
+Known-good methods are the defaults. Our bets replace them only by winning a pre-registered test, and each bet carries a retirement condition.
+
+| Tier | Known-good default (built first) | Our bet | Test (pre-registered) | Retire the bet if |
+|---|---|---|---|---|
+| Episodic index | late interaction (token MaxSim), training-free: **E2 recall@3 97.8%** | CTM iterative recall loop (recall → think → re-query) | E2b: no shared surface tokens, person by description (two-hop) | the loop doesn't beat single-shot late interaction on E2b |
+| Episodic read | paste recalled text (**E1 text-oracle 97.8%**) | none | — | — |
+| Compressed working memory (replaces the far KV cache) | fixed-rule fast-weight write (Gated DeltaNet / Infini-attention) into the NoPE layers' native K/V space | CTM adaptive-compute writer: thinks longer on surprising evicted chunks (uses the proven run-longer property) | E3: long-document perplexity + needle at a fixed memory budget, between window-only and full-cache bounds | it doesn't beat the fixed-rule writer at equal memory and compute |
+| Compressed read | the frozen LM's own attention at NoPE layers (**E1 untrained K/V-oracle 63%**: readable with no training); cheap upgrade = learned per-layer gate (Memorizing Transformers) | none | — | — |
+| Consolidation | LoRA replay above the key layer, accepted by a held-out gate | none (affect-prioritised replay is a test, not a claim) | E5: memory-off recall rises, held-out LM loss doesn't | — |
+| Affect | rule consumers (encoding strength, replay priority, write bias) | none (surprise-driven writes are known: Titans) | E6: zeroing affect changes what's remembered | the signal is decorative → cut |
+
+Consequences for the earlier sections:
+- **Text and K/V reads serve different tiers.** Episodic recall is read as text. The compressed tier, which has no text, writes into and is read from the NoPE layers' native K/V space through the LM's own attention, so no cross-attention bridge is needed there. The only learned part of the compressed tier is the *write*. (§2 `BridgeRead` is deferred.)
+- **Training the writer:** first a compression proxy (reconstruct an evicted chunk's NoPE K/V from the fixed slots, using cached K/V so the LM runs once per dataset), on synthetic long-context tasks. LM-loss fine-tuning comes later, on GPU.
+- **Precision:** the design is precision-agnostic (`EncoderId.precision`). Q4 on GPU is pursued only if the resident path already handles SmolLM3's NoPE layers, GQA and tied embeddings; otherwise generation uses a host KV cache on CPU.
+- **First visible capability, built from known-good parts only:** tell it things → close → reopen → ask → a *generated* answer (late-interaction recall + text read + host KV-cache generation). Novel parts are then swapped in one at a time against this working baseline.
+
 ## 1. Objects
 | Object | Changes | Clock | Owner |
 |---|---|---|---|
@@ -75,7 +95,7 @@ The Lm is frozen forever.
 2. Accept only if memory-off recall of the day's facts rises AND general LM loss on a fixed held-out text set doesn't rise more than ε. Otherwise roll back.
 3. Re-index if `KeyReadout` changed (version bump), and decay strengths.
 
-## 9. Experiments (each pre-registered, memory on vs off, ≥3 seeds or ≥3 independent fact sets)
+## 9. Experiments (original list; superseded by the §0b tier table where they differ)
 | ID | Question | Arms | Pass rule |
 |---|---|---|---|
 | E1 | Does reading through attention beat pasting text? | TextRead vs KvRead(NoPE), no training | accuracy on cross-session paraphrased facts after restart; win = > 5 pts and > 2σ |
