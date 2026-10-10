@@ -14,20 +14,20 @@ pub struct Fact {
     pub candidates: Vec<String>,
 }
 
-struct Template { statement: &'static str, question: &'static str, values: &'static [&'static str] }
+struct Template { statement: &'static str, question: &'static str, by_desc: &'static str, values: &'static [&'static str] }
 
 const TEMPLATES: &[Template] = &[
-    Template { statement: "{P}'s cat is called {X}.", question: "What name did {P} give the cat?",
+    Template { statement: "{P}'s cat is called {X}.", question: "What name did {P} give the cat?", by_desc: "What is the cat of the person who {D} called?",
         values: &["Pepper", "Mochi", "Biscuit", "Luna", "Ziggy", "Tofu", "Pumpkin", "Nugget", "Clover", "Basil"] },
-    Template { statement: "{P} works as a {X}.", question: "What does {P} do for a living?",
+    Template { statement: "{P} works as a {X}.", question: "What does {P} do for a living?", by_desc: "What job does the person who {D} have?",
         values: &["dentist", "pilot", "carpenter", "librarian", "chemist", "plumber", "journalist", "baker", "surveyor", "nurse"] },
-    Template { statement: "{P} was born in {X}.", question: "Which city is {P} originally from?",
+    Template { statement: "{P} was born in {X}.", question: "Which city is {P} originally from?", by_desc: "Which city does the person who {D} come from?",
         values: &["Lisbon", "Osaka", "Nairobi", "Tallinn", "Bishkek", "Quito", "Bergen", "Hanoi", "Porto", "Adelaide"] },
-    Template { statement: "{P}'s favourite colour is {X}.", question: "Which colour does {P} like the most?",
+    Template { statement: "{P}'s favourite colour is {X}.", question: "Which colour does {P} like the most?", by_desc: "Which colour does the person who {D} like best?",
         values: &["teal", "orange", "violet", "crimson", "olive", "amber", "indigo", "silver", "coral", "maroon"] },
-    Template { statement: "{P} drives a {X}.", question: "What make of car does {P} own?",
+    Template { statement: "{P} drives a {X}.", question: "What make of car does {P} own?", by_desc: "What make of car does the person who {D} drive?",
         values: &["Volvo", "Subaru", "Fiat", "Skoda", "Mazda", "Peugeot", "Kia", "Saab", "Lancia", "Dacia"] },
-    Template { statement: "{P} is allergic to {X}.", question: "Which food makes {P} ill?",
+    Template { statement: "{P} is allergic to {X}.", question: "Which food makes {P} ill?", by_desc: "Which food must the person who {D} avoid?",
         values: &["peanuts", "shellfish", "strawberries", "sesame", "kiwi", "mustard", "celery", "eggs", "soy", "almonds"] },
 ];
 
@@ -100,6 +100,42 @@ pub fn fact_set(set: usize) -> Vec<Fact> {
     out
 }
 
+const ROLES: &[&str] = &["repairs bicycles", "sells flowers", "teaches piano", "guides boat tours", "fixes old clocks",
+    "runs the bakery", "drives the night bus", "coaches the youth choir", "keeps bees", "restores furniture"];
+const PLACES: &[&str] = &["near the harbour", "on Elm Street", "by the old mill", "in the market square",
+    "next to the train station", "behind the town hall", "at the edge of the forest", "under the railway bridge", "beside the lake"];
+
+/// A two-hop item: the question names the person only by a description
+/// that appears in `bridge`; the answer is in `fact`, which shares no
+/// person-identifying words with the question.
+pub struct TwoHop {
+    pub fact: Fact,
+    /// "{P} is the person who {D}."
+    pub bridge: String,
+    /// The question by description.
+    pub question: String,
+}
+
+/// 30 two-hop items per set (same people and facts as `fact_set(set)`),
+/// with descriptions unique within the set.
+pub fn two_hop_set(set: usize) -> Vec<TwoHop> {
+    let facts = fact_set(set);
+    let names = &NAMES[set * 30..(set + 1) * 30];
+    let mut rng = SimpleRng::new(0xB1D6E + set as u64);
+    let mut descs: Vec<String> = ROLES.iter().flat_map(|r| PLACES.iter().map(move |p| format!("{r} {p}"))).collect();
+    for i in (1..descs.len()).rev() { let j = rng.below(i + 1); descs.swap(i, j); }
+    facts.into_iter().enumerate().map(|(i, f)| {
+        let ti = i / 5;
+        let p = names[ti * 5 + i % 5];
+        let d = &descs[i];
+        TwoHop {
+            bridge: format!("{p} is the person who {d}."),
+            question: TEMPLATES[ti].by_desc.replace("{D}", d),
+            fact: f,
+        }
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +157,21 @@ mod tests {
         let a: std::collections::HashSet<String> = sets[0].iter().map(who).collect();
         let b: std::collections::HashSet<String> = sets[1].iter().map(who).collect();
         assert!(a.is_disjoint(&b));
+    }
+
+    #[test]
+    fn two_hop_questions_share_no_name_with_the_fact() {
+        for set in 0..3 {
+            let items = two_hop_set(set);
+            assert_eq!(items.len(), 30);
+            let descs: std::collections::HashSet<&str> = items.iter().map(|t| t.bridge.as_str()).collect();
+            assert_eq!(descs.len(), 30);
+            for t in &items {
+                let person = t.bridge.split(' ').next().unwrap();
+                assert!(t.fact.statement.starts_with(person), "bridge and fact are about the same person");
+                assert!(!t.question.contains(person), "question must not name the person");
+                assert!(!t.question.contains(&t.fact.answer));
+            }
+        }
     }
 }
