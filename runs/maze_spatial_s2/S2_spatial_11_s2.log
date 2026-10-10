@@ -1,0 +1,14 @@
+Cfg { name: "S2_spatial_11", train_ks: [5], d_min: 4, d_max: 16, ticks_min: 20, ticks_max: 40, eval_ticks: [40, 80, 160], n_train_per_size: 10000, n_test: 1000, batch: 16, steps: 4000, lr: 0.001, warmup: 200, clip: 1.0, backbone: [32, 32], z_conv: 32, d: 32, m_s: 4, nlm_hidden: 4, n_sync: 32 }
+params 27522
+step 1000 loss 0.1599 gnorm 0.122 lr 8.95e-4 | 11s solve 0.938 exact 0.938 t158 17s solve 0.875 exact 0.875 t159 | 203s (0.195s/step)
+step 2000 loss 0.0471 gnorm 0.035 lr 5.42e-4 | 11s solve 1.000 exact 1.000 t159 17s solve 1.000 exact 1.000 t159 | 408s (0.195s/step)
+step 3000 loss 0.0335 gnorm 0.131 lr 1.62e-4 | 11s solve 0.992 exact 0.992 t159 17s solve 0.984 exact 0.984 t159 | 611s (0.195s/step)
+step 4000 loss 0.0163 gnorm 0.173 lr 1.79e-10 | 11s solve 0.977 exact 0.977 t159 17s solve 0.922 exact 0.922 t159 | 812s (0.194s/step)
+FINAL 11s: T22 solve 0.936 exact 0.742  T40 solve 0.987 exact 0.986  T44 solve 0.985 exact 0.985  T80 solve 0.985 exact 0.985  T160 solve 0.985 exact 0.985
+FINAL 17s: T34 solve 0.745 exact 0.099  T40 solve 0.789 exact 0.226  T68 solve 0.949 exact 0.882  T80 solve 0.953 exact 0.948  T160 solve 0.950 exact 0.950
+FINAL 13s: T26 solve 0.881 exact 0.530  T40 solve 0.968 exact 0.930  T52 solve 0.970 exact 0.970  T80 solve 0.969 exact 0.969  T160 solve 0.969 exact 0.969
+FINAL 15s: T30 solve 0.783 exact 0.215  T40 solve 0.886 exact 0.594  T60 solve 0.964 exact 0.949  T80 solve 0.965 exact 0.965  T160 solve 0.964 exact 0.964
+FINAL 21s: T40 solve 0.731 exact 0.006  T42 solve 0.735 exact 0.009  T80 solve 0.883 exact 0.532  T84 solve 0.894 exact 0.588  T160 solve 0.930 exact 0.930
+FINAL 17a: T34 solve 0.803 exact 0.384  T40 solve 0.857 exact 0.519  T68 solve 0.936 exact 0.916  T80 solve 0.938 exact 0.936  T160 solve 0.935 exact 0.935
+FINAL 25a: T40 solve 0.633 exact 0.060  T50 solve 0.713 exact 0.143  T80 solve 0.837 exact 0.513  T100 solve 0.880 exact 0.683  T160 solve 0.897 exact 0.897
+FINAL 33a: T40 solve 0.457 exact 0.013  T66 solve 0.580 exact 0.073  T80 solve 0.623 exact 0.127  T132 solve 0.723 exact 0.450  T160 solve 0.760 exact 0.590
