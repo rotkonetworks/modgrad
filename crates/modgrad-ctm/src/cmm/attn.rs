@@ -9,7 +9,7 @@
 //! Per tick `t`:
 //!   s_a   = action synchronisation of the previous state z_{t-1}
 //!           (its own sync pairs and decays, α/β weighted mean like the output sync)
-//!   q     = W_q · s_a                              [batch, heads·d_head]
+//!   q     = W_q · LN(s_a)                              [batch, heads·d_head]
 //!   a_t   = softmax(q·Kᵀ / √d_head)  per head      [batch·heads, h·w]   ← the attention trace
 //!   x_t   = W_o · (a_t · V)                        [batch, d_in]
 //!   y_t   = Ctm::step(x_t)                         logits
@@ -49,6 +49,7 @@ pub struct AttnCtm {
     conv: Vec<ConvLayer>,
     kv_ln_g: P, kv_ln_b: P,
     wk: P, wv: P, wq: P, bq: P, wo: P, bo: P,
+    q_ln_g: P, q_ln_b: P,
     act_decay: P,
     act_l: Vec<usize>,
     act_r: Vec<usize>,
@@ -110,9 +111,15 @@ impl AttnCtm {
         let wo = store.add("att.wo", di, hd, Init::Normal(1.0 / (hd as f32).sqrt()), rng);
         let bo = store.add("att.bo", 1, di, Init::Zeros, rng);
         let act_decay = store.add("att.act_decay", 1, na, Init::Zeros, rng);
+        // Layer norm on the action sync before the query projection: the raw
+        // pair products are O(z²) ≈ 1e-2 at init, which leaves the attention
+        // uniform with ~1e-6 gradients on W_q/W_k (measured), so it never
+        // starts to select tokens.
+        let q_ln_g = store.add("att.q_ln.g", 1, na, Init::Ones, rng);
+        let q_ln_b = store.add("att.q_ln.b", 1, na, Init::Zeros, rng);
         let (act_l, act_r) = distinct_pairs(cfg.core.d, na, rng);
         let ctm = Ctm::<NoMemory>::build(cfg.core.clone(), &(), store, rng);
-        AttnCtm { cfg, ctm, conv, kv_ln_g, kv_ln_b, wk, wv, wq, bq, wo, bo, act_decay, act_l, act_r }
+        AttnCtm { cfg, ctm, conv, kv_ln_g, kv_ln_b, wk, wv, wq, bq, wo, bo, q_ln_g, q_ln_b, act_decay, act_l, act_r }
     }
 
     /// Conv backbone: `img [batch·h·w, c_in]` (pixel-major rows) → tokens `[batch·h·w, c]`.
@@ -172,6 +179,7 @@ impl AttnCtm {
         });
         let inv = o.recip(sa.beta.as_ref().unwrap());
         let s_a = o.mul_row(sa.alpha.as_ref().unwrap(), &inv);
+        let s_a = o.layer_norm(&s_a, &p[self.q_ln_g.0], &p[self.q_ln_b.0], 1e-5);
         let q = o.linear(&s_a, &p[self.wq.0], Some(&p[self.bq.0]));
         let q = o.reshape(&q, batch * nh, dh);
         let sc = o.bmm(&q, &ep.k, batch * nh, 1, dh, ep.n_tok, true);
