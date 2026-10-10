@@ -29,6 +29,11 @@
 //! budget), but what was learned doesn't transfer to new templates and 60
 //! episodes. Post-hoc 2×2 diagnostic (templates × episode count, added after
 //! this result, not pre-registered) separates the two.
+//! DIAG (rerun, gate reproduced 51/6): training templates × 60 episodes: all
+//! 27/100 vs removed 9/100 (still specific, half the strength); held-out
+//! templates × 16 episodes: all 25/90 (chance) vs removed 16/90. Both factors
+//! hurt; unseen templates hurt most → train on many more templates with
+//! varied episode counts (E6c).
 
 use std::sync::Arc;
 
