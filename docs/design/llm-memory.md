@@ -99,3 +99,86 @@ The Lm is frozen forever.
 
 ## 12. Order of work
 E1 first: no training, it decides the read path. Then E2, which is the bottleneck. Then E3–E4 for the working memory. Then E5 sleep, E6 affect, and E7 the CTM. Each step lands with its invariant tests and its pre-registered result, and a tier that fails its test is removed.
+
+## 13. Concrete software design
+
+### 13.1 Crates
+| Crate | Change | Why there |
+|---|---|---|
+| `modgrad-transformer` | `Block::forward_seq_mem` + `MemKv` | the only place K/V exist; one entry point, `forward_seq` = `forward_seq_mem(.., None, None)` |
+| `modgrad-memory` | `Episode.kv: Option<KvRef>`; `WorkingMemory` over `gated_delta` | the store and fast weights already live here |
+| `modgrad-mouth` | unchanged (`facet::LmFacetEncoder`, `Bridge`) | reused by `KeyTap` and `BridgeRead` |
+| **`modgrad-lm-memory`** (new) | the system: lm, tap, read paths, turn protocol, affect, sleep, benches | depends on transformer, memory, mouth, io; nothing depends on it |
+
+### 13.2 `modgrad-transformer`: the one new entry point
+```rust
+/// Memory keys/values prepended to one layer's attention. Every query row
+/// attends to all `n` memory rows (no causal mask over memory), then to its
+/// own causal context. Shapes: `[n × n_kv_heads·head_dim]`.
+pub struct MemKv<'a> { pub keys: &'a [f32], pub values: &'a [f32], pub n: usize }
+
+/// This layer's post-projection K/V (post-norm, and post-RoPE where it
+/// applies), for storing an exchange.
+pub struct KvCapture { pub keys: Vec<f32>, pub values: Vec<f32>, pub rows: usize }
+
+impl Block {
+    pub fn forward_seq_mem(&self, h: &mut [f32], segs: &[Segment], rope: &Rope, lambdas: &Lambdas,
+                           mem: Option<MemKv<'_>>, capture: Option<&mut KvCapture>,
+                           saved: Option<&mut BlockSaved>);
+}
+```
+Tests: `mem = None` is bit-identical to today's `forward_seq`; a single memory row with a very large key match puts ≈ all attention mass on it; capture → re-inject round-trips shapes. Guard: `forward_seq_mem` with `Some(mem)` on a layer where `use_rope` is true panics. The type-level guard is `NopeLayer` below; this is the backstop.
+
+### 13.3 `modgrad-lm-memory` modules
+```
+src/lm.rs       FrozenLm { model: GptModel, tok: HfTokenizer, id: EncoderId }
+                  fn hidden_at(&self, toks: &[u32], layer: usize) -> Vec<f32>
+                  fn nll(&self, ctx: &[u32], target: &[u32], reads: &LmInputs) -> f32
+                  fn generate(&self, prompt: &[u32], reads: &LmInputs, max: usize) -> Vec<u32>
+                  fn capture_kv(&self, toks: &[u32], at: NopeLayer) -> KvCapture
+src/tap.rs      NopeLayer(u16): fn new(cfg: &GptConfig, layer: usize) -> Result<Self, TapError>
+                KeyTap { layer: usize, enc: LmFacetEncoder, readout: Option<KeyReadout> }
+                  fn key(&self, lm: &FrozenLm, toks: &[u32]) -> Facet
+src/read.rs     trait ReadPath { fn inputs(&self, ctx: &[u32], recalled: &Recalled) -> LmInputs; }
+                TextRead | KvRead { at: NopeLayer } | BridgeRead { bridge: mouth::Bridge }
+                enum LmInputs { Prompt(Vec<u32>), Kv { at: NopeLayer, kv: OwnedMemKv }, Bridge(..) }
+src/wm.rs       WorkingMemory { s: GatedDeltaState, proj: WmProjections }   // constant size
+                  fn view(&self) -> WmView<'_>          // immutable snapshot for reads
+                  fn plan_write(&self, tap: &[f32], affect: Affect) -> Pending
+                  fn commit(&mut self, p: Pending)      // the only mutation
+                  fn cost(&self) -> Cost
+src/affect.rs   Appraise { baseline: Ema } : fn appraise(&mut self, nll: f32) -> Affect
+src/agent.rs    Agent { lm, key: KeyTap, store: EpisodeStore, wm: WorkingMemory,
+                        read: Box<dyn ReadPath>, appraise: Appraise, dir: AgentDir }
+                  fn open(dir, lm, cfg) -> Result<Agent>      // loads + EncoderId lock
+                  fn turn(&mut self, user: &str) -> Turn       // §6 protocol
+                  fn close(self) -> Result<()>                 // atomic persist
+src/sleep.rs    trait Refine; KeyReadoutTrainer (E2); LoraConsolidator (E5)
+src/bench/      facts.rs (E1/E2 generator), longdoc.rs (E3), multihop.rs (E7)
+src/bin/        e1_read_path.rs, e2_keys.rs, …
+```
+`Turn { reply: String, recalled: Vec<EpisodeId>, affect: Affect, wrote: Option<EpisodeId> }` is returned for logging and tests; nothing about a turn is hidden state.
+
+### 13.4 On disk (`AgentDir`)
+```
+manifest.json   { format: 1, lm: EncoderId, key: EncoderId, kv_layer, created }
+store.bin       EpisodeStore (magic + version; refused + moved aside on mismatch)
+kv/<slot>-<gen>.bin   KvBlob per episode (f16), deleted with its episode
+wm.bin          WorkingMemory (persist v2, named fields)
+affect.json     Appraise baselines
+```
+Writes go to `*.tmp` then rename. Startup refuses a manifest whose `lm` differs from the loaded model.
+
+### 13.5 E1, concretely (`bin/e1_read_path.rs`)
+- Data: 30 synthetic facts per set ("Mika's cat is called Pepper"), with entities drawn from name lists disjoint across sets; 3 sets.
+- Session 1: one fact per turn (stored). Sessions 2–4: 30 distractor turns. Restart (`close` + `open`).
+- Session 5: a paraphrased question per fact. Scoring is multiple choice by Lm log-probability: the correct entity vs 3 entities from other facts. No generation parsing, cheap, deterministic.
+- Arms: `None`, `TextRead`, `KvRead(NopeLayer = first NoPE ≥ L_key)`. Rule from §9.
+- Cost: the CPU Lm runs only short prompts. The key layer and K/V capture need only the layers up to the tap; answer scoring needs the full stack, done once per question per arm.
+
+### 13.6 Build order (each lands with its tests)
+1. `forward_seq_mem` + tests (transformer).
+2. `modgrad-lm-memory`: `lm`, `tap`, `read::{TextRead, KvRead}`, `agent` without WM, `bench::facts`, E1 binary. Run E1.
+3. `KeyReadoutTrainer` + E2.
+4. `wm` over `gated_delta` + projections + E3/E4.
+5. `affect` consumers + E6; `LoraConsolidator` + E5; CTM controller + E7.
