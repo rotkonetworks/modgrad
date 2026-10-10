@@ -1,0 +1,30 @@
+
+PRE-REGISTRATION B3 (2026-10-11, before any B3 run). It replaces B2, which
+was STOPPED EARLY with no verdict: fine-tuning at T=40 was below the ticks
+25×25 paths need (runs/maze_spatial_b2/STOPPED.md).
+Question: does the oracle-free verifier signal improve the spatial CTM beyond
+its trained regime (trained on 11×11 only)?
+Starts: the 3 S2 checkpoints (S2_spatial_11 s0, s1, s2).
+Size: 41×41, any distance ≥ 4. Its start rate at 4·side ticks (s0) is 70.3%,
+in or at the edge of the 20–70% band; 33×33 (77–80%) and 25×25 (89%) are
+above the band.
+Ticks: decode and eval at T = 164 (4·side). Training ticks per step are
+uniform in [82, 164] = [2·side, 4·side]. Justification: the 25×25 pilot with
+K∈[2s,4s] went 89.3 → 94.0 → 94.3 → 92.3 with no dip, against a dip to 39.0
+with K∈[20,4s] (runs/maze_spatial_b3_pilot/PILOTS.md).
+Held-out: the 41a set (300 mazes). Pool: 2,000 41×41 mazes, any distance,
+disjoint from held-out by grid hash; no BFS on the pool.
+Loop and labels: as B2. Every 50 steps (and before step 0), decode 400 pool
+mazes: the greedy mask walk + 4 stochastic walks, at the most-certain tick
+within T. A verified walk becomes a per-pixel path-mask label, replaced only
+by a shorter one. Optimizer steps: batch 16, dihedral transforms, per-pixel
+CE with dual-tick selection, AdamW lr 1e-4 constant, clip 1.0, fresh state,
+1 maze per gradient shard (memory).
+Report: walk-solve (primary) and mask-exact at steps 0, 50, 100, 150, 250;
+mean ± std over the 3 starts.
+DEVIATION from B/B2 (cost): the run stops at 250 steps and the rule is
+evaluated at 250 instead of 1000. At 41×41 a training step costs ~13–15 s at
+4 threads (49 s single-thread; one maze at 164 ticks peaks at 5.6 GB), so
+1,000 steps × 3 starts would take ~12 h or more.
+Rule: SELF-IMPROVES if solve@250 − solve@0 > 10 points AND > 2× the std
+across starts of that difference; DEGRADES on the mirror; otherwise FLAT.
