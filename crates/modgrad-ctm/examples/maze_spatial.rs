@@ -148,7 +148,7 @@ impl Cfg {
 fn eval_specs() -> Vec<(String, usize, usize, u64)> {
     let mut v = vec![("11s".to_string(), 5, 16, 0x7E57_0002u64), ("17s".to_string(), 8, 16, 0x00D0_0003)];
     for (i, &k) in [6usize, 7, 10].iter().enumerate() { v.push((format!("{}s", 2 * k + 1), k, 16, 0xE7A1_5E70 + i as u64)); }
-    for (i, &k) in [8usize, 12, 16].iter().enumerate() { v.push((format!("{}a", 2 * k + 1), k, 100_000, 0xA11D_0000 + i as u64)); }
+    for (i, &k) in [8usize, 12, 16, 20, 24].iter().enumerate() { v.push((format!("{}a", 2 * k + 1), k, 100_000, 0xA11D_0000 + i as u64)); }
     v
 }
 
@@ -581,7 +581,9 @@ fn stochastic_walk(m: &Maze, p: &[f32], rng: &mut SimpleRng) -> Vec<u8> {
 #[derive(Serialize, Deserialize)]
 struct B2Result { ckpt: String, side: usize, ticks: usize, curve: Vec<(usize, EvalRes, usize)>, wall_s: f64, train_step_s: f64, decode_s_per_maze: f64 }
 
-fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, out: &str) {
+/// `nt`: decode + eval tick budget; training ticks per step uniform in
+/// [train_lo, train_hi] (B2: both = nt). Runs to `last` (B2: 1000).
+fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, train_lo: usize, train_hi: usize, last: usize, tag: &str, out: &str) {
     let ck: Ckpt = serde_json::from_str(&std::fs::read_to_string(ckpt).unwrap()).unwrap();
     let cfg = ck.cfg.clone();
     let _ = c;
@@ -597,7 +599,7 @@ fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, out: &str) {
     let mut labels: Vec<Option<(usize, Vec<u8>)>> = vec![None; pool.len()];
     let mut rng = SimpleRng::new(0xB2_5EED ^ ck.seed ^ ((k as u64) << 32));
     let mut cursor = 0usize;
-    let marks = [0usize, 50, 100, 150, 250, 500, 1000];
+    let marks: Vec<usize> = [0usize, 50, 100, 150, 250, 500, 1000].into_iter().filter(|&m| m <= last).collect();
     let mut curve: Vec<(usize, EvalRes, usize)> = Vec::new();
     let (mut train_s, mut dec_s, mut dec_n) = (0.0f64, 0.0f64, 0usize);
     let t0 = Instant::now();
@@ -607,9 +609,9 @@ fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, out: &str) {
         if marks.contains(&step) && curve.last().map_or(true, |x| x.0 != step) {
             let r = evaluate(&model, &store, &held, &[nt]).remove(0).1;
             let nl = labels.iter().filter(|x| x.is_some()).count();
-            eprintln!("B2 {base} {}x{}: step {step} solve {:.3} exact {:.3} labels {nl} ({:.0}s)", 2 * k + 1, 2 * k + 1, r.solve, r.exact, t0.elapsed().as_secs_f64());
+            eprintln!("{tag} {base} {}x{}: step {step} solve {:.3} exact {:.3} labels {nl} ({:.0}s)", 2 * k + 1, 2 * k + 1, r.solve, r.exact, t0.elapsed().as_secs_f64());
             curve.push((step, r, nl));
-            if step == 1000 { break; }
+            if step == last { break; }
         }
         let empty = labels.iter().all(|x| x.is_none());
         if step % 50 == 0 || empty {
@@ -633,6 +635,7 @@ fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, out: &str) {
             if labels.iter().all(|x| x.is_none()) { continue; }
         }
         let ts = Instant::now();
+        let tk = train_lo + rng.below(train_hi - train_lo + 1);
         let have: Vec<usize> = (0..pool.len()).filter(|&i| labels[i].is_some()).collect();
         let batch: Vec<(Maze, Vec<u8>)> = (0..16).map(|_| {
             let i = have[rng.below(have.len())];
@@ -646,7 +649,7 @@ fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, out: &str) {
         let parts: Vec<(Vec<f32>, f32)> = batch.par_chunks(4).map(|ch| {
             let ms: Vec<&Maze> = ch.iter().map(|(m, _)| m).collect();
             let ls: Vec<&Vec<u8>> = ch.iter().map(|(_, r)| r).collect();
-            shard_grad(&model, &store, &ms, &ls, 16, nt)
+            shard_grad(&model, &store, &ms, &ls, 16, tk)
         }).collect();
         let mut g = vec![0.0f32; n];
         for (pg, _) in &parts { for (a, b) in g.iter_mut().zip(pg) { *a += b; } }
@@ -657,8 +660,8 @@ fn self_improve(c: &Cfg, ckpt: &str, k: usize, nt: usize, out: &str) {
         train_s += ts.elapsed().as_secs_f64();
         step += 1;
     }
-    let res = B2Result { ckpt: ckpt.into(), side: 2 * k + 1, ticks: nt, curve, wall_s: t0.elapsed().as_secs_f64(), train_step_s: train_s / 1000.0, decode_s_per_maze: dec_s / dec_n.max(1) as f64 };
-    std::fs::write(format!("{out}/b2_{base}_{}.json", 2 * k + 1), serde_json::to_string_pretty(&res).unwrap()).unwrap();
+    let res = B2Result { ckpt: ckpt.into(), side: 2 * k + 1, ticks: nt, curve, wall_s: t0.elapsed().as_secs_f64(), train_step_s: train_s / last as f64, decode_s_per_maze: dec_s / dec_n.max(1) as f64 };
+    std::fs::write(format!("{out}/{tag}_{base}_{}.json", 2 * k + 1), serde_json::to_string_pretty(&res).unwrap()).unwrap();
 }
 
 /// Recover the route (moves) from a path mask that is a simple path from start to goal.
@@ -744,8 +747,14 @@ fn main() {
         Some("selfimprove") => {
             let out = arg("--out").unwrap_or("runs".into());
             std::fs::create_dir_all(&out).unwrap();
-            std::fs::write(format!("{out}/PREREG_B2.txt"), PREREG_B2).unwrap();
-            self_improve(&c, &arg("--ckpt").expect("--ckpt"), arg("--k").expect("--k").parse().unwrap(), arg("--ticks").map(|x| x.parse().unwrap()).unwrap_or(40), &out)
+            let k: usize = arg("--k").expect("--k").parse().unwrap();
+            let nt: usize = arg("--ticks").map(|x| x.parse().unwrap()).unwrap_or(40);
+            let lo: usize = arg("--train-lo").map(|x| x.parse().unwrap()).unwrap_or(nt);
+            let hi: usize = arg("--train-hi").map(|x| x.parse().unwrap()).unwrap_or(nt);
+            let last: usize = arg("--last").map(|x| x.parse().unwrap()).unwrap_or(1000);
+            let tag = arg("--tag").unwrap_or("b2".into());
+            if tag == "b2" { std::fs::write(format!("{out}/PREREG_B2.txt"), PREREG_B2).unwrap(); }
+            self_improve(&c, &arg("--ckpt").expect("--ckpt"), k, nt, lo, hi, last, &tag, &out)
         }
         Some("b2-report") => b2_report(a.get(2).expect("dir")),
         Some("trace") => trace(a.get(2).expect("ckpt"), a.get(3).expect("out"), a.get(4).map(|s| s.as_str()).unwrap_or("11s"), a.get(5).and_then(|x| x.parse().ok()).unwrap_or(4), a.get(6).and_then(|x| x.parse().ok())),
