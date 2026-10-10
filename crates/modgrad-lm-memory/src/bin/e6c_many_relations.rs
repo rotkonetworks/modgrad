@@ -17,6 +17,18 @@
 //!   AND HEAD-C − target-removed > 10 points → TRANSFERS; else NO TRANSFER.
 //!   Also reported: 16-episode held-out, TEXT-ORACLE, and E6b's numbers for
 //!   reference (head-t 26.7%, removed 24.4%).
+//!
+//! RESULT 2026-10-10: GATE 16 eps 65/100 vs removed 9/100, 60 eps 43 vs 13
+//! → SPECIFIC (stronger than E6b: 51/6, 27/9). PRIMARY (held-out, 60 eps):
+//! none 20.0 ± 5.8, head-c 24.4 ± 7.7, removed 18.9, text 86.7 → NO EFFECT,
+//! NO TRANSFER. Held-out at 16 eps: 30.0 ± 14.5 vs removed 14.4 (+15.6).
+//! Name-swap diagnostic (bin/e6c_names, post hoc): training relations with
+//! real names 56 vs 12 (names don't matter); evaluation relations with
+//! synthetic names 36/90 vs 21/90 removed, 17/90 none. Reading: partial
+//! transfer to unseen relations exists (~+15 points specific at 16
+//! memories) but collapses at 60 memories; in-distribution recall is ~2×
+//! stronger. 29 relations are still too few, and one 4-head read is
+//! interference-limited.
 
 use std::sync::Arc;
 

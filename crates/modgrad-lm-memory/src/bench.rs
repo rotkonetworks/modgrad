@@ -31,7 +31,7 @@ const TEMPLATES: &[Template] = &[
         values: &["peanuts", "shellfish", "strawberries", "sesame", "kiwi", "mustard", "celery", "eggs", "soy", "almonds"] },
 ];
 
-const NAMES: &[&str] = &[
+pub const NAMES: &[&str] = &[
     "Aino", "Bruno", "Chiara", "Dmitri", "Elif", "Farid", "Greta", "Hamza", "Ines", "Jonas",
     "Kaito", "Leila", "Mateo", "Nadia", "Oskar", "Priya", "Quentin", "Rosa", "Stellan", "Tamar",
     "Ugo", "Vera", "Wiktor", "Ximena", "Yusuf", "Zofia", "Anders", "Bea", "Cyrus", "Dalia",
@@ -172,7 +172,7 @@ pub const TRAIN_FILLER: &[&str] = &[
 ];
 
 /// A synthetic name from syllables; never one of `NAMES`.
-fn synthetic_name(rng: &mut SimpleRng) -> String {
+pub fn synthetic_name(rng: &mut SimpleRng) -> String {
     const A: &[&str] = &["Ka", "Lo", "Mi", "Ta", "Ve", "Ro", "Su", "Ne", "Di", "Fa", "Gu", "Be", "Zo", "Pe", "Ha"];
     const B: &[&str] = &["ren", "lin", "vas", "dor", "mel", "tis", "gan", "rok", "sel", "vin", "mar", "lek", "dun", "pir"];
     loop {
@@ -278,11 +278,17 @@ const RELATIONS: &[Relation] = &[
 /// E6c training example: `n_mem` episodes from the 29 relations (random
 /// statement phrasing) plus filler; the question uses a random phrasing.
 pub fn train_example_v2(rng: &mut SimpleRng, n_mem: usize) -> TrainExample {
+    train_example_v2_names(rng, n_mem, &mut synthetic_name)
+}
+
+/// `train_example_v2` with people's names drawn from `name` (diagnostics:
+/// e.g. real names instead of synthetic ones).
+pub fn train_example_v2_names(rng: &mut SimpleRng, n_mem: usize, name: &mut dyn FnMut(&mut SimpleRng) -> String) -> TrainExample {
     let mut used: Vec<String> = Vec::new();
-    let fact = |rng: &mut SimpleRng, used: &mut Vec<String>| -> (String, String, String, usize) {
+    let mut fact = |rng: &mut SimpleRng, used: &mut Vec<String>| -> (String, String, String, usize) {
         let ri = rng.below(RELATIONS.len());
         let r = &RELATIONS[ri];
-        let p = loop { let p = synthetic_name(rng); if !used.contains(&p) { used.push(p.clone()); break p; } };
+        let p = loop { let p = name(rng); if !used.contains(&p) { used.push(p.clone()); break p; } };
         let x = r.values[rng.below(r.values.len())];
         let st = r.statements[rng.below(r.statements.len())];
         let q = r.questions[rng.below(r.questions.len())];
