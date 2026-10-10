@@ -397,7 +397,30 @@ fn rms_backward_add(d_n: &[f32], x: &[f32], g: &[f32], dx: &mut [f32], d: usize,
 /// One layer's cache of past keys/values (`[rows × n_kv_heads·head_dim]`,
 /// keys post-RoPE at their own positions) for incremental decoding.
 #[derive(Default, Clone)]
-pub struct LayerCache { pub keys: Vec<f32>, pub values: Vec<f32>, pub rows: usize }
+pub struct LayerCache {
+    pub keys: Vec<f32>,
+    pub values: Vec<f32>,
+    pub rows: usize,
+    /// Absolute position of the next token. Equals `rows` until rows are
+    /// evicted; RoPE positions keep counting from here.
+    pub next_pos: usize,
+    /// Attention mass each cached row has received (summed over heads and
+    /// queries), for heavy-hitter retention.
+    pub mass: Vec<f32>,
+}
+
+impl LayerCache {
+    /// Keep only rows `keep` (ascending), dropping the rest. Positions of
+    /// later tokens are unaffected (`next_pos` doesn't move).
+    pub fn retain_rows(&mut self, keep: &[usize], kvd: usize) {
+        debug_assert!(keep.windows(2).all(|w| w[0] < w[1]) && keep.last().map_or(true, |&l| l < self.rows));
+        let pick = |src: &[f32]| keep.iter().flat_map(|&r| src[r * kvd..(r + 1) * kvd].iter().copied()).collect::<Vec<f32>>();
+        self.keys = pick(&self.keys);
+        self.values = pick(&self.values);
+        self.mass = keep.iter().map(|&r| self.mass[r]).collect();
+        self.rows = keep.len();
+    }
+}
 
 impl TransformerBlock {
     /// Incremental forward of new rows `h` (`[n × D]`, in place) that follow
@@ -433,7 +456,8 @@ impl TransformerBlock {
         gemm_nt(&n1, w.wv.as_slice(), &mut v, n, d, kvd);
         let scale = query_scale(hd);
         for x in q.iter_mut() { *x *= scale; }
-        let p0 = cache.rows;
+        let p0 = cache.next_pos;
+        let r0 = cache.rows;
         if self.attn.use_rope {
             for t in 0..n {
                 for hh in 0..nh { rope.apply(&mut q[t * qd + hh * hd..t * qd + (hh + 1) * hd], p0 + t); }
@@ -443,10 +467,13 @@ impl TransformerBlock {
         cache.keys.extend_from_slice(&k);
         cache.values.extend_from_slice(&v);
         cache.rows += n;
+        cache.next_pos += n;
+        cache.mass.resize(cache.rows, 0.0);
         let (mk, mv, mn) = match mem { Some(m) => (m.keys, m.values, m.n), None => (&[][..], &[][..], 0) };
         let mut ctx = vec![0.0f32; n * qd];
-        ctx.par_chunks_mut(qd).enumerate().for_each(|(t, crow)| {
-            let visible = p0 + t + 1;
+        let masses: Vec<Vec<f32>> = ctx.par_chunks_mut(qd).enumerate().map(|(t, crow)| {
+            let visible = r0 + t + 1;
+            let mut mass = vec![0.0f32; visible];
             let mut row = vec![0.0f32; mn + visible];
             for hq in 0..nh {
                 let kvh = hq / (nh / nkv);
@@ -471,10 +498,13 @@ impl TransformerBlock {
                 }
                 for u in 0..visible {
                     let pw = row[mn + u] * inv;
+                    mass[u] += pw;
                     for (oi, vi) in o.iter_mut().zip(&cache.values[u * kvd + kvh * hd..][..hd]) { *oi += pw * vi; }
                 }
             }
-        });
+            mass
+        }).collect();
+        for m in masses { for (acc, x) in cache.mass.iter_mut().zip(m) { *acc += x; } }
         let mut attn_out = vec![0.0f32; n * d];
         gemm_nt(&ctx, w.wo.as_slice(), &mut attn_out, n, qd, d);
         for (hv, a) in h.iter_mut().zip(&attn_out) { *hv += r * a; }
@@ -1105,5 +1135,35 @@ mod incremental_tests {
             assert!(max < 1e-4, "layer {}: max |Δ| {max}", blk.layer_idx.get());
             assert_eq!(cache.rows, 9);
         }
+    }
+
+    #[test]
+    fn cache_mass_and_eviction_bookkeeping() {
+        let lm = tiny_llama_model(5);
+        let d = lm.config.model_dim.get();
+        let blk = &lm.blocks[0];
+        let (nh, nkv, hd) = blk.attn.head_dims();
+        let x: Vec<f32> = (0..7 * d).map(|i| ((i as f32) * 0.17).cos()).collect();
+        // Total mass = one unit per head per query (no memory).
+        let mut c = LayerCache::default();
+        let mut h = x[..4 * d].to_vec();
+        blk.forward_incremental(&mut h, &lm.rope, &lm.lambdas, &mut c, None);
+        let total: f32 = c.mass.iter().sum();
+        assert!((total - (4 * nh) as f32).abs() < 1e-3, "mass {total}");
+        // Retaining every row changes nothing.
+        let mut a = c.clone();
+        let mut b = c.clone();
+        a.retain_rows(&[0, 1, 2, 3], nkv * hd);
+        let (mut ya, mut yb) = (x[4 * d..5 * d].to_vec(), x[4 * d..5 * d].to_vec());
+        blk.forward_incremental(&mut ya, &lm.rope, &lm.lambdas, &mut a, None);
+        blk.forward_incremental(&mut yb, &lm.rope, &lm.lambdas, &mut b, None);
+        assert_eq!(ya, yb);
+        // After eviction, positions keep counting (next_pos), rows shrink.
+        let mut e = c.clone();
+        e.retain_rows(&[0, 3], nkv * hd);
+        assert_eq!((e.rows, e.next_pos), (2, 4));
+        let mut y = x[4 * d..5 * d].to_vec();
+        blk.forward_incremental(&mut y, &lm.rope, &lm.lambdas, &mut e, None);
+        assert_eq!((e.rows, e.next_pos), (3, 5));
     }
 }
