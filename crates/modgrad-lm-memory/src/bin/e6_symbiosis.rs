@@ -21,6 +21,15 @@
 //! - PRIMARY: ADAPTER − NONE > 10 points and > 2× pooled std across sets →
 //!   INTERFACE LEARNED (generalises to new templates); mirror → HURTS; else
 //!   NO EFFECT. Specificity: ADAPTER − ABLATED by the same rule.
+//!
+//! RESULT 2026-10-10: none 20.0 ± 5.8, adapter 21.1 ± 8.4, ablated 21.1 ±
+//! 8.4, text-oracle 86.7 ± 5.8 → NO EFFECT, not specific. In-distribution
+//! answer NLL fell 8.30 → 2.97 with memory, but the diagnostic (bin/e6_diag)
+//! shows that is a category prior, not recall: 10-way accuracy all 6/100,
+//! target removed 6/100, none 5/100; attention on the target episode is 0.138
+//! vs a uniform share of 0.064 (2×, far too diffuse), and the null slot is
+//! unused. The interface did not learn retrieval in 3000 single-example
+//! steps, even in distribution.
 
 use std::sync::Arc;
 

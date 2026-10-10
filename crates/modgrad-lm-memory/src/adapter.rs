@@ -143,6 +143,9 @@ impl MemoryAdapter {
         gr
     }
 
+    /// Attention weights `[T × (1 + n)]` (null slot first), for diagnostics.
+    pub fn attention(&self, h: &[f32], mem: &PreparedMemory) -> Vec<f32> { self.forward(h, mem).1.a }
+
     pub fn params_mut(&mut self) -> [&mut Vec<f32>; 4] { [&mut self.wq, &mut self.wk, &mut self.wv, &mut self.wo] }
 }
 

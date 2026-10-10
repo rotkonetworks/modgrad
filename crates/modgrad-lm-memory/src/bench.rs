@@ -157,6 +157,12 @@ const TRAIN_TEMPLATES: &[Template] = &[
         values: &["mango", "plum", "apricot", "cherry", "fig", "papaya", "lychee", "pear", "guava", "melon"] },
 ];
 
+/// The value list of the training template whose question `prompt` asks.
+pub fn train_values(prompt: &str) -> &'static [&'static str] {
+    TRAIN_TEMPLATES.iter().find(|t| { let pre = t.question.split("{P}").next().unwrap(); prompt.contains(pre) })
+        .map(|t| t.values).expect("a training-template question")
+}
+
 /// Generic sentences for training only (disjoint from `DISTRACTORS`).
 pub const TRAIN_FILLER: &[&str] = &[
     "The lamp in the corner flickers sometimes.", "We forgot to buy milk yesterday.", "The neighbours are painting their door.",
