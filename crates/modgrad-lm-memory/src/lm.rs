@@ -2,7 +2,7 @@
 
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_transformer::model::GptModel;
-use modgrad_transformer::seq::{KvCapture, MemKv, Segment};
+use modgrad_transformer::seq::{KvCapture, LayerCache, MemKv, Segment};
 
 /// A layer without positional encoding: the only kind of layer stored keys
 /// may be injected into (they carry no position). Constructed only after
@@ -108,6 +108,35 @@ impl FrozenLm {
         let mut out = Vec::new();
         self.run(&mut h, &[Segment { start: 0, len: toks.len() }], last, &LmInputs::default(), layers, &mut out);
         out
+    }
+
+    /// Greedy generation after `prompt` (with `inputs.prefix` prepended and
+    /// `inputs.kv` injected at its NoPE layers), using a per-layer KV cache.
+    /// Stops at a newline, `max_new` tokens, or `stop` token ids.
+    pub fn generate(&self, prompt: &[u32], inputs: &LmInputs, max_new: usize, stop: &[u32]) -> String {
+        let d = self.model.config.model_dim.get();
+        let vocab = self.model.config.vocab_size.get();
+        let mut caches: Vec<LayerCache> = vec![LayerCache::default(); self.model.blocks.len()];
+        let mut toks: Vec<u32> = inputs.prefix.iter().chain(prompt).copied().collect();
+        let mut h = self.model.embed_seq(&toks);
+        let mut out: Vec<u32> = Vec::new();
+        for _ in 0..max_new {
+            for (i, blk) in self.model.blocks.iter().enumerate() {
+                let mem = inputs.kv.iter().find(|m| m.layer == i)
+                    .map(|m| MemKv { keys: &m.keys, values: &m.values, n: m.rows });
+                blk.forward_incremental(&mut h, &self.model.rope, &self.model.lambdas, &mut caches[i], mem);
+            }
+            let last = h.len() / d - 1;
+            let (logits, _) = self.model.logits_rows(&h, &[last]);
+            let next = (0..vocab).max_by(|&a, &b| logits[a].total_cmp(&logits[b])).unwrap() as u32;
+            if stop.contains(&next) { break; }
+            out.push(next);
+            toks.push(next);
+            let text = self.tok.decode(&out).unwrap_or_default();
+            if text.contains('\n') { break; }
+            h = self.model.embed_seq(&[next]);
+        }
+        self.tok.decode(&out).unwrap_or_default().trim().to_string()
     }
 
     /// Mean log-probability of each continuation after `prompt`, all scored

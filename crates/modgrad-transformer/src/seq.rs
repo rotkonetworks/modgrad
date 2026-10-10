@@ -394,6 +394,103 @@ fn rms_backward_add(d_n: &[f32], x: &[f32], g: &[f32], dx: &mut [f32], d: usize,
 
 /// Causal GQA attention over packed segments. `q` is pre-scaled.
 /// Returns softmax probs per (segment, head) as `[len × len]`.
+/// One layer's cache of past keys/values (`[rows × n_kv_heads·head_dim]`,
+/// keys post-RoPE at their own positions) for incremental decoding.
+#[derive(Default, Clone)]
+pub struct LayerCache { pub keys: Vec<f32>, pub values: Vec<f32>, pub rows: usize }
+
+impl TransformerBlock {
+    /// Incremental forward of new rows `h` (`[n × D]`, in place) that follow
+    /// `cache.rows` earlier tokens of one sequence: new row `t` (absolute
+    /// position `cache.rows + t`) attends to optional `mem` rows, every cached
+    /// row and new rows `≤ t`. Appends the new K/V to `cache`. Inference only.
+    /// Equals `forward_seq` over the whole sequence (tested).
+    pub fn forward_incremental(&self, h: &mut [f32], rope: &RotaryEmbedding, lambdas: &ResidualLambdas,
+                               cache: &mut LayerCache, mem: Option<MemKv<'_>>) {
+        check_llama_block(self, lambdas);
+        if mem.is_some() {
+            assert!(!self.attn.use_rope, "memory K/V injected into a RoPE layer (layer {})", self.layer_idx.get());
+        }
+        let li = self.layer_idx.get();
+        let r = lambdas.resid[li];
+        let (nh, nkv, hd) = self.attn.head_dims();
+        let d = self.attn.weights.wq.cols;
+        let n = h.len() / d;
+        let (qd, kvd) = (nh * hd, nkv * hd);
+        let eps = self.norm_eps();
+        let g1 = self.attn_norm_scale.as_ref().unwrap();
+        let g2 = self.mlp_norm_scale.as_ref().unwrap();
+        let mlp = self.swiglu.as_ref().unwrap();
+        let f = mlp.weights.gate.rows;
+        let w = &self.attn.weights;
+        let mut n1 = vec![0.0f32; n * d];
+        n1.par_chunks_mut(d).zip(h.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g1, o, eps));
+        let mut q = vec![0.0f32; n * qd];
+        let mut k = vec![0.0f32; n * kvd];
+        let mut v = vec![0.0f32; n * kvd];
+        gemm_nt(&n1, w.wq.as_slice(), &mut q, n, d, qd);
+        gemm_nt(&n1, w.wk.as_slice(), &mut k, n, d, kvd);
+        gemm_nt(&n1, w.wv.as_slice(), &mut v, n, d, kvd);
+        let scale = query_scale(hd);
+        for x in q.iter_mut() { *x *= scale; }
+        let p0 = cache.rows;
+        if self.attn.use_rope {
+            for t in 0..n {
+                for hh in 0..nh { rope.apply(&mut q[t * qd + hh * hd..t * qd + (hh + 1) * hd], p0 + t); }
+                for hh in 0..nkv { rope.apply(&mut k[t * kvd + hh * hd..t * kvd + (hh + 1) * hd], p0 + t); }
+            }
+        }
+        cache.keys.extend_from_slice(&k);
+        cache.values.extend_from_slice(&v);
+        cache.rows += n;
+        let (mk, mv, mn) = match mem { Some(m) => (m.keys, m.values, m.n), None => (&[][..], &[][..], 0) };
+        let mut ctx = vec![0.0f32; n * qd];
+        ctx.par_chunks_mut(qd).enumerate().for_each(|(t, crow)| {
+            let visible = p0 + t + 1;
+            let mut row = vec![0.0f32; mn + visible];
+            for hq in 0..nh {
+                let kvh = hq / (nh / nkv);
+                let qr = &q[t * qd + hq * hd..][..hd];
+                let mut mx = f32::NEG_INFINITY;
+                for j in 0..mn {
+                    let dot: f32 = qr.iter().zip(&mk[j * kvd + kvh * hd..][..hd]).map(|(a, b)| a * b).sum();
+                    row[j] = dot; mx = mx.max(dot);
+                }
+                for u in 0..visible {
+                    let dot: f32 = qr.iter().zip(&cache.keys[u * kvd + kvh * hd..][..hd]).map(|(a, b)| a * b).sum();
+                    row[mn + u] = dot; mx = mx.max(dot);
+                }
+                let mut sum = 0.0f32;
+                for x in row.iter_mut() { *x = (*x - mx).exp(); sum += *x; }
+                let inv = 1.0 / sum;
+                let o = &mut crow[hq * hd..(hq + 1) * hd];
+                o.iter_mut().for_each(|x| *x = 0.0);
+                for j in 0..mn {
+                    let pw = row[j] * inv;
+                    for (oi, vi) in o.iter_mut().zip(&mv[j * kvd + kvh * hd..][..hd]) { *oi += pw * vi; }
+                }
+                for u in 0..visible {
+                    let pw = row[mn + u] * inv;
+                    for (oi, vi) in o.iter_mut().zip(&cache.values[u * kvd + kvh * hd..][..hd]) { *oi += pw * vi; }
+                }
+            }
+        });
+        let mut attn_out = vec![0.0f32; n * d];
+        gemm_nt(&ctx, w.wo.as_slice(), &mut attn_out, n, qd, d);
+        for (hv, a) in h.iter_mut().zip(&attn_out) { *hv += r * a; }
+        let mut n2 = vec![0.0f32; n * d];
+        n2.par_chunks_mut(d).zip(h.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g2, o, eps));
+        let mut gate = vec![0.0f32; n * f];
+        let mut up = vec![0.0f32; n * f];
+        gemm_nt(&n2, mlp.weights.gate.as_slice(), &mut gate, n, d, f);
+        gemm_nt(&n2, mlp.weights.up.as_slice(), &mut up, n, d, f);
+        let act: Vec<f32> = gate.par_iter().zip(up.par_iter()).map(|(&g, &u)| (g / (1.0 + (-g).exp())) * u).collect();
+        let mut mlp_out = vec![0.0f32; n * d];
+        gemm_nt(&act, mlp.weights.down.as_slice(), &mut mlp_out, n, f, d);
+        for (hv, m) in h.iter_mut().zip(&mlp_out) { *hv += r * m; }
+    }
+}
+
 /// Causal attention with `mem` rows visible to every query (one softmax over
 /// memory ∪ causal context). No probabilities kept: inference only.
 #[allow(clippy::too_many_arguments)]
@@ -978,5 +1075,35 @@ mod mem_kv_tests {
         let mut h = rows(2, d, 0.5);
         blk.forward_seq_mem(&mut h, &[Segment { start: 0, len: 2 }], &lm.rope, &lm.lambdas,
             Some(MemKv { keys: &k, values: &v, n: 1 }), None, None);
+    }
+}
+
+#[cfg(test)]
+mod incremental_tests {
+    use super::*;
+
+    /// Prefill + token-by-token decoding equals one full forward, per block,
+    /// on RoPE and NoPE layers.
+    #[test]
+    fn incremental_equals_full() {
+        let lm = tiny_llama_model(11);
+        let d = lm.config.model_dim.get();
+        let x: Vec<f32> = (0..9 * d).map(|i| ((i as f32) * 0.31).sin()).collect();
+        for blk in &lm.blocks {
+            let mut full = x.clone();
+            blk.forward_seq(&mut full, &[Segment { start: 0, len: 9 }], &lm.rope, &lm.lambdas, None);
+            let mut cache = LayerCache::default();
+            let mut pre = x[..5 * d].to_vec();
+            blk.forward_incremental(&mut pre, &lm.rope, &lm.lambdas, &mut cache, None);
+            let mut got = pre;
+            for t in 5..9 {
+                let mut row = x[t * d..(t + 1) * d].to_vec();
+                blk.forward_incremental(&mut row, &lm.rope, &lm.lambdas, &mut cache, None);
+                got.extend(row);
+            }
+            let max = full.iter().zip(&got).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            assert!(max < 1e-4, "layer {}: max |Δ| {max}", blk.layer_idx.get());
+            assert_eq!(cache.rows, 9);
+        }
     }
 }
