@@ -158,8 +158,9 @@ fn regional_forward_traced(
     let mut region_acts: Vec<Vec<Vec<f32>>> = Vec::new();
     let mut global_sync_trace: Vec<Vec<f32>> = Vec::new();
     let mut exit_lambdas: Vec<f32> = Vec::new();
-    let mut exit_cdf = 0.0f32;
-    let mut survival = 1.0f32;
+    // Same halting rule and threshold as the SDK's regional_forward.
+    let mut halt = modgrad_ctm::graph::OuterHaltTracker::new(w.config.outer_halt);
+    let halt_threshold = match w.config.exit_strategy { modgrad_ctm::config::ExitStrategy::AdaptiveGate { threshold, .. } => threshold, _ => 0.99 };
 
     let obs_projected = w.obs_proj.forward(observation);
     let total_neurons: usize = cfg.regions.iter().map(|r| r.d_model).sum();
@@ -253,11 +254,7 @@ fn regional_forward_traced(
             let gate_logit = gate.forward(&gs_buf);
             let lambda = 1.0 / (1.0 + (-gate_logit[0]).exp());
             exit_lambdas.push(lambda);
-            let p_exit = lambda * survival;
-            exit_cdf += p_exit;
-            survival *= 1.0 - lambda;
-            // threshold is 0.99 in this config.
-            if exit_cdf > 0.99 { break; }
+            if halt.should_halt(lambda, halt_threshold) { break; }
         }
     }
 
