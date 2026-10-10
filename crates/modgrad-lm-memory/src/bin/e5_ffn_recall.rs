@@ -20,6 +20,15 @@
 //! - PRIMARY: NEURONS − NONE > 10 points and > 2× pooled std across sets →
 //!   FFN MEMORY IS USED; mirror → HURTS; else NO EFFECT. Specificity:
 //!   NEURONS − ABLATED by the same rule.
+//!
+//! RESULT 2026-10-10: none 28.9 ± 5.1, neurons 28.9 ± 5.1, ablated 28.9,
+//! text-oracle 97.8 → NO EFFECT. Calibrated margin 0.0083: raw centred
+//! token states at block 23 are near-collinear (massive outlier dimensions),
+//! so 30–32 of 60 episodes never fired even on their own text, and the
+//! correct episode fired on 0/30 questions. Solving lowered statement NLL only
+//! 7.6 → 6.3. Diagnosis: the hand-built interface (raw cosine keys, raw-state
+//! value space) doesn't fit the LM's representation → train the interface
+//! (§0e, E6).
 
 use std::sync::Arc;
 
