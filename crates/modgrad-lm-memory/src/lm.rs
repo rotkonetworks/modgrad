@@ -93,6 +93,14 @@ impl FrozenLm {
         v
     }
 
+    /// Per-token hidden states after `layer + 1` blocks, `[toks × d]` flat.
+    pub fn token_hidden(&self, toks: &[u32], layer: usize) -> Vec<f32> {
+        let mut h = self.model.embed_seq(toks);
+        let mut sink = Vec::new();
+        self.run(&mut h, &[Segment { start: 0, len: toks.len() }], layer, &LmInputs::default(), &[], &mut sink);
+        h
+    }
+
     /// K/V of `toks` (processed alone) at each of `layers`.
     pub fn capture_kv(&self, toks: &[u32], layers: &[NopeLayer]) -> Vec<LayerKv> {
         let last = layers.iter().map(|l| l.index()).max().expect("at least one layer");

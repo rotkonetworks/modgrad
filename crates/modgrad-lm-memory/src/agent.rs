@@ -38,6 +38,10 @@ pub struct Agent<'a> {
     store: EpisodeStore,
     texts: HashMap<(u32, u32), String>,
     kv: HashMap<(u32, u32), Vec<LayerKv>>,
+    /// Centred, unit-norm per-token key states (late interaction), flat.
+    tok: HashMap<(u32, u32), Vec<f32>>,
+    /// Mean per-token state of the calibration set (anisotropy centre).
+    tok_center: Vec<f32>,
     dir: PathBuf,
     session: u32,
 }
@@ -57,9 +61,19 @@ impl<'a> Agent<'a> {
         let calib: Vec<Vec<u32>> = cfg.calibration.iter().map(|t| lm.encode(t)).collect();
         let calib: Vec<&[u32]> = calib.iter().map(|v| v.as_slice()).collect();
         let enc = LmFacetEncoder::new(&lm.model, cfg.key_layer + 1, &lm.name, Precision::F32, 1).calibrated(&calib);
+        let d = lm.model.config.model_dim.get();
+        let mut tok_center = vec![0.0f32; d];
+        let mut rows = 0usize;
+        for t in &calib {
+            for r in lm.token_hidden(t, cfg.key_layer).chunks(d) {
+                for (c, x) in tok_center.iter_mut().zip(r) { *c += x; }
+                rows += 1;
+            }
+        }
+        tok_center.iter_mut().for_each(|c| *c /= rows as f32);
         let want = Self::manifest(lm, &cfg);
         let mpath = dir.join("manifest.json");
-        let (store, texts, kv, session) = if mpath.exists() {
+        let (store, texts, kv, tok, session) = if mpath.exists() {
             let have: Manifest = serde_json::from_str(&std::fs::read_to_string(&mpath).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
             if have != want { return Err(format!("agent dir was written for {have:?}, not {want:?}")); }
@@ -73,16 +87,22 @@ impl<'a> Agent<'a> {
                     .map_err(|e| e.to_string())?;
                 kv.insert(*k, blob);
             }
+            let mut tok = HashMap::new();
+            for (k, _) in &texts {
+                let p = dir.join("kv").join(format!("tok-{}-{}.bin", k.0, k.1));
+                let v: Vec<f32> = bincode::deserialize(&std::fs::read(&p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                tok.insert(*k, v);
+            }
             let session: u32 = std::fs::read_to_string(dir.join("session")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-            (store, texts.into_iter().collect(), kv, session + 1)
+            (store, texts.into_iter().collect(), kv, tok, session + 1)
         } else {
             let d = enc.dim();
             let mut sc = StoreConfig::new(cfg.capacity, enc.id().clone(), d, enc.id().clone(), d);
             sc.index_dim = 2048;
             sc.index_k = 64;
-            (EpisodeStore::new(sc), HashMap::new(), HashMap::new(), 0)
+            (EpisodeStore::new(sc), HashMap::new(), HashMap::new(), HashMap::new(), 0)
         };
-        Ok(Agent { lm, enc, cfg, store, texts, kv, dir: dir.to_path_buf(), session })
+        Ok(Agent { lm, enc, cfg, store, texts, kv, tok, tok_center, dir: dir.to_path_buf(), session })
     }
 
     pub fn session(&self) -> u32 { self.session }
@@ -95,12 +115,46 @@ impl<'a> Agent<'a> {
         let where_ = self.enc.facet(&self.lm.encode(&format!("conversation session {}", self.session)));
         let id = self.store.store(what, where_, Affect::default()).expect("encoder ids match by construction");
         let kv = self.lm.capture_kv(&toks, &self.cfg.kv_layers);
+        let tok = self.token_keys(&toks);
         // Slot reuse: drop whatever the previous occupant left.
         self.texts.retain(|k, _| k.0 != id.slot);
         self.kv.retain(|k, _| k.0 != id.slot);
+        self.tok.retain(|k, _| k.0 != id.slot);
         self.texts.insert(id_key(id), text.to_string());
         self.kv.insert(id_key(id), kv);
+        self.tok.insert(id_key(id), tok);
         id
+    }
+
+    /// Centred, unit-norm per-token states at the key layer.
+    fn token_keys(&self, toks: &[u32]) -> Vec<f32> {
+        let d = self.tok_center.len();
+        let mut h = self.lm.token_hidden(toks, self.cfg.key_layer);
+        for row in h.chunks_mut(d) {
+            for (x, c) in row.iter_mut().zip(&self.tok_center) { *x -= c; }
+            let n = row.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-8);
+            row.iter_mut().for_each(|x| *x /= n);
+        }
+        h
+    }
+
+    /// Late-interaction recall (ColBERT-style MaxSim): an episode's score is
+    /// the mean over query tokens of the best cosine against its tokens.
+    /// Training-free; matches a question to a statement through shared
+    /// entities even when the sentence forms differ.
+    pub fn recall_late(&self, query: &str, k: usize) -> (Vec<EpisodeId>, Recalled) {
+        let d = self.tok_center.len();
+        let q = self.token_keys(&self.lm.encode(query));
+        let mut scored: Vec<((u32, u32), f32)> = self.tok.iter().map(|(key, s)| {
+            let score = q.chunks(d).map(|qr| s.chunks(d)
+                .map(|sr| qr.iter().zip(sr).map(|(a, b)| a * b).sum::<f32>())
+                .fold(f32::NEG_INFINITY, f32::max)).sum::<f32>() / (q.len() / d) as f32;
+            (*key, score)
+        }).collect();
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let ids: Vec<EpisodeId> = scored.iter().take(k).map(|(key, _)| EpisodeId { slot: key.0, generation: key.1 }).collect();
+        let r = self.recalled(&ids);
+        (ids, r)
     }
 
     /// The `k` best-matching episodes for `query` (by key facet).
@@ -135,6 +189,9 @@ impl<'a> Agent<'a> {
         w(self.dir.join("texts.json"), serde_json::to_vec(&texts).map_err(|e| e.to_string())?)?;
         for (k, kv) in &self.kv {
             w(self.dir.join("kv").join(format!("{}-{}.bin", k.0, k.1)), bincode::serialize(kv).map_err(|e| e.to_string())?)?;
+        }
+        for (k, t) in &self.tok {
+            w(self.dir.join("kv").join(format!("tok-{}-{}.bin", k.0, k.1)), bincode::serialize(t).map_err(|e| e.to_string())?)?;
         }
         w(self.dir.join("session"), self.session.to_string().into_bytes())?;
         w(self.dir.join("manifest.json"), serde_json::to_vec_pretty(&Self::manifest(self.lm, &self.cfg)).map_err(|e| e.to_string())?)
