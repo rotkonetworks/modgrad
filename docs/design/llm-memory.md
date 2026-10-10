@@ -26,6 +26,14 @@ Consequences for the earlier sections:
 - **Precision:** the design is precision-agnostic (`EncoderId.precision`). Q4 on GPU is pursued only if the resident path already handles SmolLM3's NoPE layers, GQA and tied embeddings; otherwise generation uses a host KV cache on CPU.
 - **First visible capability, built from known-good parts only:** tell it things → close → reopen → ask → a *generated* answer (late-interaction recall + text read + host KV-cache generation). Novel parts are then swapped in one at a time against this working baseline.
 
+### 0c. Memory must be felt, not read (revised 2026-10-10, supersedes the "Episodic read" row)
+Pasting recalled text is RAG. The model reads a description of its past, in the third person. Text read is kept only as an oracle ceiling arm, never as the product path. The product path is **reinstatement**: the past re-enters as the model's own internal state.
+- **Trigger (CRI, `filter.rs` lineage):** each turn, the cosine between the current hidden state at `L_key` (centred) and the stored episode states. An episode fires spontaneously, with no query and no retrieval call, when its gate is open: `g = clamp((cos − θ)/(1 − θ)) × strength × fade × f(valence)`. The late-interaction index (E2) only narrows which episodes are candidates.
+- **Reinstate (state, not tokens):** inject the fired episode's stored NoPE K/V scaled by `g`, and/or add its stored centred hidden state into the residual stream at `L_key` scaled by `g` (activation steering). The old `EpisodicFilter` logit biases stay banned here; logit nudges are reserved for hard constraints.
+- **Episodes are first-person:** the agent's own turn (its input, its output, the reaction that followed) plus its interoception at the time (its own NLL/surprise). Third-person fact sets test only the index.
+- **Acceptance tests (both need the episode's state, and both disappear under ablation):** (1) *familiarity*: "Have you encountered this before?" scored yes/no by log-prob, with the episode's own state vs a matched novel episode's state vs none; (2) *affect re-induction*: reinstating an episode encoded under high surprise or a negative reaction shifts current behaviour (entropy, choice of a cautious option) in that direction with no text saying so, and zeroing the affect tag removes the shift.
+- These are the causal signatures of felt memory. They are not a claim that the model feels.
+
 ## 1. Objects
 | Object | Changes | Clock | Owner |
 |---|---|---|---|
