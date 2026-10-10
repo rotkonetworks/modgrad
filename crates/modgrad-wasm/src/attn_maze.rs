@@ -101,25 +101,51 @@ impl AttnMaze {
 
     /// From the binary [`pack_attn_ckpt`] output.
     pub fn from_bytes(b: &[u8]) -> Result<Self, String> {
-        if b.len() < 8 || &b[..4] != MAGIC {
-            return Err("attn weights: bad magic".into());
+        let (hj, named) = read_bin(MAGIC, b)?;
+        let h: BinHeader = serde_json::from_slice(hj).map_err(|e| format!("attn weights header: {e}"))?;
+        if h.tensors.len() != named.len() || h.tensors.iter().zip(&named).any(|((n, l), (m, v))| n != m || *l != v.len()) {
+            return Err("attn weights: tensor table mismatch".into());
         }
-        let hl = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
-        let h_end = 8 + hl;
-        if b.len() < h_end { return Err("attn weights: truncated header".into()); }
-        let h: BinHeader = serde_json::from_slice(&b[8..h_end]).map_err(|e| format!("attn weights header: {e}"))?;
-        let mut off = h_end.div_ceil(4) * 4;
-        let mut named = Vec::with_capacity(h.tensors.len());
-        for (name, n) in &h.tensors {
-            let end = off + 4 * n;
-            if b.len() < end { return Err(format!("attn weights: truncated at {name}")); }
-            let v: Vec<f32> = b[off..end].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
-            named.push((name.clone(), v));
-            off = end;
-        }
-        if off != b.len() { return Err(format!("attn weights: {} trailing bytes", b.len() - off)); }
         Self::build(h.cfg, h.ticks, h.route_len, h.seed, &named)
     }
+}
+
+/// Read the shared weights container: `magic` (4 bytes), u32 LE header
+/// length, header JSON (must contain `"tensors": [[name, len], ...]`), zero
+/// padding to 4 bytes, then each tensor as f32 LE in table order. Returns the
+/// raw header bytes and the named tensors.
+pub(crate) fn read_bin<'a>(magic: &[u8; 4], b: &'a [u8]) -> Result<(&'a [u8], Vec<(String, Vec<f32>)>), String> {
+    if b.len() < 8 || &b[..4] != magic {
+        return Err(format!("weights: bad magic (want {:?})", std::str::from_utf8(magic).unwrap_or("?")));
+    }
+    let hl = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
+    let h_end = 8 + hl;
+    if b.len() < h_end { return Err("weights: truncated header".into()); }
+    #[derive(Deserialize)]
+    struct Table { tensors: Vec<(String, usize)> }
+    let t: Table = serde_json::from_slice(&b[8..h_end]).map_err(|e| format!("weights header: {e}"))?;
+    let mut off = h_end.div_ceil(4) * 4;
+    let mut named = Vec::with_capacity(t.tensors.len());
+    for (name, n) in &t.tensors {
+        let end = off + 4 * n;
+        if b.len() < end { return Err(format!("weights: truncated at {name}")); }
+        let v: Vec<f32> = b[off..end].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+        named.push((name.clone(), v));
+        off = end;
+    }
+    if off != b.len() { return Err(format!("weights: {} trailing bytes", b.len() - off)); }
+    Ok((&b[8..h_end], named))
+}
+
+/// Write the container [`read_bin`] reads.
+pub(crate) fn write_bin(magic: &[u8; 4], header_json: &[u8], tensors: &[(String, Vec<f32>)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + header_json.len() + 4 * tensors.iter().map(|(_, v)| v.len()).sum::<usize>());
+    out.extend_from_slice(magic);
+    out.extend_from_slice(&(header_json.len() as u32).to_le_bytes());
+    out.extend_from_slice(header_json);
+    while out.len() % 4 != 0 { out.push(0); }
+    for (_, v) in tensors { for x in v { out.extend_from_slice(&x.to_le_bytes()); } }
+    out
 }
 
 fn ckpt_cfg(e: &CkptExp) -> (AttnCtmConfig, usize, usize) {
@@ -145,13 +171,7 @@ pub fn pack_attn_ckpt(json: &str) -> Result<Vec<u8>, String> {
         tensors: ck.params.iter().map(|(n, v)| (n.clone(), v.len())).collect(),
     };
     let hj = serde_json::to_vec(&h).map_err(|e| e.to_string())?;
-    let mut out = Vec::with_capacity(8 + hj.len() + 4 + 4 * ck.params.iter().map(|(_, v)| v.len()).sum::<usize>());
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&(hj.len() as u32).to_le_bytes());
-    out.extend_from_slice(&hj);
-    while out.len() % 4 != 0 { out.push(0); }
-    for (_, v) in &ck.params { for x in v { out.extend_from_slice(&x.to_le_bytes()); } }
-    Ok(out)
+    Ok(write_bin(MAGIC, &hj, &ck.params))
 }
 
 /// The training image (`Maze::image`, `pos_xy = false`): per pixel
