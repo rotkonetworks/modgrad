@@ -278,21 +278,17 @@ fn evaluate(model: &ConvCtm, store: &ParamStore, set: &[Maze], budgets: &[usize]
 /// Per sample: per-tick mean pixel CE; the paper's dual-tick selection
 /// (min-CE tick + most-certain tick); gradient via the surrogate Σ_t
 /// sum(logits_t ⊙ G_t).
-fn shard_grad(model: &ConvCtm, store: &ParamStore, mazes: &[&Maze], masks: &[&Vec<u8>], global_batch: usize, nt: usize) -> (Vec<f32>, f32) {
-    let nb = mazes.len();
-    let (img, s) = images(mazes);
-    let np = s * s;
-    let mut t = Tape::new();
-    let leaves = store.lift_tape(&mut t);
-    let x = t.constant(Tensor::from_slice(&img, nb * np, 3));
-    let ys = model.forward(&mut t, &leaves, &x, nb, s, s, nt, None);
+/// The dual-tick loss and its gradient w.r.t. every tick's logits, from the
+/// per-tick logits (host values).
+fn dual_tick_grad(ys: &[&[f32]], masks: &[&Vec<u8>], nb: usize, np: usize, global_batch: usize) -> (Vec<Vec<f32>>, f32) {
+    let nt = ys.len();
     let mut g: Vec<Vec<f32>> = (0..nt).map(|_| vec![0.0f32; nb * np * 2]).collect();
     let mut loss = 0.0f32;
     for b in 0..nb {
         let mut ce = vec![0.0f32; nt];
         let mut ent = vec![0.0f32; nt];
         for ti in 0..nt {
-            let y = &t.vals[ys[ti].0].data;
+            let y = ys[ti];
             for i in 0..np {
                 let r = &y[(b * np + i) * 2..(b * np + i) * 2 + 2];
                 let m = r[0].max(r[1]);
@@ -308,7 +304,7 @@ fn shard_grad(model: &ConvCtm, store: &ParamStore, mazes: &[&Maze], masks: &[&Ve
         loss += 0.5 * (ce[t1] + ce[t2]);
         let w = 0.5 / (np as f32 * global_batch as f32);
         for &ti in &[t1, t2] {
-            let y = &t.vals[ys[ti].0].data;
+            let y = ys[ti];
             for i in 0..np {
                 let r = &y[(b * np + i) * 2..(b * np + i) * 2 + 2];
                 let p1 = 1.0 / (1.0 + (r[0] - r[1]).exp());
@@ -318,6 +314,35 @@ fn shard_grad(model: &ConvCtm, store: &ParamStore, mazes: &[&Maze], masks: &[&Ve
             }
         }
     }
+    (g, loss)
+}
+
+/// Per sample: per-tick mean pixel CE; the paper's dual-tick selection
+/// (min-CE tick + most-certain tick). Full tape, or (env CKPT_K > 0)
+/// gradient checkpointing every CKPT_K ticks (CKPT_BF16=1: bf16 checkpoints).
+fn shard_grad(model: &ConvCtm, store: &ParamStore, mazes: &[&Maze], masks: &[&Vec<u8>], global_batch: usize, nt: usize) -> (Vec<f32>, f32) {
+    let nb = mazes.len();
+    let (img, s) = images(mazes);
+    let np = s * s;
+    let ck: usize = get(&BTreeMap::new(), "CKPT_K", 0usize);
+    if ck > 0 {
+        let bf16 = get(&BTreeMap::new(), "CKPT_BF16", 0usize) == 1;
+        let mut loss = 0.0f32;
+        let mut lg = |l: &[Tensor]| -> Vec<Tensor> {
+            let ys: Vec<&[f32]> = l.iter().map(|t| t.data.as_slice()).collect();
+            let (g, lo) = dual_tick_grad(&ys, masks, nb, np, global_batch);
+            loss = lo;
+            g.into_iter().map(|v| Tensor::from_slice(&v, nb * np, 2)).collect()
+        };
+        let (g, _) = model.grad_checkpointed(store, &Tensor::from_slice(&img, nb * np, 3), nb, s, s, nt, ck, bf16, &mut lg);
+        return (g, loss);
+    }
+    let mut t = Tape::new();
+    let leaves = store.lift_tape(&mut t);
+    let x = t.constant(Tensor::from_slice(&img, nb * np, 3));
+    let ys = model.forward(&mut t, &leaves, &x, nb, s, s, nt, None);
+    let yv: Vec<&[f32]> = ys.iter().map(|y| t.vals[y.0].data.as_slice()).collect();
+    let (g, loss) = dual_tick_grad(&yv, masks, nb, np, global_batch);
     let mut root = None;
     for ti in 0..nt {
         let gc = t.constant(Tensor::from_slice(&g[ti], nb * np, 2));
@@ -806,15 +831,15 @@ fn steptime(c: &Cfg) {
         let ms: Vec<&Maze> = d.train[&k].iter().take(c.batch).collect();
         let mk: Vec<Vec<u8>> = ms.iter().map(|m| path_mask(m)).collect();
         let ls: Vec<&Vec<u8>> = mk.iter().collect();
-        let per = c.batch.div_ceil(rayon::current_num_threads());
+        let per: usize = get(&BTreeMap::new(), "SHARD_MAZES", c.batch.div_ceil(rayon::current_num_threads()));
         let t0 = Instant::now();
-        let reps = 3;
+        let reps: usize = get(&BTreeMap::new(), "REPS", 3usize);
         for _ in 0..reps { let _: Vec<_> = ms.par_chunks(per).zip(ls.par_chunks(per)).map(|(a, b)| shard_grad(&model, &store, a, b, c.batch, c.ticks_max)).collect(); }
         let st = t0.elapsed().as_secs_f64() / reps as f64;
         let t1 = Instant::now();
-        let _ = infer(&model, &store, &ms, c.ticks_max);
-        println!("threads {} size {}x{} ticks {} params {}: train step (batch {}) {:.3}s, inference {:.4}s/maze",
-            rayon::current_num_threads(), 2 * k + 1, 2 * k + 1, c.ticks_max, store.len(), c.batch, st, t1.elapsed().as_secs_f64() / ms.len() as f64);
+        if get(&BTreeMap::new(), "SKIP_INFER", 0usize) == 0 { let _ = infer(&model, &store, &ms, c.ticks_max); }
+        println!("threads {} size {}x{} ticks {} ckpt_k {} bf16 {} params {}: train step (batch {}) {:.3}s, inference {:.4}s/maze",
+            rayon::current_num_threads(), 2 * k + 1, 2 * k + 1, c.ticks_max, get(&BTreeMap::new(), "CKPT_K", 0usize), get(&BTreeMap::new(), "CKPT_BF16", 0usize), store.len(), c.batch, st, t1.elapsed().as_secs_f64() / ms.len() as f64);
     }
 }
 
