@@ -25,6 +25,13 @@
 //!   best for named recall (96.7% r@1, 100% r@3, AUC 0.772).
 //! - Caveat: descriptor queries reach the bridge at ~100% by lexical overlap
 //!   (the description phrase appears in the bridge), not by meaning.
+//!
+//! RESULT 2026-10-11, SmolLM3-3B (scratchpad keysweep_3b.txt): the same
+//! structure. Late mean + std is the index (layer 27: named r@1 87.8%, r@3
+//! 97.8%; centred 20.0%). Early MaxSim is the trigger (layer 3 std: AUC
+//! 0.934; layer 31 std: AUC 0.951). Best named recall: layer 11 MaxSim raw,
+//! 100%. The 3B is not better than the 360M as a key source (360M: 96.7% r@1
+//! with late mean + std).
 
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family};
 use modgrad_io::tokenizer::HfTokenizer;
