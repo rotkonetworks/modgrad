@@ -119,3 +119,68 @@ logits_{i+1} = lm.upper(chunk_{i+1}, read(slots_i))     // GPU; the Read adds me
 5. **Gate 3** (GPU LM pipeline) → move `lower`/`upper` to the GPU behind the same API (invariant 5).
 6. **CTM-LM-0** pre-registration, then runs.
 7. **Later:** episodes + CRI trigger feeding `think`; sleep consolidation (LoRA, rehearsal, replay, accept/rollback gate); affect in the write gate.
+
+## 9. Day and night: one system with three clocks (not a bolted-on sleep)
+
+### 9.1 Three memories, three clocks, one writer each
+| Memory | Holds | Clock | Changes weights? | Owner (single writer) |
+|---|---|---|---|---|
+| Working | brain state + slots | chunk | no | `Day` (the brain's step) |
+| Episodic | `Episode` records (tokens, percept summary, slots snapshot, surprise, time) | session | no (append/evict) | `Day` |
+| Semantic | LoRA on the frozen LM's upper blocks + the brain's weights | night | **yes, only here** | `Night` |
+
+Invariant: weights change only at night. `Day` holds `&Weights`, `Night` holds `&mut Weights`, so the borrow checker enforces that a day and a night never overlap. Every weight set is versioned (`WeightsVersion`), and episodes record the version they were written under.
+
+### 9.2 One record flows from day to night
+```rust
+struct Episode {
+    tokens: Vec<u32>,          // what was experienced (the hippocampus keeps detail)
+    percept_key: Vec<f32>,     // retrieval/CRI key (centred, calibrated)
+    slots: Vec<f32>,           // the brain's writes at the time (working memory snapshot)
+    surprise: f32,             // the frozen LM's own NLL on it, relative to baseline (affect)
+    written_under: WeightsVersion,
+}
+```
+- `Day` appends episodes. The brain decides what is an episode: a write whose slot change exceeds a threshold, or high surprise.
+- `Night` reads them, and nothing else crosses the boundary.
+
+### 9.3 Night, as code
+```
+night(episodes, weights) -> Accepted | RolledBack
+  1. pick:      priority ∝ surprise × (1 − current recall)        // bio/dream.rs priority table, reused
+  2. rehearse:  the frozen LM (+ current LoRA) writes paraphrases and questions about each picked episode;
+                held-out ones become tonight's probe set           // oracle-free: the model makes its own material
+  3. train:     LoRA (and optionally the brain) on rehearsal ∪ replay (generic text + earlier nights' probes)
+                memory OFF: no slots, no episodes in context       // the content must enter the weights
+  4. gate:      accept iff probe recall (memory off) rises AND held-out generic NLL rises < ε
+                AND earlier nights' probes don't drop; else roll back   // the maze lesson: no unguarded updates
+  5. re-index:  if accepted, bump WeightsVersion and re-key episodes
+```
+
+### 9.4 How the parts reinforce each other
+- **Surprise is the single affect signal.** It gates what the brain writes (day), what becomes an episode, and what gets rehearsed (night). Zeroing it is the affect ablation (E6 in the old plan).
+- **Consolidation frees working memory.** After a night, facts known from the weights no longer surprise, so the brain stops spending slots on them. That's a measurable prediction: slot write magnitude on consolidated facts drops.
+- **Two kinds of backprop with different jobs.**
+  - Training time teaches the brain *how* to remember: §6, across many documents.
+  - Night teaches the model *what* happened: specific episodes into LoRA.
+  - They never run at the same time.
+
+### 9.5 Tests (invariants)
+- Weights are bit-identical across a day; only `Night` can produce a new `WeightsVersion`.
+- A rolled-back night is bit-identical to no night.
+- Memory-off evaluation really is off: no slots, no episodes, no retrieval reachable. That is enforced by the type of the evaluation context.
+- Multi-night accumulation: recall of night-1 facts after night 5 is reported as a forgetting curve.
+
+### 9.6 Experiment E7 (pre-registered when built)
+- **Days:** day 1 tells 30 facts, the first night consolidates them, day 2 asks about them with memory off.
+- **Arms:**
+  - (a) no night;
+  - (b) raw replay of tokens;
+  - (c) rehearsal;
+  - (d) rehearsal + replay + gate;
+  - (d) with surprise zeroed.
+- **Also reported:** the five-night forgetting curve, and generic NLL drift.
+
+### 9.7 What's missing in the SDK
+- **LoRA weight gradients in the transformer host path.** `backward_seq_input` computes input gradients only.
+- **Rehearsal generation.** Greedy generation exists (`FrozenLm::generate`); LoRA has to be applied in it.
