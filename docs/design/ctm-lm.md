@@ -184,3 +184,45 @@ night(episodes, weights) -> Accepted | RolledBack
 ### 9.7 What's missing in the SDK
 - **LoRA weight gradients in the transformer host path.** `backward_seq_input` computes input gradients only.
 - **Rehearsal generation.** Greedy generation exists (`FrozenLm::generate`); LoRA has to be applied in it.
+
+## 10. Memory layer, revised after the key sweep and the Kyrgyz trip (2026-10-11)
+
+### 10.1 Multi-layer keys: the face and the ledger
+The key sweep (`bin/key_sweep`, SmolLM2-360M, no training) found that one key does two jobs badly, and two keys from different layers do them well. **Per-dimension standardisation is required for both.** Centring alone was the cause of E1's 22% recall: it gives 21% at layer 27, standardisation gives 97%.
+
+| Job | Key | Measured |
+|---|---|---|
+| **Trigger, "have I experienced this?"** (familiarity, CRI gate) | early layer (7), per-token MaxSim, standardised | stored vs never-seen AUC 0.940 |
+| **Index, "which episode?"** (recall) | late layer (27), mean-pooled, standardised | named recall@1 96.7%, @3 100% |
+| (CRI-style last token) | any layer | paraphrase recall 1–19% at layers 7–23. Not used for recall. |
+
+Every `Episode` stores both keys plus the calibration statistics' `EncoderId`. Standardisation statistics are part of the key's identity: they change only with a version bump and a re-key.
+- The trigger decides whether to recall: an open gate is the familiarity signal, and it also feeds surprise and affect.
+- The index decides what to recall.
+- Recall happens only when the trigger fires, so the index is never queried for content that was never experienced.
+
+The multi-layer idea extends naturally to a learned combination across layers (weights fitted on the sweep's objective). That's open, after the fixed two-key version is measured end to end.
+
+### 10.2 Episodes are scenes, not transcripts
+A remembered episode is something the model can re-tell in its own words, not a string to repeat.
+- **Stored:** the two keys, the brain's slots, anchors (who, what, the surprising part, extracted as the episode's first and last content words, plus its highest-surprise tokens), surprise, and the tokens (kept for rehearsal).
+- **Recall:** the read brings the scene in through the model's own retrieval heads (§4). The model generates; it doesn't copy.
+
+### 10.3 Night is performance
+Rehearsal (`rehearse.rs`) is how a memory survives, not a training trick. Each night, the model re-tells the day's scenes:
+- paraphrases (sampled, for variety);
+- self-checked questions.
+
+The gate keeps only re-tellings that stay consistent with the scene, and replay keeps old memories intact. Every night is climb-high-sleep-low: small steps (B3: large updates on long recurrences collapse) plus replay (B4: no forgetting).
+
+### 10.4 E7, revised success measure
+Next-day, memory-off evaluation, replacing verbatim recall:
+1. **Re-telling:** asked to tell what they know about a person, the model's generation contains the episode's anchors in its own words. Scored oracle-free: the anchors are present, and verbatim overlap is capped (n-gram copy rate reported).
+2. **Implant inference, the manaschi test:** questions that require going beyond the stored words (born in Osaka → which country), scored against the relation's derived value.
+3. **Familiarity:** the trigger key fires for experienced scenes and not for never-seen same-template lures (AUC).
+4. **No damage:** generic NLL drift, and earlier nights' anchors (forgetting curve).
+
+Arms as in §9.6. The pre-registration is written when the E7 harness exists.
+
+### 10.5 Persistence by default
+Slots and LTM hold by default. The write gate is initialised toward keep, and forgetting is a gated decision. Toy finding (`ctmlm_toy`): fixed-delay recall is learnable; variable delay sits at the prior when slots are rewritten every chunk.
