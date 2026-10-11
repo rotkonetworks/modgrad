@@ -8,6 +8,7 @@ pub mod lm;
 pub mod adapter;
 pub mod neurons;
 pub mod read;
+pub mod rehearse;
 
 pub use agent::{Agent, AgentConfig, Manifest};
 pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};
