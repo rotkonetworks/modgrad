@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod bench;
+pub mod keys;
 pub mod lm;
 pub mod adapter;
 pub mod neurons;
