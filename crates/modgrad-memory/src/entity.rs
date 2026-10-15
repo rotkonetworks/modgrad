@@ -1,0 +1,153 @@
+//! Entities: who (or what) episodes are about, kept across contexts.
+//!
+//! Spec: docs/design/ctm-lm.md §12. An entity is a stable id, the names it
+//! goes by (a proper name, and aliases bound to it such as a role), and the
+//! episodes that mention it. Episodes stay in the [`EpisodeStore`]; this
+//! index only links them.
+//!
+//! - Mentions come from a [`Mentions`] extractor (language-specific, behind
+//!   the trait). A mention may bind an alias to a name ("my sister, Aino").
+//! - Names are matched after [`normalise`]; an alias bound to a name is a
+//!   second name of the same entity, so a later mention of the alias alone
+//!   links to it.
+//! - Namesakes are not split at write: two people with one name share an
+//!   entity until something tells them apart. The read narrows by context
+//!   (e.g. the place stamp) or reports the ambiguity.
+//!
+//! [`EpisodeStore`]: crate::episode::EpisodeStore
+
+use serde::{Deserialize, Serialize};
+
+use crate::episode::EpisodeId;
+
+/// One mention in a text. `alias_of` is set when the text binds this
+/// surface form to a name ("my sister, Aino" → `my sister` alias of `Aino`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mention { pub surface: String, pub alias_of: Option<String> }
+
+/// Finds mentions in a text. Implementations are language- and
+/// domain-specific; the index is not.
+pub trait Mentions {
+    fn extract(&self, text: &str) -> Vec<Mention>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct EntityId(pub u32);
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Entity {
+    /// Normalised names, the first one it was met under first.
+    pub names: Vec<String>,
+    /// Episodes that mention it, in the order they were linked.
+    pub episodes: Vec<EpisodeId>,
+}
+
+/// Case-folded, whitespace-collapsed surface form.
+pub fn normalise(s: &str) -> String {
+    s.split_whitespace().map(|w| w.to_lowercase()).collect::<Vec<_>>().join(" ")
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EntityIndex { entities: Vec<Entity> }
+
+impl EntityIndex {
+    pub fn new() -> Self { Self::default() }
+    pub fn len(&self) -> usize { self.entities.len() }
+    pub fn is_empty(&self) -> bool { self.entities.is_empty() }
+    pub fn get(&self, id: EntityId) -> Option<&Entity> { self.entities.get(id.0 as usize) }
+
+    /// The entity known by `surface`, if any.
+    pub fn find(&self, surface: &str) -> Option<EntityId> {
+        let n = normalise(surface);
+        self.entities.iter().position(|e| e.names.contains(&n)).map(|i| EntityId(i as u32))
+    }
+
+    fn find_or_add(&mut self, surface: &str) -> EntityId {
+        self.find(surface).unwrap_or_else(|| {
+            self.entities.push(Entity { names: vec![normalise(surface)], episodes: Vec::new() });
+            EntityId(self.entities.len() as u32 - 1)
+        })
+    }
+
+    /// Link `episode` to the entities its mentions name, creating entities
+    /// for new names and binding aliases. An alias already bound elsewhere is
+    /// re-bound (a new boss); the old entity keeps its past episodes.
+    /// Returns the linked entities, without duplicates.
+    pub fn observe(&mut self, episode: EpisodeId, mentions: &[Mention]) -> Vec<EntityId> {
+        let mut linked = Vec::new();
+        for m in mentions {
+            let id = match &m.alias_of {
+                Some(name) => {
+                    let id = self.find_or_add(name);
+                    let alias = normalise(&m.surface);
+                    for e in &mut self.entities { e.names.retain(|n| *n != alias); }
+                    self.entities[id.0 as usize].names.push(alias);
+                    id
+                }
+                None => self.find_or_add(&m.surface),
+            };
+            if !linked.contains(&id) { linked.push(id); }
+        }
+        for id in &linked {
+            let eps = &mut self.entities[id.0 as usize].episodes;
+            if !eps.contains(&episode) { eps.push(episode); }
+        }
+        linked
+    }
+
+    /// Entities named in `mentions` that are already known (aliases
+    /// resolve to their entity); unknown names are skipped.
+    pub fn resolve(&self, mentions: &[Mention]) -> Vec<EntityId> {
+        let mut out = Vec::new();
+        for m in mentions {
+            let target = m.alias_of.as_deref().unwrap_or(&m.surface);
+            if let Some(id) = self.find(target) && !out.contains(&id) { out.push(id); }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ep(i: u32) -> EpisodeId { EpisodeId { slot: i, generation: 0 } }
+    fn name(s: &str) -> Mention { Mention { surface: s.into(), alias_of: None } }
+    fn alias(s: &str, of: &str) -> Mention { Mention { surface: s.into(), alias_of: Some(of.into()) } }
+
+    #[test]
+    fn same_name_across_contexts_is_one_entity() {
+        let mut ix = EntityIndex::new();
+        let a = ix.observe(ep(0), &[name("Aino")]);
+        let b = ix.observe(ep(7), &[name("aino")]);
+        assert_eq!(a, b);
+        assert_eq!(ix.get(a[0]).unwrap().episodes, vec![ep(0), ep(7)]);
+    }
+
+    #[test]
+    fn alias_binds_then_resolves_alone() {
+        let mut ix = EntityIndex::new();
+        let aino = ix.observe(ep(0), &[alias("my boss", "Aino"), name("Aino")])[0];
+        // Later, only the alias is used.
+        assert_eq!(ix.observe(ep(5), &[name("My boss")]), vec![aino]);
+        assert_eq!(ix.resolve(&[name("Aino")]), vec![aino]);
+        assert_eq!(ix.get(aino).unwrap().episodes, vec![ep(0), ep(5)]);
+    }
+
+    #[test]
+    fn rebinding_an_alias_moves_it_but_keeps_history() {
+        let mut ix = EntityIndex::new();
+        let aino = ix.observe(ep(0), &[alias("my boss", "Aino")])[0];
+        ix.observe(ep(1), &[name("my boss")]);
+        let lars = ix.observe(ep(2), &[alias("my boss", "Lars")])[0];
+        assert_ne!(aino, lars);
+        assert_eq!(ix.resolve(&[name("my boss")]), vec![lars]);
+        assert_eq!(ix.get(aino).unwrap().episodes, vec![ep(0), ep(1)]);
+    }
+
+    #[test]
+    fn unknown_names_resolve_to_nothing() {
+        let ix = EntityIndex::new();
+        assert!(ix.resolve(&[name("Nobody")]).is_empty());
+    }
+}

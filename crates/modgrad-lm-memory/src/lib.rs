@@ -12,9 +12,10 @@ pub mod read;
 pub mod rehearse;
 pub mod distill;
 pub mod timeline;
+pub mod mentions;
 
 pub use agent::{Agent, AgentConfig, Manifest};
 pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};
 pub use adapter::{AdapterAdam, MemoryAdapter, PreparedMemory};
 pub use neurons::{solve_value, EpisodicLayer, Firing, Solve};
-pub use read::{KvRead, NoRead, ReadPath, Recalled, TextRead};
+pub use read::{resolved_note, KvRead, NoRead, ReadPath, Recalled, TextRead};

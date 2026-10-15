@@ -66,6 +66,13 @@ pub type Sample = u64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EpisodeId { pub slot: u32, pub generation: u32 }
 
+/// When and where an episode happened, as the environment reports it (a
+/// clock reading in the caller's units, a place label). Data the caller
+/// supplies; the store never reads a clock itself, and its own ordering
+/// stays the logical [`Sample`] clock.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Stamp { pub time: u64, pub place: String }
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Episode {
     pub what: Facet,
@@ -75,6 +82,8 @@ pub struct Episode {
     /// What happened next; written later with [`EpisodeStore::set_outcome`].
     pub outcome: Option<Vec<f32>>,
     pub at: Sample,
+    /// The environment's time and place, if it supplied them.
+    pub stamp: Option<Stamp>,
     pub strength: f32,
     pub retrievals: u32,
 }
@@ -204,7 +213,8 @@ pub struct EpisodeStore {
     rng_state: u64,
 }
 
-const FORMAT_VERSION: u32 = 1;
+/// 2: episodes carry an optional [`Stamp`].
+const FORMAT_VERSION: u32 = 2;
 const MAGIC: &[u8; 4] = b"EPST";
 
 fn unit(v: &[f32]) -> Vec<f32> {
@@ -305,6 +315,11 @@ impl EpisodeStore {
     /// clock. Encoding strength is a rule consumer of affect:
     /// `1 + arousal`.
     pub fn store(&mut self, what: Facet, where_: Facet, feeling: Affect) -> Result<EpisodeId, StoreError> {
+        self.store_at(what, where_, feeling, None)
+    }
+
+    /// [`store`](Self::store) with the environment's time and place.
+    pub fn store_at(&mut self, what: Facet, where_: Facet, feeling: Affect, stamp: Option<Stamp>) -> Result<EpisodeId, StoreError> {
         self.check("what", &what, &self.config.what_enc, self.config.what_dim)?;
         self.check("where", &where_, &self.config.where_enc, self.config.where_dim)?;
         let when = self.context.clone();
@@ -317,6 +332,7 @@ impl EpisodeStore {
         let episode = Episode {
             what, where_, when, feeling, outcome: None,
             at: self.clock,
+            stamp,
             strength: 1.0 + feeling.arousal.max(0.0),
             retrievals: 0,
         };
@@ -678,6 +694,25 @@ mod tests {
         assert!(!path.exists());
         assert!(dir.join("store.bin.rejected").exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Stamps are kept and persisted; a store written in format 1 (before
+    /// stamps) is refused rather than misread.
+    #[test]
+    fn stamps_persist_and_old_format_is_refused() {
+        let mut st = store_with(8);
+        let mut rng = SimpleRng::new(14);
+        let stamp = Stamp { time: 1_760_000_000, place: "kitchen".into() };
+        let id = st.store_at(Facet { enc: enc("what"), v: rand_vec(&mut rng, 64) }, Facet { enc: enc("where"), v: rand_vec(&mut rng, 16) },
+                             Affect::default(), Some(stamp.clone())).unwrap();
+        let plain = st.store(Facet { enc: enc("what"), v: rand_vec(&mut rng, 64) }, Facet { enc: enc("where"), v: rand_vec(&mut rng, 16) },
+                             Affect::default()).unwrap();
+        let mut bytes = st.to_bytes().unwrap();
+        let back = EpisodeStore::from_bytes(&bytes).unwrap();
+        assert_eq!(back.get(id).unwrap().stamp.as_ref(), Some(&stamp));
+        assert_eq!(back.get(plain).unwrap().stamp, None);
+        bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+        assert!(matches!(EpisodeStore::from_bytes(&bytes), Err(StoreError::Format(_))));
     }
 
     /// Affect is consumed: arousal sets encoding strength (§2 rule consumer).

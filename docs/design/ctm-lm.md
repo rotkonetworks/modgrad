@@ -289,3 +289,11 @@ Time and place come from the environment (clock, channel, place), not inferred; 
 - **Stamps in text fix When/Where only partly:** with the evidence always retrieved, 4 notes with 4 stamps drop it from 100 to 67–69; again, fewer, resolved notes.
 
 Next: an identity layer in `modgrad-memory` (task-neutral): entities with stable ids, alias links, and per-entity episode links stamped with the environment's time and place; a read that hands over the latest (or asked-for) resolved note.
+
+**Identity layer v1 (2026-10-16, `modgrad_memory::entity`, `Agent::recall_about`, `mentions::LexicalMentions`).** Entities with stable ids, aliases bound by apposition, episodes stamped with the environment's time and place; the read takes the question's entities, narrows to a place the question names, and renders one note. Against the pre-registered bar (close half the agent → ORACLE-1 gap everywhere, Lure > 75%) it fails twice, on the same thing:
+- **Who and where work:** same-name pairs 100, aliases 97, where 98 (agent: 41 / 50 / 33).
+- **Which value is current doesn't:** with both values in one note, the 360M reader takes whichever sits nearest the question, whether labelled "Latest" or not (Current 40–48, Previous 69–79 depending on order).
+- **When** was fixed by returning only the episode the question quotes (79 → 98).
+- Fault analysis also exposed the scoring: calibrating against a no-notes prior rewards rare words that merely appear in the notes (25 of 51 misses); calibrating against a null question over the same notes is worse (it cancels the evidence of a one-note answer). Raw and no-notes-calibrated scores are both reported; neither is trusted alone.
+
+Next: supersession in the store. By default the read hands over only the latest value per topic; earlier values only when the question asks about the past.

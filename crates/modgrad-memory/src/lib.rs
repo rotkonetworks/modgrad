@@ -3,6 +3,8 @@
 //!
 //! - `episode`: the episodic store (bound facets, sparse index, partial-cue
 //!   recall). Replaces `episodic` once its consumers migrate.
+//! - `entity`: who episodes are about, across contexts (names, aliases,
+//!   linked episodes).
 //! - `episodic`: legacy slot store, still used by ctm organism/plural/dream
 //! - `gated_delta`, `gated_delta_device`: fast weights (gated delta rule)
 
@@ -10,6 +12,7 @@
 pub mod rayon_shim;
 
 pub mod episode;
+pub mod entity;
 pub mod episodic;
 
 // Family B: learned, differentiable, test-time-written memory (Gated DeltaNet).

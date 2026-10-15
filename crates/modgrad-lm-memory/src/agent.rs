@@ -5,7 +5,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use modgrad_memory::episode::{Affect, Cue, EpisodeId, EpisodeStore, Precision, StoreConfig};
+use modgrad_memory::entity::{EntityIndex, Mentions};
+use modgrad_memory::episode::{Affect, Cue, EpisodeId, EpisodeStore, Precision, Stamp, StoreConfig};
 use modgrad_mouth::facet::LmFacetEncoder;
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +43,9 @@ pub struct Agent<'a> {
     tok: HashMap<(u32, u32), Vec<f32>>,
     /// Mean per-token state of the calibration set (anisotropy centre).
     tok_center: Vec<f32>,
+    /// Who each episode is about (empty unless a mention extractor is set).
+    entities: EntityIndex,
+    mentions: Option<Box<dyn Mentions + 'a>>,
     dir: PathBuf,
     session: u32,
 }
@@ -50,7 +54,7 @@ fn id_key(id: EpisodeId) -> (u32, u32) { (id.slot, id.generation) }
 
 impl<'a> Agent<'a> {
     fn manifest(lm: &FrozenLm, cfg: &AgentConfig) -> Manifest {
-        Manifest { format: 1, model: lm.name.clone(), key_layer: cfg.key_layer,
+        Manifest { format: 2, model: lm.name.clone(), key_layer: cfg.key_layer,
                    kv_layers: cfg.kv_layers.iter().map(|l| l.index()).collect(), key_version: 1 }
     }
 
@@ -102,18 +106,34 @@ impl<'a> Agent<'a> {
             sc.index_k = 64;
             (EpisodeStore::new(sc), HashMap::new(), HashMap::new(), HashMap::new(), 0)
         };
-        Ok(Agent { lm, enc, cfg, store, texts, kv, tok, tok_center, dir: dir.to_path_buf(), session })
+        let entities = match std::fs::read_to_string(dir.join("entities.json")) {
+            Ok(s) => serde_json::from_str(&s).map_err(|e| e.to_string())?,
+            Err(_) => EntityIndex::new(),
+        };
+        Ok(Agent { lm, enc, cfg, store, texts, kv, tok, tok_center, entities, mentions: None, dir: dir.to_path_buf(), session })
     }
+
+    /// Link every observed episode to the entities `m` finds in it.
+    pub fn with_mentions(mut self, m: Box<dyn Mentions + 'a>) -> Self { self.mentions = Some(m); self }
+
+    pub fn entities(&self) -> &EntityIndex { &self.entities }
 
     pub fn session(&self) -> u32 { self.session }
     pub fn len(&self) -> usize { self.store.len() }
 
     /// Store `text` as an episode: key facet, session context, text, NoPE K/V.
-    pub fn observe(&mut self, text: &str) -> EpisodeId {
+    pub fn observe(&mut self, text: &str) -> EpisodeId { self.observe_with(text, None) }
+
+    /// Store `text` with the environment's time and place; the place label
+    /// is the episode's `where_` context.
+    pub fn observe_at(&mut self, text: &str, stamp: Stamp) -> EpisodeId { self.observe_with(text, Some(stamp)) }
+
+    fn observe_with(&mut self, text: &str, stamp: Option<Stamp>) -> EpisodeId {
         let toks = self.lm.encode(text);
         let what = self.enc.facet(&toks);
-        let where_ = self.enc.facet(&self.lm.encode(&format!("conversation session {}", self.session)));
-        let id = self.store.store(what, where_, Affect::default()).expect("encoder ids match by construction");
+        let context = match &stamp { Some(s) => s.place.clone(), None => format!("conversation session {}", self.session) };
+        let where_ = self.enc.facet(&self.lm.encode(&context));
+        let id = self.store.store_at(what, where_, Affect::default(), stamp).expect("encoder ids match by construction");
         let kv = self.lm.capture_kv(&toks, &self.cfg.kv_layers);
         let tok = self.token_keys(&toks);
         // Slot reuse: drop whatever the previous occupant left.
@@ -123,6 +143,10 @@ impl<'a> Agent<'a> {
         self.texts.insert(id_key(id), text.to_string());
         self.kv.insert(id_key(id), kv);
         self.tok.insert(id_key(id), tok);
+        if let Some(m) = &self.mentions {
+            let found = m.extract(text);
+            self.entities.observe(id, &found);
+        }
         id
     }
 
@@ -143,6 +167,13 @@ impl<'a> Agent<'a> {
     /// Training-free; matches a question to a statement through shared
     /// entities even when the sentence forms differ.
     pub fn recall_late(&self, query: &str, k: usize) -> (Vec<EpisodeId>, Recalled) {
+        let ids: Vec<EpisodeId> = self.recall_late_scored(query, k).into_iter().map(|(id, _)| id).collect();
+        let r = self.recalled(&ids);
+        (ids, r)
+    }
+
+    /// The `k` best episodes for `query` by late interaction, with scores.
+    pub fn recall_late_scored(&self, query: &str, k: usize) -> Vec<(EpisodeId, f32)> {
         let d = self.tok_center.len();
         let q = self.token_keys(&self.lm.encode(query));
         let mut scored: Vec<((u32, u32), f32)> = self.tok.iter().map(|(key, s)| {
@@ -152,10 +183,47 @@ impl<'a> Agent<'a> {
             (*key, score)
         }).collect();
         scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let ids: Vec<EpisodeId> = scored.iter().take(k).map(|(key, _)| EpisodeId { slot: key.0, generation: key.1 }).collect();
-        let r = self.recalled(&ids);
-        (ids, r)
+        scored.into_iter().take(k).map(|(key, s)| (EpisodeId { slot: key.0, generation: key.1 }, s)).collect()
     }
+
+    /// Episodes about whoever `query` names, oldest first (by stamp time,
+    /// then by when they were stored). Several names narrow to the episodes
+    /// they share, if any. If `query` contains a place label that some of
+    /// them were stamped with, only those are kept (namesakes met at
+    /// different places). If `query` quotes one of them (≥ 90% of its words),
+    /// only that one. Empty if `query` names no known entity.
+    pub fn recall_about(&self, query: &str) -> Vec<EpisodeId> {
+        let Some(m) = &self.mentions else { return Vec::new() };
+        let ids = self.entities.resolve(&m.extract(query));
+        let live = |e: &EpisodeId| self.store.get(*e).is_some();
+        let sets: Vec<Vec<EpisodeId>> = ids.iter()
+            .map(|id| self.entities.get(*id).unwrap().episodes.iter().copied().filter(live).collect()).collect();
+        let Some(first) = sets.first() else { return Vec::new() };
+        let shared: Vec<EpisodeId> = first.iter().copied().filter(|e| sets.iter().all(|s| s.contains(e))).collect();
+        let mut eps = if shared.is_empty() {
+            let mut u: Vec<EpisodeId> = Vec::new();
+            for s in &sets { for e in s { if !u.contains(e) { u.push(*e); } } }
+            u
+        } else { shared };
+        let q = query.to_lowercase();
+        let here: Vec<EpisodeId> = eps.iter().copied()
+            .filter(|e| self.stamp(*e).is_some_and(|s| !s.place.is_empty() && q.contains(&s.place.to_lowercase()))).collect();
+        if !here.is_empty() { eps = here; }
+        // A question that quotes one episode is about that one.
+        let words = |t: &str| t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
+        let qw = words(query);
+        let quoted: Vec<EpisodeId> = eps.iter().copied().filter(|e| {
+            let w = words(self.text(*e).unwrap_or(""));
+            !w.is_empty() && w.iter().filter(|x| qw.contains(x)).count() * 10 >= w.len() * 9
+        }).collect();
+        if quoted.len() == 1 { eps = quoted; }
+        eps.sort_by_key(|e| { let ep = self.store.get(*e).unwrap(); (ep.stamp.as_ref().map(|s| s.time), ep.at) });
+        eps
+    }
+
+    pub fn text(&self, id: EpisodeId) -> Option<&str> { self.texts.get(&id_key(id)).map(String::as_str) }
+
+    pub fn stamp(&self, id: EpisodeId) -> Option<&Stamp> { self.store.get(id)?.stamp.as_ref() }
 
     /// The `k` best-matching episodes for `query` (by key facet).
     pub fn recall(&self, query: &str, k: usize) -> (Vec<EpisodeId>, Recalled) {
@@ -193,6 +261,7 @@ impl<'a> Agent<'a> {
         for (k, t) in &self.tok {
             w(self.dir.join("kv").join(format!("tok-{}-{}.bin", k.0, k.1)), bincode::serialize(t).map_err(|e| e.to_string())?)?;
         }
+        w(self.dir.join("entities.json"), serde_json::to_vec(&self.entities).map_err(|e| e.to_string())?)?;
         w(self.dir.join("session"), self.session.to_string().into_bytes())?;
         w(self.dir.join("manifest.json"), serde_json::to_vec_pretty(&Self::manifest(self.lm, &self.cfg)).map_err(|e| e.to_string())?)
     }

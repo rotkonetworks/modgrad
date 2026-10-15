@@ -4,7 +4,8 @@
 //!   cargo run --release -p modgrad-lm-memory --bin e8_who_when_where
 //!   E8_MODEL=HuggingFaceTB/SmolLM3-3B   E8_WORLDS=8   E8_GATE=1 (only
 //!   NONE / ORACLE / ORACLE-1)   E8_ALL=1 (add the long-context arm)
-//!   E8_DUMP=1 prints world 0.
+//!   E8_DUMP=1 prints world 0.   E8_FAULTS=1 prints every IDENTITY miss
+//!   (notes, raw / prior / calibrated scores).
 //!
 //! PILOT (2026-10-15, SmolLM2-360M, 3 worlds, protocol v1): not a result;
 //! it showed the benchmark was broken. Where gold was skewed (world 0: 5 of
@@ -37,6 +38,62 @@
 //!   RESOLVE BEFORE READ on 360M (pilot: the reader takes the earlier note);
 //!   Alias is a RETRIEVAL TARGET (the question names a person the fact
 //!   doesn't); Lure is RESOLVE BEFORE READ.
+//!
+//! RESULT v2 (2026-10-16, 360M, 8 worlds): as predicted, plus Previous is
+//! RESOLVE BEFORE READ too. ORACLE-1 ≈ 100 everywhere; Alias evidence
+//! recall 19%. See ctm-lm.md §12.
+//!
+//! PRE-REGISTERED, identity arms (written 2026-10-16, before their first
+//! run; NONE…ORACLE-1 unchanged):
+//! - IDENTITY: the agent observes stamped turns (environment time = the
+//!   conversation index, place = its label) with `LexicalMentions` linking
+//!   episodes to entities; the read is `recall_about` (the question's
+//!   entities, narrowed to a place named in the question, oldest first),
+//!   rendered as one `resolved_note` ("<newest> (<stamp>). Before that: …").
+//!   No question-kind information reaches the read.
+//! - IDENTITY-LIST: the same episodes as separate stamped notes in time
+//!   order (does the one-note rendering matter?).
+//! - Bar: IDENTITY closes ≥ half the AGENT → ORACLE-1 gap in every
+//!   category, and Lure > 75%. Evidence recall reported for IDENTITY.
+//! - Prediction: passes Current, Previous, Where, Alias, Lure; When is the
+//!   risk (the note carries both stamps; the reader must pick the one next
+//!   to the matching statement).
+//!
+//! RESULT identity v1 (2026-10-16, 360M, 8 worlds): FAILS the bar. Lure
+//! 100, Alias 96.9, Where 97.9, When 79.2 pass; Previous 79.2 (closes 44%)
+//! and Current 39.6 (6%) miss. Fault analysis (E8_FAULTS=1, 51 misses,
+//! identity_faults_360m.txt): 25 are the scoring — the raw answer was
+//! right, but calibrating against a no-notes prior hands any rare word
+//! that appears in the notes a large bonus (9 of 10 Previous misses, 13 of
+//! 29 Current); the other Current misses take the old value, which the
+//! newest-first note puts next to the question; When misses take the other
+//! stamp in the note.
+//!
+//! PRE-REGISTERED, v3 (written 2026-10-16 after that analysis, before any
+//! v3 run). Three changes, each aimed at one fault class:
+//! - Scoring: primary is calibrated against the same notes with a
+//!   content-free question ("Q: N/A"), so neither answer priors nor mere
+//!   presence in the notes earn credit. Raw and the v2 (no-notes)
+//!   calibration are reported beside it for every arm.
+//! - `resolved_note` lists oldest first, labelled "Earlier (<stamp>): …
+//!   Latest (<stamp>): …", so the current value is nearest the question.
+//! - `recall_about`: if the question quotes one of the entity's episodes
+//!   (≥ 90% of its words appear in the question), only that episode is
+//!   returned.
+//! - Same bar on the primary score: IDENTITY closes ≥ half the AGENT →
+//!   ORACLE-1 gap in every category, Lure > 75%. Prediction: passes; Current
+//!   is still the risk.
+//!
+//! RESULT v3 (2026-10-16, 360M, 8 worlds): FAILS, and the new primary
+//! score is itself broken: with the single right note, ORACLE-1 falls to
+//! 50 (Previous) and 60 (Where), because a null question over a note that
+//! names only the answer already favours it, so calibrating cancels the
+//! evidence. Read on raw / v2-cal instead (independent of that choice):
+//! the quote rule fixed When (79 → 98–100); oldest-first moved Current up
+//! (v2-cal 40 → 48) and Previous down (79 → 69), i.e. the reader takes
+//! whichever value sits nearest the question, labels or not. Who / where
+//! hold (Where, Alias, Lure 94–100 raw). Two values in one note don't work
+//! at 360M; the memory has to hand over one.
 
 use std::path::PathBuf;
 
@@ -44,15 +101,19 @@ use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family};
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::bench::CALIBRATION;
 use modgrad_lm_memory::timeline::{timeline, Timeline, DAYS, KINDS, PLACES};
-use modgrad_lm_memory::{Agent, AgentConfig, FrozenLm, ReadPath, Recalled, TextRead};
+use modgrad_lm_memory::mentions::LexicalMentions;
+use modgrad_lm_memory::{resolved_note, Agent, AgentConfig, FrozenLm, ReadPath, Recalled, TextRead};
+use modgrad_memory::episode::Stamp;
 
-const ARMS: [&str; 6] = ["NONE", "AGENT", "STAMPED", "ORACLE", "ORACLE-1", "ALL"];
+const ARMS: [&str; 8] = ["NONE", "AGENT", "STAMPED", "ORACLE", "ORACLE-1", "ALL", "IDENTITY", "IDENTITY-LIST"];
 const NONE: usize = 0;
 const AGENT: usize = 1;
 const STAMPED: usize = 2;
 const ORACLE: usize = 3;
 const ORACLE1: usize = 4;
 const ALL: usize = 5;
+const IDENTITY: usize = 6;
+const IDENTITY_LIST: usize = 7;
 const K: usize = 4;
 
 fn config(key_layer: usize) -> AgentConfig {
@@ -63,6 +124,10 @@ fn config(key_layer: usize) -> AgentConfig {
         capacity: 256,
     }
 }
+
+/// Content-free question for calibration (contextual calibration, Zhao et
+/// al. 2021).
+const NULL_Q: &str = "N/A";
 
 fn scores(lm: &FrozenLm, notes: &[String], question: &str, cands: &[String]) -> Vec<f32> {
     let prompt = lm.encode(&format!("Q: {question}\nA:"));
@@ -88,8 +153,11 @@ fn main() {
     let flag = |k: &str| std::env::var(k).is_ok_and(|v| v == "1");
     if flag("E8_DUMP") { dump(&timeline(0)); return; }
     let worlds: usize = std::env::var("E8_WORLDS").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
-    let (gate, all) = (flag("E8_GATE"), flag("E8_ALL"));
-    let on = |a: usize| match a { AGENT | STAMPED => !gate, ALL => all, _ => true };
+    let (gate, all, faults) = (flag("E8_GATE"), flag("E8_ALL"), flag("E8_FAULTS"));
+    let on = |a: usize| match a {
+        _ if faults => a == NONE || a == IDENTITY,
+        AGENT | STAMPED | IDENTITY | IDENTITY_LIST => !gate, ALL => all, _ => true,
+    };
     let snap = hf_cache_snapshot(&name).expect("snapshot");
     let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
     let model = load_hf_llama_family(&snap, 2048, None).unwrap();
@@ -100,6 +168,8 @@ fn main() {
     // acc[arm][kind] and recall[arm][kind]: per-world fractions.
     let mut acc = vec![vec![Vec::new(); KINDS.len()]; ARMS.len()];
     let mut recall = vec![vec![Vec::new(); KINDS.len()]; ARMS.len()];
+    let mut acc_raw = vec![vec![Vec::new(); KINDS.len()]; ARMS.len()];
+    let mut acc_v2 = vec![vec![Vec::new(); KINDS.len()]; ARMS.len()];
     for w in 0..worlds {
         let t = timeline(w);
         let plain: Vec<String> = t.turns.iter().map(|x| x.text.clone()).collect();
@@ -113,7 +183,17 @@ fn main() {
                 (a, ids)
             })
         }).collect();
+        let identity = on(IDENTITY).then(|| {
+            let dir = PathBuf::from(format!("/tmp/claude-1000/e8-IDENTITY-w{w}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut a = Agent::open(&dir, &lm, config(key_layer)).unwrap().with_mentions(Box::new(LexicalMentions));
+            let ids: Vec<_> = t.turns.iter().map(|x| a.observe_at(&x.text, Stamp { time: x.session as u64, place: PLACES[x.place].into() })).collect();
+            (a, ids)
+        });
+        let label = |s: &Stamp| format!("on {}, {}", DAYS[s.time as usize / 2], s.place);
         let mut right = vec![[0usize; 6]; ARMS.len()];
+        let mut right_raw = vec![[0usize; 6]; ARMS.len()];
+        let mut right_v2 = vec![[0usize; 6]; ARMS.len()];
         let mut found = vec![[0usize; 6]; ARMS.len()];
         let mut total = [0usize; 6];
         for q in &t.questions {
@@ -121,7 +201,7 @@ fn main() {
             total[ki] += 1;
             let prior = scores(&lm, &[], &q.text, &q.candidates);
             right[NONE][ki] += (argmax(&prior) == 0) as usize;
-            for arm in [AGENT, STAMPED, ORACLE, ORACLE1, ALL] {
+            for arm in [AGENT, STAMPED, ORACLE, ORACLE1, ALL, IDENTITY, IDENTITY_LIST] {
                 if !on(arm) { continue; }
                 let notes: Vec<String> = match arm {
                     AGENT | STAMPED => {
@@ -130,25 +210,46 @@ fn main() {
                         found[arm][ki] += q.evidence.iter().all(|&e| got.contains(&ids[e])) as usize;
                         r.texts
                     }
+                    IDENTITY | IDENTITY_LIST => {
+                        let (a, ids) = identity.as_ref().unwrap();
+                        let got = a.recall_about(&q.text);
+                        if arm == IDENTITY { found[arm][ki] += q.evidence.iter().all(|&e| got.contains(&ids[e])) as usize; }
+                        let items: Vec<(String, String)> = got.iter().map(|e| (a.text(*e).unwrap().to_string(), label(a.stamp(*e).unwrap()))).collect();
+                        if items.is_empty() { Vec::new() }
+                        else if arm == IDENTITY { vec![resolved_note(&items)] }
+                        else { got.iter().map(|e| { let st = a.stamp(*e).unwrap(); format!("On {}, {}: {}", DAYS[st.time as usize / 2], st.place, a.text(*e).unwrap()) }).collect() }
+                    }
                     ORACLE => q.evidence.iter().map(|&i| stamped[i].clone()).collect(),
                     ORACLE1 => q.resolved.iter().map(|&i| stamped[i].clone()).collect(),
                     _ => stamped.clone(),
                 };
                 let s = scores(&lm, &notes, &q.text, &q.candidates);
-                let cal: Vec<f32> = s.iter().zip(&prior).map(|(a, b)| a - b).collect();
+                let null = scores(&lm, &notes, NULL_Q, &q.candidates);
+                let v2: Vec<f32> = s.iter().zip(&prior).map(|(a, b)| a - b).collect();
+                let cal: Vec<f32> = s.iter().zip(&null).map(|(a, b)| a - b).collect();
                 right[arm][ki] += (argmax(&cal) == 0) as usize;
+                right_raw[arm][ki] += (argmax(&s) == 0) as usize;
+                right_v2[arm][ki] += (argmax(&v2) == 0) as usize;
+                if faults && arm == IDENTITY && argmax(&cal) != 0 {
+                    println!("FAULT w{w} {:?}: {}\n  notes: {:?}", q.kind, q.text, notes);
+                    for (i, c) in q.candidates.iter().enumerate() {
+                        println!("  {}{c:14} raw {:6.2} null {:6.2} cal {:+6.2} | prior {:6.2}", if i == 0 { "*" } else { " " }, s[i], null[i], cal[i], prior[i]);
+                    }
+                }
             }
         }
         eprintln!("world {w}: {}", ARMS.iter().enumerate().filter(|(a, _)| on(*a)).map(|(ai, a)| format!("{a} {:?}", right[ai])).collect::<Vec<_>>().join(" | "));
         for ai in 0..ARMS.len() {
             for ki in 0..KINDS.len() {
                 acc[ai][ki].push(right[ai][ki] as f32 / total[ki] as f32);
+                acc_raw[ai][ki].push(right_raw[ai][ki] as f32 / total[ki] as f32);
+                acc_v2[ai][ki].push(right_v2[ai][ki] as f32 / total[ki] as f32);
                 recall[ai][ki].push(found[ai][ki] as f32 / total[ki] as f32);
             }
         }
     }
 
-    println!("E8 v2 who/when/where, {name}, {worlds} worlds × 32 questions, chance 25%, calibrated scoring, recall top-{K}");
+    println!("E8 v3 who/when/where, {name}, {worlds} worlds × 32 questions, chance 25%, scored calibrated against the notes with a null question, recall top-{K}");
     println!("({} days × 2 conversations, places {:?})", DAYS.len(), PLACES);
     print!("{:16}", "");
     for k in KINDS { print!("{:>14}", format!("{k:?}")); }
@@ -162,7 +263,12 @@ fn main() {
         if !on(ai) { continue; }
         row(if ai == NONE { "NONE (raw)".into() } else { a.to_string() }, &acc[ai]);
     }
-    for ai in [AGENT, STAMPED] {
+    for (tag, table) in [("raw", &acc_raw), ("v2-cal", &acc_v2)] {
+        for ai in 1..ARMS.len() {
+            if on(ai) { row(format!("{} {tag}", ARMS[ai]), &table[ai]); }
+        }
+    }
+    for ai in [AGENT, STAMPED, IDENTITY] {
         if on(ai) { row(format!("{} ev.recall", ARMS[ai]), &recall[ai]); }
     }
     for (ki, k) in KINDS.iter().enumerate() {
@@ -181,5 +287,16 @@ fn main() {
                 if resolve { " → RESOLVE BEFORE READ" } else { "" }));
         }
         println!("{:9} {}", format!("{k:?}"), v.join("; "));
+    }
+    if on(IDENTITY) {
+        let mut pass = true;
+        for (ki, k) in KINDS.iter().enumerate() {
+            let (a, o1, id) = (mean_std(&acc[AGENT][ki]).0, mean_std(&acc[ORACLE1][ki]).0, mean_std(&acc[IDENTITY][ki]).0);
+            let closed = if o1 > a { (id - a) / (o1 - a) } else { 1.0 };
+            let ok = closed >= 0.5 && (*k != modgrad_lm_memory::timeline::Kind::Lure || id > 0.75);
+            pass &= ok;
+            println!("IDENTITY {:9} {:.1} closes {:.0}% of AGENT→ORACLE-1 → {}", format!("{k:?}"), id * 100.0, closed * 100.0, if ok { "ok" } else { "MISS" });
+        }
+        println!("IDENTITY bar: {}", if pass { "PASSES" } else { "FAILS" });
     }
 }

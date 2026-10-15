@@ -1,0 +1,307 @@
+FAULT w0 Current: What is Boris's cat called now?
+  notes: ["Boris adopted a new cat called Clover (on Thursday, at home). Before that: Boris's cat is called Pepper (on Wednesday, at home)."]
+  *Clover         raw  -0.93 prior  -4.29 cal  +3.36
+   Pepper         raw  -0.69 prior  -8.45 cal  +7.76
+   Mochi          raw  -5.08 prior  -3.81 cal  -1.26
+   Ziggy          raw  -4.30 prior  -3.03 cal  -1.27
+FAULT w0 When: On which day did you hear that Ines has started a new job as a baker?
+  notes: ["Ines has started a new job as a baker (on Saturday, at the office). Before that: Ines works as a nurse (on Monday, at the gym)."]
+  *Saturday       raw  -4.33 prior  -4.59 cal  +0.26
+   Monday         raw  -2.64 prior  -3.72 cal  +1.08
+   Wednesday      raw  -4.82 prior  -4.33 cal  -0.49
+   Thursday       raw  -4.81 prior  -4.37 cal  -0.44
+FAULT w0 Previous: Which city did Milo live in before moving?
+  notes: ["Milo has moved to Adelaide (on Saturday, at the gym). Before that: Milo lives in Porto (on Monday, at the gym)."]
+  *Porto          raw  -0.37 prior  -4.87 cal  +4.51
+   Adelaide       raw  -2.67 prior  -9.01 cal  +6.34
+   Hanoi          raw  -4.01 prior  -3.59 cal  -0.43
+   Osaka          raw  -4.68 prior  -4.87 cal  +0.19
+FAULT w0 Current: Which instrument does Petra play now?
+  notes: ["Petra has switched to playing the drums (on Thursday, at the office). Before that: Petra plays the violin (on Tuesday, at the café)."]
+  *drums          raw  -6.38 prior  -8.57 cal  +2.20
+   violin         raw  -5.16 prior  -8.38 cal  +3.22
+   trumpet        raw -11.25 prior  -9.19 cal  -2.05
+   clarinet       raw  -5.64 prior  -4.80 cal  -0.84
+FAULT w0 When: On which day did you hear that Petra has switched to playing the drums?
+  notes: ["Petra has switched to playing the drums (on Thursday, at the office). Before that: Petra plays the violin (on Tuesday, at the café)."]
+  *Thursday       raw  -3.15 prior  -5.70 cal  +2.56
+   Wednesday      raw  -3.44 prior  -5.87 cal  +2.43
+   Monday         raw  -3.99 prior  -5.41 cal  +1.42
+   Tuesday        raw  -2.80 prior  -5.53 cal  +2.73
+FAULT w0 Current: What is Vera's cat called now?
+  notes: ["Vera adopted a new cat called Clover (on Saturday, at the office). Before that: Vera's cat is called Pumpkin (on Wednesday, at home)."]
+  *Clover         raw  -1.37 prior  -4.32 cal  +2.95
+   Pumpkin        raw  -0.11 prior  -4.56 cal  +4.45
+   Basil          raw -11.21 prior  -7.22 cal  -3.99
+   Pepper         raw  -9.06 prior  -7.44 cal  -1.62
+FAULT w0 Alias: Which city does Wanda live in?
+  notes: ["My flatmate lives in Porto (on Thursday, at home). Before that: My flatmate, Wanda, came round for dinner (on Monday, at the gym)."]
+  *Porto          raw  -0.41 prior  -4.72 cal  +4.31
+   Tallinn        raw  -4.48 prior  -5.62 cal  +1.14
+   Lisbon         raw  -4.15 prior  -9.49 cal  +5.34
+   Osaka          raw  -3.88 prior  -4.52 cal  +0.64
+FAULT w1 Previous: What was Eva's cat called before the new one?
+  notes: ["Eva adopted a new cat called Pepper (on Wednesday, at the office). Before that: Eva's cat is called Tofu (on Monday, at home)."]
+  *Tofu           raw  -0.76 prior  -5.70 cal  +4.94
+   Pepper         raw  -1.37 prior  -7.62 cal  +6.25
+   Biscuit        raw  -3.82 prior  -2.99 cal  -0.82
+   Basil          raw -11.32 prior  -7.79 cal  -3.53
+FAULT w1 Current: What does Aino do for a living now?
+  notes: ["Aino has started a new job as a plumber (on Tuesday, at the office). Before that: Aino works as a dentist (on Monday, at home)."]
+  *plumber        raw  -4.50 prior  -8.43 cal  +3.93
+   dentist        raw  -7.40 prior -16.39 cal  +8.99
+   nurse          raw -14.96 prior -17.43 cal  +2.47
+   carpenter      raw -15.41 prior -16.65 cal  +1.24
+FAULT w1 Current: Which city does Zofia live in now?
+  notes: ["Zofia has moved to Tallinn (on Thursday, at home). Before that: Zofia lives in Porto (on Wednesday, at the gym)."]
+  *Tallinn        raw  -0.80 prior  -4.31 cal  +3.51
+   Porto          raw  -1.15 prior  -5.10 cal  +3.95
+   Adelaide       raw -10.48 prior  -8.59 cal  -1.90
+   Lisbon         raw  -6.22 prior  -9.72 cal  +3.50
+FAULT w1 Current: What make of car does Igor drive now?
+  notes: ["Igor sold the old car and bought a Volvo (on Saturday, at home). Before that: Igor drives a Dacia (on Tuesday, at the café)."]
+  *Volvo          raw  -1.19 prior  -4.06 cal  +2.87
+   Dacia          raw  -1.04 prior  -4.72 cal  +3.68
+   Lancia         raw  -6.33 prior  -5.62 cal  -0.71
+   Fiat           raw  -3.66 prior  -3.77 cal  +0.11
+FAULT w1 Current: Which instrument does Ines play now?
+  notes: ["Ines has switched to playing the clarinet (on Thursday, at home). Before that: Ines plays the trumpet (on Wednesday, at the gym)."]
+  *clarinet       raw  -1.98 prior  -4.56 cal  +2.58
+   trumpet        raw  -6.80 prior  -9.79 cal  +3.00
+   saxophone      raw  -4.82 prior  -4.67 cal  -0.16
+   cello          raw  -6.66 prior  -5.22 cal  -1.45
+FAULT w1 When: On which day did you hear that Ines has switched to playing the clarinet?
+  notes: ["Ines has switched to playing the clarinet (on Thursday, at home). Before that: Ines plays the trumpet (on Wednesday, at the gym)."]
+  *Thursday       raw  -2.70 prior  -5.81 cal  +3.11
+   Friday         raw  -4.13 prior  -6.07 cal  +1.94
+   Monday         raw  -4.35 prior  -5.58 cal  +1.24
+   Wednesday      raw  -2.83 prior  -6.06 cal  +3.23
+FAULT w1 Previous: What was Yara's cat called before the new one?
+  notes: ["Yara adopted a new cat called Clover (on Thursday, at the gym). Before that: Yara's cat is called Biscuit (on Wednesday, at the office)."]
+  *Biscuit        raw  -0.25 prior  -3.12 cal  +2.87
+   Clover         raw  -1.37 prior  -4.94 cal  +3.57
+   Tofu           raw  -7.36 prior  -5.82 cal  -1.54
+   Basil          raw  -9.73 prior  -8.34 cal  -1.39
+FAULT w2 Previous: What was Ines's cat called before the new one?
+  notes: ["Ines adopted a new cat called Luna (on Saturday, at the café). Before that: Ines's cat is called Clover (on Monday, at the office)."]
+  *Clover         raw  -0.35 prior  -4.32 cal  +3.97
+   Luna           raw  -2.01 prior  -6.14 cal  +4.12
+   Pepper         raw -12.01 prior  -7.79 cal  -4.22
+   Pumpkin        raw  -5.89 prior  -4.43 cal  -1.46
+FAULT w2 Current: What does Vera do for a living now?
+  notes: ["Vera has started a new job as a nurse (on Thursday, at the gym). Before that: Vera works as a librarian (on Tuesday, at home)."]
+  *nurse          raw  -9.52 prior -17.03 cal  +7.51
+   librarian      raw  -8.02 prior -16.20 cal  +8.18
+   dentist        raw -13.14 prior -16.20 cal  +3.06
+   baker          raw -16.91 prior -18.14 cal  +1.23
+FAULT w2 When: On which day did you hear that Vera has started a new job as a nurse?
+  notes: ["Vera has started a new job as a nurse (on Thursday, at the gym). Before that: Vera works as a librarian (on Tuesday, at home)."]
+  *Thursday       raw  -3.05 prior  -4.35 cal  +1.30
+   Tuesday        raw  -2.21 prior  -3.65 cal  +1.44
+   Saturday       raw  -5.51 prior  -4.80 cal  -0.70
+   Monday         raw  -3.67 prior  -3.40 cal  -0.27
+FAULT w2 Where: Where were you when you heard that Vera works as a librarian?
+  notes: ["Vera has started a new job as a nurse (on Thursday, at the gym). Before that: Vera works as a librarian (on Tuesday, at home)."]
+  *at home        raw  -3.16 prior  -5.68 cal  +2.52
+   at the office  raw  -3.92 prior  -4.93 cal  +1.01
+   at the café    raw  -5.32 prior  -6.22 cal  +0.89
+   at the gym     raw  -2.15 prior  -5.45 cal  +3.31
+FAULT w2 Current: Which city does Goran live in now?
+  notes: ["Goran has moved to Quito (on Saturday, at home). Before that: Goran lives in Lisbon (on Tuesday, at home)."]
+  *Quito          raw  -1.93 prior  -5.04 cal  +3.11
+   Lisbon         raw  -1.17 prior  -8.33 cal  +7.16
+   Osaka          raw  -5.27 prior  -4.31 cal  -0.96
+   Hanoi          raw  -3.99 prior  -3.96 cal  -0.03
+FAULT w2 Current: Which instrument does Tea play now?
+  notes: ["Tea has switched to playing the drums (on Thursday, at the gym). Before that: Tea plays the flute (on Tuesday, at the office)."]
+  *drums          raw -10.23 prior -10.35 cal  +0.12
+   flute          raw  -6.63 prior -10.07 cal  +3.44
+   violin         raw -11.18 prior  -9.75 cal  -1.43
+   banjo          raw  -7.46 prior  -5.97 cal  -1.49
+FAULT w3 Current: What is Carmen's cat called now?
+  notes: ["Carmen adopted a new cat called Tofu (on Wednesday, at the gym). Before that: Carmen's cat is called Basil (on Monday, at the café)."]
+  *Tofu           raw  -0.58 prior  -5.95 cal  +5.36
+   Basil          raw  -1.91 prior  -8.57 cal  +6.66
+   Pumpkin        raw  -5.35 prior  -4.34 cal  -1.00
+   Mochi          raw  -4.03 prior  -3.82 cal  -0.22
+FAULT w3 Current: What does Juno do for a living now?
+  notes: ["Juno has started a new job as a plumber (on Thursday, at the office). Before that: Juno works as a journalist (on Tuesday, at the gym)."]
+  *plumber        raw  -4.91 prior  -9.37 cal  +4.45
+   journalist     raw  -9.63 prior -15.39 cal  +5.77
+   dentist        raw -17.07 prior -17.59 cal  +0.52
+   carpenter      raw -18.42 prior -19.69 cal  +1.26
+FAULT w3 When: On which day did you hear that Juno has started a new job as a plumber?
+  notes: ["Juno has started a new job as a plumber (on Thursday, at the office). Before that: Juno works as a journalist (on Tuesday, at the gym)."]
+  *Thursday       raw  -3.15 prior  -4.45 cal  +1.30
+   Tuesday        raw  -2.57 prior  -4.06 cal  +1.49
+   Wednesday      raw  -3.45 prior  -4.34 cal  +0.89
+   Friday         raw  -4.19 prior  -4.45 cal  +0.26
+FAULT w3 Current: What make of car does Cosmo drive now?
+  notes: ["Cosmo sold the old car and bought a Mazda (on Saturday, at home). Before that: Cosmo drives a Saab (on Tuesday, at the gym)."]
+  *Mazda          raw  -1.17 prior  -3.63 cal  +2.46
+   Saab           raw  -1.85 prior  -4.91 cal  +3.07
+   Lancia         raw  -5.42 prior  -5.59 cal  +0.17
+   Dacia          raw  -5.39 prior  -5.13 cal  -0.26
+FAULT w3 Current: Which instrument does Rafael play now?
+  notes: ["Rafael has switched to playing the saxophone (on Thursday, at the office). Before that: Rafael plays the cello (on Tuesday, at the office)."]
+  *saxophone      raw  -2.02 prior  -4.30 cal  +2.28
+   cello          raw  -2.51 prior  -5.33 cal  +2.81
+   banjo          raw  -7.65 prior  -6.32 cal  -1.33
+   oboe           raw  -5.88 prior  -5.48 cal  -0.40
+FAULT w3 When: On which day did you hear that Rafael has switched to playing the saxophone?
+  notes: ["Rafael has switched to playing the saxophone (on Thursday, at the office). Before that: Rafael plays the cello (on Tuesday, at the office)."]
+  *Thursday       raw  -3.36 prior  -5.59 cal  +2.23
+   Friday         raw  -3.78 prior  -5.17 cal  +1.39
+   Wednesday      raw  -3.72 prior  -5.77 cal  +2.05
+   Tuesday        raw  -2.77 prior  -5.30 cal  +2.53
+FAULT w3 Previous: What was Kaito's cat called before the new one?
+  notes: ["Kaito adopted a new cat called Luna (on Thursday, at the office). Before that: Kaito's cat is called Biscuit (on Wednesday, at the gym)."]
+  *Biscuit        raw  -0.22 prior  -3.47 cal  +3.25
+   Luna           raw  -3.09 prior  -7.04 cal  +3.95
+   Pepper         raw -12.10 prior  -8.79 cal  -3.31
+   Pumpkin        raw  -5.95 prior  -4.69 cal  -1.26
+FAULT w4 Current: What does Orla do for a living now?
+  notes: ["Orla has started a new job as a journalist (on Friday, at home). Before that: Orla works as a carpenter (on Wednesday, at the gym)."]
+  *journalist     raw -10.35 prior -16.16 cal  +5.81
+   carpenter      raw  -8.76 prior -17.99 cal  +9.24
+   nurse          raw -16.28 prior -17.12 cal  +0.84
+   librarian      raw -16.66 prior -18.64 cal  +1.99
+FAULT w4 Current: Which city does Hugo live in now?
+  notes: ["Hugo has moved to Bergen (on Wednesday, at the office). Before that: Hugo lives in Nairobi (on Monday, at the gym)."]
+  *Bergen         raw  -1.59 prior  -4.48 cal  +2.89
+   Nairobi        raw  -2.84 prior -10.81 cal  +7.97
+   Adelaide       raw  -8.66 prior  -6.76 cal  -1.91
+   Osaka          raw  -4.77 prior  -4.56 cal  -0.21
+FAULT w4 Previous: Which instrument did Nina play before?
+  notes: ["Nina has switched to playing the oboe (on Thursday, at the gym). Before that: Nina plays the trumpet (on Monday, at the café)."]
+  *trumpet        raw  -8.48 prior  -9.36 cal  +0.88
+   oboe           raw  -3.77 prior  -4.92 cal  +1.14
+   saxophone      raw  -4.40 prior  -4.00 cal  -0.41
+   drums          raw -12.94 prior  -9.37 cal  -3.58
+FAULT w4 Current: What is Jana's cat called now?
+  notes: ["Jana adopted a new cat called Biscuit (on Wednesday, at the office). Before that: Jana's cat is called Basil (on Tuesday, at home)."]
+  *Biscuit        raw  -0.46 prior  -3.03 cal  +2.58
+   Basil          raw  -1.47 prior  -8.39 cal  +6.92
+   Mochi          raw  -4.24 prior  -3.22 cal  -1.02
+   Ziggy          raw  -3.72 prior  -2.99 cal  -0.73
+FAULT w5 Current: What is Freya's cat called now?
+  notes: ["Freya adopted a new cat called Clover (on Tuesday, at the office). Before that: Freya's cat is called Pepper (on Monday, at the gym)."]
+  *Clover         raw  -1.04 prior  -4.59 cal  +3.54
+   Pepper         raw  -0.62 prior  -9.81 cal  +9.19
+   Basil          raw -10.37 prior  -9.90 cal  -0.47
+   Nugget         raw  -4.15 prior  -3.78 cal  -0.36
+FAULT w5 Current: What does Nils do for a living now?
+  notes: ["Nils has started a new job as a journalist (on Thursday, at home). Before that: Nils works as a baker (on Tuesday, at the office)."]
+  *journalist     raw -10.04 prior -15.22 cal  +5.18
+   baker          raw  -7.53 prior -16.39 cal  +8.86
+   surveyor       raw  -8.77 prior  -9.23 cal  +0.46
+   plumber        raw  -8.27 prior  -8.04 cal  -0.23
+FAULT w5 When: On which day did you hear that Nils has started a new job as a journalist?
+  notes: ["Nils has started a new job as a journalist (on Thursday, at home). Before that: Nils works as a baker (on Tuesday, at the office)."]
+  *Thursday       raw  -3.07 prior  -4.82 cal  +1.76
+   Saturday       raw  -5.02 prior  -4.94 cal  -0.08
+   Monday         raw  -3.36 prior  -4.01 cal  +0.66
+   Tuesday        raw  -2.32 prior  -4.55 cal  +2.23
+FAULT w5 Current: Which city does Fatima live in now?
+  notes: ["Fatima has moved to Osaka (on Saturday, at the gym). Before that: Fatima lives in Porto (on Wednesday, at the office)."]
+  *Osaka          raw  -1.11 prior  -4.17 cal  +3.05
+   Porto          raw  -1.12 prior  -4.52 cal  +3.39
+   Nairobi        raw -10.30 prior  -8.19 cal  -2.11
+   Bergen         raw  -5.87 prior  -5.24 cal  -0.62
+FAULT w5 Previous: What make of car did Aino drive before?
+  notes: ["Aino sold the old car and bought a Saab (on Saturday, at the café). Before that: Aino drives a Peugeot (on Tuesday, at the café)."]
+  *Peugeot        raw  -0.84 prior  -2.79 cal  +1.96
+   Saab           raw  -1.52 prior  -4.54 cal  +3.02
+   Kia            raw  -4.18 prior  -4.07 cal  -0.12
+   Mazda          raw  -4.59 prior  -3.42 cal  -1.18
+FAULT w5 Current: Which instrument does Zara play now?
+  notes: ["Zara has switched to playing the violin (on Thursday, at home). Before that: Zara plays the clarinet (on Monday, at the gym)."]
+  *violin         raw  -6.18 prior  -8.07 cal  +1.89
+   clarinet       raw  -2.21 prior  -4.76 cal  +2.55
+   oboe           raw  -5.98 prior  -5.53 cal  -0.45
+   drums          raw -13.44 prior  -8.90 cal  -4.53
+FAULT w5 Previous: What was Cosmo's cat called before the new one?
+  notes: ["Cosmo adopted a new cat called Tofu (on Friday, at the office). Before that: Cosmo's cat is called Biscuit (on Wednesday, at home)."]
+  *Biscuit        raw  -0.25 prior  -2.74 cal  +2.49
+   Tofu           raw  -1.47 prior  -5.79 cal  +4.32
+   Basil          raw -10.41 prior  -7.33 cal  -3.08
+   Mochi          raw  -3.82 prior  -3.19 cal  -0.63
+FAULT w6 Current: What is Hamza's cat called now?
+  notes: ["Hamza adopted a new cat called Mochi (on Thursday, at home). Before that: Hamza's cat is called Luna (on Wednesday, at the café)."]
+  *Mochi          raw  -0.22 prior  -3.24 cal  +3.03
+   Luna           raw  -2.05 prior  -8.62 cal  +6.56
+   Biscuit        raw  -4.13 prior  -3.42 cal  -0.71
+   Clover         raw  -6.27 prior  -5.45 cal  -0.82
+FAULT w6 Current: What does Kofi do for a living now?
+  notes: ["Kofi has started a new job as a pilot (on Friday, at the office). Before that: Kofi works as a nurse (on Tuesday, at the gym)."]
+  *pilot          raw -10.22 prior -17.56 cal  +7.34
+   nurse          raw  -9.31 prior -17.40 cal  +8.09
+   surveyor       raw  -9.36 prior  -9.39 cal  +0.03
+   carpenter      raw -15.46 prior -16.00 cal  +0.54
+FAULT w6 When: On which day did you hear that Kofi has started a new job as a pilot?
+  notes: ["Kofi has started a new job as a pilot (on Friday, at the office). Before that: Kofi works as a nurse (on Tuesday, at the gym)."]
+  *Friday         raw  -3.54 prior  -4.65 cal  +1.11
+   Wednesday      raw  -4.29 prior  -4.87 cal  +0.58
+   Tuesday        raw  -2.96 prior  -4.54 cal  +1.58
+   Saturday       raw  -5.06 prior  -4.50 cal  -0.56
+FAULT w6 Previous: Which city did Freya live in before moving?
+  notes: ["Freya has moved to Bergen (on Thursday, at the café). Before that: Freya lives in Bishkek (on Tuesday, at the café)."]
+  *Bishkek        raw  -0.42 prior  -3.04 cal  +2.62
+   Bergen         raw  -1.43 prior  -4.49 cal  +3.06
+   Hanoi          raw  -4.54 prior  -3.91 cal  -0.64
+   Porto          raw  -6.14 prior  -5.38 cal  -0.76
+FAULT w6 Current: What make of car does Kasimir drive now?
+  notes: ["Kasimir sold the old car and bought a Peugeot (on Saturday, at the gym). Before that: Kasimir drives a Volvo (on Tuesday, at the café)."]
+  *Peugeot        raw  -1.43 prior  -2.98 cal  +1.55
+   Volvo          raw  -1.20 prior  -4.41 cal  +3.21
+   Subaru         raw  -4.44 prior  -4.12 cal  -0.33
+   Mazda          raw  -4.20 prior  -3.22 cal  -0.98
+FAULT w6 Current: Which instrument does Lars play now?
+  notes: ["Lars has switched to playing the saxophone (on Saturday, at the gym). Before that: Lars plays the banjo (on Tuesday, at the gym)."]
+  *saxophone      raw  -2.60 prior  -4.28 cal  +1.67
+   banjo          raw  -3.57 prior  -6.04 cal  +2.46
+   drums          raw  -9.85 prior  -8.71 cal  -1.14
+   harp           raw -13.46 prior -10.59 cal  -2.87
+FAULT w6 Current: What is Milo's cat called now?
+  notes: ["Milo adopted a new cat called Nugget (on Thursday, at the café). Before that: Milo's cat is called Luna (on Wednesday, at the café)."]
+  *Nugget         raw  -0.42 prior  -3.67 cal  +3.25
+   Luna           raw  -1.34 prior  -7.31 cal  +5.97
+   Pepper         raw -14.56 prior  -8.88 cal  -5.69
+   Basil          raw -14.00 prior  -9.01 cal  -4.99
+FAULT w7 Current: What is Tamar's cat called now?
+  notes: ["Tamar adopted a new cat called Nugget (on Wednesday, at the gym). Before that: Tamar's cat is called Pumpkin (on Tuesday, at the gym)."]
+  *Nugget         raw  -1.00 prior  -3.48 cal  +2.47
+   Pumpkin        raw  -0.07 prior  -4.44 cal  +4.38
+   Luna           raw -13.28 prior  -7.75 cal  -5.52
+   Basil          raw -13.79 prior  -8.44 cal  -5.35
+FAULT w7 Current: What does Viktor do for a living now?
+  notes: ["Viktor has started a new job as a pilot (on Wednesday, at the office). Before that: Viktor works as a carpenter (on Tuesday, at the office)."]
+  *pilot          raw -14.74 prior -17.56 cal  +2.82
+   carpenter      raw -13.78 prior -17.13 cal  +3.35
+   librarian      raw -19.68 prior -17.47 cal  -2.21
+   surveyor       raw  -9.70 prior  -9.92 cal  +0.23
+FAULT w7 When: On which day did you hear that Viktor has started a new job as a pilot?
+  notes: ["Viktor has started a new job as a pilot (on Wednesday, at the office). Before that: Viktor works as a carpenter (on Tuesday, at the office)."]
+  *Wednesday      raw  -3.62 prior  -5.21 cal  +1.60
+   Tuesday        raw  -2.69 prior  -4.95 cal  +2.27
+   Monday         raw  -4.48 prior  -4.61 cal  +0.14
+   Saturday       raw  -6.53 prior  -5.18 cal  -1.36
+FAULT w7 Current: What make of car does Yusuf drive now?
+  notes: ["Yusuf sold the old car and bought a Peugeot (on Friday, at home). Before that: Yusuf drives a Subaru (on Monday, at home)."]
+  *Peugeot        raw  -1.32 prior  -3.06 cal  +1.75
+   Subaru         raw  -0.60 prior  -4.02 cal  +3.42
+   Fiat           raw  -3.92 prior  -3.62 cal  -0.30
+   Volvo          raw  -5.63 prior  -4.84 cal  -0.79
+FAULT w7 When: On which day did you hear that Petra has switched to playing the clarinet?
+  notes: ["Petra has switched to playing the clarinet (on Saturday, at the office). Before that: Petra plays the banjo (on Tuesday, at the gym)."]
+  *Saturday       raw  -2.70 prior  -5.56 cal  +2.86
+   Thursday       raw  -4.01 prior  -6.02 cal  +2.01
+   Tuesday        raw  -2.97 prior  -5.84 cal  +2.87
+   Friday         raw  -3.77 prior  -6.11 cal  +2.34
+FAULT w7 Previous: What was Ida's cat called before the new one?
+  notes: ["Ida adopted a new cat called Pepper (on Thursday, at home). Before that: Ida's cat is called Mochi (on Wednesday, at the office)."]
+  *Mochi          raw  -0.35 prior  -3.22 cal  +2.87
+   Pepper         raw  -2.27 prior  -8.05 cal  +5.78
+   Biscuit        raw  -4.07 prior  -2.88 cal  -1.19
+   Clover         raw  -5.78 prior  -4.26 cal  -1.52
+E8 v2 who/when/where, HuggingFaceTB/SmolLM2-360M, 8 worlds × 32 questions, chance 25%, calibrated scoring, recall top-4
