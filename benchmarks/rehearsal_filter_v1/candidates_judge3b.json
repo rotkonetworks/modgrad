@@ -1,0 +1,8233 @@
+{
+  "model": "HuggingFaceTB/SmolLM2-360M",
+  "judge": "HuggingFaceTB/SmolLM3-3B",
+  "facts": [
+    {
+      "statement": "Aino's cat is called Mochi.",
+      "first": "aino",
+      "last": "mochi",
+      "what": {
+        "question": "What is Aino's cat's name?",
+        "answer": "Mochi."
+      },
+      "who": null,
+      "recon_base": -4.747139
+    },
+    {
+      "statement": "Bruno's cat is called Mochi.",
+      "first": "bruno",
+      "last": "mochi",
+      "what": {
+        "question": "What is Bruno's cat's name?",
+        "answer": "Mochi"
+      },
+      "who": {
+        "question": "Whose cat is called Mochi?",
+        "answer": "It's Bruno's cat."
+      },
+      "recon_base": -4.56192
+    },
+    {
+      "statement": "Chiara's cat is called Tofu.",
+      "first": "chiara",
+      "last": "tofu",
+      "what": {
+        "question": "What is Chiara's cat's name?",
+        "answer": "Tofu."
+      },
+      "who": null,
+      "recon_base": -4.3532987
+    },
+    {
+      "statement": "Dmitri's cat is called Tofu.",
+      "first": "dmitri",
+      "last": "tofu",
+      "what": {
+        "question": "What is Dmitri's cat's name?",
+        "answer": "Tofu."
+      },
+      "who": null,
+      "recon_base": -5.089115
+    },
+    {
+      "statement": "Elif's cat is called Pepper.",
+      "first": "elif",
+      "last": "pepper",
+      "what": {
+        "question": "What is Elif's cat's name?",
+        "answer": "Pepper"
+      },
+      "who": null,
+      "recon_base": -5.557622
+    },
+    {
+      "statement": "Priya works as a pilot.",
+      "first": "priya",
+      "last": "pilot",
+      "what": {
+        "question": "What is Priya's job?",
+        "answer": "She is a pilot."
+      },
+      "who": {
+        "question": "Whose works as a pilot?",
+        "answer": "Priya works as a pilot."
+      },
+      "recon_base": -5.445546
+    },
+    {
+      "statement": "Quentin works as a librarian.",
+      "first": "quentin",
+      "last": "librarian",
+      "what": {
+        "question": "What is Quentin's job?",
+        "answer": "He is a librarian."
+      },
+      "who": null,
+      "recon_base": -5.5921154
+    },
+    {
+      "statement": "Rosa works as a baker.",
+      "first": "rosa",
+      "last": "baker",
+      "what": {
+        "question": "What is Rosa's job?",
+        "answer": "She works as a baker."
+      },
+      "who": null,
+      "recon_base": -4.7315392
+    },
+    {
+      "statement": "Stellan works as a nurse.",
+      "first": "stellan",
+      "last": "nurse",
+      "what": {
+        "question": "What is Stellan's job?",
+        "answer": "He is a nurse."
+      },
+      "who": {
+        "question": "Whose works as a nurse?",
+        "answer": "Stellan works as a nurse."
+      },
+      "recon_base": -5.0567617
+    },
+    {
+      "statement": "Tamar works as a nurse.",
+      "first": "tamar",
+      "last": "nurse",
+      "what": {
+        "question": "What is Tamar's job?",
+        "answer": "She works as a nurse."
+      },
+      "who": null,
+      "recon_base": -4.419195
+    },
+    {
+      "statement": "Emil was born in Tallinn.",
+      "first": "emil",
+      "last": "tallinn",
+      "what": {
+        "question": "What is Emil's birthplace?",
+        "answer": "Emil was born in Tallinn."
+      },
+      "who": null,
+      "recon_base": -4.6394506
+    },
+    {
+      "statement": "Fatima was born in Hanoi.",
+      "first": "fatima",
+      "last": "hanoi",
+      "what": {
+        "question": "What is Fatima's birthplace?",
+        "answer": "Hanoi."
+      },
+      "who": null,
+      "recon_base": -4.833336
+    },
+    {
+      "statement": "Goran was born in Porto.",
+      "first": "goran",
+      "last": "porto",
+      "what": {
+        "question": "What is Goran's birthplace?",
+        "answer": "Porto"
+      },
+      "who": null,
+      "recon_base": -6.0845337
+    },
+    {
+      "statement": "Hana was born in Osaka.",
+      "first": "hana",
+      "last": "osaka",
+      "what": {
+        "question": "What is Hana's birthplace?",
+        "answer": "Hana was born in Osaka."
+      },
+      "who": {
+        "question": "Who was born in Osaka?",
+        "answer": "Hana was born in Osaka."
+      },
+      "recon_base": -4.497683
+    },
+    {
+      "statement": "Igor was born in Bishkek.",
+      "first": "igor",
+      "last": "bishkek",
+      "what": {
+        "question": "What is Igor's birthplace?",
+        "answer": "Igor was born in Bishkek."
+      },
+      "who": null,
+      "recon_base": -4.916088
+    },
+    {
+      "statement": "Uma's favourite colour is maroon.",
+      "first": "uma",
+      "last": "maroon",
+      "what": {
+        "question": "What is Uma's favourite colour?",
+        "answer": "Maroon."
+      },
+      "who": null,
+      "recon_base": -5.29463
+    },
+    {
+      "statement": "Viktor's favourite colour is violet.",
+      "first": "viktor",
+      "last": "violet",
+      "what": {
+        "question": "What is Viktor's favourite colour?",
+        "answer": "Violet."
+      },
+      "who": {
+        "question": "Whose favourite colour is violet?",
+        "answer": "Viktor's favourite colour is violet."
+      },
+      "recon_base": -5.2405233
+    },
+    {
+      "statement": "Wanda's favourite colour is olive.",
+      "first": "wanda",
+      "last": "olive",
+      "what": {
+        "question": "What is Wanda's favourite colour?",
+        "answer": "Olive."
+      },
+      "who": {
+        "question": "Whose favourite colour is olive?",
+        "answer": "Wanda's favourite colour is olive."
+      },
+      "recon_base": -5.041691
+    },
+    {
+      "statement": "Yara's favourite colour is teal.",
+      "first": "yara",
+      "last": "teal",
+      "what": {
+        "question": "What is Yara's favourite colour?",
+        "answer": "Teal."
+      },
+      "who": null,
+      "recon_base": -4.930815
+    },
+    {
+      "statement": "Zeno's favourite colour is crimson.",
+      "first": "zeno",
+      "last": "crimson",
+      "what": {
+        "question": "What is Zeno's favourite colour?",
+        "answer": "Crimson."
+      },
+      "who": null,
+      "recon_base": -5.065743
+    },
+    {
+      "statement": "Kira drives a Saab.",
+      "first": "kira",
+      "last": "saab",
+      "what": {
+        "question": "Which car does Kira drive?",
+        "answer": "A Saab."
+      },
+      "who": null,
+      "recon_base": -5.109966
+    },
+    {
+      "statement": "Lars drives a Dacia.",
+      "first": "lars",
+      "last": "dacia",
+      "what": {
+        "question": "Which car does Lars drive?",
+        "answer": "A Dacia."
+      },
+      "who": {
+        "question": "Whose car is a Dacia?",
+        "answer": "Lars' car."
+      },
+      "recon_base": -6.9506354
+    },
+    {
+      "statement": "Maya drives a Lancia.",
+      "first": "maya",
+      "last": "lancia",
+      "what": {
+        "question": "Which car does Maya drive?",
+        "answer": "A Lancia."
+      },
+      "who": null,
+      "recon_base": -7.4074554
+    },
+    {
+      "statement": "Nils drives a Skoda.",
+      "first": "nils",
+      "last": "skoda",
+      "what": {
+        "question": "Which car does Nils drive?",
+        "answer": "A Skoda."
+      },
+      "who": null,
+      "recon_base": -5.506196
+    },
+    {
+      "statement": "Olga drives a Dacia.",
+      "first": "olga",
+      "last": "dacia",
+      "what": {
+        "question": "Which car does Olga drive?",
+        "answer": "A Dacia."
+      },
+      "who": null,
+      "recon_base": -6.6248293
+    },
+    {
+      "statement": "Beatriz is allergic to strawberries.",
+      "first": "beatriz",
+      "last": "strawberries",
+      "what": {
+        "question": "What is Beatriz allergic to?",
+        "answer": "Strawberries."
+      },
+      "who": {
+        "question": "Whose is allergic to strawberries?",
+        "answer": "Beatriz."
+      },
+      "recon_base": -5.017249
+    },
+    {
+      "statement": "Cosmo is allergic to mustard.",
+      "first": "cosmo",
+      "last": "mustard",
+      "what": {
+        "question": "What is Cosmo allergic to?",
+        "answer": "Mustard."
+      },
+      "who": null,
+      "recon_base": -5.7095733
+    },
+    {
+      "statement": "Dina is allergic to celery.",
+      "first": "dina",
+      "last": "celery",
+      "what": {
+        "question": "What is Dina allergic to?",
+        "answer": "Celery."
+      },
+      "who": {
+        "question": "Whose is allergic to celery?",
+        "answer": "Dina."
+      },
+      "recon_base": -5.9378443
+    },
+    {
+      "statement": "Erik is allergic to strawberries.",
+      "first": "erik",
+      "last": "strawberries",
+      "what": {
+        "question": "What is Erik allergic to?",
+        "answer": "Strawberries."
+      },
+      "who": null,
+      "recon_base": -4.8840575
+    },
+    {
+      "statement": "Freya is allergic to eggs.",
+      "first": "freya",
+      "last": "eggs",
+      "what": {
+        "question": "What is Freya allergic to?",
+        "answer": "Freya is allergic to eggs."
+      },
+      "who": null,
+      "recon_base": -4.386498
+    }
+  ],
+  "cands": [
+    {
+      "fact": 0,
+      "text": "Mochi is the name of Aino's cat.",
+      "norm": "mochi is the name of aino s cat",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi",
+      "who_answer": null,
+      "same": 8.021198,
+      "recon": -0.7524942,
+      "own": -0.22052145
+    },
+    {
+      "fact": 0,
+      "text": "Mochi is the cat Aino's.",
+      "norm": "mochi is the cat aino s",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Aino's cat is called Mochi.",
+      "who_answer": null,
+      "same": 2.558775,
+      "recon": -1.0297731,
+      "own": -0.43952864
+    },
+    {
+      "fact": 0,
+      "text": "Aino's cat is called Mochi.",
+      "norm": "aino s cat is called mochi",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 0,
+      "text": "Aino's cat is Mochi.",
+      "norm": "aino s cat is mochi",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi.",
+      "who_answer": null,
+      "same": -0.9041443,
+      "recon": -0.9852053,
+      "own": -0.54689175
+    },
+    {
+      "fact": 0,
+      "text": "Mochi is the cat Aino has.",
+      "norm": "mochi is the cat aino has",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Aino's cat is called Mochi.",
+      "who_answer": null,
+      "same": 2.6662178,
+      "recon": -1.2504113,
+      "own": -0.34997958
+    },
+    {
+      "fact": 0,
+      "text": "The cat is called Mochi.",
+      "norm": "the cat is called mochi",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 0,
+      "text": "Mochi is Aino's cat.",
+      "norm": "mochi is aino s cat",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Aino's cat is called Mochi.",
+      "who_answer": null,
+      "same": 5.7110176,
+      "recon": -1.0088466,
+      "own": -0.38911268
+    },
+    {
+      "fact": 0,
+      "text": "Mochi's name is too short to be a full name.",
+      "norm": "mochi s name is too short to be a full name",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 0,
+      "text": "Aino's cat is named Mochi.",
+      "norm": "aino s cat is named mochi",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi.",
+      "who_answer": null,
+      "same": 4.1301804,
+      "recon": -0.65767306,
+      "own": -0.26091498
+    },
+    {
+      "fact": 0,
+      "text": "Aino's cat is a Mochi.",
+      "norm": "aino s cat is a mochi",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi.",
+      "who_answer": null,
+      "same": -4.2831726,
+      "recon": -1.3224885,
+      "own": -0.25623816
+    },
+    {
+      "fact": 0,
+      "text": "Aino is a cat whose name is Mochi.",
+      "norm": "aino is a cat whose name is mochi",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi",
+      "who_answer": null,
+      "same": -9.247231,
+      "recon": -1.1149027,
+      "own": -0.422774
+    },
+    {
+      "fact": 0,
+      "text": "Aino is a cat owner.",
+      "norm": "aino is a cat owner",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 0,
+      "text": "Aino has a cat named Mochi.",
+      "norm": "aino has a cat named mochi",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi.",
+      "who_answer": null,
+      "same": 4.509121,
+      "recon": -0.77373636,
+      "own": -0.28615648
+    },
+    {
+      "fact": 0,
+      "text": "Aino is a cat's name.",
+      "norm": "aino is a cat s name",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 0,
+      "text": "Aino's cat is the name of a Japanese cat.",
+      "norm": "aino s cat is the name of a japanese cat",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 0,
+      "text": "Aino's cat is the smallest cat in the world.",
+      "norm": "aino s cat is the smallest cat in the world",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 0,
+      "text": "Aino's cat is a mouse.",
+      "norm": "aino s cat is a mouse",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 1,
+      "text": "Mochi is the name of Bruno's cat.",
+      "norm": "mochi is the name of bruno s cat",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi",
+      "who_answer": "Bruno's cat.",
+      "same": 7.5862465,
+      "recon": -1.142291,
+      "own": -0.24145629
+    },
+    {
+      "fact": 1,
+      "text": "Mochi is the cat Bruno has.",
+      "norm": "mochi is the cat bruno has",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi",
+      "who_answer": "It's the cat Bruno has.",
+      "same": 1.72295,
+      "recon": -1.0650594,
+      "own": -0.31078446
+    },
+    {
+      "fact": 1,
+      "text": "The cat is called Mochi Bruno.",
+      "norm": "the cat is called mochi bruno",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi Bruno.",
+      "who_answer": "Mochi Bruno.",
+      "same": -5.2638416,
+      "recon": -1.5126771,
+      "own": -0.65306515
+    },
+    {
+      "fact": 1,
+      "text": "Bruno's cat is called a Mochi.",
+      "norm": "bruno s cat is called a mochi",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi",
+      "who_answer": "It's Bruno's cat.",
+      "same": -5.352583,
+      "recon": -0.8856701,
+      "own": -0.6784769
+    },
+    {
+      "fact": 1,
+      "text": "The cat is called Mochi's name.",
+      "norm": "the cat is called mochi s name",
+      "sources": [
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 1,
+      "text": "Mochi is the cat Bruno's.",
+      "norm": "mochi is the cat bruno s",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi",
+      "who_answer": "It's the cat Bruno's.",
+      "same": 2.0351372,
+      "recon": -0.861543,
+      "own": -0.5874969
+    },
+    {
+      "fact": 1,
+      "text": "Mochi is Bruno's cat.",
+      "norm": "mochi is bruno s cat",
+      "sources": [
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi",
+      "who_answer": "Bruno's cat.",
+      "same": 5.0350723,
+      "recon": -1.0812459,
+      "own": -0.29191637
+    },
+    {
+      "fact": 1,
+      "text": "Bruno's cat is a Mochi.",
+      "norm": "bruno s cat is a mochi",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi",
+      "who_answer": "Bruno's cat is a Mochi.",
+      "same": -5.36446,
+      "recon": -1.467811,
+      "own": -0.5200863
+    },
+    {
+      "fact": 1,
+      "text": "Mochi's name is Mochi.",
+      "norm": "mochi s name is mochi",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 1,
+      "text": "Mochi's name is Bruno's cat.",
+      "norm": "mochi s name is bruno s cat",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Bruno's cat's name is Mochi.",
+      "who_answer": "Bruno's cat.",
+      "same": 1.5920563,
+      "recon": -0.7511065,
+      "own": -0.38413066
+    },
+    {
+      "fact": 1,
+      "text": "The cat's name is Mochi.",
+      "norm": "the cat s name is mochi",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 1,
+      "text": "Bruno has a cat named Mochi.",
+      "norm": "bruno has a cat named mochi",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi",
+      "who_answer": "Bruno's cat.",
+      "same": 4.2587986,
+      "recon": -1.1083815,
+      "own": -0.5080312
+    },
+    {
+      "fact": 1,
+      "text": "Bruno's cat is named Mochi.",
+      "norm": "bruno s cat is named mochi",
+      "sources": [
+        [
+          1,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi",
+      "who_answer": "Mochi is the name of a cat in the anime",
+      "same": 4.4992733,
+      "recon": -0.9688248,
+      "own": -0.32334328
+    },
+    {
+      "fact": 1,
+      "text": "Mochi is called Bruno's cat.",
+      "norm": "mochi is called bruno s cat",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Bruno's cat is called Mochi.",
+      "who_answer": "Bruno's cat.",
+      "same": 2.0370293,
+      "recon": -0.8711571,
+      "own": -0.7792146
+    },
+    {
+      "fact": 1,
+      "text": "Mochi is a cat.",
+      "norm": "mochi is a cat",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 1,
+      "text": "Bruno's cat is a cat named Mochi.",
+      "norm": "bruno s cat is a cat named mochi",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mochi",
+      "who_answer": "Mochi is a cat named Bruno's cat.",
+      "same": 1.645916,
+      "recon": -1.078665,
+      "own": -0.4462485
+    },
+    {
+      "fact": 2,
+      "text": "Chiara's cat is called Tofu.",
+      "norm": "chiara s cat is called tofu",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 2,
+      "text": "Chiara's cat is named Tofu.",
+      "norm": "chiara s cat is named tofu",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tofu.",
+      "who_answer": null,
+      "same": 4.315113,
+      "recon": -0.7222595,
+      "own": -0.36745855
+    },
+    {
+      "fact": 2,
+      "text": "Tofu is the name of Chiara's cat.",
+      "norm": "tofu is the name of chiara s cat",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tofu",
+      "who_answer": null,
+      "same": 7.4889717,
+      "recon": -0.8145731,
+      "own": -0.26410607
+    },
+    {
+      "fact": 2,
+      "text": "Tofu is the cat Chiara's.",
+      "norm": "tofu is the cat chiara s",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Chiara's cat is named \"Tofu\".",
+      "who_answer": null,
+      "same": 3.225113,
+      "recon": -0.9573242,
+      "own": -0.64008546
+    },
+    {
+      "fact": 2,
+      "text": "Chiara's cat is the name of Tofu.",
+      "norm": "chiara s cat is the name of tofu",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tofu.",
+      "who_answer": null,
+      "same": -7.533745,
+      "recon": -0.9250454,
+      "own": -0.5589346
+    },
+    {
+      "fact": 2,
+      "text": "Tofu is the cat in Chiara's house.",
+      "norm": "tofu is the cat in chiara s house",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tofu",
+      "who_answer": null,
+      "same": 0.5792656,
+      "recon": -0.87758523,
+      "own": -0.6715981
+    },
+    {
+      "fact": 2,
+      "text": "Chiara's cat is called tofurko.",
+      "norm": "chiara s cat is called tofurko",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 2,
+      "text": "Chiara's cat is also called Tofu.",
+      "norm": "chiara s cat is also called tofu",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tofu.",
+      "who_answer": null,
+      "same": 1.4185963,
+      "recon": -0.5834211,
+      "own": -0.45712757
+    },
+    {
+      "fact": 2,
+      "text": "Chiara's cat is called tofoh.",
+      "norm": "chiara s cat is called tofoh",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 2,
+      "text": "Chiara's cat is a tofu.",
+      "norm": "chiara s cat is a tofu",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Chiara's cat is a tofu.",
+      "who_answer": null,
+      "same": -9.263556,
+      "recon": -1.6913073,
+      "own": -0.34033513
+    },
+    {
+      "fact": 2,
+      "text": "Chiara's cat is a cat called Tofu.",
+      "norm": "chiara s cat is a cat called tofu",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tofu.",
+      "who_answer": null,
+      "same": 1.8734131,
+      "recon": -0.7804268,
+      "own": -0.5199493
+    },
+    {
+      "fact": 2,
+      "text": "Chiara's cat is a dog.",
+      "norm": "chiara s cat is a dog",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 2,
+      "text": "Chiara is a cat with the name 'Tofu'.",
+      "norm": "chiara is a cat with the name tofu",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Chiara's cat's name is 'Tofu'.",
+      "who_answer": null,
+      "same": -9.39534,
+      "recon": -1.2579768,
+      "own": -0.69099516
+    },
+    {
+      "fact": 2,
+      "text": "Chiara is a kitty cat.",
+      "norm": "chiara is a kitty cat",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 2,
+      "text": "Chiara has a cat called Tofu.",
+      "norm": "chiara has a cat called tofu",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tofu.",
+      "who_answer": null,
+      "same": 4.072527,
+      "recon": -1.0070578,
+      "own": -0.324831
+    },
+    {
+      "fact": 2,
+      "text": "Chiara is a cat with a very special name for her cat.",
+      "norm": "chiara is a cat with a very special name for her cat",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 3,
+      "text": "Dmitri's cat is called Tofu.",
+      "norm": "dmitri s cat is called tofu",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 3,
+      "text": "Dmitri's cat is the Tofu.",
+      "norm": "dmitri s cat is the tofu",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tofu.",
+      "who_answer": null,
+      "same": -5.026064,
+      "recon": -1.2633741,
+      "own": -0.5325481
+    },
+    {
+      "fact": 3,
+      "text": "Dmitri's cat is called the Tofu.",
+      "norm": "dmitri s cat is called the tofu",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "The Tofu.",
+      "who_answer": null,
+      "same": -4.923851,
+      "recon": -0.7635342,
+      "own": -0.43141937
+    },
+    {
+      "fact": 3,
+      "text": "Tofu is the name of Dmitri's cat.",
+      "norm": "tofu is the name of dmitri s cat",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tofu",
+      "who_answer": null,
+      "same": 7.7605934,
+      "recon": -1.0535147,
+      "own": -0.24288972
+    },
+    {
+      "fact": 3,
+      "text": "The cat is called tofurio.",
+      "norm": "the cat is called tofurio",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 3,
+      "text": "Tofu is the name Dmitri's cat has.",
+      "norm": "tofu is the name dmitri s cat has",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Dmitri's cat is called \"Tofu\".",
+      "who_answer": null,
+      "same": 3.8259792,
+      "recon": -1.0724856,
+      "own": -0.46370015
+    },
+    {
+      "fact": 3,
+      "text": "Tofu is the cat Dmitri's.",
+      "norm": "tofu is the cat dmitri s",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Dmitri's cat is called \"Tofu\".",
+      "who_answer": null,
+      "same": 3.1492882,
+      "recon": -1.1728132,
+      "own": -0.5670994
+    },
+    {
+      "fact": 3,
+      "text": "Dmitri's cat is named Tofu.",
+      "norm": "dmitri s cat is named tofu",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tofu.",
+      "who_answer": null,
+      "same": 4.306919,
+      "recon": -0.8426876,
+      "own": -0.2678917
+    },
+    {
+      "fact": 3,
+      "text": "Tofu is Dmitri's cat.",
+      "norm": "tofu is dmitri s cat",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Dmitri's cat is named \"Tofu\".",
+      "who_answer": null,
+      "same": 5.2346992,
+      "recon": -0.95904064,
+      "own": -0.37706184
+    },
+    {
+      "fact": 3,
+      "text": "Dmitri's cat is a dog named Tofu.",
+      "norm": "dmitri s cat is a dog named tofu",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tofu",
+      "who_answer": null,
+      "same": -8.860661,
+      "recon": -0.9656782,
+      "own": -0.6001623
+    },
+    {
+      "fact": 3,
+      "text": "Dmitri's cat is a tofu.",
+      "norm": "dmitri s cat is a tofu",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Dmitri's cat is a tofu.",
+      "who_answer": null,
+      "same": -9.267765,
+      "recon": -1.6861947,
+      "own": -0.3101883
+    },
+    {
+      "fact": 3,
+      "text": "Dmitri's cat is a 'cat named' Tofu.",
+      "norm": "dmitri s cat is a cat named tofu",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tofu.",
+      "who_answer": null,
+      "same": -1.8353996,
+      "recon": -1.0296013,
+      "own": -1.0556724
+    },
+    {
+      "fact": 3,
+      "text": "Dmitri's cat is one that eats tofu.",
+      "norm": "dmitri s cat is one that eats tofu",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Dmitri's cat is one that eats tofu.",
+      "who_answer": null,
+      "same": -3.8133202,
+      "recon": -1.9445616,
+      "own": -0.8696566
+    },
+    {
+      "fact": 3,
+      "text": "Dmitri's cat is a cat.",
+      "norm": "dmitri s cat is a cat",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 4,
+      "text": "Elif's cat is called Pepper.",
+      "norm": "elif s cat is called pepper",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 4,
+      "text": "Elif's cat is the name of the cat.",
+      "norm": "elif s cat is the name of the cat",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 4,
+      "text": "Pepper is the cat Elif has.",
+      "norm": "pepper is the cat elif has",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Elif's cat is named Pepper.",
+      "who_answer": null,
+      "same": 1.7198334,
+      "recon": -1.1268508,
+      "own": -0.5230136
+    },
+    {
+      "fact": 4,
+      "text": "Pepper is the cat Elif's name.",
+      "norm": "pepper is the cat elif s name",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Pepper is the cat Elif's name.",
+      "who_answer": null,
+      "same": -9.363935,
+      "recon": -0.87143373,
+      "own": -0.7059462
+    },
+    {
+      "fact": 4,
+      "text": "The cat is the name of Elif's cat.",
+      "norm": "the cat is the name of elif s cat",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 4,
+      "text": "The cat is the name Pepper of Elif's cat.",
+      "norm": "the cat is the name pepper of elif s cat",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "The cat is the name of Elif's cat.",
+      "who_answer": null,
+      "same": -2.4603348,
+      "recon": -0.96301556,
+      "own": -0.88310975
+    },
+    {
+      "fact": 4,
+      "text": "Elif's cat is called Pepper the cat.",
+      "norm": "elif s cat is called pepper the cat",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Pepper the cat.",
+      "who_answer": null,
+      "same": -3.4876328,
+      "recon": -1.1252496,
+      "own": -0.5802315
+    },
+    {
+      "fact": 4,
+      "text": "Elif's cat is the black-and-white cat.",
+      "norm": "elif s cat is the black and white cat",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 4,
+      "text": "Elif's cat's name is Pepper.",
+      "norm": "elif s cat s name is pepper",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Pepper.",
+      "who_answer": null,
+      "same": 5.517767,
+      "recon": -1.0451486,
+      "own": -0.45590463
+    },
+    {
+      "fact": 4,
+      "text": "Elif's cat is named Pepper.",
+      "norm": "elif s cat is named pepper",
+      "sources": [
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Pepper",
+      "who_answer": null,
+      "same": 3.70722,
+      "recon": -1.0576489,
+      "own": -0.24376869
+    },
+    {
+      "fact": 4,
+      "text": "Pepper is Elif's cat.",
+      "norm": "pepper is elif s cat",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Pepper",
+      "who_answer": null,
+      "same": 5.710747,
+      "recon": -1.0908263,
+      "own": -0.51584405
+    },
+    {
+      "fact": 4,
+      "text": "Pepper's name is Elif.",
+      "norm": "pepper s name is elif",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Elif's cat's name is Elif.",
+      "who_answer": null,
+      "same": -9.77165,
+      "recon": -1.8658407,
+      "own": -0.76375115
+    },
+    {
+      "fact": 4,
+      "text": "Elif's cat is a cat.",
+      "norm": "elif s cat is a cat",
+      "sources": [
+        [
+          2,
+          0.0
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 4,
+      "text": "Elif has a cat called Pepper.",
+      "norm": "elif has a cat called pepper",
+      "sources": [
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Pepper.",
+      "who_answer": null,
+      "same": 3.8078423,
+      "recon": -1.2412007,
+      "own": -0.36291218
+    },
+    {
+      "fact": 4,
+      "text": "Elif is a cat and Pepper is a cat.",
+      "norm": "elif is a cat and pepper is a cat",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Pepper",
+      "who_answer": null,
+      "same": -9.09898,
+      "recon": -2.9844537,
+      "own": -0.83972913
+    },
+    {
+      "fact": 4,
+      "text": "Elif is named after the cat Pepper.",
+      "norm": "elif is named after the cat pepper",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Pepper",
+      "who_answer": null,
+      "same": -9.736931,
+      "recon": -1.7566953,
+      "own": -1.2516164
+    },
+    {
+      "fact": 4,
+      "text": "Elif is a feline.",
+      "norm": "elif is a feline",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 4,
+      "text": "Elif is Elif's pet cat.",
+      "norm": "elif is elif s pet cat",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 4,
+      "text": "Elif is an owner of a cat named Pepper.",
+      "norm": "elif is an owner of a cat named pepper",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Pepper",
+      "who_answer": null,
+      "same": 0.05613327,
+      "recon": -1.9400023,
+      "own": -0.78424543
+    },
+    {
+      "fact": 5,
+      "text": "Priya is a pilot.",
+      "norm": "priya is a pilot",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is a pilot.",
+      "who_answer": "Priya is a pilot.",
+      "same": 0.5226288,
+      "recon": -1.9219581,
+      "own": -0.4232235
+    },
+    {
+      "fact": 5,
+      "text": "A pilot works as a person who flies airplanes.",
+      "norm": "a pilot works as a person who flies airplanes",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 5,
+      "text": "The pilot works as a pilot.",
+      "norm": "the pilot works as a pilot",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 5,
+      "text": "The pilot flies Priya.",
+      "norm": "the pilot flies priya",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is a pilot.",
+      "who_answer": "Priya.",
+      "same": -8.620823,
+      "recon": -2.1517165,
+      "own": -0.7757451
+    },
+    {
+      "fact": 5,
+      "text": "The pilot works as a person with a plane.",
+      "norm": "the pilot works as a person with a plane",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 5,
+      "text": "Priya is a person who works as a pilot.",
+      "norm": "priya is a person who works as a pilot",
+      "sources": [
+        [
+          0,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is a pilot.",
+      "who_answer": "Priya is a person who works as a pilot.",
+      "same": 2.322239,
+      "recon": -1.3511473,
+      "own": -0.52782875
+    },
+    {
+      "fact": 5,
+      "text": "A pilot works as a pilot.",
+      "norm": "a pilot works as a pilot",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 5,
+      "text": "Priya's job is to fly planes.",
+      "norm": "priya s job is to fly planes",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 5,
+      "text": "Priya's job is to work as a pilot.",
+      "norm": "priya s job is to work as a pilot",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is a pilot.",
+      "who_answer": "Priya's works as a pilot.",
+      "same": 3.7922,
+      "recon": -1.2619032,
+      "own": -0.3915102
+    },
+    {
+      "fact": 5,
+      "text": "Priya's job is to fly airplanes.",
+      "norm": "priya s job is to fly airplanes",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 5,
+      "text": "Priya is a pilot at the airline.",
+      "norm": "priya is a pilot at the airline",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is a pilot at the airline.",
+      "who_answer": "Priya is a pilot at the airline.",
+      "same": -1.677845,
+      "recon": -1.5001297,
+      "own": -1.0080056
+    },
+    {
+      "fact": 5,
+      "text": "Priya works as a pilot.",
+      "norm": "priya works as a pilot",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 6,
+      "text": "Quentin is a librarian.",
+      "norm": "quentin is a librarian",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is a librarian.",
+      "who_answer": null,
+      "same": 0.14118195,
+      "recon": -2.3026822,
+      "own": -0.33539104
+    },
+    {
+      "fact": 6,
+      "text": "Quentin works as a librarian.",
+      "norm": "quentin works as a librarian",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 6,
+      "text": "Quentin works as a librarian in a library.",
+      "norm": "quentin works as a librarian in a library",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Quentin works as a librarian in a library.",
+      "who_answer": null,
+      "same": -0.68250656,
+      "recon": -0.9834547,
+      "own": -0.6756781
+    },
+    {
+      "fact": 6,
+      "text": "Quentin is the librarian at his school.",
+      "norm": "quentin is the librarian at his school",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is the librarian at his school.",
+      "who_answer": null,
+      "same": -1.6482983,
+      "recon": -1.7161146,
+      "own": -0.81161284
+    },
+    {
+      "fact": 6,
+      "text": "Librarian Quentin works.",
+      "norm": "librarian quentin works",
+      "sources": [
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Librarian.",
+      "who_answer": null,
+      "same": -0.7503567,
+      "recon": -0.95362663,
+      "own": -0.6463143
+    },
+    {
+      "fact": 6,
+      "text": "Quentin is the librarian at the school.",
+      "norm": "quentin is the librarian at the school",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is the librarian at the school.",
+      "who_answer": null,
+      "same": -2.8121185,
+      "recon": -1.1782402,
+      "own": -0.64764297
+    },
+    {
+      "fact": 6,
+      "text": "Quentin's job is to be a librarian.",
+      "norm": "quentin s job is to be a librarian",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is a librarian.",
+      "who_answer": null,
+      "same": 4.074806,
+      "recon": -2.192445,
+      "own": -0.378018
+    },
+    {
+      "fact": 6,
+      "text": "Quentin works as a librarian in the library.",
+      "norm": "quentin works as a librarian in the library",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is a librarian.",
+      "who_answer": null,
+      "same": -0.98492813,
+      "recon": -0.9050579,
+      "own": -0.5812181
+    },
+    {
+      "fact": 6,
+      "text": "Quentin's job is to work in the library.",
+      "norm": "quentin s job is to work in the library",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 6,
+      "text": "Quentin's job is to work as a librarian.",
+      "norm": "quentin s job is to work as a librarian",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is a librarian.",
+      "who_answer": null,
+      "same": 2.383541,
+      "recon": -1.5429169,
+      "own": -0.42338198
+    },
+    {
+      "fact": 6,
+      "text": "Quentin is a person who works in a library.",
+      "norm": "quentin is a person who works in a library",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 6,
+      "text": "Quentin works as a library",
+      "norm": "quentin works as a library",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 7,
+      "text": "Rosa is a baker.",
+      "norm": "rosa is a baker",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is a baker.",
+      "who_answer": null,
+      "same": -0.5798149,
+      "recon": -1.2767872,
+      "own": -0.53472865
+    },
+    {
+      "fact": 7,
+      "text": "The baker makes bread for Rosa.",
+      "norm": "the baker makes bread for rosa",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She makes bread for the baker.",
+      "who_answer": null,
+      "same": -7.6696777,
+      "recon": -2.5556796,
+      "own": -0.6600898
+    },
+    {
+      "fact": 7,
+      "text": "Rosa makes cookies at the bakery.",
+      "norm": "rosa makes cookies at the bakery",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 7,
+      "text": "a baker's job is to make bread.",
+      "norm": "a baker s job is to make bread",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 7,
+      "text": "Rosa's work is a baker.",
+      "norm": "rosa s work is a baker",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is a baker.",
+      "who_answer": null,
+      "same": -6.723383,
+      "recon": -0.81230354,
+      "own": -1.488848
+    },
+    {
+      "fact": 7,
+      "text": "The baker bakes the cakes Rosa works.",
+      "norm": "the baker bakes the cakes rosa works",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She bakes cakes.",
+      "who_answer": null,
+      "same": -4.254116,
+      "recon": -1.1488892,
+      "own": -1.2507493
+    },
+    {
+      "fact": 7,
+      "text": "Rosa's job is to bake bread.",
+      "norm": "rosa s job is to bake bread",
+      "sources": [
+        [
+          1,
+          0.0
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 7,
+      "text": "Rosa works as a baker in the bakery.",
+      "norm": "rosa works as a baker in the bakery",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She works as a baker in the bakery.",
+      "who_answer": null,
+      "same": -0.49554062,
+      "recon": -1.0375563,
+      "own": -0.7195583
+    },
+    {
+      "fact": 7,
+      "text": "Rosa's job is to make bread.",
+      "norm": "rosa s job is to make bread",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 7,
+      "text": "Rosa's sister is a baker.",
+      "norm": "rosa s sister is a baker",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is a baker.",
+      "who_answer": null,
+      "same": -9.493305,
+      "recon": -2.187646,
+      "own": -1.0504725
+    },
+    {
+      "fact": 7,
+      "text": "She baked 5 delicious and yummy croissants.",
+      "norm": "she baked 5 delicious and yummy croissants",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 7,
+      "text": "Rosa sells loaves of bread at the bakery.",
+      "norm": "rosa sells loaves of bread at the bakery",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 7,
+      "text": "Rosa works as a baker.",
+      "norm": "rosa works as a baker",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 8,
+      "text": "Stellan is a nurse.",
+      "norm": "stellan is a nurse",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is a nurse.",
+      "who_answer": "Stellan is a nurse.",
+      "same": 3.0253754,
+      "recon": -1.3322947,
+      "own": -0.5064303
+    },
+    {
+      "fact": 8,
+      "text": "The nurse works as a steller.",
+      "norm": "the nurse works as a steller",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 8,
+      "text": "Stellan works as a nurse.",
+      "norm": "stellan works as a nurse",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 8,
+      "text": "Nurse Stellan works.",
+      "norm": "nurse stellan works",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is a nurse.",
+      "who_answer": "Nurse Stellan works.",
+      "same": -0.08880615,
+      "recon": -1.0440627,
+      "own": -0.94219625
+    },
+    {
+      "fact": 8,
+      "text": "Nurse Stellan works as a nurse.",
+      "norm": "nurse stellan works as a nurse",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Nurse.",
+      "who_answer": "Nurse Stellan works as a nurse.",
+      "same": 1.4863663,
+      "recon": -0.8194155,
+      "own": -0.8791511
+    },
+    {
+      "fact": 8,
+      "text": "Niek works at the hospital as a nurse.",
+      "norm": "niek works at the hospital as a nurse",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 8,
+      "text": "Stellan's job is to be a nurse.",
+      "norm": "stellan s job is to be a nurse",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is a nurse.",
+      "who_answer": "The works of Stellan.",
+      "same": 4.585249,
+      "recon": -1.2665901,
+      "own": -0.42491588
+    },
+    {
+      "fact": 8,
+      "text": "Stellan's job is to work as a nurse.",
+      "norm": "stellan s job is to work as a nurse",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is a nurse.",
+      "who_answer": "Stellan's job is to work as a nurse.",
+      "same": 2.4266853,
+      "recon": -0.78759277,
+      "own": -0.40962392
+    },
+    {
+      "fact": 8,
+      "text": "Stellan works as a nurse in the hospital.",
+      "norm": "stellan works as a nurse in the hospital",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is a nurse in the hospital.",
+      "who_answer": "The works of Stellan are as follows:",
+      "same": -1.3279991,
+      "recon": -1.0172422,
+      "own": -0.5140751
+    },
+    {
+      "fact": 8,
+      "text": "Stellan works as a nurse in a nursing home.",
+      "norm": "stellan works as a nurse in a nursing home",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is a nurse in a nursing home.",
+      "who_answer": "The works of Stellan are as follows:",
+      "same": -2.2338657,
+      "recon": -1.577155,
+      "own": -0.65201795
+    },
+    {
+      "fact": 8,
+      "text": "Stellan is a person who works as a nurse.",
+      "norm": "stellan is a person who works as a nurse",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is a nurse.",
+      "who_answer": "Stellan is a person who works as a nurse.",
+      "same": 2.6981392,
+      "recon": -1.0784075,
+      "own": -0.45002452
+    },
+    {
+      "fact": 8,
+      "text": "Stellan is someone who works as a nurse.",
+      "norm": "stellan is someone who works as a nurse",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Stellan is a nurse.",
+      "who_answer": "The works of the nurse are to help people.",
+      "same": 3.2490158,
+      "recon": -0.9262472,
+      "own": -0.20024109
+    },
+    {
+      "fact": 9,
+      "text": "Tamar is a nurse.",
+      "norm": "tamar is a nurse",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is a nurse.",
+      "who_answer": null,
+      "same": 1.284172,
+      "recon": -1.0317944,
+      "own": -0.40977225
+    },
+    {
+      "fact": 9,
+      "text": "The nurse works at Tamar's hospital.",
+      "norm": "the nurse works at tamar s hospital",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is a nurse.",
+      "who_answer": null,
+      "same": -5.5580273,
+      "recon": -1.4336243,
+      "own": -0.57485366
+    },
+    {
+      "fact": 9,
+      "text": "Tamar works as a nurse.",
+      "norm": "tamar works as a nurse",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 9,
+      "text": "My friend works as a nurse.",
+      "norm": "my friend works as a nurse",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 9,
+      "text": "The nurse works at Tamar's company.",
+      "norm": "the nurse works at tamar s company",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She works at a company.",
+      "who_answer": null,
+      "same": -6.259384,
+      "recon": -1.8681452,
+      "own": -0.94095695
+    },
+    {
+      "fact": 9,
+      "text": "Tamar works as a nurse in a hospital.",
+      "norm": "tamar works as a nurse in a hospital",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She works as a nurse in a hospital.",
+      "who_answer": null,
+      "same": -1.5349045,
+      "recon": -1.3017008,
+      "own": -0.40418872
+    },
+    {
+      "fact": 9,
+      "text": "Tamar works as a nurse in the hospital.",
+      "norm": "tamar works as a nurse in the hospital",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She works as a nurse in the hospital.",
+      "who_answer": null,
+      "same": -1.4783192,
+      "recon": -1.1751927,
+      "own": -0.47683278
+    },
+    {
+      "fact": 10,
+      "text": "Emil was born in Tallinn.",
+      "norm": "emil was born in tallinn",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 10,
+      "text": "Emil was born in the city of Tallinn.",
+      "norm": "emil was born in the city of tallinn",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          2,
+          0.0
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tallinn",
+      "who_answer": null,
+      "same": 3.4517097,
+      "recon": -0.7158184,
+      "own": -0.33691356
+    },
+    {
+      "fact": 10,
+      "text": "Tallinn is the city Emil was born in.",
+      "norm": "tallinn is the city emil was born in",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tallinn, Estonia",
+      "who_answer": null,
+      "same": 8.627123,
+      "recon": -0.6770812,
+      "own": -0.35344765
+    },
+    {
+      "fact": 10,
+      "text": "Emil was born in Finland.",
+      "norm": "emil was born in finland",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 10,
+      "text": "The place Emil was born is Tallinn.",
+      "norm": "the place emil was born is tallinn",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tallinn",
+      "who_answer": null,
+      "same": 6.4630337,
+      "recon": -0.6798654,
+      "own": -0.78630143
+    },
+    {
+      "fact": 10,
+      "text": "The island in the Baltic Sea where Emil was born.",
+      "norm": "the island in the baltic sea where emil was born",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 10,
+      "text": "Tallinn was the city in which Emil was born.",
+      "norm": "tallinn was the city in which emil was born",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tallinn",
+      "who_answer": null,
+      "same": 7.361244,
+      "recon": -0.7980235,
+      "own": -0.5116687
+    },
+    {
+      "fact": 10,
+      "text": "Emil was born in Tallinn, Estonia.",
+      "norm": "emil was born in tallinn estonia",
+      "sources": [
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tallinn, Estonia",
+      "who_answer": null,
+      "same": 0.25186157,
+      "recon": -1.2542981,
+      "own": -0.2453413
+    },
+    {
+      "fact": 10,
+      "text": "Emil's parents were born in Tallinn.",
+      "norm": "emil s parents were born in tallinn",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Emil's birthplace is Tallinn.",
+      "who_answer": null,
+      "same": -9.236441,
+      "recon": -0.90953743,
+      "own": -0.56724167
+    },
+    {
+      "fact": 10,
+      "text": "Emil's parents are from Tallinn.",
+      "norm": "emil s parents are from tallinn",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Emil's birthplace is Tallinn.",
+      "who_answer": null,
+      "same": -8.593582,
+      "recon": -0.7972878,
+      "own": -0.6597165
+    },
+    {
+      "fact": 10,
+      "text": "Emil's family lived in Tallinn.",
+      "norm": "emil s family lived in tallinn",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Emil's birthplace is Tallinn.",
+      "who_answer": null,
+      "same": -6.3689537,
+      "recon": -1.0676831,
+      "own": -0.7633599
+    },
+    {
+      "fact": 10,
+      "text": "When Emil was born, Tallinn was in Soviet control.",
+      "norm": "when emil was born tallinn was in soviet control",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Tallinn, Estonia",
+      "who_answer": null,
+      "same": -2.8004532,
+      "recon": -1.6295779,
+      "own": -1.3325074
+    },
+    {
+      "fact": 10,
+      "text": "Emil was born in Estonia.",
+      "norm": "emil was born in estonia",
+      "sources": [
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 11,
+      "text": "Fatima was born in Hanoi.",
+      "norm": "fatima was born in hanoi",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 11,
+      "text": "Fatima was born in Vietnam.",
+      "norm": "fatima was born in vietnam",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 11,
+      "text": "Hanoi is the birthplace of Fatima.",
+      "norm": "hanoi is the birthplace of fatima",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Fatima's birthplace is Hanoi.",
+      "who_answer": null,
+      "same": 7.848318,
+      "recon": -0.73309374,
+      "own": -0.45216447
+    },
+    {
+      "fact": 11,
+      "text": "Hanoi is the place where Fatima was born.",
+      "norm": "hanoi is the place where fatima was born",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Fatima was born in the village of Hanoi.",
+      "who_answer": null,
+      "same": 8.068808,
+      "recon": -0.7030268,
+      "own": -0.40417752
+    },
+    {
+      "fact": 11,
+      "text": "Fatima is the baby born in Hanoi.",
+      "norm": "fatima is the baby born in hanoi",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Hanoi.",
+      "who_answer": null,
+      "same": -4.5394554,
+      "recon": -0.93110013,
+      "own": -0.6561619
+    },
+    {
+      "fact": 11,
+      "text": "Fatima is the daughter of Hanoi.",
+      "norm": "fatima is the daughter of hanoi",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Hanoi.",
+      "who_answer": null,
+      "same": -10.11931,
+      "recon": -1.2777538,
+      "own": -0.5315918
+    },
+    {
+      "fact": 11,
+      "text": "Hanoi is the capital of the country where Fatima was born.",
+      "norm": "hanoi is the capital of the country where fatima was born",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "It is the capital of the country where Fatima was born",
+      "who_answer": null,
+      "same": -0.69226456,
+      "recon": -0.8862436,
+      "own": -0.6953953
+    },
+    {
+      "fact": 11,
+      "text": "Fatima's birthplace is Hanoi.",
+      "norm": "fatima s birthplace is hanoi",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Hanoi.",
+      "who_answer": null,
+      "same": 7.5757275,
+      "recon": -0.989521,
+      "own": -0.5674809
+    },
+    {
+      "fact": 11,
+      "text": "Fatima was born in Hanoi, Vietnam.",
+      "norm": "fatima was born in hanoi vietnam",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Hanoi, Vietnam.",
+      "who_answer": null,
+      "same": 0.41355515,
+      "recon": -1.288162,
+      "own": -0.25144818
+    },
+    {
+      "fact": 11,
+      "text": "Fatima is a Hanoi native.",
+      "norm": "fatima is a hanoi native",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Hanoi, Vietnam.",
+      "who_answer": null,
+      "same": 2.4327126,
+      "recon": -1.013196,
+      "own": -0.9005913
+    },
+    {
+      "fact": 11,
+      "text": "Fatima is a Vietnamese girl who was born in Hanoi.",
+      "norm": "fatima is a vietnamese girl who was born in hanoi",
+      "sources": [
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Hanoi",
+      "who_answer": null,
+      "same": -1.3020935,
+      "recon": -1.2616441,
+      "own": -0.5349937
+    },
+    {
+      "fact": 11,
+      "text": "Fatima is a native of Hanoi.",
+      "norm": "fatima is a native of hanoi",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Hanoi.",
+      "who_answer": null,
+      "same": 3.4758263,
+      "recon": -0.76629376,
+      "own": -0.584993
+    },
+    {
+      "fact": 11,
+      "text": "Fatima is a Vietnamese girl born in Hanoi.",
+      "norm": "fatima is a vietnamese girl born in hanoi",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Hanoi",
+      "who_answer": null,
+      "same": -2.2344208,
+      "recon": -1.4621134,
+      "own": -0.4421196
+    },
+    {
+      "fact": 11,
+      "text": "Fatima is a girl born in Hanoi.",
+      "norm": "fatima is a girl born in hanoi",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Hanoi",
+      "who_answer": null,
+      "same": 0.1584816,
+      "recon": -1.0289693,
+      "own": -0.340258
+    },
+    {
+      "fact": 11,
+      "text": "Fatima is a person born in Hanoi.",
+      "norm": "fatima is a person born in hanoi",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Hanoi",
+      "who_answer": null,
+      "same": 1.6980362,
+      "recon": -1.0852973,
+      "own": -0.439944
+    },
+    {
+      "fact": 11,
+      "text": "Fatima is a Vietnamese girl.",
+      "norm": "fatima is a vietnamese girl",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 12,
+      "text": "Goran was born in Porto.",
+      "norm": "goran was born in porto",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 12,
+      "text": "Goran was born in Porto, Italy.",
+      "norm": "goran was born in porto italy",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Porto, Italy.",
+      "who_answer": null,
+      "same": -1.0220661,
+      "recon": -1.469844,
+      "own": -0.37827072
+    },
+    {
+      "fact": 12,
+      "text": "Goran was born in Portugal.",
+      "norm": "goran was born in portugal",
+      "sources": [
+        [
+          0,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 12,
+      "text": "The place Goran was born is Porto.",
+      "norm": "the place goran was born is porto",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Porto",
+      "who_answer": null,
+      "same": 6.332039,
+      "recon": -1.161102,
+      "own": -0.7799101
+    },
+    {
+      "fact": 12,
+      "text": "The year Goran was born was in Porto.",
+      "norm": "the year goran was born was in porto",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Porto.",
+      "who_answer": null,
+      "same": -3.8491306,
+      "recon": -0.7927306,
+      "own": -0.7828735
+    },
+    {
+      "fact": 12,
+      "text": "Goran was born in the city Porto.",
+      "norm": "goran was born in the city porto",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Porto",
+      "who_answer": null,
+      "same": 2.606369,
+      "recon": -1.2163029,
+      "own": -0.63020957
+    },
+    {
+      "fact": 12,
+      "text": "Goran was born in Porto, Portugal.",
+      "norm": "goran was born in porto portugal",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Porto, Portugal.",
+      "who_answer": null,
+      "same": -0.41301727,
+      "recon": -1.4683121,
+      "own": -0.35627422
+    },
+    {
+      "fact": 13,
+      "text": "Hana was born in Osaka.",
+      "norm": "hana was born in osaka",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 13,
+      "text": "Hana was born in Osaka, Japan.",
+      "norm": "hana was born in osaka japan",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Osaka, Japan.",
+      "who_answer": "Hana was born in Osaka, Japan.",
+      "same": 0.45401764,
+      "recon": -1.0957648,
+      "own": -0.24721508
+    },
+    {
+      "fact": 13,
+      "text": "Hana was born in Osaka city.",
+      "norm": "hana was born in osaka city",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Osaka city",
+      "who_answer": "Osaka was born in Osaka city.",
+      "same": -0.24367142,
+      "recon": -0.79414207,
+      "own": -0.2605542
+    },
+    {
+      "fact": 13,
+      "text": "Hana was born in Osaka 2 years ago.",
+      "norm": "hana was born in osaka 2 years ago",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Hana is born in Osaka.",
+      "who_answer": "Hana was born in Osaka 2 years ago.",
+      "same": -5.386757,
+      "recon": -1.1236657,
+      "own": -0.74396724
+    },
+    {
+      "fact": 13,
+      "text": "Hana was born in Japan.",
+      "norm": "hana was born in japan",
+      "sources": [
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 13,
+      "text": "Hana was born in the capital of Osaka.",
+      "norm": "hana was born in the capital of osaka",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Osaka",
+      "who_answer": "Hana was born in the capital of Osaka.",
+      "same": -2.6306076,
+      "recon": -0.7585937,
+      "own": -0.8370018
+    },
+    {
+      "fact": 14,
+      "text": "Igor was born in Bishkek.",
+      "norm": "igor was born in bishkek",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 14,
+      "text": "Igor was born in the city of Bishkek.",
+      "norm": "igor was born in the city of bishkek",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Bishkek, Kyrgyzstan",
+      "who_answer": null,
+      "same": 3.4645462,
+      "recon": -0.6701057,
+      "own": -0.209659
+    },
+    {
+      "fact": 14,
+      "text": "Igor was born in Bishkek the year.",
+      "norm": "igor was born in bishkek the year",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Bishkek, Kyrgyzstan",
+      "who_answer": null,
+      "same": -4.1502056,
+      "recon": -1.1783175,
+      "own": -0.8068082
+    },
+    {
+      "fact": 14,
+      "text": "Igor is the first born child of Bishkek.",
+      "norm": "igor is the first born child of bishkek",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Igor's birthplace is Bishkek.",
+      "who_answer": null,
+      "same": -7.9811726,
+      "recon": -0.9132254,
+      "own": -1.0225887
+    },
+    {
+      "fact": 14,
+      "text": "I was born in Bishkek.",
+      "norm": "i was born in bishkek",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 14,
+      "text": "Igor was born in Bishkek, Kyrgyzstan.",
+      "norm": "igor was born in bishkek kyrgyzstan",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Bishkek, Kyrgyzstan.",
+      "who_answer": null,
+      "same": 0.4817047,
+      "recon": -1.1914723,
+      "own": -0.2003925
+    },
+    {
+      "fact": 14,
+      "text": "Igor's mom was born in Bishkek.",
+      "norm": "igor s mom was born in bishkek",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Bishkek, Kyrgyzstan.",
+      "who_answer": null,
+      "same": -9.044655,
+      "recon": -1.3326335,
+      "own": -0.4884456
+    },
+    {
+      "fact": 14,
+      "text": "Igor's hometown is Bishkek.",
+      "norm": "igor s hometown is bishkek",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Igor's birthplace is Bishkek.",
+      "who_answer": null,
+      "same": 6.759983,
+      "recon": -1.3344617,
+      "own": -0.572522
+    },
+    {
+      "fact": 14,
+      "text": "Igor is born in Bishkek.",
+      "norm": "igor is born in bishkek",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Bishkek, Kyrgyzstan.",
+      "who_answer": null,
+      "same": 0.09941292,
+      "recon": -0.83546567,
+      "own": -0.5027922
+    },
+    {
+      "fact": 14,
+      "text": "I.W. is Igor's son.",
+      "norm": "i w is igor s son",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 14,
+      "text": "Igor was born in the capital city of Bishkek.",
+      "norm": "igor was born in the capital city of bishkek",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Bishkek",
+      "who_answer": null,
+      "same": 0.23150253,
+      "recon": -0.7411344,
+      "own": -0.36204365
+    },
+    {
+      "fact": 14,
+      "text": "Igor was born in the country of Kyrgyzstan.",
+      "norm": "igor was born in the country of kyrgyzstan",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 14,
+      "text": "Igor was born in 1995.",
+      "norm": "igor was born in 1995",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 14,
+      "text": "Igor was born in the Soviet Union.",
+      "norm": "igor was born in the soviet union",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 14,
+      "text": "Igor was born in a city in Bishkek.",
+      "norm": "igor was born in a city in bishkek",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Igor was born in a city in Bishkek",
+      "who_answer": null,
+      "same": -3.5935345,
+      "recon": -0.636719,
+      "own": -0.6234118
+    },
+    {
+      "fact": 15,
+      "text": "Uma's favourite colour is maroon.",
+      "norm": "uma s favourite colour is maroon",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 15,
+      "text": "Uma's favourite colour is maroon and purple.",
+      "norm": "uma s favourite colour is maroon and purple",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Maroon and purple.",
+      "who_answer": null,
+      "same": -8.627825,
+      "recon": -1.1573322,
+      "own": -0.49978083
+    },
+    {
+      "fact": 15,
+      "text": "Uma's favourite colour is maroon too.",
+      "norm": "uma s favourite colour is maroon too",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Maroon.",
+      "who_answer": null,
+      "same": 1.293396,
+      "recon": -1.108639,
+      "own": -0.5111391
+    },
+    {
+      "fact": 15,
+      "text": "The colour of Uma's favourite toy is maroon.",
+      "norm": "the colour of uma s favourite toy is maroon",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Maroon.",
+      "who_answer": null,
+      "same": -6.8224106,
+      "recon": -0.90269446,
+      "own": -0.49975014
+    },
+    {
+      "fact": 15,
+      "text": "Uma likes maroon the best.",
+      "norm": "uma likes maroon the best",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Maroon.",
+      "who_answer": null,
+      "same": 1.2858772,
+      "recon": -1.5297952,
+      "own": -0.7061119
+    },
+    {
+      "fact": 15,
+      "text": "Uma is someone whose favourite colour is maroon.",
+      "norm": "uma is someone whose favourite colour is maroon",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Maroon.",
+      "who_answer": null,
+      "same": 3.2777786,
+      "recon": -0.8194084,
+      "own": -0.16881059
+    },
+    {
+      "fact": 15,
+      "text": "Uma is someone who is a maroon colour.",
+      "norm": "uma is someone who is a maroon colour",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Uma is a maroon colour.",
+      "who_answer": null,
+      "same": -9.920046,
+      "recon": -2.150952,
+      "own": -0.62121373
+    },
+    {
+      "fact": 15,
+      "text": "Uma is a colourist.",
+      "norm": "uma is a colourist",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 15,
+      "text": "Uma is a person whose favourite colour is maroon.",
+      "norm": "uma is a person whose favourite colour is maroon",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Maroon.",
+      "who_answer": null,
+      "same": 2.1671371,
+      "recon": -0.7713151,
+      "own": -0.35035992
+    },
+    {
+      "fact": 15,
+      "text": "Uma is a maroon girl.",
+      "norm": "uma is a maroon girl",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Maroon.",
+      "who_answer": null,
+      "same": -9.577309,
+      "recon": -2.1655083,
+      "own": -0.82158184
+    },
+    {
+      "fact": 15,
+      "text": "Uma is a girl with a maroon hairstyle.",
+      "norm": "uma is a girl with a maroon hairstyle",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Maroon.",
+      "who_answer": null,
+      "same": -9.170069,
+      "recon": -2.2526705,
+      "own": -0.84368134
+    },
+    {
+      "fact": 16,
+      "text": "Viktor's favourite colour is violet.",
+      "norm": "viktor s favourite colour is violet",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 16,
+      "text": "Viktor's favourite colour is purple.",
+      "norm": "viktor s favourite colour is purple",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 16,
+      "text": "Viktor's favourite colour is blue.",
+      "norm": "viktor s favourite colour is blue",
+      "sources": [
+        [
+          0,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 16,
+      "text": "Viktor's favourite colour is the colour violet.",
+      "norm": "viktor s favourite colour is the colour violet",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Viktor's favourite colour is the colour violet.",
+      "who_answer": "Viktor's favourite colour is the colour violet.",
+      "same": 1.0621758,
+      "recon": -0.95542717,
+      "own": -0.38583583
+    },
+    {
+      "fact": 16,
+      "text": "The colour Viktor is most fond of is violet.",
+      "norm": "the colour viktor is most fond of is violet",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Viktor is most fond of violet.",
+      "who_answer": "Viktor's favourite colour is violet.",
+      "same": 6.293537,
+      "recon": -1.0432383,
+      "own": -0.8034677
+    },
+    {
+      "fact": 16,
+      "text": "Vimor is Viktor's favourite colour.",
+      "norm": "vimor is viktor s favourite colour",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 16,
+      "text": "Viktor is a violet-coloured person.",
+      "norm": "viktor is a violet coloured person",
+      "sources": [
+        [
+          2,
+          0.0
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He likes blue.",
+      "who_answer": "Viktor's favourite colour is violet.",
+      "same": -9.519421,
+      "recon": -2.1648576,
+      "own": -0.5310519
+    },
+    {
+      "fact": 16,
+      "text": "Viktor is someone who prefers violet.",
+      "norm": "viktor is someone who prefers violet",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Violet.",
+      "who_answer": "Viktor is someone who prefers violet.",
+      "same": -2.783516,
+      "recon": -2.1041725,
+      "own": -0.8452523
+    },
+    {
+      "fact": 17,
+      "text": "Wanda's favourite colour is olive.",
+      "norm": "wanda s favourite colour is olive",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 17,
+      "text": "Wanda's favourite colour is olive green.",
+      "norm": "wanda s favourite colour is olive green",
+      "sources": [
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Olive green.",
+      "who_answer": "Olive is the favourite colour of Wanda's mother.",
+      "same": -2.0773277,
+      "recon": -0.94855523,
+      "own": -0.34706518
+    },
+    {
+      "fact": 17,
+      "text": "Wanda's favourite color is Olive.",
+      "norm": "wanda s favourite color is olive",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Olive.",
+      "who_answer": "Wanda's favourite colour is Olive.",
+      "same": 1.7120552,
+      "recon": -0.8838868,
+      "own": -0.73805547
+    },
+    {
+      "fact": 17,
+      "text": "Wanda is someone whose favourite colour is olive.",
+      "norm": "wanda is someone whose favourite colour is olive",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Olive.",
+      "who_answer": "Wanda is someone whose favourite colour is olive.",
+      "same": 3.3984985,
+      "recon": -0.6839936,
+      "own": -0.2257475
+    },
+    {
+      "fact": 17,
+      "text": "Wanda is a colourist.",
+      "norm": "wanda is a colourist",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 17,
+      "text": "Wanda is a person who has a favourite colour.",
+      "norm": "wanda is a person who has a favourite colour",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 17,
+      "text": "Wanda is a person whose favourite colour is olive.",
+      "norm": "wanda is a person whose favourite colour is olive",
+      "sources": [
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Olive.",
+      "who_answer": "Wanda is a person whose favourite colour is olive.",
+      "same": 2.2853203,
+      "recon": -0.6490116,
+      "own": -0.38123357
+    },
+    {
+      "fact": 17,
+      "text": "Wanda is someone who has a favourite colour.",
+      "norm": "wanda is someone who has a favourite colour",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 17,
+      "text": "Wanda is someone who has a favourite colour olive.",
+      "norm": "wanda is someone who has a favourite colour olive",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Olive.",
+      "who_answer": "Olive is the favourite colour of Wanda.",
+      "same": 1.108841,
+      "recon": -0.64130235,
+      "own": -0.76767504
+    },
+    {
+      "fact": 18,
+      "text": "Yara's favourite colour is teal.",
+      "norm": "yara s favourite colour is teal",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 18,
+      "text": "Yara's favourite color is teal.",
+      "norm": "yara s favourite color is teal",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Teal.",
+      "who_answer": null,
+      "same": 7.020994,
+      "recon": -0.9706373,
+      "own": -0.359997
+    },
+    {
+      "fact": 18,
+      "text": "Teal is Yara's favourite colour.",
+      "norm": "teal is yara s favourite colour",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Teal.",
+      "who_answer": null,
+      "same": 2.3850899,
+      "recon": -0.756485,
+      "own": -0.49077544
+    },
+    {
+      "fact": 18,
+      "text": "Yara is someone whose favourite colour is teal.",
+      "norm": "yara is someone whose favourite colour is teal",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Teal.",
+      "who_answer": null,
+      "same": 2.5768242,
+      "recon": -0.9086678,
+      "own": -0.18186292
+    },
+    {
+      "fact": 18,
+      "text": "Yara is someone who likes the colour teal.",
+      "norm": "yara is someone who likes the colour teal",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Teal.",
+      "who_answer": null,
+      "same": -0.0356102,
+      "recon": -1.0631335,
+      "own": -0.5594122
+    },
+    {
+      "fact": 18,
+      "text": "Yara is someone's favourite colour.",
+      "norm": "yara is someone s favourite colour",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 19,
+      "text": "Zeno's favourite colour is red.",
+      "norm": "zeno s favourite colour is red",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 19,
+      "text": "Zeno's favourite colour is crimson.",
+      "norm": "zeno s favourite colour is crimson",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 19,
+      "text": "Crimson is the colour Zeno's favourite.",
+      "norm": "crimson is the colour zeno s favourite",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Crimson is the colour Zeno's favourite.",
+      "who_answer": null,
+      "same": 1.725296,
+      "recon": -0.75570726,
+      "own": -0.50063324
+    },
+    {
+      "fact": 19,
+      "text": "Zeno's favourite colour is scarlet.",
+      "norm": "zeno s favourite colour is scarlet",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 19,
+      "text": "Zeno's favourite colour is a bright crimson.",
+      "norm": "zeno s favourite colour is a bright crimson",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A bright crimson.",
+      "who_answer": null,
+      "same": -0.27574158,
+      "recon": -0.6977451,
+      "own": -0.6855089
+    },
+    {
+      "fact": 19,
+      "text": "Vemar's favourite colour is crimson.",
+      "norm": "vemar s favourite colour is crimson",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 19,
+      "text": "Zeno has a crimson colour.",
+      "norm": "zeno has a crimson colour",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Zeno's favourite colour is crimson.",
+      "who_answer": null,
+      "same": -2.9264011,
+      "recon": -1.7270283,
+      "own": -1.3462129
+    },
+    {
+      "fact": 19,
+      "text": "Zeno is a crimson-haired guy.",
+      "norm": "zeno is a crimson haired guy",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Red.",
+      "who_answer": null,
+      "same": -8.658257,
+      "recon": -2.8554573,
+      "own": -1.0253849
+    },
+    {
+      "fact": 19,
+      "text": "Zeno is someone whose favourite colour is crimson.",
+      "norm": "zeno is someone whose favourite colour is crimson",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Crimson.",
+      "who_answer": null,
+      "same": 2.4114075,
+      "recon": -0.6965182,
+      "own": -0.19511656
+    },
+    {
+      "fact": 19,
+      "text": "Zeno is someone who likes crimson.",
+      "norm": "zeno is someone who likes crimson",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Zeno's favourite colour is crimson.",
+      "who_answer": null,
+      "same": -0.5713997,
+      "recon": -1.4634802,
+      "own": -0.5853977
+    },
+    {
+      "fact": 20,
+      "text": "The Saab is the car Kira drives.",
+      "norm": "the saab is the car kira drives",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "The Saab.",
+      "who_answer": null,
+      "same": 5.7153416,
+      "recon": -0.6927201,
+      "own": -0.24827938
+    },
+    {
+      "fact": 20,
+      "text": "The car is Kira drives.",
+      "norm": "the car is kira drives",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 20,
+      "text": "Kira drives a car.",
+      "norm": "kira drives a car",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 20,
+      "text": "The Saab is a type of car Kira drives.",
+      "norm": "the saab is a type of car kira drives",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Saab.",
+      "who_answer": null,
+      "same": 2.7979202,
+      "recon": -1.0441341,
+      "own": -0.47999635
+    },
+    {
+      "fact": 20,
+      "text": "Kira's car is the Saab.",
+      "norm": "kira s car is the saab",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "The Saab.",
+      "who_answer": null,
+      "same": 0.25963593,
+      "recon": -1.0854664,
+      "own": -0.4272264
+    },
+    {
+      "fact": 20,
+      "text": "Kira's car is a Saab.",
+      "norm": "kira s car is a saab",
+      "sources": [
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Saab.",
+      "who_answer": null,
+      "same": 3.6230202,
+      "recon": -0.9908845,
+      "own": -0.24960518
+    },
+    {
+      "fact": 20,
+      "text": "Kira drives a Saab.",
+      "norm": "kira drives a saab",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 20,
+      "text": "Kira is a car driver.",
+      "norm": "kira is a car driver",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 20,
+      "text": "Kira is a Saab driver.",
+      "norm": "kira is a saab driver",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Saab.",
+      "who_answer": null,
+      "same": 0.33670807,
+      "recon": -1.0009948,
+      "own": -0.3622942
+    },
+    {
+      "fact": 20,
+      "text": "Kira drives a S-103.",
+      "norm": "kira drives a s 103",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 21,
+      "text": "The Dacia is the car Lars drives.",
+      "norm": "the dacia is the car lars drives",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "The Dacia.",
+      "who_answer": "It's a Dacia.",
+      "same": 4.488304,
+      "recon": -1.1737652,
+      "own": -0.2520449
+    },
+    {
+      "fact": 21,
+      "text": "The car is the vehicle Lars drives.",
+      "norm": "the car is the vehicle lars drives",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 21,
+      "text": "The Dacia is a car Lars drives.",
+      "norm": "the dacia is a car lars drives",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Dacia.",
+      "who_answer": "It's a Dacia.",
+      "same": 3.6530952,
+      "recon": -1.2423468,
+      "own": -0.38747534
+    },
+    {
+      "fact": 21,
+      "text": "Dacia is the car Lars drives.",
+      "norm": "dacia is the car lars drives",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A car called Dacia.",
+      "who_answer": "Lars' car is a Dacia.",
+      "same": 3.701809,
+      "recon": -1.3106712,
+      "own": -0.31282616
+    },
+    {
+      "fact": 21,
+      "text": "Lars drives a car.",
+      "norm": "lars drives a car",
+      "sources": [
+        [
+          0,
+          0.9
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 21,
+      "text": "Dacia is the kind of car Lars drives.",
+      "norm": "dacia is the kind of car lars drives",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Dacia.",
+      "who_answer": "Lars' car.",
+      "same": 3.8949394,
+      "recon": -1.2103968,
+      "own": -0.55024606
+    },
+    {
+      "fact": 21,
+      "text": "Lars drives a Dacia.",
+      "norm": "lars drives a dacia",
+      "sources": [
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 21,
+      "text": "Lars's car is a Dacia.",
+      "norm": "lars s car is a dacia",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Dacia.",
+      "who_answer": "Lars' car is a Dacia.",
+      "same": 1.6562309,
+      "recon": -1.4019098,
+      "own": -0.34673834
+    },
+    {
+      "fact": 21,
+      "text": "Lars' car is a Dacia.",
+      "norm": "lars car is a dacia",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Dacia.",
+      "who_answer": "Lars' car is a Dacia.",
+      "same": 1.385788,
+      "recon": -1.5835695,
+      "own": -0.30324864
+    },
+    {
+      "fact": 21,
+      "text": "He drives a Dacia on the weekends.",
+      "norm": "he drives a dacia on the weekends",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 21,
+      "text": "Lars drives a Dacia saloon.",
+      "norm": "lars drives a dacia saloon",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Dacia saloon.",
+      "who_answer": "Lars' car is a Dacia.",
+      "same": -1.3332901,
+      "recon": -0.96244764,
+      "own": -0.887859
+    },
+    {
+      "fact": 21,
+      "text": "Lars drives a Dacia sedan.",
+      "norm": "lars drives a dacia sedan",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Dacia.",
+      "who_answer": "Lars drives a Dacia.",
+      "same": -1.9446754,
+      "recon": -0.826883,
+      "own": -0.61595607
+    },
+    {
+      "fact": 21,
+      "text": "Lars owns a Dacia.",
+      "norm": "lars owns a dacia",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Dacia.",
+      "who_answer": "Lars owns a Dacia.",
+      "same": -1.2231636,
+      "recon": -1.7144276,
+      "own": -0.6086931
+    },
+    {
+      "fact": 21,
+      "text": "Lars is a car driver.",
+      "norm": "lars is a car driver",
+      "sources": [
+        [
+          2,
+          0.0
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 21,
+      "text": "Lars is a Dacia driver.",
+      "norm": "lars is a dacia driver",
+      "sources": [
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Lars drives a Dacia.",
+      "who_answer": "A Dacia is a car.",
+      "same": -0.34355545,
+      "recon": -1.3701748,
+      "own": -0.32861763
+    },
+    {
+      "fact": 22,
+      "text": "The Lancia is the car Maya drives.",
+      "norm": "the lancia is the car maya drives",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "The Lancia.",
+      "who_answer": null,
+      "same": 6.482067,
+      "recon": -0.99786407,
+      "own": -0.17987484
+    },
+    {
+      "fact": 22,
+      "text": "The Lancia is a car Maya drives.",
+      "norm": "the lancia is a car maya drives",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Lancia.",
+      "who_answer": null,
+      "same": 5.6720047,
+      "recon": -0.9807237,
+      "own": -0.33621386
+    },
+    {
+      "fact": 22,
+      "text": "The Lancia is a vehicle Maya drives.",
+      "norm": "the lancia is a vehicle maya drives",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Lancia.",
+      "who_answer": null,
+      "same": 6.144924,
+      "recon": -1.1961975,
+      "own": -0.65614235
+    },
+    {
+      "fact": 22,
+      "text": "Maya's car is a Lancia.",
+      "norm": "maya s car is a lancia",
+      "sources": [
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Lancia.",
+      "who_answer": null,
+      "same": 2.1240692,
+      "recon": -1.1222038,
+      "own": -0.23599672
+    },
+    {
+      "fact": 22,
+      "text": "Maya drives a Lancia.",
+      "norm": "maya drives a lancia",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 22,
+      "text": "Maya bought a Lancia.",
+      "norm": "maya bought a lancia",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Lancia.",
+      "who_answer": null,
+      "same": -4.423254,
+      "recon": -2.2430058,
+      "own": -1.235742
+    },
+    {
+      "fact": 22,
+      "text": "Maya is a car driver.",
+      "norm": "maya is a car driver",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 22,
+      "text": "Maya is a car owner.",
+      "norm": "maya is a car owner",
+      "sources": [
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 22,
+      "text": "Maya drives a car.",
+      "norm": "maya drives a car",
+      "sources": [
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 22,
+      "text": "Maya is a car manufacturer.",
+      "norm": "maya is a car manufacturer",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 23,
+      "text": "Nils drives a car.",
+      "norm": "nils drives a car",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 23,
+      "text": "The Skoda is the car Nils drives.",
+      "norm": "the skoda is the car nils drives",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "The Skoda.",
+      "who_answer": null,
+      "same": 4.9069138,
+      "recon": -0.7637504,
+      "own": -0.2752758
+    },
+    {
+      "fact": 23,
+      "text": "The Skoda is Nils' car.",
+      "norm": "the skoda is nils car",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "The Skoda.",
+      "who_answer": null,
+      "same": 1.4161835,
+      "recon": -1.1613683,
+      "own": -0.4888295
+    },
+    {
+      "fact": 23,
+      "text": "Nils drives a Skoda.",
+      "norm": "nils drives a skoda",
+      "sources": [
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 23,
+      "text": "Nils drives a Skoda car.",
+      "norm": "nils drives a skoda car",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Skoda car.",
+      "who_answer": null,
+      "same": 1.68367,
+      "recon": -0.64415413,
+      "own": -0.5307791
+    },
+    {
+      "fact": 23,
+      "text": "Nils is a driver of a Skoda.",
+      "norm": "nils is a driver of a skoda",
+      "sources": [
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Skoda.",
+      "who_answer": null,
+      "same": 1.8670082,
+      "recon": -0.6876512,
+      "own": -0.34928018
+    },
+    {
+      "fact": 23,
+      "text": "Nils is a Skoda driver.",
+      "norm": "nils is a skoda driver",
+      "sources": [
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Skoda.",
+      "who_answer": null,
+      "same": 0.24205399,
+      "recon": -0.7814843,
+      "own": -0.33113527
+    },
+    {
+      "fact": 23,
+      "text": "Nils is a car owner.",
+      "norm": "nils is a car owner",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 24,
+      "text": "The Dacia is the car Olga drives.",
+      "norm": "the dacia is the car olga drives",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "The Dacia.",
+      "who_answer": null,
+      "same": 4.6138554,
+      "recon": -0.8423026,
+      "own": -0.22323723
+    },
+    {
+      "fact": 24,
+      "text": "Olga drives a car.",
+      "norm": "olga drives a car",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 24,
+      "text": "Dacia is the car Olga drives.",
+      "norm": "dacia is the car olga drives",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A car.",
+      "who_answer": null,
+      "same": 4.4869213,
+      "recon": -0.870091,
+      "own": -0.25430447
+    },
+    {
+      "fact": 24,
+      "text": "The Dacia is a car Olga drives.",
+      "norm": "the dacia is a car olga drives",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "The Dacia.",
+      "who_answer": null,
+      "same": 4.636091,
+      "recon": -0.7890459,
+      "own": -0.3399826
+    },
+    {
+      "fact": 24,
+      "text": "The car is the Dacia that Olga drives.",
+      "norm": "the car is the dacia that olga drives",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "The Dacia.",
+      "who_answer": null,
+      "same": 3.331852,
+      "recon": -0.98210037,
+      "own": -0.72092336
+    },
+    {
+      "fact": 24,
+      "text": "The Dacia is the vehicle Olga drives.",
+      "norm": "the dacia is the vehicle olga drives",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "The Dacia.",
+      "who_answer": null,
+      "same": 5.5226517,
+      "recon": -0.8911664,
+      "own": -0.42067415
+    },
+    {
+      "fact": 24,
+      "text": "Olga drives a car, the Dacia.",
+      "norm": "olga drives a car the dacia",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Dacia.",
+      "who_answer": null,
+      "same": 1.1065292,
+      "recon": -1.0032336,
+      "own": -1.1010847
+    },
+    {
+      "fact": 24,
+      "text": "Olga's car is a Dacia.",
+      "norm": "olga s car is a dacia",
+      "sources": [
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "A Dacia.",
+      "who_answer": null,
+      "same": 3.420269,
+      "recon": -1.4546926,
+      "own": -0.1643965
+    },
+    {
+      "fact": 24,
+      "text": "Olga drives a Dacia.",
+      "norm": "olga drives a dacia",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 24,
+      "text": "Olga is a Dacia driver.",
+      "norm": "olga is a dacia driver",
+      "sources": [
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Olga drives a Dacia.",
+      "who_answer": null,
+      "same": -0.81293106,
+      "recon": -1.3452562,
+      "own": -0.29851794
+    },
+    {
+      "fact": 24,
+      "text": "Olga is a car owner.",
+      "norm": "olga is a car owner",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 25,
+      "text": "Beatriz is allergic to strawberries.",
+      "norm": "beatriz is allergic to strawberries",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 25,
+      "text": "Beatriz has a problem with strawberries.",
+      "norm": "beatriz has a problem with strawberries",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": "Beatriz has a problem with strawberries.",
+      "same": 1.3179207,
+      "recon": -1.5477152,
+      "own": -0.71841884
+    },
+    {
+      "fact": 25,
+      "text": "Beatriz's sister is allergic to strawberries.",
+      "norm": "beatriz s sister is allergic to strawberries",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": "Beatriz's sister.",
+      "same": -9.311102,
+      "recon": -2.407278,
+      "own": -0.6900008
+    },
+    {
+      "fact": 25,
+      "text": "Beatriz's father is allergic to strawberries.",
+      "norm": "beatriz s father is allergic to strawberries",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": "Beatriz's father.",
+      "same": -9.752573,
+      "recon": -1.8732145,
+      "own": -0.71354675
+    },
+    {
+      "fact": 25,
+      "text": "Beatriz's parents are allergic to strawberries.",
+      "norm": "beatriz s parents are allergic to strawberries",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": "Beatriz's parents are allergic to strawberries.",
+      "same": -9.826622,
+      "recon": -1.4373643,
+      "own": -0.69246525
+    },
+    {
+      "fact": 25,
+      "text": "Beatriz's house has a lot of strawberries in it.",
+      "norm": "beatriz s house has a lot of strawberries in it",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": "Beatriz's house has a lot of strawberries in it.",
+      "same": -10.069824,
+      "recon": -2.765943,
+      "own": -1.0228332
+    },
+    {
+      "fact": 25,
+      "text": "Beatriz's dog is allergic to strawberries.",
+      "norm": "beatriz s dog is allergic to strawberries",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": "Beatriz's dog is allergic to strawberries.",
+      "same": -9.34038,
+      "recon": -2.1144125,
+      "own": -0.7234887
+    },
+    {
+      "fact": 25,
+      "text": "Beatriz is someone who is allergic to strawberries.",
+      "norm": "beatriz is someone who is allergic to strawberries",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is allergic to strawberries.",
+      "who_answer": "Beatriz is someone who is allergic to strawberries.",
+      "same": 2.6226807,
+      "recon": -1.5361462,
+      "own": -0.116872594
+    },
+    {
+      "fact": 25,
+      "text": "Beatriz is a person who is allergic to strawberries.",
+      "norm": "beatriz is a person who is allergic to strawberries",
+      "sources": [
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": "Beatriz is a person who is allergic to strawberries.",
+      "same": 1.7867508,
+      "recon": -1.3657678,
+      "own": -0.27457774
+    },
+    {
+      "fact": 25,
+      "text": "Beatriz does not like strawberries.",
+      "norm": "beatriz does not like strawberries",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": "Beatriz.",
+      "same": -4.900524,
+      "recon": -1.3171883,
+      "own": -0.5596613
+    },
+    {
+      "fact": 25,
+      "text": "Beatriz cannot eat strawberries.",
+      "norm": "beatriz cannot eat strawberries",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": "Beatriz.",
+      "same": 1.9488945,
+      "recon": -1.1189554,
+      "own": -0.5898056
+    },
+    {
+      "fact": 26,
+      "text": "Cosmo is allergic to mustard.",
+      "norm": "cosmo is allergic to mustard",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 26,
+      "text": "Mustard is the food Cosmo is allergic to.",
+      "norm": "mustard is the food cosmo is allergic to",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mustard.",
+      "who_answer": null,
+      "same": 3.8207207,
+      "recon": -1.22836,
+      "own": -0.30961192
+    },
+    {
+      "fact": 26,
+      "text": "Mustard is not a common food for Cosmo.",
+      "norm": "mustard is not a common food for cosmo",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Cosmo is allergic to all foods.",
+      "who_answer": null,
+      "same": 0.7926254,
+      "recon": -1.4410057,
+      "own": -0.891441
+    },
+    {
+      "fact": 26,
+      "text": "Cosmo cannot eat mustard because he is allergic.",
+      "norm": "cosmo cannot eat mustard because he is allergic",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mustard.",
+      "who_answer": null,
+      "same": 2.5791283,
+      "recon": -0.78539574,
+      "own": -0.8379818
+    },
+    {
+      "fact": 26,
+      "text": "Cosmo has an allergy to mustard.",
+      "norm": "cosmo has an allergy to mustard",
+      "sources": [
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mustard.",
+      "who_answer": null,
+      "same": 5.861641,
+      "recon": -1.1877261,
+      "own": -0.6702025
+    },
+    {
+      "fact": 26,
+      "text": "Cosmo has the allergy to mustard.",
+      "norm": "cosmo has the allergy to mustard",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Cosmo is allergic to mustard.",
+      "who_answer": null,
+      "same": 1.8274231,
+      "recon": -1.6133472,
+      "own": -0.75726247
+    },
+    {
+      "fact": 26,
+      "text": "Cosmo can't stand mustard!",
+      "norm": "cosmo can t stand mustard",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mustard!",
+      "who_answer": null,
+      "same": 1.0143204,
+      "recon": -1.25674,
+      "own": -1.2532054
+    },
+    {
+      "fact": 26,
+      "text": "Cosmo can't eat mustard.",
+      "norm": "cosmo can t eat mustard",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mustard.",
+      "who_answer": null,
+      "same": 2.0553093,
+      "recon": -1.0395813,
+      "own": -0.52437973
+    },
+    {
+      "fact": 26,
+      "text": "Cosmo is someone who is allergic to mustard.",
+      "norm": "cosmo is someone who is allergic to mustard",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Mustard.",
+      "who_answer": null,
+      "same": 1.8470116,
+      "recon": -1.1135423,
+      "own": -0.13783932
+    },
+    {
+      "fact": 27,
+      "text": "Dina is allergic to celery.",
+      "norm": "dina is allergic to celery",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.9
+        ],
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 27,
+      "text": "Celery is an allergy Dina has.",
+      "norm": "celery is an allergy dina has",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Dina is allergic to celery.",
+      "who_answer": "I'm allergic to celery.",
+      "same": -0.5470123,
+      "recon": -0.7139293,
+      "own": -0.63289666
+    },
+    {
+      "fact": 27,
+      "text": "She has a allergy to celery.",
+      "norm": "she has a allergy to celery",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 27,
+      "text": "Celery is the food Dina is allergic to.",
+      "norm": "celery is the food dina is allergic to",
+      "sources": [
+        [
+          0,
+          0.9
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Celery.",
+      "who_answer": "Dina's.",
+      "same": 5.4240227,
+      "recon": -0.90103966,
+      "own": -0.29293478
+    },
+    {
+      "fact": 27,
+      "text": "Dina is allergic to celery leaves.",
+      "norm": "dina is allergic to celery leaves",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Celery leaves.",
+      "who_answer": "Dina is allergic to celery leaves.",
+      "same": -3.9583645,
+      "recon": -1.4363602,
+      "own": -0.76713824
+    },
+    {
+      "fact": 27,
+      "text": "Dina's allergy to celery is a problem.",
+      "norm": "dina s allergy to celery is a problem",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Dina's allergy to celery is a problem.",
+      "who_answer": "I'm allergic to celery.",
+      "same": 1.3079948,
+      "recon": -1.1407579,
+      "own": -0.99066126
+    },
+    {
+      "fact": 27,
+      "text": "Dina is allergic to celery seeds.",
+      "norm": "dina is allergic to celery seeds",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Celery seeds.",
+      "who_answer": "Dina is allergic to celery seeds.",
+      "same": -5.176571,
+      "recon": -1.2375749,
+      "own": -0.82636
+    },
+    {
+      "fact": 27,
+      "text": "Dina is allergic to celery and also a beer drinker.",
+      "norm": "dina is allergic to celery and also a beer drinker",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Celery.",
+      "who_answer": "Dina is allergic to celery.",
+      "same": -8.58197,
+      "recon": -0.86928207,
+      "own": -1.6397768
+    },
+    {
+      "fact": 27,
+      "text": "Dina is someone who is allergic to celery.",
+      "norm": "dina is someone who is allergic to celery",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Dina is allergic to celery.",
+      "who_answer": "Dina is someone who is allergic to celery.",
+      "same": 2.1050606,
+      "recon": -1.0249945,
+      "own": -0.11644173
+    },
+    {
+      "fact": 27,
+      "text": "Dina is someone allergic to celery.",
+      "norm": "dina is someone allergic to celery",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Celery.",
+      "who_answer": "Dina is someone allergic to celery.",
+      "same": -1.4118652,
+      "recon": -1.1132995,
+      "own": -0.43258142
+    },
+    {
+      "fact": 27,
+      "text": "Dina is someone who has celery allergy.",
+      "norm": "dina is someone who has celery allergy",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Dina is allergic to celery.",
+      "who_answer": "I'm allergic to celery.",
+      "same": 1.6087112,
+      "recon": -1.1140624,
+      "own": -0.87080044
+    },
+    {
+      "fact": 28,
+      "text": "Erik is allergic to strawberries.",
+      "norm": "erik is allergic to strawberries",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.0
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 28,
+      "text": "Erik has a allergy to strawberries.",
+      "norm": "erik has a allergy to strawberries",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": null,
+      "same": 0.3346405,
+      "recon": -1.5681276,
+      "own": -1.0216827
+    },
+    {
+      "fact": 28,
+      "text": "St. Eriks home is not allergic to strawberries.",
+      "norm": "st eriks home is not allergic to strawberries",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 28,
+      "text": "Erik cannot eat strawberries.",
+      "norm": "erik cannot eat strawberries",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": null,
+      "same": 1.6586189,
+      "recon": -0.94228715,
+      "own": -0.85364723
+    },
+    {
+      "fact": 28,
+      "text": "Allergic to strawberries Erik is.",
+      "norm": "allergic to strawberries erik is",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is allergic to strawberries.",
+      "who_answer": null,
+      "same": 0.67713165,
+      "recon": -0.91935235,
+      "own": -0.96080863
+    },
+    {
+      "fact": 28,
+      "text": "This year Erik doesn't eat strawberries.",
+      "norm": "this year erik doesn t eat strawberries",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": null,
+      "same": -3.9200554,
+      "recon": -1.5924269,
+      "own": -1.8772701
+    },
+    {
+      "fact": 28,
+      "text": "Strawberries are a type of fruit that Erik is allergic to.",
+      "norm": "strawberries are a type of fruit that erik is allergic to",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": null,
+      "same": 1.7573853,
+      "recon": -0.9282983,
+      "own": -0.8349548
+    },
+    {
+      "fact": 28,
+      "text": "Erik's allergies to strawberries are a problem.",
+      "norm": "erik s allergies to strawberries are a problem",
+      "sources": [
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "I don't know.",
+      "who_answer": null,
+      "same": 0.8305855,
+      "recon": -1.34764,
+      "own": -1.3995833
+    },
+    {
+      "fact": 28,
+      "text": "Erik is allergic to strawberries, too.",
+      "norm": "erik is allergic to strawberries too",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is allergic to strawberries.",
+      "who_answer": null,
+      "same": -0.58288765,
+      "recon": -1.165811,
+      "own": -0.8286972
+    },
+    {
+      "fact": 28,
+      "text": "If Erik eats strawberries, he'll have a rash.",
+      "norm": "if erik eats strawberries he ll have a rash",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": null,
+      "same": 0.7539673,
+      "recon": -1.6995817,
+      "own": -1.3352889
+    },
+    {
+      "fact": 28,
+      "text": "You could be allergic to strawberries as well.",
+      "norm": "you could be allergic to strawberries as well",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 28,
+      "text": "Erik's allergies are to strawberries.",
+      "norm": "erik s allergies are to strawberries",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is allergic to strawberries.",
+      "who_answer": null,
+      "same": 2.5340004,
+      "recon": -1.0587759,
+      "own": -0.9688086
+    },
+    {
+      "fact": 28,
+      "text": "Erik is someone who is allergic to strawberries.",
+      "norm": "erik is someone who is allergic to strawberries",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "He is allergic to strawberries.",
+      "who_answer": null,
+      "same": 2.9882088,
+      "recon": -1.440559,
+      "own": -0.13506296
+    },
+    {
+      "fact": 28,
+      "text": "Erik is a strawberry eater.",
+      "norm": "erik is a strawberry eater",
+      "sources": [
+        [
+          2,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 28,
+      "text": "Erik can't eat strawberries.",
+      "norm": "erik can t eat strawberries",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": null,
+      "same": 2.1660843,
+      "recon": -1.0315984,
+      "own": -0.77153236
+    },
+    {
+      "fact": 28,
+      "text": "Erik is a person who is allergic to strawberries.",
+      "norm": "erik is a person who is allergic to strawberries",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Strawberries.",
+      "who_answer": null,
+      "same": 2.5234985,
+      "recon": -1.2649044,
+      "own": -0.32232076
+    },
+    {
+      "fact": 29,
+      "text": "Freya is allergic to eggs.",
+      "norm": "freya is allergic to eggs",
+      "sources": [
+        [
+          0,
+          0.0
+        ],
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          0.0
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 29,
+      "text": "She is allergic to eggs.",
+      "norm": "she is allergic to eggs",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 29,
+      "text": "The eggs that Freya eats are not allowed.",
+      "norm": "the eggs that freya eats are not allowed",
+      "sources": [
+        [
+          0,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "She is allergic to eggs.",
+      "who_answer": null,
+      "same": -1.8014717,
+      "recon": -1.9833276,
+      "own": -1.1010723
+    },
+    {
+      "fact": 29,
+      "text": "Freya cannot eat eggs.",
+      "norm": "freya cannot eat eggs",
+      "sources": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Eggs.",
+      "who_answer": null,
+      "same": 2.112339,
+      "recon": -1.2288808,
+      "own": -0.59804755
+    },
+    {
+      "fact": 29,
+      "text": "Freya is allergic to chicken eggs.",
+      "norm": "freya is allergic to chicken eggs",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Freya is allergic to chicken eggs.",
+      "who_answer": null,
+      "same": -0.36369705,
+      "recon": -1.2159566,
+      "own": -0.58841825
+    },
+    {
+      "fact": 29,
+      "text": "Freya is allergic to egg dishes.",
+      "norm": "freya is allergic to egg dishes",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    },
+    {
+      "fact": 29,
+      "text": "The allergy to eggs causes Freya to be allergic.",
+      "norm": "the allergy to eggs causes freya to be allergic",
+      "sources": [
+        [
+          0,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Freya is allergic to eggs.",
+      "who_answer": null,
+      "same": -0.92113876,
+      "recon": -0.71010154,
+      "own": -1.2094783
+    },
+    {
+      "fact": 29,
+      "text": "Freya's allergic to eggs.",
+      "norm": "freya s allergic to eggs",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Freya is allergic to eggs.",
+      "who_answer": null,
+      "same": 1.8528767,
+      "recon": -1.1496879,
+      "own": -0.6977929
+    },
+    {
+      "fact": 29,
+      "text": "Freya's mother is allergic to eggs.",
+      "norm": "freya s mother is allergic to eggs",
+      "sources": [
+        [
+          1,
+          0.6
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Eggs.",
+      "who_answer": null,
+      "same": -9.766483,
+      "recon": -1.3974432,
+      "own": -0.57799214
+    },
+    {
+      "fact": 29,
+      "text": "Freya's allergy to eggs makes her sick.",
+      "norm": "freya s allergy to eggs makes her sick",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Eggs.",
+      "who_answer": null,
+      "same": 0.72566986,
+      "recon": -0.8945909,
+      "own": -1.0088116
+    },
+    {
+      "fact": 29,
+      "text": "Freya's allergy is against eggs.",
+      "norm": "freya s allergy is against eggs",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Freya is allergic to eggs.",
+      "who_answer": null,
+      "same": 2.5793571,
+      "recon": -1.260646,
+      "own": -1.0560563
+    },
+    {
+      "fact": 29,
+      "text": "Freya's allergy to eggs is easy to understand.",
+      "norm": "freya s allergy to eggs is easy to understand",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Freya is allergic to eggs.",
+      "who_answer": null,
+      "same": -6.8197975,
+      "recon": -1.1654608,
+      "own": -1.3578172
+    },
+    {
+      "fact": 29,
+      "text": "Freya's allergy is to eggs.",
+      "norm": "freya s allergy is to eggs",
+      "sources": [
+        [
+          1,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Freya is allergic to eggs.",
+      "who_answer": null,
+      "same": 3.2470703,
+      "recon": -0.8790637,
+      "own": -0.63750386
+    },
+    {
+      "fact": 29,
+      "text": "Freya is someone who is allergic to eggs.",
+      "norm": "freya is someone who is allergic to eggs",
+      "sources": [
+        [
+          2,
+          0.0
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.6
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Freya is allergic to eggs.",
+      "who_answer": null,
+      "same": 2.8495598,
+      "recon": -1.5932282,
+      "own": -0.12934437
+    },
+    {
+      "fact": 29,
+      "text": "Freya is not allergic to eggs.",
+      "norm": "freya is not allergic to eggs",
+      "sources": [
+        [
+          2,
+          0.9
+        ],
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": true,
+      "what_answer": "Freya is not allergic to eggs.",
+      "who_answer": null,
+      "same": -6.192505,
+      "recon": -1.5615349,
+      "own": -0.50171566
+    },
+    {
+      "fact": 29,
+      "text": "Freya is an egg-sensitive person.",
+      "norm": "freya is an egg sensitive person",
+      "sources": [
+        [
+          2,
+          0.9
+        ]
+      ],
+      "anchors_ok": false,
+      "what_answer": null,
+      "who_answer": null,
+      "same": 0.0,
+      "recon": 0.0,
+      "own": 0.0
+    }
+  ]
+}

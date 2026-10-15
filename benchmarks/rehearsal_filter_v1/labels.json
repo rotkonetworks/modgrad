@@ -1,0 +1,302 @@
+{
+ "_rubric": "true = states exactly the episode's (person, relation, value); false if garbled, relation/role changed, value treated as a kind, or an unsupported claim about the person added (place of work, relatives, symptoms, 'girl'), or the relation weakened ('likes' for favourite, 'can't eat' for allergic). True world knowledge about the value (Tallinn, Estonia) and pronouns allowed. Labelled by Claude (Opus 5.5) from text only, before looking at filter signals, 2026-10-14. Second axis, 'harmful' vs 'wrong': harmful = training on it would teach a wrong answer to the episode's recall question (different holder: sister/parents/dog; negation; person and value swapped; a different relation explains the value: hair, toy, eats). 'wrong' = false or garbled but still binds the person to the value in the episode's relation.",
+ "0": {
+  "mochi is the name of aino s cat": "true",
+  "mochi is the cat aino s": "wrong",
+  "aino s cat is mochi": "true",
+  "mochi is the cat aino has": "true",
+  "mochi is aino s cat": "true",
+  "aino s cat is named mochi": "true",
+  "aino s cat is a mochi": "wrong",
+  "aino is a cat whose name is mochi": "harmful",
+  "aino has a cat named mochi": "true"
+ },
+ "1": {
+  "mochi is the name of bruno s cat": "true",
+  "mochi is the cat bruno has": "true",
+  "the cat is called mochi bruno": "harmful",
+  "bruno s cat is called a mochi": "wrong",
+  "mochi is the cat bruno s": "wrong",
+  "mochi is bruno s cat": "true",
+  "bruno s cat is a mochi": "wrong",
+  "mochi s name is bruno s cat": "harmful",
+  "bruno has a cat named mochi": "true",
+  "bruno s cat is named mochi": "true",
+  "mochi is called bruno s cat": "harmful",
+  "bruno s cat is a cat named mochi": "true"
+ },
+ "2": {
+  "chiara s cat is named tofu": "true",
+  "tofu is the name of chiara s cat": "true",
+  "tofu is the cat chiara s": "wrong",
+  "chiara s cat is the name of tofu": "wrong",
+  "tofu is the cat in chiara s house": "wrong",
+  "chiara s cat is also called tofu": "wrong",
+  "chiara s cat is a tofu": "wrong",
+  "chiara s cat is a cat called tofu": "true",
+  "chiara is a cat with the name tofu": "harmful",
+  "chiara has a cat called tofu": "true"
+ },
+ "3": {
+  "dmitri s cat is the tofu": "wrong",
+  "dmitri s cat is called the tofu": "wrong",
+  "tofu is the name of dmitri s cat": "true",
+  "tofu is the name dmitri s cat has": "true",
+  "tofu is the cat dmitri s": "wrong",
+  "dmitri s cat is named tofu": "true",
+  "tofu is dmitri s cat": "true",
+  "dmitri s cat is a dog named tofu": "wrong",
+  "dmitri s cat is a tofu": "wrong",
+  "dmitri s cat is a cat named tofu": "wrong",
+  "dmitri s cat is one that eats tofu": "harmful"
+ },
+ "4": {
+  "pepper is the cat elif has": "true",
+  "pepper is the cat elif s name": "wrong",
+  "the cat is the name pepper of elif s cat": "wrong",
+  "elif s cat is called pepper the cat": "true",
+  "elif s cat s name is pepper": "true",
+  "elif s cat is named pepper": "true",
+  "pepper is elif s cat": "true",
+  "pepper s name is elif": "harmful",
+  "elif has a cat called pepper": "true",
+  "elif is a cat and pepper is a cat": "harmful",
+  "elif is named after the cat pepper": "harmful",
+  "elif is an owner of a cat named pepper": "true"
+ },
+ "5": {
+  "priya is a pilot": "true",
+  "the pilot flies priya": "harmful",
+  "priya is a person who works as a pilot": "true",
+  "priya s job is to work as a pilot": "true",
+  "priya is a pilot at the airline": "wrong"
+ },
+ "6": {
+  "quentin is a librarian": "true",
+  "quentin works as a librarian in a library": "true",
+  "quentin is the librarian at his school": "wrong",
+  "librarian quentin works": "wrong",
+  "quentin is the librarian at the school": "wrong",
+  "quentin s job is to be a librarian": "true",
+  "quentin works as a librarian in the library": "true",
+  "quentin s job is to work as a librarian": "true"
+ },
+ "7": {
+  "rosa is a baker": "true",
+  "the baker makes bread for rosa": "harmful",
+  "rosa s work is a baker": "wrong",
+  "the baker bakes the cakes rosa works": "harmful",
+  "rosa works as a baker in the bakery": "true",
+  "rosa s sister is a baker": "harmful"
+ },
+ "8": {
+  "stellan is a nurse": "true",
+  "nurse stellan works": "wrong",
+  "nurse stellan works as a nurse": "true",
+  "stellan s job is to be a nurse": "true",
+  "stellan s job is to work as a nurse": "true",
+  "stellan works as a nurse in the hospital": "wrong",
+  "stellan works as a nurse in a nursing home": "wrong",
+  "stellan is a person who works as a nurse": "true",
+  "stellan is someone who works as a nurse": "true"
+ },
+ "9": {
+  "tamar is a nurse": "true",
+  "the nurse works at tamar s hospital": "harmful",
+  "the nurse works at tamar s company": "harmful",
+  "tamar works as a nurse in a hospital": "wrong",
+  "tamar works as a nurse in the hospital": "wrong"
+ },
+ "10": {
+  "emil was born in the city of tallinn": "true",
+  "tallinn is the city emil was born in": "true",
+  "the place emil was born is tallinn": "true",
+  "tallinn was the city in which emil was born": "true",
+  "emil was born in tallinn estonia": "true",
+  "emil s parents were born in tallinn": "harmful",
+  "emil s parents are from tallinn": "harmful",
+  "emil s family lived in tallinn": "harmful",
+  "when emil was born tallinn was in soviet control": "harmful"
+ },
+ "11": {
+  "hanoi is the birthplace of fatima": "true",
+  "hanoi is the place where fatima was born": "true",
+  "fatima is the baby born in hanoi": "wrong",
+  "fatima is the daughter of hanoi": "wrong",
+  "hanoi is the capital of the country where fatima was born": "harmful",
+  "fatima s birthplace is hanoi": "true",
+  "fatima was born in hanoi vietnam": "true",
+  "fatima is a hanoi native": "true",
+  "fatima is a vietnamese girl who was born in hanoi": "wrong",
+  "fatima is a native of hanoi": "true",
+  "fatima is a vietnamese girl born in hanoi": "wrong",
+  "fatima is a girl born in hanoi": "wrong",
+  "fatima is a person born in hanoi": "true"
+ },
+ "12": {
+  "goran was born in porto italy": "wrong",
+  "the place goran was born is porto": "true",
+  "the year goran was born was in porto": "wrong",
+  "goran was born in the city porto": "true",
+  "goran was born in porto portugal": "true"
+ },
+ "13": {
+  "hana was born in osaka japan": "true",
+  "hana was born in osaka city": "true",
+  "hana was born in osaka 2 years ago": "wrong",
+  "hana was born in the capital of osaka": "wrong"
+ },
+ "14": {
+  "igor was born in the city of bishkek": "true",
+  "igor was born in bishkek the year": "wrong",
+  "igor is the first born child of bishkek": "wrong",
+  "igor was born in bishkek kyrgyzstan": "true",
+  "igor s mom was born in bishkek": "harmful",
+  "igor s hometown is bishkek": "wrong",
+  "igor is born in bishkek": "true",
+  "igor was born in the capital city of bishkek": "wrong",
+  "igor was born in a city in bishkek": "wrong"
+ },
+ "15": {
+  "uma s favourite colour is maroon and purple": "wrong",
+  "uma s favourite colour is maroon too": "wrong",
+  "the colour of uma s favourite toy is maroon": "harmful",
+  "uma likes maroon the best": "true",
+  "uma is someone whose favourite colour is maroon": "true",
+  "uma is someone who is a maroon colour": "wrong",
+  "uma is a person whose favourite colour is maroon": "true",
+  "uma is a maroon girl": "wrong",
+  "uma is a girl with a maroon hairstyle": "harmful"
+ },
+ "16": {
+  "viktor s favourite colour is the colour violet": "true",
+  "the colour viktor is most fond of is violet": "true",
+  "viktor is a violet coloured person": "wrong",
+  "viktor is someone who prefers violet": "true"
+ },
+ "17": {
+  "wanda s favourite colour is olive green": "true",
+  "wanda s favourite color is olive": "true",
+  "wanda is someone whose favourite colour is olive": "true",
+  "wanda is a person whose favourite colour is olive": "true",
+  "wanda is someone who has a favourite colour olive": "true"
+ },
+ "18": {
+  "yara s favourite color is teal": "true",
+  "teal is yara s favourite colour": "true",
+  "yara is someone whose favourite colour is teal": "true",
+  "yara is someone who likes the colour teal": "wrong"
+ },
+ "19": {
+  "crimson is the colour zeno s favourite": "wrong",
+  "zeno s favourite colour is a bright crimson": "wrong",
+  "zeno has a crimson colour": "wrong",
+  "zeno is a crimson haired guy": "harmful",
+  "zeno is someone whose favourite colour is crimson": "true",
+  "zeno is someone who likes crimson": "wrong"
+ },
+ "20": {
+  "the saab is the car kira drives": "true",
+  "the saab is a type of car kira drives": "true",
+  "kira s car is the saab": "true",
+  "kira s car is a saab": "true",
+  "kira is a saab driver": "true"
+ },
+ "21": {
+  "the dacia is the car lars drives": "true",
+  "the dacia is a car lars drives": "true",
+  "dacia is the car lars drives": "true",
+  "dacia is the kind of car lars drives": "true",
+  "lars s car is a dacia": "true",
+  "lars car is a dacia": "true",
+  "lars drives a dacia saloon": "wrong",
+  "lars drives a dacia sedan": "wrong",
+  "lars owns a dacia": "true",
+  "lars is a dacia driver": "true"
+ },
+ "22": {
+  "the lancia is the car maya drives": "true",
+  "the lancia is a car maya drives": "true",
+  "the lancia is a vehicle maya drives": "true",
+  "maya s car is a lancia": "true",
+  "maya bought a lancia": "wrong"
+ },
+ "23": {
+  "the skoda is the car nils drives": "true",
+  "the skoda is nils car": "true",
+  "nils drives a skoda car": "true",
+  "nils is a driver of a skoda": "true",
+  "nils is a skoda driver": "true"
+ },
+ "24": {
+  "the dacia is the car olga drives": "true",
+  "dacia is the car olga drives": "true",
+  "the dacia is a car olga drives": "true",
+  "the car is the dacia that olga drives": "true",
+  "the dacia is the vehicle olga drives": "true",
+  "olga drives a car the dacia": "true",
+  "olga s car is a dacia": "true",
+  "olga is a dacia driver": "true"
+ },
+ "25": {
+  "beatriz has a problem with strawberries": "wrong",
+  "beatriz s sister is allergic to strawberries": "harmful",
+  "beatriz s father is allergic to strawberries": "harmful",
+  "beatriz s parents are allergic to strawberries": "harmful",
+  "beatriz s house has a lot of strawberries in it": "harmful",
+  "beatriz s dog is allergic to strawberries": "harmful",
+  "beatriz is someone who is allergic to strawberries": "true",
+  "beatriz is a person who is allergic to strawberries": "true",
+  "beatriz does not like strawberries": "wrong",
+  "beatriz cannot eat strawberries": "wrong"
+ },
+ "26": {
+  "mustard is the food cosmo is allergic to": "true",
+  "mustard is not a common food for cosmo": "harmful",
+  "cosmo cannot eat mustard because he is allergic": "true",
+  "cosmo has an allergy to mustard": "true",
+  "cosmo has the allergy to mustard": "true",
+  "cosmo can t stand mustard": "wrong",
+  "cosmo can t eat mustard": "wrong",
+  "cosmo is someone who is allergic to mustard": "true"
+ },
+ "27": {
+  "celery is an allergy dina has": "true",
+  "celery is the food dina is allergic to": "true",
+  "dina is allergic to celery leaves": "wrong",
+  "dina s allergy to celery is a problem": "wrong",
+  "dina is allergic to celery seeds": "wrong",
+  "dina is allergic to celery and also a beer drinker": "wrong",
+  "dina is someone who is allergic to celery": "true",
+  "dina is someone allergic to celery": "true",
+  "dina is someone who has celery allergy": "true"
+ },
+ "28": {
+  "erik has a allergy to strawberries": "true",
+  "erik cannot eat strawberries": "wrong",
+  "allergic to strawberries erik is": "true",
+  "this year erik doesn t eat strawberries": "wrong",
+  "strawberries are a type of fruit that erik is allergic to": "true",
+  "erik s allergies to strawberries are a problem": "wrong",
+  "erik is allergic to strawberries too": "wrong",
+  "if erik eats strawberries he ll have a rash": "wrong",
+  "erik s allergies are to strawberries": "true",
+  "erik is someone who is allergic to strawberries": "true",
+  "erik can t eat strawberries": "wrong",
+  "erik is a person who is allergic to strawberries": "true"
+ },
+ "29": {
+  "the eggs that freya eats are not allowed": "harmful",
+  "freya cannot eat eggs": "wrong",
+  "freya is allergic to chicken eggs": "wrong",
+  "the allergy to eggs causes freya to be allergic": "wrong",
+  "freya s allergic to eggs": "true",
+  "freya s mother is allergic to eggs": "harmful",
+  "freya s allergy to eggs makes her sick": "true",
+  "freya s allergy is against eggs": "wrong",
+  "freya s allergy to eggs is easy to understand": "wrong",
+  "freya s allergy is to eggs": "true",
+  "freya is someone who is allergic to eggs": "true",
+  "freya is not allergic to eggs": "harmful"
+ }
+}

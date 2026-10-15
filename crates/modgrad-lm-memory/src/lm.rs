@@ -185,6 +185,46 @@ impl FrozenLm {
         self.tok.decode(&out).unwrap_or_default().trim().to_string()
     }
 
+    /// Like [`Self::generate`] but sampling from the softmax at temperature
+    /// `temp` restricted to the smallest set of tokens with mass ≥ `top_p`
+    /// (nucleus). Deterministic for a given `seed`.
+    pub fn generate_sampled(&self, prompt: &[u32], inputs: &LmInputs, max_new: usize, stop: &[u32], temp: f32, top_p: f32, seed: u64) -> String {
+        assert!(inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none(), "residual reinstatement is not wired into generate yet");
+        let d = self.model.config.model_dim.get();
+        let mut rng = modgrad_compute::neuron::SimpleRng::new(seed);
+        let mut caches: Vec<LayerCache> = vec![LayerCache::default(); self.model.blocks.len()];
+        let toks: Vec<u32> = inputs.prefix.iter().chain(prompt).copied().collect();
+        let mut h = self.model.embed_seq(&toks);
+        let mut out: Vec<u32> = Vec::new();
+        for _ in 0..max_new {
+            for (i, blk) in self.model.blocks.iter().enumerate() {
+                let mem = inputs.kv.iter().find(|m| m.layer == i)
+                    .map(|m| MemKv { keys: &m.keys, values: &m.values, n: m.rows });
+                blk.forward_incremental(&mut h, &self.model.rope, &self.model.lambdas, &mut caches[i], mem);
+            }
+            let last = h.len() / d - 1;
+            let (logits, _) = self.model.logits_rows(&h, &[last]);
+            let mx = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let mut p: Vec<(usize, f32)> = logits.iter().enumerate().map(|(i, &l)| (i, ((l - mx) / temp.max(1e-4)).exp())).collect();
+            p.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let z: f32 = p.iter().map(|x| x.1).sum();
+            let mut cum = 0.0f32;
+            let mut keep = 0;
+            for (k, x) in p.iter().enumerate() { cum += x.1 / z; keep = k + 1; if cum >= top_p { break; } }
+            let zk: f32 = p[..keep].iter().map(|x| x.1).sum();
+            let mut r = rng.next_f32() * zk;
+            let mut next = p[0].0;
+            for x in &p[..keep] { if r < x.1 { next = x.0; break; } r -= x.1; }
+            let next = next as u32;
+            if stop.contains(&next) { break; }
+            out.push(next);
+            let text = self.tok.decode(&out).unwrap_or_default();
+            if text.contains('\n') { break; }
+            h = self.model.embed_seq(&[next]);
+        }
+        self.tok.decode(&out).unwrap_or_default().trim().to_string()
+    }
+
     /// Stream `toks` through the model in chunks of `chunk` rows, applying
     /// `policy` between chunks. Returns the per-layer caches.
     pub fn stream(&self, toks: &[u32], chunk: usize, policy: CachePolicy) -> Vec<LayerCache> {

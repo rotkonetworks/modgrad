@@ -14,12 +14,13 @@
 //! paraphrase usable 28/30, question usable 30/30, self-consistent 25/30
 //! (all 25 ask for the value). `rehearse()` with 3 greedy styles: only 1.10
 //! distinct usable paraphrases per fact; the styles mostly collapse to one
-//! pattern. Diversity needs sampling, not more greedy prompts.
+//! pattern. Diversity needs sampling, not more greedy prompts. Sampling plus
+//! the own-likelihood filter: see rehearse.rs and bin/rehearsal_filter_probe.
 
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family};
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::bench::fact_set_large;
-use modgrad_lm_memory::rehearse::rehearse;
+use modgrad_lm_memory::rehearse::{rehearse, rehearse_with, Sampling};
 use modgrad_lm_memory::{FrozenLm, LmInputs};
 
 const PARA: &str = "Rewrite each sentence in different words.
@@ -84,5 +85,12 @@ fn main() {
         eprintln!("rehearse: {} → {:?} | {:?}", f.statement, r.paraphrases, r.qas);
     }
     println!("rehearse(): {:.2} distinct usable paraphrases per fact (of 3 styles), {qas}/{n} self-checked QAs", paras as f32 / n as f32);
+    let mut sp = 0usize;
+    for (i, f) in facts.iter().enumerate() {
+        let r = rehearse_with(&lm, &f.statement, &Sampling { seed: i as u64, ..Sampling::default() });
+        sp += r.paraphrases.len();
+        if i < 6 { eprintln!("sampled: {} → {:?}", f.statement, r.paraphrases); }
+    }
+    println!("rehearse_with(default sampling + own-likelihood filter): {:.2} distinct paraphrases per fact", sp as f32 / n as f32);
     println!("{name}: {n} facts | paraphrase usable {p_ok}/{n} | question usable {q_ok}/{n} | self-consistent {q_cons}/{n} | consistent and asks for the value {q_right}/{n}");
 }
