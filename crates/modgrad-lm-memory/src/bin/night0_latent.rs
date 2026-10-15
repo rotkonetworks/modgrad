@@ -52,7 +52,17 @@
 //!   both gains far above seed noise and the control flat: the bank holds
 //!   specific facts, below threshold. The bank damages generic text, and `e`
 //!   rises equally on trained and control facts: the read adds a shift on
-//!   every token; the KL term, not the latent match, did the writing.
+//!   every token; the latent match didn't improve.
+//!   Gradient balance (NIGHT0_GRADNORM=1, 24 items, initial bank): bank
+//!   gradient norm at unit weight latent 0.072, KL 0.267 (ratio 0.27): the
+//!   latent term was on, at about a quarter of the KL's pull.
+//!
+//! EXPLORATORY run 1 (stated before running): NIGHT0_REPLAY=1,
+//! NIGHT0_W_LATENT=3 (gradients balanced), 1 seed. Counts as fixing the damage
+//! if calibration NLL drift is within ±0.05 nats and `e` on control facts no
+//! longer rises, while the cue/paraphrase gains stay within seed noise of
+//! +27/+14. Drift gone but gains gone → the frozen read can't be silent
+//! off-cue and recall on-cue; the next arm trains the null bias and Wq.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -128,7 +138,7 @@ fn calib_nll(lm: &FrozenLm, inp: &LmInputs) -> f32 {
 
 /// Mean latent error `e` on the paraphrase cue (teacher has the statement).
 fn latent_error(lm: &FrozenLm, ad: &MemoryAdapter, bank: &[f32], facts: &[Fact], cfg: &DistillConfig) -> f32 {
-    let e_cfg = DistillConfig { w_kl: 0.0, ..cfg.clone() };
+    let e_cfg = DistillConfig { w_latent: 1.0, w_kl: 0.0, ..cfg.clone() };
     let mut s = 0.0;
     for f in facts {
         let cue = lm.encode(&format!("Q: {}\nA:", f.question));
@@ -215,6 +225,20 @@ fn main() {
                 Item { input: student_input(&lm.model, L, &[], &toks), target: Arc::new(teacher(&lm.model, &[], &toks, &cfg.latent)) }
             }).collect();
             for k in 0..n_fact { let r = &rep[k % rep.len()]; items.push(Item { input: r.input.clone(), target: r.target.clone() }); }
+        }
+        if std::env::var("NIGHT0_GRADNORM").is_ok_and(|v| v == "1") {
+            // Size of each loss term's bank gradient at unit weight, on 24 items.
+            let norm = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            let (mut nl, mut nk) = (Vec::new(), Vec::new());
+            for it in items.iter().step_by((items.len() / 24).max(1)).take(24) {
+                let lat = DistillConfig { w_latent: 1.0, w_kl: 0.0, ..cfg.clone() };
+                let kl = DistillConfig { w_latent: 0.0, w_kl: 1.0, ..cfg.clone() };
+                nl.push(norm(&student_grads(&lm.model, &ad, &bank, &it.input, &it.target, &lat).2));
+                nk.push(norm(&student_grads(&lm.model, &ad, &bank, &it.input, &it.target, &kl).2));
+            }
+            let (ml, mk) = (mean_std(&nl).0, mean_std(&nk).0);
+            println!("bank gradient norm at unit weight: latent {ml:.3e}, KL {mk:.3e}, ratio latent/KL {:.4}", ml / mk);
+            return;
         }
         let (mut m1, mut m2) = (vec![0.0f32; bank.len()], vec![0.0f32; bank.len()]);
         let t1 = Instant::now();
