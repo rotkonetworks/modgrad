@@ -85,6 +85,16 @@ fn anchors(text: &str) -> Vec<String> {
         .filter(|w| w.len() >= 3 && !STOP.contains(&w.as_str())).collect()
 }
 
+/// The episode cut before its last content word ("Erik is allergic to"):
+/// a cue whose continuation is the episode's "what". Oracle-free.
+pub fn prefix_cue(episode: &str) -> Option<String> {
+    let last = anchors(episode).pop()?;
+    let low = episode.to_lowercase();
+    let at = low.rfind(&last)?;
+    let cue = episode[..at].trim_end();
+    (!cue.is_empty()).then(|| cue.to_string())
+}
+
 /// Generate rehearsal material for `episode`, with the oracle-free filters:
 /// - a paraphrase keeps the episode's first and last content words (who and
 ///   what) and differs from the episode;
@@ -156,6 +166,21 @@ pub fn rehearse_with(lm: &FrozenLm, episode: &str, cfg: &Sampling) -> Rehearsal 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Prefix cues (training input) never equal or contain the evaluation
+    /// question or the answer.
+    #[test]
+    fn prefix_cues_are_disjoint_from_evaluation() {
+        for rot in 0..3 {
+            for f in crate::bench::fact_set_large(rot) {
+                let c = prefix_cue(&f.statement).expect("cue");
+                assert!(f.statement.starts_with(&c));
+                assert!(!c.to_lowercase().contains(&f.answer.to_lowercase()), "{c}");
+                assert_ne!(c.to_lowercase(), f.question.to_lowercase());
+            }
+        }
+        assert_eq!(prefix_cue("Erik is allergic to strawberries.").as_deref(), Some("Erik is allergic to"));
+    }
 
     #[test]
     fn anchors_are_who_and_what() {

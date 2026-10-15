@@ -78,23 +78,37 @@ pub fn teacher(model: &GptModel, context: &[u32], cue: &[u32], latent: &LayerSta
     Target { cue_len: cue.len(), z, logp: log_softmax_rows(&logits, vocab) }
 }
 
-/// Student forward pass: `filler` then `cue`, the read over `bank` added
-/// after block `ad.layer`. Returns the loss and what backward needs.
+/// The student's frozen part: `filler` then `cue` through blocks
+/// `0..=layer` (the read comes after block `layer`). It doesn't depend on
+/// the bank, so it can be computed once and reused across steps.
+#[derive(Debug, Clone)]
+pub struct StudentInput { pub layer: usize, pub h: Vec<f32>, pub start: usize, pub len: usize }
+
+pub fn student_input(model: &GptModel, layer: usize, filler: &[u32], cue: &[u32]) -> StudentInput {
+    assert!(!cue.is_empty(), "empty cue");
+    let toks: Vec<u32> = filler.iter().chain(cue).copied().collect();
+    let segs = [Segment { start: 0, len: toks.len() }];
+    let mut h = model.embed_seq(&toks);
+    for blk in &model.blocks[..=layer] { blk.forward_seq(&mut h, &segs, &model.rope, &model.lambdas, None); }
+    StudentInput { layer, h, start: filler.len(), len: toks.len() }
+}
+
+/// Student forward pass from `inp`, the read over `bank` added after block
+/// `ad.layer`. Returns the loss and what backward needs.
 struct Pass { parts: LossParts, h: Vec<f32>, saved: Vec<BlockSaved>, dlogits: Vec<f32>, dz: Vec<f32>, rows: Vec<usize>,
               pm: crate::adapter::PreparedMemory, rc: crate::adapter::ReadCache, segs: [Segment; 1] }
 
-fn student_pass(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], filler: &[u32], cue: &[u32], target: &Target, cfg: &DistillConfig) -> Pass {
+fn student_pass(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> Pass {
     let (d, vocab) = (model.config.model_dim.get(), model.config.vocab_size.get());
     let nb = model.blocks.len();
     let at_lat = cfg.latent.layer;
     assert!(ad.layer < at_lat && at_lat < nb, "latent layer {at_lat} must be above the read (after block {}) and exist", ad.layer);
-    assert_eq!(cue.len(), target.cue_len, "cue doesn't match its target");
+    assert_eq!(inp.layer, ad.layer, "input computed for a different read layer");
+    assert_eq!(inp.len - inp.start, target.cue_len, "cue doesn't match its target");
     assert_eq!(ad.d, d);
-    let toks: Vec<u32> = filler.iter().chain(cue).copied().collect();
-    let segs = [Segment { start: 0, len: toks.len() }];
-    let start = filler.len();
-    let mut h = model.embed_seq(&toks);
-    for blk in &model.blocks[..=ad.layer] { blk.forward_seq(&mut h, &segs, &model.rope, &model.lambdas, None); }
+    let segs = [Segment { start: 0, len: inp.len }];
+    let start = inp.start;
+    let mut h = inp.h.clone();
     let pm = ad.prepare_rows(bank);
     let (delta, rc) = ad.forward(&h, &pm);
     for (x, dx) in h.iter_mut().zip(&delta) { *x += dx; }
@@ -104,9 +118,9 @@ fn student_pass(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], filler: &[u3
         model.blocks[li].forward_seq(&mut h, &segs, &model.rope, &model.lambdas, Some(&mut saved[li]));
         if li == at_lat { zs = standardise(&cfg.latent, &h[start * d..]); }
     }
-    let n_el = (cue.len() * d) as f32;
+    let n_el = (target.cue_len * d) as f32;
     let mut latent = 0.0f32;
-    let mut dz = vec![0.0f32; cue.len() * d];
+    let mut dz = vec![0.0f32; target.cue_len * d];
     for (i, (s, t)) in zs.iter().zip(&target.z).enumerate() {
         let e = s - t;
         latent += e * e;
@@ -114,7 +128,7 @@ fn student_pass(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], filler: &[u3
         dz[i] = cfg.w_latent * 2.0 * e * cfg.latent.inv_sd[i % d] / n_el;
     }
     latent *= cfg.w_latent / n_el;
-    let rows: Vec<usize> = (start..toks.len()).collect();
+    let rows: Vec<usize> = (start..inp.len).collect();
     let (logits, _) = model.logits_rows(&h, &rows);
     let logq = log_softmax_rows(&logits, vocab);
     let mut kl = 0.0f32;
@@ -132,16 +146,16 @@ fn student_pass(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], filler: &[u3
 }
 
 /// The student's loss on one cue (no gradients).
-pub fn student_loss(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], filler: &[u32], cue: &[u32], target: &Target, cfg: &DistillConfig) -> LossParts {
-    student_pass(model, ad, bank, filler, cue, target, cfg).parts
+pub fn student_loss(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> LossParts {
+    student_pass(model, ad, bank, inp, target, cfg).parts
 }
 
 /// The student's loss on one cue, the read's parameter gradients and the
 /// gradient w.r.t. `bank` (`[n × d]`, rows in the read's normalised space).
-pub fn student_grads(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], filler: &[u32], cue: &[u32], target: &Target, cfg: &DistillConfig) -> (LossParts, AdapterGrads, Vec<f32>) {
-    let p = student_pass(model, ad, bank, filler, cue, target, cfg);
+pub fn student_grads(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> (LossParts, AdapterGrads, Vec<f32>) {
+    let p = student_pass(model, ad, bank, inp, target, cfg);
     let d = model.config.model_dim.get();
-    let start = filler.len();
+    let start = inp.start;
     let mut dh = vec![0.0f32; p.h.len()];
     model.backward_logits_rows(&p.h, &p.rows, &p.dlogits, &mut dh);
     for li in (ad.layer + 1..model.blocks.len()).rev() {
@@ -177,10 +191,10 @@ mod tests {
 
     fn check(w_latent: f32, w_kl: f32, filler: &[u32]) {
         let (model, ad, bank, cfg, target) = setup(w_latent, w_kl);
-        let cue = [6u32, 5, 35];
-        let (parts, g, dbank) = student_grads(&model, &ad, &bank, filler, &cue, &target, &cfg);
+        let inp = student_input(&model, ad.layer, filler, &[6, 5, 35]);
+        let (parts, g, dbank) = student_grads(&model, &ad, &bank, &inp, &target, &cfg);
         assert!(parts.total() > 0.0);
-        let loss = |a: &MemoryAdapter, b: &[f32]| student_loss(&model, a, b, filler, &cue, &target, &cfg).total() as f64;
+        let loss = |a: &MemoryAdapter, b: &[f32]| student_loss(&model, a, b, &inp, &target, &cfg).total() as f64;
         let eps = 3e-3f32;
         let close = |fd: f64, an: f32, what: &str| assert!((fd - an as f64).abs() < 2e-2 * (fd.abs() + 1e-3) + 2e-4,
             "{what}: fd {fd} vs analytic {an} (w_latent {w_latent}, w_kl {w_kl}, filler {})", filler.len());
@@ -218,7 +232,8 @@ mod tests {
     fn student_with_the_episode_is_the_teacher() {
         let (model, mut ad, bank, cfg, target) = setup(1.0, 1.0);
         ad.wo.iter_mut().for_each(|w| *w = 0.0);
-        let parts = student_loss(&model, &ad, &bank, &[3, 14, 15, 9, 2], &[6, 5, 35], &target, &cfg);
+        let inp = student_input(&model, ad.layer, &[3, 14, 15, 9, 2], &[6, 5, 35]);
+        let parts = student_loss(&model, &ad, &bank, &inp, &target, &cfg);
         assert!(parts.latent < 1e-8 && parts.kl.abs() < 1e-6, "{parts:?}");
     }
 }

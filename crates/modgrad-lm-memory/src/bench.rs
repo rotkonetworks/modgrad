@@ -4,6 +4,7 @@
 
 use modgrad_compute::neuron::SimpleRng;
 
+#[derive(Debug, Clone)]
 pub struct Fact {
     /// What the agent is told.
     pub statement: String,
