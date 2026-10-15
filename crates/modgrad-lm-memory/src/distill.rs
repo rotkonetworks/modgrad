@@ -1,0 +1,224 @@
+//! Latent distillation (ctm-lm.md §11): the frozen model with an episode in
+//! context is the teacher; the same model plus a memory read over a learned
+//! bank, without the episode, is the student. On the rows of a cue the
+//! student matches the teacher's standardised hidden state at one layer
+//! (JEPA-shaped: predict the representation) and its next-token
+//! distribution (KL). Generated text is only ever an input here.
+//!
+//! Model-level code (`&GptModel` and token ids) so it runs on any Llama-family
+//! model, including the tiny test model.
+
+use modgrad_transformer::model::GptModel;
+use modgrad_transformer::seq::{BlockSaved, Segment};
+
+use crate::adapter::{AdapterGrads, MemoryAdapter};
+use crate::keys::LayerStats;
+
+/// What the student is scored on.
+#[derive(Debug, Clone)]
+pub struct DistillConfig {
+    /// Statistics of the layer whose output is matched (`latent.layer`, must
+    /// be above the read's layer). Matching is per-dimension standardised.
+    pub latent: LayerStats,
+    pub w_latent: f32,
+    pub w_kl: f32,
+}
+
+/// The teacher's view of one cue.
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub cue_len: usize,
+    /// Standardised hidden states at `latent.layer`, `[cue_len × d]`.
+    pub z: Vec<f32>,
+    /// Next-token log-probabilities, `[cue_len × vocab]`.
+    pub logp: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LossParts { pub latent: f32, pub kl: f32 }
+
+impl LossParts {
+    pub fn total(&self) -> f32 { self.latent + self.kl }
+}
+
+fn log_softmax_rows(logits: &[f32], vocab: usize) -> Vec<f32> {
+    let mut out = logits.to_vec();
+    for row in out.chunks_mut(vocab) {
+        let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let lse = m + row.iter().map(|x| (x - m).exp()).sum::<f32>().ln();
+        row.iter_mut().for_each(|x| *x -= lse);
+    }
+    out
+}
+
+fn standardise(stats: &LayerStats, rows: &[f32]) -> Vec<f32> {
+    let d = stats.mu.len();
+    let mut z = rows.to_vec();
+    for r in z.chunks_mut(d) {
+        for ((x, m), s) in r.iter_mut().zip(&stats.mu).zip(&stats.inv_sd) { *x = (*x - m) * s; }
+    }
+    z
+}
+
+/// The teacher: `context` then `cue`, the frozen model alone.
+pub fn teacher(model: &GptModel, context: &[u32], cue: &[u32], latent: &LayerStats) -> Target {
+    assert!(!cue.is_empty(), "empty cue");
+    let (d, vocab) = (model.config.model_dim.get(), model.config.vocab_size.get());
+    let toks: Vec<u32> = context.iter().chain(cue).copied().collect();
+    let segs = [Segment { start: 0, len: toks.len() }];
+    let at = context.len();
+    let mut h = model.embed_seq(&toks);
+    let mut z = Vec::new();
+    for (li, blk) in model.blocks.iter().enumerate() {
+        blk.forward_seq(&mut h, &segs, &model.rope, &model.lambdas, None);
+        if li == latent.layer { z = standardise(latent, &h[at * d..]); }
+    }
+    let rows: Vec<usize> = (at..toks.len()).collect();
+    let (logits, _) = model.logits_rows(&h, &rows);
+    Target { cue_len: cue.len(), z, logp: log_softmax_rows(&logits, vocab) }
+}
+
+/// Student forward pass: `filler` then `cue`, the read over `bank` added
+/// after block `ad.layer`. Returns the loss and what backward needs.
+struct Pass { parts: LossParts, h: Vec<f32>, saved: Vec<BlockSaved>, dlogits: Vec<f32>, dz: Vec<f32>, rows: Vec<usize>,
+              pm: crate::adapter::PreparedMemory, rc: crate::adapter::ReadCache, segs: [Segment; 1] }
+
+fn student_pass(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], filler: &[u32], cue: &[u32], target: &Target, cfg: &DistillConfig) -> Pass {
+    let (d, vocab) = (model.config.model_dim.get(), model.config.vocab_size.get());
+    let nb = model.blocks.len();
+    let at_lat = cfg.latent.layer;
+    assert!(ad.layer < at_lat && at_lat < nb, "latent layer {at_lat} must be above the read (after block {}) and exist", ad.layer);
+    assert_eq!(cue.len(), target.cue_len, "cue doesn't match its target");
+    assert_eq!(ad.d, d);
+    let toks: Vec<u32> = filler.iter().chain(cue).copied().collect();
+    let segs = [Segment { start: 0, len: toks.len() }];
+    let start = filler.len();
+    let mut h = model.embed_seq(&toks);
+    for blk in &model.blocks[..=ad.layer] { blk.forward_seq(&mut h, &segs, &model.rope, &model.lambdas, None); }
+    let pm = ad.prepare_rows(bank);
+    let (delta, rc) = ad.forward(&h, &pm);
+    for (x, dx) in h.iter_mut().zip(&delta) { *x += dx; }
+    let mut saved: Vec<BlockSaved> = vec![BlockSaved::default(); nb];
+    let mut zs = Vec::new();
+    for li in ad.layer + 1..nb {
+        model.blocks[li].forward_seq(&mut h, &segs, &model.rope, &model.lambdas, Some(&mut saved[li]));
+        if li == at_lat { zs = standardise(&cfg.latent, &h[start * d..]); }
+    }
+    let n_el = (cue.len() * d) as f32;
+    let mut latent = 0.0f32;
+    let mut dz = vec![0.0f32; cue.len() * d];
+    for (i, (s, t)) in zs.iter().zip(&target.z).enumerate() {
+        let e = s - t;
+        latent += e * e;
+        // d/dh of (z_s − z_t)²: z_s = (h − μ)·inv_sd.
+        dz[i] = cfg.w_latent * 2.0 * e * cfg.latent.inv_sd[i % d] / n_el;
+    }
+    latent *= cfg.w_latent / n_el;
+    let rows: Vec<usize> = (start..toks.len()).collect();
+    let (logits, _) = model.logits_rows(&h, &rows);
+    let logq = log_softmax_rows(&logits, vocab);
+    let mut kl = 0.0f32;
+    let mut dlogits = vec![0.0f32; logits.len()];
+    let nr = rows.len() as f32;
+    for ((lp, lq), dl) in target.logp.chunks(vocab).zip(logq.chunks(vocab)).zip(dlogits.chunks_mut(vocab)) {
+        for v in 0..vocab {
+            let p = lp[v].exp();
+            kl += p * (lp[v] - lq[v]);
+            dl[v] = cfg.w_kl * (lq[v].exp() - p) / nr;
+        }
+    }
+    kl *= cfg.w_kl / nr;
+    Pass { parts: LossParts { latent, kl }, h, saved, dlogits, dz, rows, pm, rc, segs }
+}
+
+/// The student's loss on one cue (no gradients).
+pub fn student_loss(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], filler: &[u32], cue: &[u32], target: &Target, cfg: &DistillConfig) -> LossParts {
+    student_pass(model, ad, bank, filler, cue, target, cfg).parts
+}
+
+/// The student's loss on one cue, the read's parameter gradients and the
+/// gradient w.r.t. `bank` (`[n × d]`, rows in the read's normalised space).
+pub fn student_grads(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], filler: &[u32], cue: &[u32], target: &Target, cfg: &DistillConfig) -> (LossParts, AdapterGrads, Vec<f32>) {
+    let p = student_pass(model, ad, bank, filler, cue, target, cfg);
+    let d = model.config.model_dim.get();
+    let start = filler.len();
+    let mut dh = vec![0.0f32; p.h.len()];
+    model.backward_logits_rows(&p.h, &p.rows, &p.dlogits, &mut dh);
+    for li in (ad.layer + 1..model.blocks.len()).rev() {
+        if li == cfg.latent.layer {
+            for (g, dzi) in dh[start * d..].iter_mut().zip(&p.dz) { *g += dzi; }
+        }
+        model.blocks[li].backward_seq_input(&mut dh, &p.saved[li], &p.segs, &model.rope, &model.lambdas);
+    }
+    let (g, dbank) = ad.backward_rows(&p.pm, &p.rc, &dh);
+    (p.parts, g, dbank)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapter::InNorm;
+    use modgrad_compute::neuron::SimpleRng;
+    use modgrad_transformer::seq::tiny_llama_model;
+
+    fn setup(w_latent: f32, w_kl: f32) -> (GptModel, MemoryAdapter, Vec<f32>, DistillConfig, Target) {
+        let model = tiny_llama_model(9);
+        let d = model.config.model_dim.get();
+        let mut ad = MemoryAdapter::random(0, InNorm::Rms { gamma: vec![1.0; d], eps: 1e-6 }, 2, 4, 3);
+        let mut rng = SimpleRng::new(17);
+        ad.wo.iter_mut().for_each(|w| *w = rng.next_normal() * 0.3);
+        let bank: Vec<f32> = (0..3 * d).map(|_| rng.next_normal()).collect();
+        let latent = LayerStats { layer: 1, mu: (0..d).map(|_| rng.next_normal() * 0.1).collect(),
+                                  inv_sd: (0..d).map(|_| 0.5 + rng.next_f32()).collect() };
+        let cfg = DistillConfig { latent, w_latent, w_kl };
+        let target = teacher(&model, &[3, 14, 15, 9, 2], &[6, 5, 35], &cfg.latent);
+        (model, ad, bank, cfg, target)
+    }
+
+    fn check(w_latent: f32, w_kl: f32, filler: &[u32]) {
+        let (model, ad, bank, cfg, target) = setup(w_latent, w_kl);
+        let cue = [6u32, 5, 35];
+        let (parts, g, dbank) = student_grads(&model, &ad, &bank, filler, &cue, &target, &cfg);
+        assert!(parts.total() > 0.0);
+        let loss = |a: &MemoryAdapter, b: &[f32]| student_loss(&model, a, b, filler, &cue, &target, &cfg).total() as f64;
+        let eps = 3e-3f32;
+        let close = |fd: f64, an: f32, what: &str| assert!((fd - an as f64).abs() < 2e-2 * (fd.abs() + 1e-3) + 2e-4,
+            "{what}: fd {fd} vs analytic {an} (w_latent {w_latent}, w_kl {w_kl}, filler {})", filler.len());
+        for i in (0..bank.len()).step_by(5) {
+            let (mut a, mut b) = (bank.clone(), bank.clone());
+            a[i] += eps;
+            b[i] -= eps;
+            close((loss(&ad, &a) - loss(&ad, &b)) / (2.0 * eps as f64), dbank[i], &format!("bank[{i}]"));
+        }
+        // Read parameters: directional derivatives along random directions
+        // (single small entries are below f32 finite-difference noise).
+        let mut rng = SimpleRng::new(23);
+        for (which, an) in [(0usize, &g.wq), (1, &g.wk), (2, &g.wv), (3, &g.wo), (4, &g.b)] {
+            let dir: Vec<f32> = (0..an.len()).map(|_| rng.next_normal()).collect();
+            let analytic: f32 = dir.iter().zip(an.iter()).map(|(a, b)| a * b).sum();
+            let (mut a1, mut a2) = (ad.clone(), ad.clone());
+            for i in 0..dir.len() { a1.params_mut()[which][i] += eps * dir[i]; a2.params_mut()[which][i] -= eps * dir[i]; }
+            close((loss(&a1, &bank) - loss(&a2, &bank)) / (2.0 * eps as f64), analytic, &format!("param {which} (directional)"));
+        }
+    }
+
+    /// Full chain: teacher target → latent + KL loss → blocks above the
+    /// read → read → bank rows and read parameters, by finite differences.
+    #[test]
+    fn full_chain_matches_finite_differences() {
+        check(1.0, 0.0, &[7, 8]);
+        check(0.0, 1.0, &[7, 8]);
+        check(1.0, 0.5, &[]);
+        check(1.0, 0.5, &[7, 8, 21, 40]);
+    }
+
+    /// With the episode as filler and an empty bank read, the student is the
+    /// teacher: zero loss.
+    #[test]
+    fn student_with_the_episode_is_the_teacher() {
+        let (model, mut ad, bank, cfg, target) = setup(1.0, 1.0);
+        ad.wo.iter_mut().for_each(|w| *w = 0.0);
+        let parts = student_loss(&model, &ad, &bank, &[3, 14, 15, 9, 2], &[6, 5, 35], &target, &cfg);
+        assert!(parts.latent < 1e-8 && parts.kl.abs() < 1e-6, "{parts:?}");
+    }
+}

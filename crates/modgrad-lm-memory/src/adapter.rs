@@ -143,6 +143,21 @@ impl MemoryAdapter {
         p
     }
 
+    /// Memory from rows already in the normalised space (a learned bank):
+    /// no `normalise`, so [`Self::backward_rows`]'s row gradient is the
+    /// gradient of the rows themselves.
+    pub fn prepare_rows(&self, rows: &[f32]) -> PreparedMemory {
+        assert_eq!(rows.len() % self.d, 0, "rows must be [n × d]");
+        let n = rows.len() / self.d;
+        let hr = self.heads * self.r;
+        let mut p = PreparedMemory { n, m: rows.to_vec(), k: Vec::with_capacity(n * hr), v: Vec::with_capacity(n * hr) };
+        for m in rows.chunks(self.d) {
+            p.k.extend(matvec(&self.wk, m, hr));
+            p.v.extend(matvec(&self.wv, m, hr));
+        }
+        p
+    }
+
     /// Δh for every row of `h` (`[T × d]`), and the cache for backward.
     pub fn forward(&self, h: &[f32], mem: &PreparedMemory) -> (Vec<f32>, ReadCache) {
         let (d, r, nh, n) = (self.d, self.r, self.heads, mem.n);
@@ -183,6 +198,30 @@ impl MemoryAdapter {
 
     /// Gradients of the parameters given `g = dL/dΔh` (`[T × d]`).
     pub fn backward(&self, mem: &PreparedMemory, cache: &ReadCache, g: &[f32]) -> AdapterGrads {
+        self.backward_kv(mem, cache, g).0
+    }
+
+    /// [`Self::backward`] plus the gradient w.r.t. the memory rows `mem.m`
+    /// (`[n × d]`, in the normalised space): `Wkᵀ dk_j + Wvᵀ dv_j`. For
+    /// memory from [`Self::prepare_rows`] that is the gradient of the bank.
+    pub fn backward_rows(&self, mem: &PreparedMemory, cache: &ReadCache, g: &[f32]) -> (AdapterGrads, Vec<f32>) {
+        let (gr, dk, dv) = self.backward_kv(mem, cache, g);
+        let (d, hr) = (self.d, self.heads * self.r);
+        let mut dm = vec![0.0f32; mem.n * d];
+        for j in 0..mem.n {
+            let row = &mut dm[j * d..(j + 1) * d];
+            for k in 0..hr {
+                let (ck, cv) = (dk[j * hr + k], dv[j * hr + k]);
+                if ck == 0.0 && cv == 0.0 { continue; }
+                let (wk, wv) = (&self.wk[k * d..(k + 1) * d], &self.wv[k * d..(k + 1) * d]);
+                for i in 0..d { row[i] += ck * wk[i] + cv * wv[i]; }
+            }
+        }
+        (gr, dm)
+    }
+
+    /// Parameter gradients and the gradients w.r.t. the memory keys/values.
+    fn backward_kv(&self, mem: &PreparedMemory, cache: &ReadCache, g: &[f32]) -> (AdapterGrads, Vec<f32>, Vec<f32>) {
         let (d, r, nh, n) = (self.d, self.r, self.heads, mem.n);
         let hr = nh * r;
         let scale = 1.0 / (r as f32).sqrt();
@@ -228,7 +267,7 @@ impl MemoryAdapter {
                 for i in 0..d { gr.wk[k * d + i] += ck * m[i]; gr.wv[k * d + i] += cv * m[i]; }
             }
         }
-        gr
+        (gr, dk, dv)
     }
 
     /// Attention weights `[T × heads × (1 + n)]` (null slot first), for diagnostics.
@@ -299,6 +338,34 @@ mod tests {
                     assert!((fd - analytic[i] as f64).abs() < 2e-3 * (1.0 + fd.abs()), "heads {heads} param {which}[{i}]: fd {fd} vs {}", analytic[i]);
                 }
             }
+        }
+    }
+
+    /// Finite differences on the bank rows of L = Σ w ⊙ Δh.
+    #[test]
+    fn row_gradient_matches_finite_differences() {
+        let (d, r, n) = (6usize, 3usize, 4usize);
+        let mut ad = MemoryAdapter::random(0, InNorm::Rms { gamma: vec![1.1; 6], eps: 1e-5 }, 2, r, 11);
+        let mut rng = modgrad_compute::neuron::SimpleRng::new(5);
+        ad.wo.iter_mut().for_each(|w| *w = rng.next_normal() * 0.5);
+        let h: Vec<f32> = (0..3 * d).map(|_| rng.next_normal()).collect();
+        let rows: Vec<f32> = (0..n * d).map(|_| rng.next_normal()).collect();
+        let w: Vec<f32> = (0..3 * d).map(|_| rng.next_normal()).collect();
+        let loss = |rows: &[f32]| -> f64 {
+            let (dh, _) = ad.forward(&h, &ad.prepare_rows(rows));
+            dh.iter().zip(&w).map(|(x, y)| (*x as f64) * (*y as f64)).sum()
+        };
+        let p = ad.prepare_rows(&rows);
+        let (_, cache) = ad.forward(&h, &p);
+        let (g, dm) = ad.backward_rows(&p, &cache, &w);
+        assert_eq!(g.wq, ad.backward(&p, &cache, &w).wq);
+        let eps = 1e-3f32;
+        for i in 0..rows.len() {
+            let (mut a, mut b) = (rows.clone(), rows.clone());
+            a[i] += eps;
+            b[i] -= eps;
+            let fd = (loss(&a) - loss(&b)) / (2.0 * eps as f64);
+            assert!((fd - dm[i] as f64).abs() < 2e-3 * (1.0 + fd.abs()), "row {i}: fd {fd} vs {}", dm[i]);
         }
     }
 
