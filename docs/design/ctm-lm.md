@@ -213,7 +213,9 @@ Rehearsal (`rehearse.rs`) is how a memory survives, not a training trick. Each n
 - paraphrases (sampled, for variety);
 - self-checked questions.
 
-The gate keeps only re-tellings that stay consistent with the scene, and replay keeps old memories intact. Every night is climb-high-sleep-low: small steps (B3: large updates on long recurrences collapse) plus replay (B4: no forgetting).
+The gate keeps only re-tellings that stay consistent with the scene, and replay keeps old memories intact.
+
+Measured 2026-10-14 (`bin/rehearsal_filter_probe`, 239 hand-labelled candidates): sampled re-tellings from 360M are only 55% true after the anchor check, and 14% would teach a wrong answer. 360M can't judge its own (yes/no AUROC 0.49); its own likelihood filters to 83% at 2.87 per fact; a 3B judge reaches AUROC 0.91. Training on re-tellings as targets therefore needs a judge. §11 avoids the problem instead. Every night is climb-high-sleep-low: small steps (B3: large updates on long recurrences collapse) plus replay (B4: no forgetting).
 
 ### 10.4 E7, revised success measure
 Next-day, memory-off evaluation, replacing verbatim recall:
@@ -226,3 +228,41 @@ Arms as in §9.6. The pre-registration is written when the E7 harness exists.
 
 ### 10.5 Persistence by default
 Slots and LTM hold by default. The write gate is initialised toward keep, and forgetting is a gated decision. Toy finding (`ctmlm_toy`): fixed-delay recall is learnable; variable delay sits at the prior when slots are rewritten every chunk.
+
+## 11. Memory as latent-state prediction (2026-10-14)
+
+A memory is the state the model was in, not the words it read. Remembering is getting back into that state from a cue; the words come out of the state. Training the memory is therefore JEPA-shaped: predict the representation, not the tokens.
+
+### 11.1 Teacher, student, cue
+| | Sees | Role |
+|---|---|---|
+| Teacher | frozen LM, the true episode in context, then the cue | target encoder; frozen, so the stop-gradient comes free and there is no collapse |
+| Student | frozen LM + semantic memory weights, neutral filler of random length (including none), then the cue | predictor; memory off for episodes |
+| Cue | an episode prefix cut before its last anchor ("Freya is allergic to"), or a model-written question | input only |
+
+Loss, at the cue rows: per-dimension standardised MSE between teacher and student hidden states at the index layer (the §10.1 standardisation, same calibration), plus KL between their next-token distributions. The teacher's cue rows attend to the episode; the student's attend to filler. Supplying the difference is the bank's job. The filler length is random and includes zero, because day-2 evaluation presents the cue alone; a fixed filler would teach "filler + cue → state" instead of "cue → state".
+- **Cues are prefixes and questions, never statements.** A teacher reading a false statement ("Freya is not allergic to eggs") represents the false statement even with the true episode in context.
+- **Question cues are kept only if the teacher's argmax at the answer position is the episode's last anchor** (the self-check of §10.3, 25/30 at 360M). Otherwise the KL target teaches the teacher's wrong answer.
+
+What this buys: generated text is never a target. A bad cue makes a useless pair (the teacher answers from the true episode); it can't write a false fact. The §10.3 judge problem goes away, and 360M can write its own cues.
+
+### 11.2 Surprise is latent prediction error
+`e(episode) = mean over cues of ‖std(h_teacher) − std(h_student)‖²`: how far the weights alone are from the state the episode puts the model in. It needs a stored episode to act as teacher, so it is a **night** signal; the day's write decision keeps NLL-relative surprise (§9.4).
+- **Night:** pick priority ∝ `e`. Consolidation is lowering `e`.
+- **Gate:** accept iff `e` on *held-out* cues drops, generic NLL drift < ε, and earlier nights' held-out `e` doesn't rise. That makes the gate oracle-free with no self-checked answers.
+- **Prediction:** after an accepted night, `e` on consolidated episodes falls, and so does slot write magnitude on them (§9.4).
+- **Open:** a day-time version, a forward predictor of the state at the next anchor from the prefix, compared with the state after reading it. It's a different object from `e`, and it would make latent error the single affect signal. Not part of the E7 pre-registration.
+
+### 11.3 Where the semantic weights live
+First version, buildable now: a learned bank of `M` rows read by a `MemoryAdapter` after block ℓ. It's the same read as §0e, but over trained rows instead of stored episode states. The bank is the semantic memory. LoRA stays the alternative once the weight gradients of §9.7 exist.
+- **Gradient path:** loss → `backward_seq_input` down to ℓ → `MemoryAdapter::backward`. Missing: the gradient into the rows, `Wkᵀ dk + Wvᵀ dv` (`backward` already computes `dk`/`dv`). The rows are stored already normalised, so `normalise` isn't on the path.
+- **Gradcheck:** finite differences on the rows, and on the full chain teacher-target → loss.
+
+### 11.4 E7 arms added
+- **(e)** latent + KL distillation on cues, with replay and the §11.2 gate;
+- **(e′)** KL only (separates the latent target from plain context distillation);
+- **(e″)** latent only.
+
+Compared with (c) and (d) of §9.6 on the §10.4 measures, plus **leakage**: yes/no probes on holder swaps and negations ("Is Freya's mother allergic to eggs?"), whose yes rate must not rise over the no-night arm.
+
+Expected: (e) ≥ (d) on re-telling and inference with lower leakage, and (e) ≥ (e′) on re-telling. If (e′) matches (e), the latent target adds nothing, and context distillation is enough.
