@@ -34,9 +34,25 @@
 //!   * CUE < 30 → DOESN'T WRITE.
 //!   Specificity: TRAINED − NONE on the untrained control (PARAPHRASE and
 //!   CUE) within ±10 points, else TEMPLATE PRIOR.
+//! - EXPLORATORY (added after seed 0 showed +0.94 nats calibration NLL drift;
+//!   not part of the pre-registration): NIGHT0_REPLAY=1 mixes in replay items,
+//!   the filler sentences with the frozen model itself as teacher (empty
+//!   context), so the bank learns to stay silent off-cue (§9.3 replay);
+//!   NIGHT0_W_LATENT / NIGHT0_W_KL override the loss weights.
 //! - Also reported: mean NLL drift on CALIBRATION with the bank on (TRAINED
 //!   vs NONE), and `e` (§11.2: latent error, KL off) on the PARAPHRASE cue for
 //!   trained and control facts, INIT vs TRAINED.
+//!
+//! RESULT 2026-10-15 (pre-registered run, 3 seeds, benchmarks/night0_latent):
+//!   PARAPHRASE: NONE 30.0, INIT 30.0, TRAINED 44.4, TEXT 93.3 → +14.4 (pooled std 1.4)
+//!   CUE:        NONE 30.0, INIT 33.3, TRAINED 60.0, TEXT 100.0 → +26.7 (pooled std 2.4)
+//!   control TRAINED − NONE: paraphrase +1.1, cue +0.0 → SPECIFIC
+//!   calibration NLL drift +0.77 ± 0.19 nats; e trained 0.733 → 0.863, control 0.746 → 0.885
+//!   → DOESN'T WRITE by the pre-registered thresholds (cue +26.7 < 30), with
+//!   both gains far above seed noise and the control flat: the bank holds
+//!   specific facts, below threshold. The bank damages generic text, and `e`
+//!   rises equally on trained and control facts: the read adds a shift on
+//!   every token; the KL term, not the latent match, did the writing.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -148,7 +164,9 @@ fn main() {
     let control: Vec<Fact> = all.iter().enumerate().filter(|(i, _)| (5..10).contains(&(i % 15))).map(|(_, f)| f.clone()).collect();
 
     let calib: Vec<f32> = CALIBRATION.iter().flat_map(|t| lm.token_hidden(&lm.encode(t), LATENT)).collect();
-    let cfg = DistillConfig { latent: LayerStats::from_rows(LATENT, &calib, d), w_latent: 1.0, w_kl: 1.0 };
+    let env_f = |k: &str, v: f32| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
+    let replay = std::env::var("NIGHT0_REPLAY").is_ok_and(|v| v == "1");
+    let cfg = DistillConfig { latent: LayerStats::from_rows(LATENT, &calib, d), w_latent: env_f("NIGHT0_W_LATENT", 1.0), w_kl: env_f("NIGHT0_W_KL", 1.0) };
     let ad = MemoryAdapter::from_heads(&lm.model, L, &HEADS, 0.0);
     let pool: Vec<f32> = DISTRACTORS[..15].iter()
         .flat_map(|t| lm.token_hidden(&lm.encode(t), L).chunks(d).flat_map(|r| ad.normalise(r)).collect::<Vec<_>>()).collect();
@@ -188,6 +206,15 @@ fn main() {
                 let ftoks = if k == 0 { Vec::new() } else { lm.encode(&format!("{}\n", fill.trim_end())) };
                 items.push(Item { input: student_input(&lm.model, L, &ftoks, &cue), target: c.1.clone() });
             }
+        }
+        if replay {
+            // As many replay items as fact items, so off-cue silence weighs as much as recall.
+            let n_fact = items.len();
+            let rep: Vec<Item> = fillers.iter().map(|t| {
+                let toks = lm.encode(t);
+                Item { input: student_input(&lm.model, L, &[], &toks), target: Arc::new(teacher(&lm.model, &[], &toks, &cfg.latent)) }
+            }).collect();
+            for k in 0..n_fact { let r = &rep[k % rep.len()]; items.push(Item { input: r.input.clone(), target: r.target.clone() }); }
         }
         let (mut m1, mut m2) = (vec![0.0f32; bank.len()], vec![0.0f32; bank.len()]);
         let t1 = Instant::now();
@@ -229,7 +256,7 @@ fn main() {
     let n = rows.len();
     let ctrl_para = mean_std(&col(4)).0 - base[4];
     let ctrl_cue = mean_std(&col(5)).0 - base[5];
-    println!("{name}, {} trained facts, {n} seeds, {steps} steps × {BATCH}, {n_cues} cues", trained.len());
+    println!("{name}, {} trained facts, {n} seeds, {steps} steps × {BATCH}, {n_cues} cues, w_latent {} w_kl {}, replay {replay}", trained.len(), cfg.w_latent, cfg.w_kl);
     println!("PARAPHRASE: NONE {:.1} INIT {:.1} TRAINED {:.1} TEXT {:.1} → gain {:+.1} (pooled std {:.1})",
         base[0] * 100.0, mean_std(&col(0)).0 * 100.0, mean_std(&col(2)).0 * 100.0, base[2] * 100.0, g_para * 100.0, s_para * 100.0);
     println!("CUE:        NONE {:.1} INIT {:.1} TRAINED {:.1} TEXT {:.1} → gain {:+.1} (pooled std {:.1})",

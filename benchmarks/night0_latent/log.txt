@@ -1,0 +1,50 @@
+LlmWeights (safetensors): loaded 290 tensors, 1308 MB host RAM
+hf_llama: safetensors → f32 in 0.8s
+cues: 46 kept over 30 facts (30 prefix cues pass the teacher check) in 175s
+  Aino's cat is called Mochi. → ["Aino's cat is called", "Q: What is Aino's cat's name?\nA:"]
+  Bruno's cat is called Mochi. → ["Bruno's cat is called", "Q: What is Bruno's cat's name?\nA:"]
+  Chiara's cat is called Tofu. → ["Chiara's cat is called", "Q: What is Chiara's cat's name?\nA:"]
+  Dmitri's cat is called Tofu. → ["Dmitri's cat is called", "Q: What is Dmitri's cat's name?\nA:"]
+NONE para 30.0 cue 30.0 | TEXT para 93.3 cue 100.0 | control NONE para 26.7 cue 20.0 | calib NLL 4.056
+seed 0 step 0: latent 0.813 kl 2.422 (1.01s/step)
+seed 0 step 50: latent 0.924 kl 2.053 (1.14s/step)
+seed 0 step 100: latent 0.795 kl 1.472 (1.13s/step)
+seed 0 step 150: latent 0.880 kl 1.189 (1.12s/step)
+seed 0 step 200: latent 0.967 kl 1.616 (1.12s/step)
+seed 0 step 250: latent 0.773 kl 1.068 (1.11s/step)
+seed 0 step 300: latent 1.003 kl 1.335 (1.10s/step)
+seed 0 step 350: latent 0.564 kl 0.753 (1.13s/step)
+seed 0 step 400: latent 0.831 kl 1.034 (1.14s/step)
+seed 0 step 450: latent 0.689 kl 0.730 (1.15s/step)
+seed 0 step 500: latent 0.918 kl 0.986 (1.17s/step)
+seed 0 step 550: latent 0.686 kl 0.629 (1.17s/step)
+seed 0 step 599: latent 0.968 kl 1.081 (1.16s/step)
+seed 0: INIT para 30.0 cue 33.3 | TRAINED para 43.3 cue 63.3 | control TRAINED para 23.3 cue 26.7 | NLL drift +0.9396 | e trained 0.734→0.858 control 0.746→0.877
+seed 1 step 0: latent 0.868 kl 2.458 (1.05s/step)
+seed 1 step 50: latent 0.917 kl 1.905 (1.02s/step)
+seed 1 step 100: latent 1.001 kl 2.058 (1.02s/step)
+seed 1 step 150: latent 0.748 kl 1.073 (1.02s/step)
+seed 1 step 200: latent 0.911 kl 1.309 (1.01s/step)
+seed 1 step 250: latent 0.952 kl 1.253 (1.05s/step)
+seed 1 step 300: latent 0.851 kl 1.017 (1.08s/step)
+seed 1 step 350: latent 0.739 kl 0.997 (1.11s/step)
+seed 1 step 400: latent 0.744 kl 0.794 (1.12s/step)
+seed 1 step 450: latent 0.793 kl 0.718 (1.14s/step)
+seed 1 step 500: latent 0.880 kl 0.888 (1.15s/step)
+seed 1 step 550: latent 0.998 kl 0.958 (1.15s/step)
+seed 1 step 599: latent 0.862 kl 0.777 (1.16s/step)
+seed 1: INIT para 30.0 cue 33.3 | TRAINED para 46.7 cue 56.7 | control TRAINED para 26.7 cue 16.7 | NLL drift +0.7973 | e trained 0.732→0.865 control 0.745→0.886
+seed 2 step 0: latent 0.912 kl 2.286 (0.97s/step)
+seed 2 step 50: latent 1.018 kl 2.351 (1.05s/step)
+seed 2 step 100: latent 0.708 kl 1.656 (1.06s/step)
+seed 2 step 150: latent 0.642 kl 1.094 (1.07s/step)
+seed 2 step 200: latent 1.134 kl 2.303 (1.14s/step)
+seed 2 step 250: latent 0.756 kl 0.997 (1.16s/step)
+seed 2 step 300: latent 0.852 kl 1.277 (1.17s/step)
+seed 2 step 350: latent 0.808 kl 0.856 (1.18s/step)
+seed 2 step 400: latent 0.789 kl 0.870 (1.19s/step)
+seed 2 step 450: latent 0.740 kl 0.765 (1.17s/step)
+seed 2 step 500: latent 0.894 kl 0.877 (1.16s/step)
+seed 2 step 550: latent 0.946 kl 1.040 (1.19s/step)
+seed 2 step 599: latent 0.781 kl 0.778 (1.18s/step)
+seed 2: INIT para 30.0 cue 33.3 | TRAINED para 43.3 cue 60.0 | control TRAINED para 33.3 cue 16.7 | NLL drift +0.5692 | e trained 0.734→0.867 control 0.746→0.891
