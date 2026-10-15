@@ -63,6 +63,12 @@
 //! longer rises, while the cue/paraphrase gains stay within seed noise of
 //! +27/+14. Drift gone but gains gone → the frozen read can't be silent
 //! off-cue and recall on-cue; the next arm trains the null bias and Wq.
+//! RESULT (1 seed): paraphrase INIT 30.0 → 40.0 (+10.0), cue 33.3 → 46.7
+//! (+13.3); control −3.3/−3.3; NLL drift +0.040 (fixed); e trained
+//! 0.734 → 0.698, control 0.746 → 0.715 (falls, but equally on both: not
+//! fact-specific). Drift fixed, gains halved (cue +13 vs +27, outside seed
+//! noise) → with a frozen read, silence off-cue and recall on-cue trade off.
+//! Next arm: train the null bias and Wq/Wk with the bank.
 
 use std::sync::Arc;
 use std::time::Instant;

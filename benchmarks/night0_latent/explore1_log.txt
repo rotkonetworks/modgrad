@@ -1,0 +1,22 @@
+LlmWeights (safetensors): loaded 290 tensors, 1308 MB host RAM
+hf_llama: safetensors → f32 in 0.9s
+cues: 46 kept over 30 facts (30 prefix cues pass the teacher check) in 161s
+  Aino's cat is called Mochi. → ["Aino's cat is called", "Q: What is Aino's cat's name?\nA:"]
+  Bruno's cat is called Mochi. → ["Bruno's cat is called", "Q: What is Bruno's cat's name?\nA:"]
+  Chiara's cat is called Tofu. → ["Chiara's cat is called", "Q: What is Chiara's cat's name?\nA:"]
+  Dmitri's cat is called Tofu. → ["Dmitri's cat is called", "Q: What is Dmitri's cat's name?\nA:"]
+NONE para 30.0 cue 30.0 | TEXT para 93.3 cue 100.0 | control NONE para 26.7 cue 20.0 | calib NLL 4.056
+seed 0 step 0: latent 1.640 kl 1.529 (0.96s/step)
+seed 0 step 50: latent 1.077 kl 0.901 (0.95s/step)
+seed 0 step 100: latent 1.849 kl 1.396 (0.95s/step)
+seed 0 step 150: latent 0.351 kl 0.240 (0.95s/step)
+seed 0 step 200: latent 1.682 kl 0.967 (0.95s/step)
+seed 0 step 250: latent 2.097 kl 1.752 (0.95s/step)
+seed 0 step 300: latent 1.581 kl 0.841 (0.95s/step)
+seed 0 step 350: latent 0.255 kl 0.160 (0.95s/step)
+seed 0 step 400: latent 0.675 kl 0.311 (0.95s/step)
+seed 0 step 450: latent 0.602 kl 0.436 (0.95s/step)
+seed 0 step 500: latent 1.706 kl 0.960 (0.95s/step)
+seed 0 step 550: latent 1.890 kl 0.891 (0.95s/step)
+seed 0 step 599: latent 1.468 kl 0.864 (0.95s/step)
+seed 0: INIT para 30.0 cue 33.3 | TRAINED para 40.0 cue 46.7 | control TRAINED para 23.3 cue 16.7 | NLL drift +0.0403 | e trained 0.734→0.698 control 0.746→0.715
