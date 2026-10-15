@@ -11,6 +11,7 @@ pub mod neurons;
 pub mod read;
 pub mod rehearse;
 pub mod distill;
+pub mod timeline;
 
 pub use agent::{Agent, AgentConfig, Manifest};
 pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};

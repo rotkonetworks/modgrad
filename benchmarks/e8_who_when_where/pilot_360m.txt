@@ -1,0 +1,14 @@
+E8 who/when/where, HuggingFaceTB/SmolLM2-360M, 3 worlds × 32 questions, chance 25%, recall top-4
+(6 days × 2 conversations, places ["at the office", "at the gym", "at the café", "at home"])
+                  Current        Previous            When           Where           Alias            Lure
+NONE           22.2 ± 9.6      38.9 ± 9.6       5.6 ± 9.6     50.0 ± 28.9     33.3 ± 14.4     25.0 ± 25.0
+AGENT         44.4 ± 25.5     55.6 ± 25.5       5.6 ± 9.6     50.0 ± 28.9     50.0 ± 25.0     58.3 ± 14.4
+STAMPED        22.2 ± 9.6     66.7 ± 16.7      66.7 ± 0.0      72.2 ± 9.6     50.0 ± 43.3     66.7 ± 14.4
+ALL           33.3 ± 16.7     61.1 ± 25.5     33.3 ± 16.7     50.0 ± 33.3     66.7 ± 14.4      50.0 ± 0.0
+ORACLE        38.9 ± 19.2     77.8 ± 25.5     100.0 ± 0.0     100.0 ± 0.0     100.0 ± 0.0      50.0 ± 0.0
+Current   INVALID: beyond this LM (ORACLE < 60)
+Previous  ORACLE − STAMPED +11.1 (pooled std 21.5) → not a target
+When      ORACLE − STAMPED +33.3 (pooled std 0.0) → IDENTITY-LAYER TARGET
+Where     INVALID: answerable without memory (NONE > 45)
+Alias     ORACLE − STAMPED +50.0 (pooled std 30.6) → not a target
+Lure      INVALID: beyond this LM (ORACLE < 60)

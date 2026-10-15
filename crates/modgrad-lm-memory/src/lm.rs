@@ -146,9 +146,10 @@ impl FrozenLm {
         segs.iter().map(|s| h[s.start * d..(s.start + s.len) * d].to_vec()).collect()
     }
 
-    /// K/V of `toks` (processed alone) at each of `layers`.
+    /// K/V of `toks` (processed alone) at each of `layers` (none for a
+    /// model without NoPE layers).
     pub fn capture_kv(&self, toks: &[u32], layers: &[NopeLayer]) -> Vec<LayerKv> {
-        let last = layers.iter().map(|l| l.index()).max().expect("at least one layer");
+        let Some(last) = layers.iter().map(|l| l.index()).max() else { return Vec::new() };
         let mut h = self.model.embed_seq(toks);
         let mut out = Vec::new();
         self.run(&mut h, &[Segment { start: 0, len: toks.len() }], last, &LmInputs::default(), layers, &mut out);

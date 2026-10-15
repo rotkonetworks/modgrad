@@ -268,3 +268,24 @@ Compared with (c) and (d) of §9.6 on the §10.4 measures, plus **leakage**: yes
 Expected: (e) ≥ (d) on re-telling and inference with lower leakage, and (e) ≥ (e′) on re-telling. If (e′) matches (e), the latent target adds nothing, and context distillation is enough.
 
 **Night-0 result (2026-10-15, `bin/night0_latent`, SmolLM2-360M, 30 facts, 64-row bank, frozen `from_heads` read at layer 22, bank only trained).** Pre-registered, 3 seeds: memory-off 4-way recall rose by +26.7 points on the trained cue (33 → 60) and +14.4 on the never-trained paraphrase question (30 → 44), with untrained control facts flat. That is below the pre-registered bar (30 / 15), so the verdict is DOESN'T WRITE, but the gains are far above seed noise (pooled std 2.4 / 1.4). The bank damaged generic text (+0.77 nats), and `e` rose on trained and control facts alike. Exploratory, 1 seed, with replay and balanced latent/KL gradients: the drift is fixed (+0.04) and `e` falls, but equally on control facts, and the gains halve (+13 / +10). With a frozen read, staying silent off-cue and recalling on-cue trade off. Next: train the read's null bias and Wq/Wk together with the bank.
+
+## 12. Who, when, where across conversations (2026-10-15)
+The memory the user cares about isn't isolated facts but a persistent who / when / where, updated in every conversation: the same person recognised across contexts (by name, alias, or told apart from a namesake), values that change (a new cat, a move), and when and where each thing was heard. Night-0's bank is the wrong home for this: it writes in hundreds of gradient steps and superposes facts in shared rows, so state that changes daily belongs in fast stores; the night consolidates only what stays stable.
+
+Time and place come from the environment (clock, channel, place), not inferred; the model infers only what's in the text.
+
+**E8 (`bin/e8_who_when_where`, `timeline.rs`):** 6 simulated days × 2 conversations at 4 places; per world 6 changed values (Current, Previous, When, Where), 4 aliases ("my sister" told on a later day, asked by name), 2 same-name pairs met at different places (Lure). Calibrated 4-way multiple choice. Floor on SmolLM2-360M, 8 worlds (v2, pre-registered; v1 pilot kept as `pilot_360m.txt`):
+
+| | Current | Previous | When | Where | Alias | Lure |
+|---|---|---|---|---|---|---|
+| AGENT (today) | 35 | 63 | 19 | 33 | 50 | 41 |
+| STAMPED | 42 | 50 | 69 | 67 | 34 | 66 |
+| ORACLE (all evidence) | 46 | 67 | 100 | 100 | 97 | 59 |
+| ORACLE-1 (resolved note) | 100 | 100 | 100 | 100 | 97 | 97 |
+| STAMPED evidence recall | 94 | 94 | 100 | 100 | 19 | 94 |
+
+- **The reader can't sort notes; the memory must.** Given both values (or both namesakes) the model picks wrongly half the time; given the one resolved note it's ~100%. Supersession and identity resolution have to happen in the store, before the read.
+- **Aliases are a retrieval failure:** the question names a person the fact doesn't, so retrieval finds both turns only 19% of the time.
+- **Stamps in text fix When/Where only partly:** with the evidence always retrieved, 4 notes with 4 stamps drop it from 100 to 67–69; again, fewer, resolved notes.
+
+Next: an identity layer in `modgrad-memory` (task-neutral): entities with stable ids, alias links, and per-entity episode links stamped with the environment's time and place; a read that hands over the latest (or asked-for) resolved note.
