@@ -115,18 +115,43 @@
 //! store still buys ~23 points on Current at 3B. Separate stamped notes
 //! (IDENTITY-LIST) are as good as or better than the combined note
 //! (Previous 96 vs 85).
+//!
+//! PRE-REGISTERED, IDENTITY+UPDATES (2026-10-16, before its first run):
+//! - Same agent as IDENTITY, plus an update judge at write time: for each
+//!   new episode, the judge model (SmolLM3-3B, `supersede::update_margin`,
+//!   threshold 2.0 fitted on calibration worlds 100–103 and cross-relation
+//!   pairs: AUROC 0.97, 3/100 false merges, 4/30 missed updates; 360M
+//!   can't judge, AUROC 0.45) decides whether it updates an earlier,
+//!   still-current episode about the same entity.
+//! - Read: `recall_current(question, asks_past(question))`: the entity's
+//!   current episodes, or the ones that were updated if the question asks
+//!   about the past; separate stamped notes in time order (IDENTITY-LIST's
+//!   format, the better one at 3B).
+//! - Same bar. Predictions: passes on both readers; Current ≥ 85 (3B) and
+//!   ≥ 80 (360M); missed car updates are the expected residue.
+//! - With the 360M reader the judge is still 3B (a bigger model at write
+//!   time than at read time); reported as such.
+//!
+//! RESULT IDENTITY+UPDATES (2026-10-16, 8 worlds): PASSES on both readers.
+//! 3B reader: 100 in every category (= ORACLE-1; agent 25–65). 360M reader
+//! (3B judge): Current 87.5, Previous 95.8, When / Where 100, Alias / Lure
+//! 96.9 (agent 19–63). Predictions held (Current ≥ 85 / ≥ 80). Caveats:
+//! templated text; the mention extractor and the past cue were written
+//! knowing E8's phrasing; the judge threshold comes from the same
+//! generator's calibration worlds; at most one changing fact per person.
 
 use std::path::PathBuf;
 
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family};
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::bench::CALIBRATION;
-use modgrad_lm_memory::timeline::{timeline, Timeline, DAYS, KINDS, PLACES};
+use modgrad_lm_memory::timeline::{timeline, Kind, Timeline, DAYS, KINDS, PLACES};
 use modgrad_lm_memory::mentions::LexicalMentions;
+use modgrad_lm_memory::supersede::{asks_past, LmUpdateJudge};
 use modgrad_lm_memory::{resolved_note, Agent, AgentConfig, FrozenLm, ReadPath, Recalled, TextRead};
 use modgrad_memory::episode::Stamp;
 
-const ARMS: [&str; 8] = ["NONE", "AGENT", "STAMPED", "ORACLE", "ORACLE-1", "ALL", "IDENTITY", "IDENTITY-LIST"];
+const ARMS: [&str; 9] = ["NONE", "AGENT", "STAMPED", "ORACLE", "ORACLE-1", "ALL", "IDENTITY", "IDENTITY-LIST", "IDENTITY+UPDATES"];
 const NONE: usize = 0;
 const AGENT: usize = 1;
 const STAMPED: usize = 2;
@@ -135,6 +160,7 @@ const ORACLE1: usize = 4;
 const ALL: usize = 5;
 const IDENTITY: usize = 6;
 const IDENTITY_LIST: usize = 7;
+const UPDATES: usize = 8;
 const K: usize = 4;
 
 fn config(key_layer: usize) -> AgentConfig {
@@ -176,12 +202,19 @@ fn main() {
         _ if faults => a == NONE || a == IDENTITY,
         NONE | ORACLE1 => true,
         _ if only.is_some() => only.as_ref().unwrap().iter().any(|x| x == ARMS[a]),
-        AGENT | STAMPED | IDENTITY | IDENTITY_LIST => !gate, ALL => all, _ => true,
+        AGENT | STAMPED | IDENTITY | IDENTITY_LIST | UPDATES => !gate, ALL => all, _ => true,
     };
     let snap = hf_cache_snapshot(&name).expect("snapshot");
     let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
     let model = load_hf_llama_family(&snap, 2048, None).unwrap();
     let lm = FrozenLm { model, tok, name: name.clone() };
+    let judge_name = std::env::var("E8_JUDGE_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM3-3B".into());
+    let judge_lm = (on(UPDATES) && judge_name != name).then(|| {
+        let snap = hf_cache_snapshot(&judge_name).expect("judge snapshot");
+        let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
+        FrozenLm { model: load_hf_llama_family(&snap, 2048, None).unwrap(), tok, name: judge_name.clone() }
+    });
+    let judge_lm: &FrozenLm = judge_lm.as_ref().unwrap_or(&lm);
     // The late-layer index key (ctm-lm.md §10.1): next-to-last block.
     let key_layer = lm.model.blocks.len() - 2;
 
@@ -189,6 +222,62 @@ fn main() {
     let mut acc = vec![vec![Vec::new(); KINDS.len()]; ARMS.len()];
     let mut recall = vec![vec![Vec::new(); KINDS.len()]; ARMS.len()];
     let mut acc_raw = vec![vec![Vec::new(); KINDS.len()]; ARMS.len()];
+    if flag("E8_JUDGE") {
+        // Calibration worlds + cross-relation pairs: the update judge's
+        // margin per pair class.
+        let mut pairs: Vec<(&str, String, String)> = Vec::new();
+        for w in 100..104 {
+            let t = timeline(w);
+            for q in t.questions.iter().filter(|q| matches!(q.kind, Kind::Current | Kind::Alias | Kind::Lure)) {
+                let (x, y) = (&t.turns[q.evidence[0]].text, &t.turns[q.evidence[1]].text);
+                let class = match q.kind { Kind::Current => "update", Kind::Alias => "alias", _ => "namesake" };
+                if !pairs.iter().any(|p| p.1 == *x && p.2 == *y) { pairs.push((class, x.clone(), y.clone())); }
+            }
+        }
+        let facts = ["{P}'s cat is called Pepper.", "{P} works as a dentist.", "{P} lives in Bergen.", "{P} drives a Saab.", "{P} plays the harp.",
+            "{P} was born in Hanoi.", "{P} is allergic to kiwi.", "{P} adopted a new cat called Nugget.", "{P} has moved to Quito.", "{P} has started a new job as a pilot."];
+        for p in ["Arvid", "Beatriz"] {
+            for i in 0..facts.len() { for j in i + 1..facts.len() {
+                let same = matches!((i, j), (0, 7) | (2, 8) | (1, 9));
+                pairs.push((if same { "update" } else { "different" }, facts[i].replace("{P}", p), facts[j].replace("{P}", p)));
+            }}
+        }
+        for (class, x, y) in &pairs {
+            println!("JUDGE {class} {:+.2} | {x} | {y}", modgrad_lm_memory::supersede::update_margin(&lm, x, y));
+        }
+        return;
+    }
+    if flag("E8_TOPIC") {
+        // Calibration worlds (never evaluated): similarity of the two
+        // episodes behind each update (same topic), alias (different
+        // topics: the introduction and the fact) and namesake pair.
+        for w in 100..104 {
+            let t = timeline(w);
+            let dir = PathBuf::from(format!("/tmp/claude-1000/e8-topic-w{w}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut a = Agent::open(&dir, &lm, config(key_layer)).unwrap();
+            let ids: Vec<_> = t.turns.iter().map(|x| a.observe(&x.text)).collect();
+            for q in t.questions.iter().filter(|q| matches!(q.kind, Kind::Current | Kind::Alias | Kind::Lure)) {
+                let (x, y) = (ids[q.evidence[0]], ids[q.evidence[1]]);
+                println!("TOPIC {:?} {:.3} | {} | {}", q.kind, a.similarity(x, y).unwrap(), a.text(x).unwrap(), a.text(y).unwrap());
+            }
+        }
+        // Same person, two different relations (E8 has none): must stay
+        // apart. Names and values not used above.
+        let dir = PathBuf::from("/tmp/claude-1000/e8-topic-cross");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut a = Agent::open(&dir, &lm, config(key_layer)).unwrap();
+        let facts = ["{P}'s cat is called Pepper.", "{P} works as a dentist.", "{P} lives in Bergen.", "{P} drives a Saab.", "{P} plays the harp.",
+            "{P} was born in Hanoi.", "{P} is allergic to kiwi.", "{P} adopted a new cat called Nugget.", "{P} has moved to Quito.", "{P} has started a new job as a pilot."];
+        for (n, p) in ["Arvid", "Beatriz", "Cosmo", "Dina"].iter().enumerate() {
+            let ids: Vec<_> = facts.iter().map(|f| a.observe(&f.replace("{P}", p))).collect();
+            for i in 0..facts.len() { for j in i + 1..facts.len() {
+                let same = matches!((i, j), (0, 7) | (2, 8) | (1, 9));
+                if n == 0 || !same { println!("CROSS {} {:.3} | {} | {}", if same { "same" } else { "diff" }, a.similarity(ids[i], ids[j]).unwrap(), a.text(ids[i]).unwrap(), a.text(ids[j]).unwrap()); }
+            }}
+        }
+        return;
+    }
     for w in 0..worlds {
         let t = timeline(w);
         let plain: Vec<String> = t.turns.iter().map(|x| x.text.clone()).collect();
@@ -202,10 +291,18 @@ fn main() {
                 (a, ids)
             })
         }).collect();
-        let identity = on(IDENTITY).then(|| {
+        let identity = (on(IDENTITY) || on(IDENTITY_LIST)).then(|| {
             let dir = PathBuf::from(format!("/tmp/claude-1000/e8-IDENTITY-w{w}"));
             let _ = std::fs::remove_dir_all(&dir);
             let mut a = Agent::open(&dir, &lm, config(key_layer)).unwrap().with_mentions(Box::new(LexicalMentions));
+            let ids: Vec<_> = t.turns.iter().map(|x| a.observe_at(&x.text, Stamp { time: x.session as u64, place: PLACES[x.place].into() })).collect();
+            (a, ids)
+        });
+        let updates = on(UPDATES).then(|| {
+            let dir = PathBuf::from(format!("/tmp/claude-1000/e8-UPDATES-w{w}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut a = Agent::open(&dir, &lm, config(key_layer)).unwrap().with_mentions(Box::new(LexicalMentions))
+                .with_judge(Box::new(LmUpdateJudge { lm: judge_lm, threshold: 2.0 }));
             let ids: Vec<_> = t.turns.iter().map(|x| a.observe_at(&x.text, Stamp { time: x.session as u64, place: PLACES[x.place].into() })).collect();
             (a, ids)
         });
@@ -219,7 +316,7 @@ fn main() {
             total[ki] += 1;
             let prior = scores(&lm, &[], &q.text, &q.candidates);
             right[NONE][ki] += (argmax(&prior) == 0) as usize;
-            for arm in [AGENT, STAMPED, ORACLE, ORACLE1, ALL, IDENTITY, IDENTITY_LIST] {
+            for arm in [AGENT, STAMPED, ORACLE, ORACLE1, ALL, IDENTITY, IDENTITY_LIST, UPDATES] {
                 if !on(arm) { continue; }
                 let notes: Vec<String> = match arm {
                     AGENT | STAMPED => {
@@ -236,6 +333,12 @@ fn main() {
                         if items.is_empty() { Vec::new() }
                         else if arm == IDENTITY { vec![resolved_note(&items)] }
                         else { got.iter().map(|e| { let st = a.stamp(*e).unwrap(); format!("On {}, {}: {}", DAYS[st.time as usize / 2], st.place, a.text(*e).unwrap()) }).collect() }
+                    }
+                    UPDATES => {
+                        let (a, ids) = updates.as_ref().unwrap();
+                        let got = a.recall_current(&q.text, asks_past(&q.text));
+                        found[arm][ki] += q.resolved.iter().all(|&e| got.contains(&ids[e])) as usize;
+                        got.iter().map(|e| { let st = a.stamp(*e).unwrap(); format!("On {}, {}: {}", DAYS[st.time as usize / 2], st.place, a.text(*e).unwrap()) }).collect()
                     }
                     ORACLE => q.evidence.iter().map(|&i| stamped[i].clone()).collect(),
                     ORACLE1 => q.resolved.iter().map(|&i| stamped[i].clone()).collect(),
@@ -282,7 +385,7 @@ fn main() {
             if on(ai) { row(format!("{} {tag}", ARMS[ai]), &table[ai]); }
         }
     }
-    for ai in [AGENT, STAMPED, IDENTITY] {
+    for ai in [AGENT, STAMPED, IDENTITY, UPDATES] {
         if on(ai) { row(format!("{} ev.recall", ARMS[ai]), &recall[ai]); }
     }
     for (ki, k) in KINDS.iter().enumerate() {
@@ -302,15 +405,16 @@ fn main() {
         }
         println!("{:9} {}", format!("{k:?}"), v.join("; "));
     }
-    if on(IDENTITY) {
+    for arm in [IDENTITY, UPDATES] {
+        if !on(arm) || !on(AGENT) { continue; }
         let mut pass = true;
         for (ki, k) in KINDS.iter().enumerate() {
-            let (a, o1, id) = (mean_std(&acc[AGENT][ki]).0, mean_std(&acc[ORACLE1][ki]).0, mean_std(&acc[IDENTITY][ki]).0);
+            let (a, o1, id) = (mean_std(&acc[AGENT][ki]).0, mean_std(&acc[ORACLE1][ki]).0, mean_std(&acc[arm][ki]).0);
             let closed = if o1 > a { (id - a) / (o1 - a) } else { 1.0 };
-            let ok = closed >= 0.5 && (*k != modgrad_lm_memory::timeline::Kind::Lure || id > 0.75);
+            let ok = closed >= 0.5 && (*k != Kind::Lure || id > 0.75);
             pass &= ok;
-            println!("IDENTITY {:9} {:.1} closes {:.0}% of AGENT→ORACLE-1 → {}", format!("{k:?}"), id * 100.0, closed * 100.0, if ok { "ok" } else { "MISS" });
+            println!("{} {:9} {:.1} closes {:.0}% of AGENT→ORACLE-1 → {}", ARMS[arm], format!("{k:?}"), id * 100.0, closed * 100.0, if ok { "ok" } else { "MISS" });
         }
-        println!("IDENTITY bar: {}", if pass { "PASSES" } else { "FAILS" });
+        println!("{} bar: {}", ARMS[arm], if pass { "PASSES" } else { "FAILS" });
     }
 }

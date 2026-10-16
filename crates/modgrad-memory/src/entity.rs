@@ -31,6 +31,12 @@ pub trait Mentions {
     fn extract(&self, text: &str) -> Vec<Mention>;
 }
 
+/// Decides whether a newer statement updates an older one (the same fact,
+/// a new value). Implementations may ask a model.
+pub trait UpdateJudge {
+    fn updates(&self, older: &str, newer: &str) -> bool;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct EntityId(pub u32);
 
@@ -48,7 +54,11 @@ pub fn normalise(s: &str) -> String {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct EntityIndex { entities: Vec<Entity> }
+pub struct EntityIndex {
+    entities: Vec<Entity>,
+    /// `(older, newer)`: `newer` updates `older`.
+    superseded: Vec<(EpisodeId, EpisodeId)>,
+}
 
 impl EntityIndex {
     pub fn new() -> Self { Self::default() }
@@ -93,6 +103,16 @@ impl EntityIndex {
             if !eps.contains(&episode) { eps.push(episode); }
         }
         linked
+    }
+
+    /// Record that `newer` updates `older`.
+    pub fn supersede(&mut self, older: EpisodeId, newer: EpisodeId) {
+        if older != newer && !self.superseded.contains(&(older, newer)) { self.superseded.push((older, newer)); }
+    }
+
+    /// The episode that updates `ep`, if any (the latest such).
+    pub fn superseded_by(&self, ep: EpisodeId) -> Option<EpisodeId> {
+        self.superseded.iter().rev().find(|(o, _)| *o == ep).map(|(_, n)| *n)
     }
 
     /// Entities named in `mentions` that are already known (aliases
@@ -143,6 +163,15 @@ mod tests {
         assert_ne!(aino, lars);
         assert_eq!(ix.resolve(&[name("my boss")]), vec![lars]);
         assert_eq!(ix.get(aino).unwrap().episodes, vec![ep(0), ep(1)]);
+    }
+
+    #[test]
+    fn supersession_is_recorded() {
+        let mut ix = EntityIndex::new();
+        ix.supersede(ep(0), ep(3));
+        ix.supersede(ep(0), ep(3));
+        assert_eq!(ix.superseded_by(ep(0)), Some(ep(3)));
+        assert_eq!(ix.superseded_by(ep(3)), None);
     }
 
     #[test]

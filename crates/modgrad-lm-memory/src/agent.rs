@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use modgrad_memory::entity::{EntityIndex, Mentions};
+use modgrad_memory::entity::{EntityIndex, Mentions, UpdateJudge};
 use modgrad_memory::episode::{Affect, Cue, EpisodeId, EpisodeStore, Precision, Stamp, StoreConfig};
 use modgrad_mouth::facet::LmFacetEncoder;
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,7 @@ pub struct Agent<'a> {
     /// Who each episode is about (empty unless a mention extractor is set).
     entities: EntityIndex,
     mentions: Option<Box<dyn Mentions + 'a>>,
+    judge: Option<Box<dyn UpdateJudge + 'a>>,
     dir: PathBuf,
     session: u32,
 }
@@ -110,11 +111,15 @@ impl<'a> Agent<'a> {
             Ok(s) => serde_json::from_str(&s).map_err(|e| e.to_string())?,
             Err(_) => EntityIndex::new(),
         };
-        Ok(Agent { lm, enc, cfg, store, texts, kv, tok, tok_center, entities, mentions: None, dir: dir.to_path_buf(), session })
+        Ok(Agent { lm, enc, cfg, store, texts, kv, tok, tok_center, entities, mentions: None, judge: None, dir: dir.to_path_buf(), session })
     }
 
     /// Link every observed episode to the entities `m` finds in it.
     pub fn with_mentions(mut self, m: Box<dyn Mentions + 'a>) -> Self { self.mentions = Some(m); self }
+
+    /// Ask `j`, for each new episode, whether it updates an earlier
+    /// still-current episode about one of the same entities.
+    pub fn with_judge(mut self, j: Box<dyn UpdateJudge + 'a>) -> Self { self.judge = Some(j); self }
 
     pub fn entities(&self) -> &EntityIndex { &self.entities }
 
@@ -145,7 +150,19 @@ impl<'a> Agent<'a> {
         self.tok.insert(id_key(id), tok);
         if let Some(m) = &self.mentions {
             let found = m.extract(text);
-            self.entities.observe(id, &found);
+            let linked = self.entities.observe(id, &found);
+            if let Some(j) = &self.judge {
+                let mut earlier: Vec<EpisodeId> = Vec::new();
+                for e in &linked {
+                    for ep in &self.entities.get(*e).unwrap().episodes {
+                        if *ep != id && !earlier.contains(ep) && self.store.get(*ep).is_some() && self.entities.superseded_by(*ep).is_none() { earlier.push(*ep); }
+                    }
+                }
+                for ep in earlier {
+                    let old = self.texts.get(&id_key(ep)).cloned().unwrap_or_default();
+                    if j.updates(&old, text) { self.entities.supersede(ep, id); }
+                }
+            }
         }
         id
     }
@@ -219,6 +236,34 @@ impl<'a> Agent<'a> {
         if quoted.len() == 1 { eps = quoted; }
         eps.sort_by_key(|e| { let ep = self.store.get(*e).unwrap(); (ep.stamp.as_ref().map(|s| s.time), ep.at) });
         eps
+    }
+
+    /// How alike two stored episodes are: late interaction both ways,
+    /// averaged. Tokens shared by both texts verbatim (names, mostly) are
+    /// skipped, so what's left compares what is said, not who it's about.
+    pub fn similarity(&self, a: EpisodeId, b: EpisodeId) -> Option<f32> {
+        let d = self.tok_center.len();
+        let (ka, kb) = (self.tok.get(&id_key(a))?, self.tok.get(&id_key(b))?);
+        let (ta, tb) = (self.lm.encode(self.text(a)?), self.lm.encode(self.text(b)?));
+        let one_way = |kq: &[f32], tq: &[u32], ks: &[f32], ts: &[u32]| -> f32 {
+            let rows: Vec<&[f32]> = kq.chunks(d).zip(tq).filter(|(_, t)| !ts.contains(t)).map(|(r, _)| r).collect();
+            if rows.is_empty() { return 1.0; }
+            rows.iter().map(|qr| ks.chunks(d).map(|sr| qr.iter().zip(sr).map(|(x, y)| x * y).sum::<f32>())
+                .fold(f32::NEG_INFINITY, f32::max)).sum::<f32>() / rows.len() as f32
+        };
+        Some(0.5 * (one_way(ka, &ta, kb, &tb) + one_way(kb, &tb, ka, &ta)))
+    }
+
+    /// [`recall_about`](Self::recall_about), then keep only what is
+    /// current: episodes no later episode in the set updates. With `past`,
+    /// keep instead the ones that were updated (what the value was before);
+    /// if nothing was, everything. A single quoted episode is kept as is.
+    pub fn recall_current(&self, query: &str, past: bool) -> Vec<EpisodeId> {
+        let eps = self.recall_about(query);
+        if eps.len() <= 1 { return eps; }
+        let updated = |e: &EpisodeId| self.entities.superseded_by(*e).is_some_and(|n| eps.contains(&n));
+        let keep: Vec<EpisodeId> = eps.iter().copied().filter(|e| updated(e) == past).collect();
+        if keep.is_empty() { eps } else { keep }
     }
 
     pub fn text(&self, id: EpisodeId) -> Option<&str> { self.texts.get(&id_key(id)).map(String::as_str) }
