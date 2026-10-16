@@ -207,10 +207,15 @@ fn later_session(rng: &mut SimpleRng, s: usize, n_sessions: usize) -> usize {
 /// World `w`: 12 people drawn from `NAMES`, 32 questions. Worlds are
 /// independent runs (separate agents), so they may reuse names.
 pub fn timeline(w: usize) -> Timeline {
-    let mut rng = SimpleRng::new(0x7E11_0000 + w as u64);
-    let mut names: Vec<String> = NAMES.iter().map(|s| s.to_string()).collect();
-    shuffle(&mut rng, &mut names);
-    build(rng, names, &Vocab { relations: RELATIONS, fixed: FIXED, aliases: ALIASES, filler: DISTRACTORS })
+    let rng = SimpleRng::new(0x7E11_0000 + w as u64);
+    // Names are drawn after the place schedule, as in the original
+    // generator: every E8 number was measured on these exact worlds.
+    let mut names = |rng: &mut SimpleRng| {
+        let mut n: Vec<String> = NAMES.iter().map(|s| s.to_string()).collect();
+        shuffle(rng, &mut n);
+        n
+    };
+    build(rng, &mut names, &Vocab { relations: RELATIONS, fixed: FIXED, aliases: ALIASES, filler: DISTRACTORS })
 }
 
 /// A training world: the same structure as [`timeline`] with none of its
@@ -222,7 +227,7 @@ pub fn training_timeline(w: usize) -> Timeline {
         let n = synthetic_name(&mut rng);
         if !names.contains(&n) { names.push(n); }
     }
-    build(rng, names, &Vocab { relations: TRAIN_RELATIONS, fixed: TRAIN_FIXED, aliases: TRAIN_ALIASES, filler: TRAIN_FILLER })
+    build(rng, &mut |_| names.clone(), &Vocab { relations: TRAIN_RELATIONS, fixed: TRAIN_FIXED, aliases: TRAIN_ALIASES, filler: TRAIN_FILLER })
 }
 
 /// A held-out world: E8's structure, none of its (or training's, or E10's)
@@ -231,10 +236,11 @@ pub fn heldout_timeline(w: usize) -> Timeline {
     let mut rng = SimpleRng::new(0x4E1D_0000 + w as u64);
     let mut names: Vec<String> = HELDOUT_NAMES.iter().map(|s| s.to_string()).collect();
     shuffle(&mut rng, &mut names);
-    build(rng, names, &Vocab { relations: HELDOUT_RELATIONS, fixed: HELDOUT_FIXED, aliases: HELDOUT_ALIASES, filler: HELDOUT_FILLER })
+    build(rng, &mut |_| names.clone(), &Vocab { relations: HELDOUT_RELATIONS, fixed: HELDOUT_FIXED, aliases: HELDOUT_ALIASES, filler: HELDOUT_FILLER })
 }
 
-fn build(mut rng: SimpleRng, names: Vec<String>, v: &Vocab) -> Timeline {
+/// `names` is called once, after the place schedule is drawn.
+fn build(mut rng: SimpleRng, names: &mut dyn FnMut(&mut SimpleRng) -> Vec<String>, v: &Vocab) -> Timeline {
     let n_sessions = DAYS.len() * SESSIONS_PER_DAY;
     // Every place hosts the same number of conversations, and a day's two
     // conversations are at two different places.
@@ -243,7 +249,7 @@ fn build(mut rng: SimpleRng, names: Vec<String>, v: &Vocab) -> Timeline {
         shuffle(&mut rng, &mut p);
         if p.chunks(SESSIONS_PER_DAY).all(|d| d.iter().enumerate().all(|(i, x)| !d[..i].contains(x))) { break p; }
     };
-    let mut names = names.into_iter();
+    let mut names = names(&mut rng).into_iter();
 
     // (session, text) events; questions refer to events by index until the
     // turns are laid out.
@@ -391,6 +397,18 @@ mod tests {
             let shared: Vec<String> = words(&t).intersection(&eval).filter(|x| !allowed.contains(&x.as_str())).cloned().collect();
             assert!(shared.is_empty(), "training world {w} shares {shared:?}");
         }
+    }
+
+    /// E8's dev worlds are pinned: the numbers in ctm-lm.md §12 were
+    /// measured on exactly these (a refactor once reordered the draws).
+    #[test]
+    fn e8_world_0_is_pinned() {
+        let t = timeline(0);
+        assert_eq!(t.turns[39].text, "Ines has started a new job as a baker.");
+        assert_eq!((DAYS[t.turns[39].day], PLACES[t.turns[39].place]), ("Saturday", "at the office"));
+        let lure = t.questions.iter().find(|q| q.kind == Kind::Lure).unwrap();
+        assert_eq!(lure.text, "Think of the Dario you see at the gym. Which city was Dario born in?");
+        assert_eq!(lure.candidates, ["Porto", "Quito", "Bishkek", "Lisbon"]);
     }
 
     #[test]

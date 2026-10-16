@@ -48,6 +48,12 @@
 //! training metric; READS ITS MOMENTS and DRIFT are the verdicts. Whether
 //! moments carry anything text can't is E10's question (an unoptimised,
 //! behavioural test).
+//!
+//! NOTE (2026-10-17): this run's evaluation worlds came from a generator
+//! refactor that reordered the random draws (names before places), so they
+//! are E8-structured worlds but not E8's recorded worlds 0–7. Every arm here
+//! (TEXT-1 included) ran on the same worlds, so its comparisons stand; the
+//! generator is restored and pinned (`e8_world_0_is_pinned`).
 
 use std::sync::Arc;
 use std::time::Instant;
