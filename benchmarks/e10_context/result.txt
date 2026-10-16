@@ -1,0 +1,6 @@
+E10 context, HuggingFaceTB/SmolLM2-360M, 8 worlds, 3 seeds (calibrated %, raw in brackets)
+Pronoun   NONE 23 | TEXT-1 48 [44] | TEXT-CONV 69 [75] | UNTRAINED-1 46 [25] | MOMENT-1 48±2 [26]
+Ellipsis  NONE 19 | TEXT-1 22 [19] | TEXT-CONV 44 [34] | UNTRAINED-1 25 [19] | MOMENT-1 21±5 [19]
+Pronoun: MOMENT-1 − TEXT-1 +0.0 (seed std 2.1) → no
+Ellipsis: INVALID (TEXT-CONV < 60)
+MOMENTS CARRY CONTEXT: NO

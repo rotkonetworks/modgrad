@@ -23,6 +23,13 @@
 //!   chance on Ellipsis; MOMENT-1 carries Ellipsis better than Pronoun;
 //!   overall PARTIAL. If NO, moments as stored here carry nothing a note
 //!   doesn't, and the case for them rests on compression alone.
+//!
+//! RESULT (2026-10-17, 3 seeds): MOMENTS CARRY CONTEXT: NO. Pronoun (valid,
+//! TEXT-CONV 69): TEXT-1 48, UNTRAINED-1 46, MOMENT-1 48 ± 2 (+0.0).
+//! Ellipsis INVALID: even the whole conversation as text is 44, beyond
+//! 360M. Prediction (PARTIAL) wrong. The context that makes "She has taken
+//! up judo" Ansel's is in the conversation (69) but not in what this read
+//! takes from the turn's layer-22 states (48 = the bare text).
 
 use std::sync::Arc;
 

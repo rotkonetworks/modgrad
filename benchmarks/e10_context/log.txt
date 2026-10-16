@@ -1,0 +1,45 @@
+LlmWeights (safetensors): loaded 290 tensors, 1308 MB host RAM
+hf_llama: safetensors → f32 in 0.9s
+fixed: NONE raw [0.22916667, 0.1875] TEXT-1 [0.47916666, 0.21875] TEXT-CONV [0.6875, 0.4375] UNTRAINED-1 [0.45833334, 0.25]
+seed 0 step 0: latent 0.376 kl 0.825
+seed 0 step 50: latent 0.313 kl 0.386
+seed 0 step 100: latent 0.305 kl 0.469
+seed 0 step 150: latent 0.305 kl 0.336
+seed 0 step 200: latent 0.308 kl 0.366
+seed 0 step 250: latent 0.256 kl 0.246
+seed 0 step 300: latent 0.245 kl 0.222
+seed 0 step 350: latent 0.246 kl 0.195
+seed 0 step 400: latent 0.234 kl 0.186
+seed 0 step 450: latent 0.243 kl 0.254
+seed 0 step 500: latent 0.220 kl 0.225
+seed 0 step 550: latent 0.253 kl 0.182
+seed 0 step 599: latent 0.237 kl 0.183
+seed 0: MOMENT-1 [0.5, 0.25]
+seed 1 step 0: latent 0.423 kl 0.859
+seed 1 step 50: latent 0.359 kl 0.654
+seed 1 step 100: latent 0.304 kl 0.387
+seed 1 step 150: latent 0.276 kl 0.289
+seed 1 step 200: latent 0.284 kl 0.440
+seed 1 step 250: latent 0.275 kl 0.256
+seed 1 step 300: latent 0.273 kl 0.224
+seed 1 step 350: latent 0.267 kl 0.254
+seed 1 step 400: latent 0.249 kl 0.237
+seed 1 step 450: latent 0.278 kl 0.277
+seed 1 step 500: latent 0.240 kl 0.191
+seed 1 step 550: latent 0.232 kl 0.149
+seed 1 step 599: latent 0.228 kl 0.198
+seed 1: MOMENT-1 [0.47916666, 0.15625]
+seed 2 step 0: latent 0.442 kl 0.816
+seed 2 step 50: latent 0.299 kl 0.470
+seed 2 step 100: latent 0.308 kl 0.357
+seed 2 step 150: latent 0.332 kl 0.397
+seed 2 step 200: latent 0.271 kl 0.241
+seed 2 step 250: latent 0.300 kl 0.336
+seed 2 step 300: latent 0.241 kl 0.174
+seed 2 step 350: latent 0.263 kl 0.361
+seed 2 step 400: latent 0.259 kl 0.224
+seed 2 step 450: latent 0.253 kl 0.188
+seed 2 step 500: latent 0.215 kl 0.197
+seed 2 step 550: latent 0.211 kl 0.143
+seed 2 step 599: latent 0.234 kl 0.156
+seed 2: MOMENT-1 [0.45833334, 0.21875]
