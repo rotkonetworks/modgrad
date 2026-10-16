@@ -94,6 +94,27 @@
 //! whichever value sits nearest the question, labels or not. Who / where
 //! hold (Where, Alias, Lure 94–100 raw). Two values in one note don't work
 //! at 360M; the memory has to hand over one.
+//!
+//! v4 (2026-10-16): the null-question score is removed; the primary score
+//! is the v2 calibration (no-notes prior) again, raw reported beside it.
+//! E8_ARMS=NONE,ORACLE,… runs a subset (NONE and ORACLE-1 always run).
+//!
+//! PRE-REGISTERED, SmolLM3-3B (2026-10-16, before its run; same code as the
+//! 360M identity run except oldest-first notes and the quote rule): does a
+//! bigger reader sort two values itself? Same bar. Prediction: ORACLE
+//! (both notes) Current rises above 70, and IDENTITY passes the bar; if
+//! ORACLE Current stays below 60, supersession belongs in the store at
+//! every size we run, not only 360M.
+//!
+//! RESULT 3B (2026-10-16, 8 worlds): ORACLE Current 77 (> 70, as
+//! predicted); the IDENTITY bar still FAILS on Current (75, closes 29%; the
+//! agent is already at 65), passes everything else: Previous 85, When /
+//! Where / Alias / Lure 100 (agent 27 / 25 / 41 / 38). Capacity explains
+//! most of 360M's conflict failure (both notes: Current 46 → 77, Previous
+//! 67 → 96), but the one resolved note is still 100, so resolving in the
+//! store still buys ~23 points on Current at 3B. Separate stamped notes
+//! (IDENTITY-LIST) are as good as or better than the combined note
+//! (Previous 96 vs 85).
 
 use std::path::PathBuf;
 
@@ -125,10 +146,6 @@ fn config(key_layer: usize) -> AgentConfig {
     }
 }
 
-/// Content-free question for calibration (contextual calibration, Zhao et
-/// al. 2021).
-const NULL_Q: &str = "N/A";
-
 fn scores(lm: &FrozenLm, notes: &[String], question: &str, cands: &[String]) -> Vec<f32> {
     let prompt = lm.encode(&format!("Q: {question}\nA:"));
     let conts: Vec<Vec<u32>> = cands.iter().map(|c| lm.encode(&format!(" {c}"))).collect();
@@ -154,8 +171,11 @@ fn main() {
     if flag("E8_DUMP") { dump(&timeline(0)); return; }
     let worlds: usize = std::env::var("E8_WORLDS").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
     let (gate, all, faults) = (flag("E8_GATE"), flag("E8_ALL"), flag("E8_FAULTS"));
+    let only: Option<Vec<String>> = std::env::var("E8_ARMS").ok().map(|s| s.split(',').map(str::to_string).collect());
     let on = |a: usize| match a {
         _ if faults => a == NONE || a == IDENTITY,
+        NONE | ORACLE1 => true,
+        _ if only.is_some() => only.as_ref().unwrap().iter().any(|x| x == ARMS[a]),
         AGENT | STAMPED | IDENTITY | IDENTITY_LIST => !gate, ALL => all, _ => true,
     };
     let snap = hf_cache_snapshot(&name).expect("snapshot");
@@ -169,7 +189,6 @@ fn main() {
     let mut acc = vec![vec![Vec::new(); KINDS.len()]; ARMS.len()];
     let mut recall = vec![vec![Vec::new(); KINDS.len()]; ARMS.len()];
     let mut acc_raw = vec![vec![Vec::new(); KINDS.len()]; ARMS.len()];
-    let mut acc_v2 = vec![vec![Vec::new(); KINDS.len()]; ARMS.len()];
     for w in 0..worlds {
         let t = timeline(w);
         let plain: Vec<String> = t.turns.iter().map(|x| x.text.clone()).collect();
@@ -193,7 +212,6 @@ fn main() {
         let label = |s: &Stamp| format!("on {}, {}", DAYS[s.time as usize / 2], s.place);
         let mut right = vec![[0usize; 6]; ARMS.len()];
         let mut right_raw = vec![[0usize; 6]; ARMS.len()];
-        let mut right_v2 = vec![[0usize; 6]; ARMS.len()];
         let mut found = vec![[0usize; 6]; ARMS.len()];
         let mut total = [0usize; 6];
         for q in &t.questions {
@@ -224,16 +242,13 @@ fn main() {
                     _ => stamped.clone(),
                 };
                 let s = scores(&lm, &notes, &q.text, &q.candidates);
-                let null = scores(&lm, &notes, NULL_Q, &q.candidates);
-                let v2: Vec<f32> = s.iter().zip(&prior).map(|(a, b)| a - b).collect();
-                let cal: Vec<f32> = s.iter().zip(&null).map(|(a, b)| a - b).collect();
+                let cal: Vec<f32> = s.iter().zip(&prior).map(|(a, b)| a - b).collect();
                 right[arm][ki] += (argmax(&cal) == 0) as usize;
                 right_raw[arm][ki] += (argmax(&s) == 0) as usize;
-                right_v2[arm][ki] += (argmax(&v2) == 0) as usize;
                 if faults && arm == IDENTITY && argmax(&cal) != 0 {
                     println!("FAULT w{w} {:?}: {}\n  notes: {:?}", q.kind, q.text, notes);
                     for (i, c) in q.candidates.iter().enumerate() {
-                        println!("  {}{c:14} raw {:6.2} null {:6.2} cal {:+6.2} | prior {:6.2}", if i == 0 { "*" } else { " " }, s[i], null[i], cal[i], prior[i]);
+                        println!("  {}{c:14} raw {:6.2} prior {:6.2} cal {:+6.2}", if i == 0 { "*" } else { " " }, s[i], prior[i], cal[i]);
                     }
                 }
             }
@@ -243,13 +258,12 @@ fn main() {
             for ki in 0..KINDS.len() {
                 acc[ai][ki].push(right[ai][ki] as f32 / total[ki] as f32);
                 acc_raw[ai][ki].push(right_raw[ai][ki] as f32 / total[ki] as f32);
-                acc_v2[ai][ki].push(right_v2[ai][ki] as f32 / total[ki] as f32);
                 recall[ai][ki].push(found[ai][ki] as f32 / total[ki] as f32);
             }
         }
     }
 
-    println!("E8 v3 who/when/where, {name}, {worlds} worlds × 32 questions, chance 25%, scored calibrated against the notes with a null question, recall top-{K}");
+    println!("E8 v4 who/when/where, {name}, {worlds} worlds × 32 questions, chance 25%, calibrated scoring (no-notes prior), recall top-{K}");
     println!("({} days × 2 conversations, places {:?})", DAYS.len(), PLACES);
     print!("{:16}", "");
     for k in KINDS { print!("{:>14}", format!("{k:?}")); }
@@ -263,7 +277,7 @@ fn main() {
         if !on(ai) { continue; }
         row(if ai == NONE { "NONE (raw)".into() } else { a.to_string() }, &acc[ai]);
     }
-    for (tag, table) in [("raw", &acc_raw), ("v2-cal", &acc_v2)] {
+    for (tag, table) in [("raw", &acc_raw)] {
         for ai in 1..ARMS.len() {
             if on(ai) { row(format!("{} {tag}", ARMS[ai]), &table[ai]); }
         }

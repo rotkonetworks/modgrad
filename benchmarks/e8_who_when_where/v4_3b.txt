@@ -1,0 +1,32 @@
+E8 v4 who/when/where, HuggingFaceTB/SmolLM3-3B, 8 worlds × 32 questions, chance 25%, calibrated scoring (no-notes prior), recall top-4
+(6 days × 2 conversations, places ["at the office", "at the gym", "at the café", "at home"])
+                       Current      Previous          When         Where         Alias          Lure
+NONE (raw)         16.7 ± 17.8   29.2 ± 11.8   27.1 ± 12.4   18.8 ± 18.8   21.9 ± 16.0   21.9 ± 16.0
+AGENT              64.6 ± 10.7   64.6 ± 18.8   27.1 ± 19.8   25.0 ± 12.6   40.6 ± 26.5   37.5 ± 26.7
+STAMPED            75.0 ± 12.6   33.3 ± 12.6    97.9 ± 5.9   89.6 ± 15.3   59.4 ± 22.9   71.9 ± 16.0
+ORACLE              77.1 ± 8.6    95.8 ± 7.7   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   84.4 ± 18.6
+ORACLE-1           100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+IDENTITY            75.0 ± 8.9   85.4 ± 10.7   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+IDENTITY-LIST       77.1 ± 8.6    95.8 ± 7.7   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+AGENT raw          54.2 ± 11.8   68.8 ± 10.7   29.2 ± 17.3   18.7 ± 16.5   31.2 ± 25.9   37.5 ± 18.9
+STAMPED raw        77.1 ± 12.4   43.8 ± 12.4   100.0 ± 0.0    91.7 ± 8.9   50.0 ± 29.9   68.8 ± 17.7
+ORACLE raw         75.0 ± 15.4   91.7 ± 12.6   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   93.8 ± 11.6
+ORACLE-1 raw        97.9 ± 5.9    97.9 ± 5.9   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+IDENTITY raw       75.0 ± 17.8   89.6 ± 12.4   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+IDENTITY-LIST raw   75.0 ± 15.4   91.7 ± 12.6   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+AGENT ev.recall    79.2 ± 14.8   68.8 ± 13.9    97.9 ± 5.9   72.9 ± 15.3   21.9 ± 20.9   56.2 ± 17.7
+STAMPED ev.recall   83.3 ± 12.6    77.1 ± 8.6   100.0 ± 0.0    95.8 ± 7.7   46.9 ± 28.1   62.5 ± 32.7
+IDENTITY ev.recall   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0     0.0 ± 0.0
+Current   ORACLE-1 − ORACLE +22.9 (pooled std 6.1) → RESOLVE BEFORE READ
+Previous  RETRIEVAL TARGET (STAMPED evidence recall 77.1); ORACLE-1 − ORACLE +4.2 (pooled std 5.5)
+When      ORACLE-1 − ORACLE +0.0 (pooled std 0.0)
+Where     ORACLE-1 − ORACLE +0.0 (pooled std 0.0)
+Alias     RETRIEVAL TARGET (STAMPED evidence recall 46.9); ORACLE-1 − ORACLE +0.0 (pooled std 0.0)
+Lure      RETRIEVAL TARGET (STAMPED evidence recall 62.5); ORACLE-1 − ORACLE +15.6 (pooled std 13.2)
+IDENTITY Current   75.0 closes 29% of AGENT→ORACLE-1 → MISS
+IDENTITY Previous  85.4 closes 59% of AGENT→ORACLE-1 → ok
+IDENTITY When      100.0 closes 100% of AGENT→ORACLE-1 → ok
+IDENTITY Where     100.0 closes 100% of AGENT→ORACLE-1 → ok
+IDENTITY Alias     100.0 closes 100% of AGENT→ORACLE-1 → ok
+IDENTITY Lure      100.0 closes 100% of AGENT→ORACLE-1 → ok
+IDENTITY bar: FAILS

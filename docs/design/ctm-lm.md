@@ -297,3 +297,5 @@ Next: an identity layer in `modgrad-memory` (task-neutral): entities with stable
 - Fault analysis also exposed the scoring: calibrating against a no-notes prior rewards rare words that merely appear in the notes (25 of 51 misses); calibrating against a null question over the same notes is worse (it cancels the evidence of a one-note answer). Raw and no-notes-calibrated scores are both reported; neither is trusted alone.
 
 Next: supersession in the store. By default the read hands over only the latest value per topic; earlier values only when the question asks about the past.
+
+**SmolLM3-3B (2026-10-16, same E8):** the identity layer gets When / Where / Alias / Lure 100 (agent 25–41) and Previous 85–96; Current is 75–77 with either note format. The reader alone, given both true notes, rises from 46 to 77 on Current and 67 to 96 on Previous: most of 360M's failure was capacity. The single resolved note is still 100, so supersession in the store remains worth ~23 points at 3B. 3B becomes the baseline reader; 360M stays the fast check.
