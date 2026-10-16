@@ -316,3 +316,5 @@ Text notes work (§12) but are alien to a new context window: the model reads a 
 - The update judge is a write path: it needs provenance and an override policy before real users (memory poisoning). Its cost grows with the busiest entity, so grouping by topic must come before judging.
 - `Agent`'s read is split into typed stages (resolve → narrow → focus → supersede), each with its own test.
 - E8 has been iterated on four times and is a dev set now; a held-out benchmark is written before further tuning.
+
+**E9 result (2026-10-17, 360M, 3 seeds): no.** Through its own moments and a trained read, with the right turns chosen by the index, the model answers where (99) and same-name pairs (85) about as well as from notes, and everything else far worse (current 49, previous 56, when 26, alias 36; notes ~100). Training moved previous and where up, current and alias down. Without the index (all 48 turns' moments) it is at chance. So the one-layer read over stored states can carry a salient label (place) but not a specific value; the notes win on every category.

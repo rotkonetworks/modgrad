@@ -1,0 +1,48 @@
+LlmWeights (safetensors): loaded 290 tensors, 1308 MB host RAM
+hf_llama: safetensors → f32 in 1.8s
+moments for 160 training + 8 evaluation worlds in 323s; world-0 turn NLL 1.99–5.70
+LlmWeights (safetensors): loaded 326 tensors, 12210 MB host RAM
+hf_llama: safetensors → f32 in 11.1s
+fixed arms done (1357s): e(TEXT-1) 0.316, e(UNTRAINED-1) 0.831
+seed 0 step 0: latent 0.376 kl 0.825 (2.41s/step)
+seed 0 step 50: latent 0.313 kl 0.386 (2.73s/step)
+seed 0 step 100: latent 0.305 kl 0.469 (2.64s/step)
+seed 0 step 150: latent 0.305 kl 0.336 (2.53s/step)
+seed 0 step 200: latent 0.308 kl 0.366 (2.48s/step)
+seed 0 step 250: latent 0.256 kl 0.246 (2.43s/step)
+seed 0 step 300: latent 0.245 kl 0.222 (2.40s/step)
+seed 0 step 350: latent 0.246 kl 0.195 (2.38s/step)
+seed 0 step 400: latent 0.234 kl 0.186 (2.36s/step)
+seed 0 step 450: latent 0.243 kl 0.254 (2.35s/step)
+seed 0 step 500: latent 0.220 kl 0.225 (2.34s/step)
+seed 0 step 550: latent 0.253 kl 0.182 (2.34s/step)
+seed 0 step 599: latent 0.237 kl 0.183 (2.34s/step)
+seed 0: MOMENT-1 [48.0, 60.0, 25.0, 98.0, 44.0, 84.0] | ALL [25.0, 35.0, 23.0, 21.0, 22.0, 31.0] | INDEX [44.0, 56.0, 25.0, 98.0, 44.0, 84.0] | e 0.490 | drift -0.1355
+seed 1 step 0: latent 0.423 kl 0.859 (2.07s/step)
+seed 1 step 50: latent 0.359 kl 0.654 (2.20s/step)
+seed 1 step 100: latent 0.304 kl 0.387 (2.26s/step)
+seed 1 step 150: latent 0.276 kl 0.289 (2.85s/step)
+seed 1 step 200: latent 0.284 kl 0.440 (3.26s/step)
+seed 1 step 250: latent 0.275 kl 0.256 (3.32s/step)
+seed 1 step 300: latent 0.273 kl 0.224 (3.40s/step)
+seed 1 step 350: latent 0.267 kl 0.254 (3.51s/step)
+seed 1 step 400: latent 0.249 kl 0.237 (3.61s/step)
+seed 1 step 450: latent 0.278 kl 0.277 (3.47s/step)
+seed 1 step 500: latent 0.240 kl 0.191 (3.36s/step)
+seed 1 step 550: latent 0.232 kl 0.149 (3.27s/step)
+seed 1 step 599: latent 0.228 kl 0.198 (3.20s/step)
+seed 1: MOMENT-1 [54.0, 56.0, 31.0, 100.0, 34.0, 84.0] | ALL [27.0, 27.0, 25.0, 17.0, 22.0, 34.0] | INDEX [54.0, 54.0, 31.0, 100.0, 34.0, 84.0] | e 0.491 | drift -0.0881
+seed 2 step 0: latent 0.442 kl 0.816 (2.49s/step)
+seed 2 step 50: latent 0.299 kl 0.470 (2.55s/step)
+seed 2 step 100: latent 0.308 kl 0.357 (2.53s/step)
+seed 2 step 150: latent 0.332 kl 0.397 (2.53s/step)
+seed 2 step 200: latent 0.271 kl 0.241 (2.46s/step)
+seed 2 step 250: latent 0.300 kl 0.336 (2.41s/step)
+seed 2 step 300: latent 0.241 kl 0.174 (2.38s/step)
+seed 2 step 350: latent 0.263 kl 0.361 (2.35s/step)
+seed 2 step 400: latent 0.259 kl 0.224 (2.39s/step)
+seed 2 step 450: latent 0.253 kl 0.188 (2.41s/step)
+seed 2 step 500: latent 0.215 kl 0.197 (2.42s/step)
+seed 2 step 550: latent 0.211 kl 0.143 (2.42s/step)
+seed 2 step 599: latent 0.234 kl 0.156 (2.41s/step)
+seed 2: MOMENT-1 [46.0, 50.0, 23.0, 100.0, 31.0, 88.0] | ALL [23.0, 33.0, 21.0, 35.0, 16.0, 31.0] | INDEX [46.0, 50.0, 23.0, 100.0, 31.0, 88.0] | e 0.483 | drift -0.1305

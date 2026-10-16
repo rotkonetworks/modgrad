@@ -1,0 +1,20 @@
+E9 moments, SmolLM2-360M, 600 steps × 8, 3 seeds, 160 training worlds; E8 worlds 0–7 (calibrated %, raw in brackets)
+                       Current        Previous            When           Where           Alias            Lure
+NONE (raw)           31±0 [31]       19±0 [19]       17±0 [17]       25±0 [25]       34±0 [34]       19±0 [19]
+TEXT-1              100±0 [92]      100±0 [81]      100±0 [98]     100±0 [100]      100±0 [97]      97±0 [100]
+LIVE                 98±0 [92]       94±0 [81]     100±0 [100]       96±0 [96]       88±0 [78]       94±0 [97]
+UNTRAINED-1          65±0 [35]       35±0 [17]       29±0 [15]       88±0 [31]       50±0 [31]       91±0 [28]
+MOMENT-1             49±4 [35]       56±5 [34]       26±4 [21]      99±1 [100]       36±7 [34]       85±2 [50]
+MOMENT-ALL           25±2 [26]       32±4 [27]       23±2 [10]      24±10 [33]       20±4 [26]       32±2 [18]
+MOMENT-INDEX         48±6 [34]       53±3 [33]       26±4 [21]      99±1 [100]       36±7 [34]       85±2 [50]
+latent error to the live teacher: TEXT-1 0.316, UNTRAINED-1 0.831, MOMENT-1 0.488 ± 0.004
+calibration NLL drift -0.1180 ± 0.0261
+  Current   MOMENT-1 49.3 vs TEXT-1 100.0 (gap -50.7); vs UNTRAINED-1 -15.3
+  Previous  MOMENT-1 55.6 vs TEXT-1 100.0 (gap -44.4); vs UNTRAINED-1 +20.1
+  When      MOMENT-1 26.4 vs TEXT-1 100.0 (gap -73.6); vs UNTRAINED-1 -2.8
+  Where     MOMENT-1 99.3 vs TEXT-1 100.0 (gap -0.7); vs UNTRAINED-1 +11.8
+  Alias     MOMENT-1 36.5 vs TEXT-1 100.0 (gap -63.5); vs UNTRAINED-1 -13.5
+  Lure      MOMENT-1 85.4 vs TEXT-1 96.9 (gap -11.5); vs UNTRAINED-1 -5.2
+READS ITS MOMENTS: NO (within 10 of text everywhere: false; trained gains in 1/6)
+CLOSER THAN TEXT: NO
+DRIFT within +0.05: YES

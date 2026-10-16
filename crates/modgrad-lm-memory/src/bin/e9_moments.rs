@@ -54,6 +54,14 @@
 //! are E8-structured worlds but not E8's recorded worlds 0–7. Every arm here
 //! (TEXT-1 included) ran on the same worlds, so its comparisons stand; the
 //! generator is restored and pinned (`e8_world_0_is_pinned`).
+//!
+//! RESULT (2026-10-17, 3 seeds): READS ITS MOMENTS: NO. Calibrated %,
+//! TEXT-1 / UNTRAINED-1 / MOMENT-1: Current 100 / 65 / 49, Previous
+//! 100 / 35 / 56, When 100 / 29 / 26, Where 100 / 88 / 99, Alias 100 / 50 /
+//! 36, Lure 97 / 91 / 85. Training helps only Previous and Where; it hurts
+//! Current and Alias. MOMENT-ALL (no index) is at chance everywhere. Drift
+//! −0.12 (fine). Latent error (a training metric): TEXT-1 0.316, MOMENT-1
+//! 0.488. Where reads but When doesn't, though both live in the header rows.
 
 use std::sync::Arc;
 use std::time::Instant;
