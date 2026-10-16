@@ -15,6 +15,9 @@ pub mod timeline;
 pub mod mentions;
 pub mod supersede;
 pub mod moments;
+pub mod moment_read;
+pub mod contextual;
+pub mod recall;
 
 pub use agent::{Agent, AgentConfig, Manifest};
 pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};

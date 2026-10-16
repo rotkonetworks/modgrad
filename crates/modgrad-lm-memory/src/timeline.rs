@@ -135,6 +135,49 @@ const TRAIN_FIXED: &[Fixed] = &[
 
 const TRAIN_ALIASES: &[&str] = &["uncle", "aunt", "coach", "teacher", "barber", "doctor"];
 
+// Held-out vocabulary (2026-10-17): written before any further tuning,
+// disjoint from the evaluation, training and E10 vocabularies (tested). E8
+// is a dev set now; this set is run once per frozen memory version.
+const HELDOUT_RELATIONS: &[Relation] = &[
+    Relation { state: "{P}'s boat is named {X}.", update: "{P} renamed the boat {X}.",
+        plain: "What is {P}'s boat named?", now: "What is {P}'s boat named now?", before: "What was {P}'s boat named before?",
+        values: &["Albatross", "Seagull", "Pelican", "Heron", "Puffin", "Gannet", "Kestrel", "Osprey", "Plover", "Tern"] },
+    Relation { state: "{P} grows {X} in the garden.", update: "{P} grows {X} in the garden instead.",
+        plain: "What does {P} grow in the garden?", now: "What does {P} grow in the garden now?", before: "What did {P} grow in the garden before?",
+        values: &["beans", "carrots", "radishes", "onions", "leeks", "cabbages", "lettuce", "potatoes", "turnips", "beets"] },
+    Relation { state: "{P} is on the {X} shift.", update: "{P} changed to the {X} shift.",
+        plain: "Which shift is {P} on?", now: "Which shift is {P} on now?", before: "Which shift was {P} on before?",
+        values: &["dawn", "dusk", "overnight", "graveyard", "split", "swing", "relief", "rotating", "double", "afternoon"] },
+    Relation { state: "{P}'s phone is a {X}.", update: "{P} replaced the phone with a {X}.",
+        plain: "Which phone does {P} have?", now: "Which phone does {P} have now?", before: "Which phone did {P} have before?",
+        values: &["Nokia", "Pixel", "Xperia", "Moto", "Galaxy", "Lumia", "OnePlus", "Fairphone", "Razr", "Blackberry"] },
+    Relation { state: "{P} reads mostly {X}.", update: "{P} has gone over to reading {X}.",
+        plain: "What does {P} mostly read?", now: "What does {P} mostly read now?", before: "What did {P} mostly read before?",
+        values: &["poetry", "thrillers", "westerns", "comics", "biographies", "romances", "essays", "fantasy", "mysteries", "memoirs"] },
+];
+
+const HELDOUT_FIXED: &[Fixed] = &[
+    Fixed { state: "{P}'s birthday is in {X}.", plain: "In which month is {P}'s birthday?",
+        values: &["January", "February", "March", "April", "June", "July", "August", "September", "October", "November"] },
+    Fixed { state: "{P} speaks with a {X} accent.", plain: "What accent does {P} have?",
+        values: &["Scottish", "Welsh", "Irish", "Texan", "Cornish", "Bavarian", "Flemish", "Sicilian", "Breton", "Yorkshire"] },
+];
+
+const HELDOUT_ALIASES: &[&str] = &["niece", "nephew", "godmother", "mentor", "landlady", "stepbrother"];
+
+const HELDOUT_NAMES: &[&str] = &[
+    "Aurelio", "Brigid", "Cormac", "Dagny", "Edvin", "Flavia", "Gunnar", "Henrike", "Isolde", "Jarl", "Katarina", "Leopold",
+    "Marit", "Nikolai", "Oda", "Percival", "Quinn", "Rune", "Solveig", "Torvald", "Una", "Vilma", "Waldo", "Xenia",
+];
+
+const HELDOUT_FILLER: &[&str] = &[
+    "The gutters overflowed during the storm.", "A moth kept circling the porch bulb.", "The vending machine ate my coins.",
+    "Someone painted a mural under the overpass.", "The pizzeria's oven broke down.", "Fog rolled in over the harbour.",
+    "The crossword was too hard today.", "Our doorbell stopped working.", "The cinema showed an old silent film.",
+    "Frost melted off the rooftops by noon.", "The parking meter only accepts cards.", "A busker played accordion outside.",
+    "The swimming pool closed for repairs.", "Acorns piled up against the fence.",
+];
+
 struct Vocab { relations: &'static [Relation], fixed: &'static [Fixed], aliases: &'static [&'static str], filler: &'static [&'static str] }
 
 const N_CHANGED: usize = 6;
@@ -180,6 +223,15 @@ pub fn training_timeline(w: usize) -> Timeline {
         if !names.contains(&n) { names.push(n); }
     }
     build(rng, names, &Vocab { relations: TRAIN_RELATIONS, fixed: TRAIN_FIXED, aliases: TRAIN_ALIASES, filler: TRAIN_FILLER })
+}
+
+/// A held-out world: E8's structure, none of its (or training's, or E10's)
+/// vocabulary. Run once per frozen memory version.
+pub fn heldout_timeline(w: usize) -> Timeline {
+    let mut rng = SimpleRng::new(0x4E1D_0000 + w as u64);
+    let mut names: Vec<String> = HELDOUT_NAMES.iter().map(|s| s.to_string()).collect();
+    shuffle(&mut rng, &mut names);
+    build(rng, names, &Vocab { relations: HELDOUT_RELATIONS, fixed: HELDOUT_FIXED, aliases: HELDOUT_ALIASES, filler: HELDOUT_FILLER })
 }
 
 fn build(mut rng: SimpleRng, names: Vec<String>, v: &Vocab) -> Timeline {
@@ -339,6 +391,29 @@ mod tests {
             let shared: Vec<String> = words(&t).intersection(&eval).filter(|x| !allowed.contains(&x.as_str())).cloned().collect();
             assert!(shared.is_empty(), "training world {w} shares {shared:?}");
         }
+    }
+
+    #[test]
+    fn heldout_worlds_share_nothing() {
+        let words = |t: &Timeline| -> std::collections::BTreeSet<String> {
+            t.turns.iter().map(|x| x.text.as_str()).chain(t.questions.iter().flat_map(|q| q.candidates.iter().map(String::as_str)))
+                .flat_map(|s| s.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect::<Vec<_>>())
+                .filter(|w| w.len() > 3).collect()
+        };
+        let mut others: std::collections::BTreeSet<String> = (0..8).flat_map(|w| words(&timeline(w))).collect();
+        others.extend((0..160).flat_map(|w| words(&training_timeline(w))));
+        others.extend((0..8).flat_map(|w| { let c = crate::contextual::contextual(w); c.turns.into_iter().map(|t| t.text).collect::<Vec<_>>() })
+            .flat_map(|s| s.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect::<Vec<_>>()));
+        let allowed = ["came", "round", "dinner", "with", "have", "does", "what", "which", "that", "from", "before", "this", "were", "they", "there", "their",
+            "your", "been", "about", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "office", "home", "café", "again", "someone",
+            "over", "during", "under", "today", "only", "stopped", "outside", "against", "closed", "played", "instead", "changed", "named", "garden", "harbour", "down", "kept"];
+        let mut bad = std::collections::BTreeSet::new();
+        for w in 0..8 {
+            let t = heldout_timeline(w);
+            assert_eq!(t.questions.len(), N_CHANGED * 4 + N_ALIAS + N_LURE * 2);
+            bad.extend(words(&t).intersection(&others).filter(|x| !allowed.contains(&x.as_str())).cloned());
+        }
+        assert!(bad.is_empty(), "held-out set shares {bad:?}");
     }
 
     #[test]

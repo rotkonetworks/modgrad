@@ -308,3 +308,11 @@ Text notes work (§12) but are alien to a new context window: the model reads a 
 1. **Capture the moment and read it** (`moments.rs`, `bin/e9_moments`). Each conversation runs once; a turn's moment is the model's layer-ℓ states for the conversation's header and the turn, in that live context, plus its NLL (the arousal tag). The entity index of §12 still picks which episodes; a new conversation gets their moments through a trained `MemoryAdapter`, no text. Trained toward the model *as it was in those conversations* (teacher = the lived conversations in context). Measures: E8 accuracy against text notes, and latent error to the live teacher (the measurable side of "back in the moment"). Training data shares no relations, values, roles, names or filler with E8.
 2. **Dreams:** replay ordered by arousal; cue → moment-state as the night target, consolidating stable content into weights (§11's bank).
 3. **CMM LTM as the writer:** compresses many moments into a learned bank (`modgrad_ctm::cmm`), seeded from the index (`Reset::Seeded`); compared against storing every moment.
+
+**Review (2026-10-17), what holds and what doesn't:**
+- E9's "closer than text" is circular (the read is trained on that latent error); it's a training metric. The test that moments carry something text can't must be behavioural and unoptimised: E10, answers that depend on what the model inferred in the conversation, not on its words.
+- The decisions that made E8 work (who, which value is current, which namesake) are symbolic. E9 replaces only the delivery, and text delivery is already ~100%: E9 can at best tie.
+- Moments are a function of the weights and layer, so they're a cache over the conversation logs, which stay the source of truth. Every `Moment` carries the `EncoderId` it was taken with, and a read refuses a mismatch.
+- The update judge is a write path: it needs provenance and an override policy before real users (memory poisoning). Its cost grows with the busiest entity, so grouping by topic must come before judging.
+- `Agent`'s read is split into typed stages (resolve → narrow → focus → supersede), each with its own test.
+- E8 has been iterated on four times and is a dev set now; a held-out benchmark is written before further tuning.

@@ -4,7 +4,8 @@
 //!   cargo run --release -p modgrad-lm-memory --bin e8_who_when_where
 //!   E8_MODEL=HuggingFaceTB/SmolLM3-3B   E8_WORLDS=8   E8_GATE=1 (only
 //!   NONE / ORACLE / ORACLE-1)   E8_ALL=1 (add the long-context arm)
-//!   E8_DUMP=1 prints world 0.   E8_FAULTS=1 prints every IDENTITY miss
+//!   E8_DUMP=1 prints world 0.   E8_SET=heldout: the held-out set
+//!   (`heldout_timeline`, 2026-10-17), run once per frozen memory version.   E8_FAULTS=1 prints every IDENTITY miss
 //!   (notes, raw / prior / calibrated scores).
 //!
 //! PILOT (2026-10-15, SmolLM2-360M, 3 worlds, protocol v1): not a result;
@@ -145,7 +146,7 @@ use std::path::PathBuf;
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family};
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::bench::CALIBRATION;
-use modgrad_lm_memory::timeline::{timeline, Kind, Timeline, DAYS, KINDS, PLACES};
+use modgrad_lm_memory::timeline::{heldout_timeline, timeline, Kind, Timeline, DAYS, KINDS, PLACES};
 use modgrad_lm_memory::mentions::LexicalMentions;
 use modgrad_lm_memory::supersede::{asks_past, LmUpdateJudge};
 use modgrad_lm_memory::{resolved_note, Agent, AgentConfig, FrozenLm, ReadPath, Recalled, TextRead};
@@ -194,7 +195,11 @@ fn dump(t: &Timeline) {
 fn main() {
     let name = std::env::var("E8_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM2-360M".into());
     let flag = |k: &str| std::env::var(k).is_ok_and(|v| v == "1");
-    if flag("E8_DUMP") { dump(&timeline(0)); return; }
+    // E8_SET=heldout: the held-out vocabulary (run once per frozen memory
+    // version; E8's own worlds are the dev set).
+    let heldout = std::env::var("E8_SET").is_ok_and(|v| v == "heldout");
+    let world_of: fn(usize) -> Timeline = if heldout { heldout_timeline } else { timeline };
+    if flag("E8_DUMP") { dump(&world_of(0)); return; }
     let worlds: usize = std::env::var("E8_WORLDS").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
     let (gate, all, faults) = (flag("E8_GATE"), flag("E8_ALL"), flag("E8_FAULTS"));
     let only: Option<Vec<String>> = std::env::var("E8_ARMS").ok().map(|s| s.split(',').map(str::to_string).collect());
@@ -279,7 +284,7 @@ fn main() {
         return;
     }
     for w in 0..worlds {
-        let t = timeline(w);
+        let t = world_of(w);
         let plain: Vec<String> = t.turns.iter().map(|x| x.text.clone()).collect();
         let stamped: Vec<String> = t.turns.iter().map(|x| x.stamped()).collect();
         let agents: Vec<Option<(Agent, Vec<_>)>> = [(AGENT, &plain), (STAMPED, &stamped)].iter().map(|&(arm, texts)| {
@@ -366,7 +371,8 @@ fn main() {
         }
     }
 
-    println!("E8 v4 who/when/where, {name}, {worlds} worlds × 32 questions, chance 25%, calibrated scoring (no-notes prior), recall top-{K}");
+    println!("E8 v4 who/when/where ({}), {name},", if heldout { "HELD-OUT set" } else { "dev set" });
+    println!("  {name}, {worlds} worlds × 32 questions, chance 25%, calibrated scoring (no-notes prior), recall top-{K}");
     println!("({} days × 2 conversations, places {:?})", DAYS.len(), PLACES);
     print!("{:16}", "");
     for k in KINDS { print!("{:>14}", format!("{k:?}")); }

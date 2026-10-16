@@ -40,21 +40,28 @@
 //! - Predictions: Current / Previous / Alias / Lure read; When / Where are
 //!   weakest (day and place live only in the header rows); CLOSER THAN TEXT
 //!   holds (trained toward the live teacher; text isn't); overall partial.
+//!
+//! AMENDMENT (2026-10-17, during the pre-registered run, before its
+//! result): CLOSER THAN TEXT is not evidence of reinstatement. The read is
+//! trained to minimise exactly that latent error to the live teacher, so it
+//! reports the training objective back. It stays in the output, labelled a
+//! training metric; READS ITS MOMENTS and DRIFT are the verdicts. Whether
+//! moments carry anything text can't is E10's question (an unoptimised,
+//! behavioural test).
 
 use std::sync::Arc;
 use std::time::Instant;
 
-use modgrad_compute::neuron::SimpleRng;
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family};
 use modgrad_io::tokenizer::HfTokenizer;
-use modgrad_lm_memory::bench::{CALIBRATION, TRAIN_FILLER};
-use modgrad_lm_memory::distill::{student_grads, student_input, student_loss, teacher, DistillConfig};
+use modgrad_lm_memory::bench::CALIBRATION;
+use modgrad_lm_memory::distill::{student_input, student_loss, teacher, DistillConfig};
 use modgrad_lm_memory::keys::LayerStats;
 use modgrad_lm_memory::mentions::LexicalMentions;
-use modgrad_lm_memory::moments::{capture_session, Moment};
+use modgrad_lm_memory::moment_read::{bank, cue, lived, save, train_read, world, TrainConfig, World};
 use modgrad_lm_memory::supersede::{asks_past, LmUpdateJudge};
-use modgrad_lm_memory::timeline::{timeline, training_timeline, Kind, Timeline, DAYS, KINDS, PLACES};
-use modgrad_lm_memory::{AdapterAdam, Agent, AgentConfig, FrozenLm, LmInputs, MemoryAdapter, ReadPath, Recalled, TextRead};
+use modgrad_lm_memory::timeline::{timeline, training_timeline, Kind, KINDS, PLACES};
+use modgrad_lm_memory::{Agent, AgentConfig, FrozenLm, LmInputs, MemoryAdapter, ReadPath, Recalled, TextRead};
 use modgrad_memory::episode::Stamp;
 
 const L: usize = 22;
@@ -65,42 +72,6 @@ const LR: f32 = 5e-4;
 const N_TRAIN_WORLDS: usize = 160;
 
 const ARMS: [&str; 7] = ["NONE", "TEXT-1", "LIVE", "UNTRAINED-1", "MOMENT-1", "MOMENT-ALL", "MOMENT-INDEX"];
-
-struct World { t: Timeline, moments: Vec<Moment>, /// per session: its header and turn indices
-    sessions: Vec<(String, Vec<usize>)> }
-
-fn header(day: usize, place: usize) -> String { format!("On {}, {}.", DAYS[day], PLACES[place]) }
-
-fn world(lm: &FrozenLm, t: Timeline) -> World {
-    let n_s = t.turns.iter().map(|x| x.session).max().unwrap() + 1;
-    let mut moments: Vec<Option<Moment>> = vec![None; t.turns.len()];
-    let mut sessions = Vec::new();
-    for s in 0..n_s {
-        let idx: Vec<usize> = (0..t.turns.len()).filter(|&i| t.turns[i].session == s).collect();
-        let h = header(t.turns[idx[0]].day, t.turns[idx[0]].place);
-        let texts: Vec<String> = idx.iter().map(|&i| t.turns[i].text.clone()).collect();
-        for (i, m) in idx.iter().zip(capture_session(lm, L, &h, &texts)) { moments[*i] = Some(m); }
-        sessions.push((h, idx));
-    }
-    World { t, moments: moments.into_iter().map(Option::unwrap).collect(), sessions }
-}
-
-/// The conversations holding `turns`, as lived (header and all turns), in
-/// time order.
-fn lived(w: &World, turns: &[usize]) -> String {
-    let mut ss: Vec<usize> = turns.iter().map(|&i| w.t.turns[i].session).collect();
-    ss.sort_unstable();
-    ss.dedup();
-    ss.iter().map(|&s| { let (h, idx) = &w.sessions[s]; format!("{h}\n{}\n", idx.iter().map(|&i| w.t.turns[i].text.clone()).collect::<Vec<_>>().join("\n")) })
-        .collect::<String>()
-}
-
-/// Moment rows of `turns`, in the read's normalised space.
-fn bank(ad: &MemoryAdapter, w: &World, turns: &[usize], d: usize) -> Vec<f32> {
-    turns.iter().flat_map(|&i| w.moments[i].rows.chunks(d).flat_map(|r| ad.normalise(r)).collect::<Vec<_>>()).collect()
-}
-
-fn cue(q: &str, gold: &str) -> String { format!("Q: {q}\nA: {gold}") }
 
 fn scores(lm: &FrozenLm, inp: &LmInputs, question: &str, cands: &[String]) -> Vec<f32> {
     let prompt = lm.encode(&format!("Q: {question}\nA:"));
@@ -141,8 +112,8 @@ fn main() {
     let ad0 = MemoryAdapter::from_heads(&lm.model, L, &HEADS, 0.0);
 
     let t0 = Instant::now();
-    let train: Vec<World> = (0..N_TRAIN_WORLDS).map(|w| world(&lm, training_timeline(w))).collect();
-    let eval: Vec<World> = (0..8).map(|w| world(&lm, timeline(w))).collect();
+    let train: Vec<World> = (0..N_TRAIN_WORLDS).map(|w| world(&lm, L, training_timeline(w))).collect();
+    let eval: Vec<World> = (0..8).map(|w| world(&lm, L, timeline(w))).collect();
     let arousal: Vec<f32> = train[0].moments.iter().map(|m| m.nll).collect();
     eprintln!("moments for {} training + {} evaluation worlds in {:.0}s; world-0 turn NLL {:.2}–{:.2}", train.len(), eval.len(),
         t0.elapsed().as_secs_f32(), arousal.iter().copied().fold(f32::INFINITY, f32::min), arousal.iter().copied().fold(0.0, f32::max));
@@ -207,57 +178,28 @@ fn main() {
             let w = &eval[e.wi];
             let q = &w.t.questions[e.qi];
             let inp = student_input(&lm.model, L, &[], &lm.encode(&cue(&q.text, &q.candidates[0])));
-            student_loss(&lm.model, ad, &bank(ad, w, &q.resolved, d), &inp, &e.live, &e_cfg).latent
+            student_loss(&lm.model, ad, &bank(ad, w, &q.resolved), &inp, &e.live, &e_cfg).latent
         }).sum::<f32>() / eq.len() as f32
     };
     let nll_none = calib_nll(&lm, &LmInputs::default());
-    let untrained = run_arm(&|e| with_rows(&ad0, &bank(&ad0, &eval[e.wi], &eval[e.wi].t.questions[e.qi].resolved, d)));
+    let untrained = run_arm(&|e| with_rows(&ad0, &bank(&ad0, &eval[e.wi], &eval[e.wi].t.questions[e.qi].resolved)));
     let e_untrained = e_of(&ad0);
     eprintln!("fixed arms done ({:.0}s): e(TEXT-1) {e_text:.3}, e(UNTRAINED-1) {e_untrained:.3}", t0.elapsed().as_secs_f32());
 
     // seed rows: [MOMENT-1, MOMENT-ALL, MOMENT-INDEX] (cal, raw), e, drift
     let mut per_seed: Vec<([([f32; 6], [f32; 6]); 3], f32, f32)> = Vec::new();
     for seed in 0..seeds {
-        let mut rng = SimpleRng::new(9000 + seed);
-        let mut ad = ad0.clone();
-        let mut opt = AdapterAdam::new(&ad, LR);
         let t1 = Instant::now();
-        for step in 0..steps {
-            let mut g = None::<modgrad_lm_memory::adapter::AdapterGrads>;
-            let (mut lat, mut kl) = (0.0, 0.0);
-            for b in 0..BATCH {
-                let w = &train[rng.below(train.len())];
-                let n = w.t.turns.len();
-                let (inp, tg, turns) = if b % 2 == 0 {
-                    let q = &w.t.questions[rng.below(w.t.questions.len())];
-                    let mut turns = q.resolved.clone();
-                    if rng.below(2) == 0 {
-                        for _ in 0..1 + rng.below(6) { let j = rng.below(n); if !turns.contains(&j) { turns.push(j); } }
-                    }
-                    let c = lm.encode(&cue(&q.text, &q.candidates[0]));
-                    (student_input(&lm.model, L, &[], &c), teacher(&lm.model, &lm.encode(&lived(w, &q.resolved)), &c, &cfg.latent), turns)
-                } else {
-                    let c = lm.encode(TRAIN_FILLER[rng.below(TRAIN_FILLER.len())]);
-                    let turns: Vec<usize> = (0..1 + rng.below(6)).map(|_| rng.below(n)).collect();
-                    (student_input(&lm.model, L, &[], &c), teacher(&lm.model, &[], &c, &cfg.latent), turns)
-                };
-                let (p, gr, _) = student_grads(&lm.model, &ad, &bank(&ad, w, &turns, d), &inp, &tg, &cfg);
-                lat += p.latent; kl += p.kl;
-                match &mut g { Some(acc) => acc.add(&gr), None => g = Some(gr) }
-            }
-            let mut g = g.unwrap();
-            g.scale(1.0 / BATCH as f32);
-            opt.step(&mut ad, &g);
-            if step % 50 == 0 || step + 1 == steps {
-                eprintln!("seed {seed} step {step}: latent {:.3} kl {:.3} ({:.2}s/step)", lat / BATCH as f32, kl / BATCH as f32, t1.elapsed().as_secs_f32() / (step + 1) as f32);
-            }
-        }
-        let m1 = run_arm(&|e| with_rows(&ad, &bank(&ad, &eval[e.wi], &eval[e.wi].t.questions[e.qi].resolved, d)));
-        let mall = run_arm(&|e| { let w = &eval[e.wi]; with_rows(&ad, &bank(&ad, w, &(0..w.t.turns.len()).collect::<Vec<_>>(), d)) });
-        let midx = run_arm(&|e| with_rows(&ad, &bank(&ad, &eval[e.wi], &index_turns[e.wi][e.qi], d)));
+        let ad = train_read(&lm, &ad0, &train, &cfg, TrainConfig { steps, batch: BATCH, lr: LR, seed }, &mut |step, lat, kl| {
+            eprintln!("seed {seed} step {step}: latent {lat:.3} kl {kl:.3} ({:.2}s/step)", t1.elapsed().as_secs_f32() / (step + 1) as f32);
+        });
+        let _ = save(&std::path::PathBuf::from(format!("benchmarks/e9_moments/read_seed{seed}.bin")), &lm.name, &ad);
+        let m1 = run_arm(&|e| with_rows(&ad, &bank(&ad, &eval[e.wi], &eval[e.wi].t.questions[e.qi].resolved)));
+        let mall = run_arm(&|e| { let w = &eval[e.wi]; with_rows(&ad, &bank(&ad, w, &(0..w.t.turns.len()).collect::<Vec<_>>())) });
+        let midx = run_arm(&|e| with_rows(&ad, &bank(&ad, &eval[e.wi], &index_turns[e.wi][e.qi])));
         let e_m = e_of(&ad);
         let w0 = &eval[(seed as usize) % eval.len()];
-        let drift = calib_nll(&lm, &with_rows(&ad, &bank(&ad, w0, &(0..6).collect::<Vec<_>>(), d))) - nll_none;
+        let drift = calib_nll(&lm, &with_rows(&ad, &bank(&ad, w0, &(0..6).collect::<Vec<_>>()))) - nll_none;
         eprintln!("seed {seed}: MOMENT-1 {:?} | ALL {:?} | INDEX {:?} | e {e_m:.3} | drift {drift:+.4}",
             m1.0.map(|x| (x * 100.0).round()), mall.0.map(|x| (x * 100.0).round()), midx.0.map(|x| (x * 100.0).round()));
         per_seed.push(([m1, mall, midx], e_m, drift));

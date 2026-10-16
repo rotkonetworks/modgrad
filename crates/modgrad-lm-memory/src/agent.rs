@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::lm::{FrozenLm, LayerKv, NopeLayer};
 use crate::read::Recalled;
+use crate::recall::{self, AtNamedPlace, Candidate, Current, Narrow, Query, Quoted};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Manifest {
@@ -203,13 +204,11 @@ impl<'a> Agent<'a> {
         scored.into_iter().take(k).map(|(key, s)| (EpisodeId { slot: key.0, generation: key.1 }, s)).collect()
     }
 
-    /// Episodes about whoever `query` names, oldest first (by stamp time,
-    /// then by when they were stored). Several names narrow to the episodes
-    /// they share, if any. If `query` contains a place label that some of
-    /// them were stamped with, only those are kept (namesakes met at
-    /// different places). If `query` quotes one of them (≥ 90% of its words),
-    /// only that one. Empty if `query` names no known entity.
-    pub fn recall_about(&self, query: &str) -> Vec<EpisodeId> {
+    /// Candidate episodes about whoever `query` names, oldest first (by
+    /// stamp time, then by when they were stored). Several names narrow to
+    /// the episodes they share, if any. Empty if `query` names no known
+    /// entity or no mention extractor is set.
+    pub fn resolve(&self, query: &str) -> Vec<Candidate> {
         let Some(m) = &self.mentions else { return Vec::new() };
         let ids = self.entities.resolve(&m.extract(query));
         let live = |e: &EpisodeId| self.store.get(*e).is_some();
@@ -222,20 +221,19 @@ impl<'a> Agent<'a> {
             for s in &sets { for e in s { if !u.contains(e) { u.push(*e); } } }
             u
         } else { shared };
-        let q = query.to_lowercase();
-        let here: Vec<EpisodeId> = eps.iter().copied()
-            .filter(|e| self.stamp(*e).is_some_and(|s| !s.place.is_empty() && q.contains(&s.place.to_lowercase()))).collect();
-        if !here.is_empty() { eps = here; }
-        // A question that quotes one episode is about that one.
-        let words = |t: &str| t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
-        let qw = words(query);
-        let quoted: Vec<EpisodeId> = eps.iter().copied().filter(|e| {
-            let w = words(self.text(*e).unwrap_or(""));
-            !w.is_empty() && w.iter().filter(|x| qw.contains(x)).count() * 10 >= w.len() * 9
-        }).collect();
-        if quoted.len() == 1 { eps = quoted; }
         eps.sort_by_key(|e| { let ep = self.store.get(*e).unwrap(); (ep.stamp.as_ref().map(|s| s.time), ep.at) });
-        eps
+        eps.into_iter().map(|id| Candidate { id, text: self.text(id).unwrap_or("").to_string(), stamp: self.stamp(id).cloned() }).collect()
+    }
+
+    /// [`resolve`](Self::resolve), then `stages` in order.
+    pub fn recall_with(&self, query: &str, past: bool, stages: &[&dyn Narrow]) -> Vec<EpisodeId> {
+        recall::run(stages, &Query { text: query, past }, self.resolve(query), &self.entities).into_iter().map(|c| c.id).collect()
+    }
+
+    /// Who the query is about, narrowed to a place it names and to an
+    /// episode it quotes (E8's v1 rules).
+    pub fn recall_about(&self, query: &str) -> Vec<EpisodeId> {
+        self.recall_with(query, false, &[&AtNamedPlace, &Quoted { min_share: 0.9 }])
     }
 
     /// How alike two stored episodes are: late interaction both ways,
@@ -255,15 +253,9 @@ impl<'a> Agent<'a> {
     }
 
     /// [`recall_about`](Self::recall_about), then keep only what is
-    /// current: episodes no later episode in the set updates. With `past`,
-    /// keep instead the ones that were updated (what the value was before);
-    /// if nothing was, everything. A single quoted episode is kept as is.
+    /// current, or what was updated if `past`.
     pub fn recall_current(&self, query: &str, past: bool) -> Vec<EpisodeId> {
-        let eps = self.recall_about(query);
-        if eps.len() <= 1 { return eps; }
-        let updated = |e: &EpisodeId| self.entities.superseded_by(*e).is_some_and(|n| eps.contains(&n));
-        let keep: Vec<EpisodeId> = eps.iter().copied().filter(|e| updated(e) == past).collect();
-        if keep.is_empty() { eps } else { keep }
+        self.recall_with(query, past, &[&AtNamedPlace, &Quoted { min_share: 0.9 }, &Current])
     }
 
     pub fn text(&self, id: EpisodeId) -> Option<&str> { self.texts.get(&id_key(id)).map(String::as_str) }
