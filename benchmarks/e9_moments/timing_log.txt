@@ -1,0 +1,7 @@
+LlmWeights (safetensors): loaded 290 tensors, 1308 MB host RAM
+hf_llama: safetensors → f32 in 0.8s
+moments for 160 training + 8 evaluation worlds in 272s; world-0 turn NLL 1.99–5.70
+fixed arms done (779s): e(TEXT-1) 0.316, e(UNTRAINED-1) 0.831
+seed 0 step 0: latent 0.376 kl 0.825 (2.50s/step)
+seed 0 step 19: latent 0.415 kl 0.850 (2.36s/step)
+seed 0: MOMENT-1 [65.0, 52.0, 35.0, 83.0, 44.0, 75.0] | ALL [25.0, 40.0, 25.0, 29.0, 25.0, 31.0] | INDEX [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] | e 0.746 | drift -0.1546

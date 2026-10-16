@@ -10,7 +10,7 @@
 
 use modgrad_compute::neuron::SimpleRng;
 
-use crate::bench::{DISTRACTORS, NAMES};
+use crate::bench::{synthetic_name, DISTRACTORS, NAMES, TRAIN_FILLER};
 
 pub const DAYS: [&str; 6] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 pub const PLACES: [&str; 4] = ["at the office", "at the gym", "at the café", "at home"];
@@ -106,6 +106,37 @@ const FIXED: &[Fixed] = &[
 
 const ALIASES: &[&str] = &["sister", "neighbour", "cousin", "landlord", "boss", "flatmate"];
 
+// Training vocabulary: relations, roles, names and filler disjoint from the
+// evaluation's (no relation, value word, role or filler sentence shared).
+const TRAIN_RELATIONS: &[Relation] = &[
+    Relation { state: "{P} rides a {X} bike.", update: "{P} bought a new {X} bike.",
+        plain: "What colour is {P}'s bike?", now: "What colour is {P}'s bike now?", before: "What colour was {P}'s bike before?",
+        values: &["red", "blue", "green", "yellow", "black", "white", "purple", "silver", "pink", "brown"] },
+    Relation { state: "{P} studies {X}.", update: "{P} switched to studying {X}.",
+        plain: "What does {P} study?", now: "What does {P} study now?", before: "What did {P} study before?",
+        values: &["law", "physics", "history", "music", "biology", "economics", "painting", "geology", "medicine", "drama"] },
+    Relation { state: "{P} supports the {X}.", update: "{P} now supports the {X}.",
+        plain: "Which team does {P} support?", now: "Which team does {P} support now?", before: "Which team did {P} support before?",
+        values: &["Hawks", "Tigers", "Wolves", "Bears", "Lions", "Eagles", "Sharks", "Falcons", "Rams", "Owls"] },
+    Relation { state: "{P} is learning {X}.", update: "{P} has switched to learning {X}.",
+        plain: "Which language is {P} learning?", now: "Which language is {P} learning now?", before: "Which language was {P} learning before?",
+        values: &["Spanish", "Japanese", "Greek", "Polish", "Arabic", "Korean", "Dutch", "Turkish", "Swahili", "Hindi"] },
+    Relation { state: "{P}'s favourite drink is {X}.", update: "{P} has a new favourite drink, {X}.",
+        plain: "What is {P}'s favourite drink?", now: "What is {P}'s favourite drink now?", before: "What was {P}'s favourite drink before?",
+        values: &["tea", "mocha", "cocoa", "lemonade", "cider", "milk", "kefir", "juice", "kombucha", "soda"] },
+];
+
+const TRAIN_FIXED: &[Fixed] = &[
+    Fixed { state: "{P}'s mother is called {X}.", plain: "What is {P}'s mother called?",
+        values: &["Anna", "Maria", "Elena", "Sofia", "Irene", "Clara", "Marta", "Lucia", "Agnes", "Olivia"] },
+    Fixed { state: "{P} has {X} brothers.", plain: "How many brothers does {P} have?",
+        values: &["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"] },
+];
+
+const TRAIN_ALIASES: &[&str] = &["uncle", "aunt", "coach", "teacher", "barber", "doctor"];
+
+struct Vocab { relations: &'static [Relation], fixed: &'static [Fixed], aliases: &'static [&'static str], filler: &'static [&'static str] }
+
 const N_CHANGED: usize = 6;
 const N_ALIAS: usize = 4;
 const N_LURE: usize = 2;
@@ -134,6 +165,24 @@ fn later_session(rng: &mut SimpleRng, s: usize, n_sessions: usize) -> usize {
 /// independent runs (separate agents), so they may reuse names.
 pub fn timeline(w: usize) -> Timeline {
     let mut rng = SimpleRng::new(0x7E11_0000 + w as u64);
+    let mut names: Vec<String> = NAMES.iter().map(|s| s.to_string()).collect();
+    shuffle(&mut rng, &mut names);
+    build(rng, names, &Vocab { relations: RELATIONS, fixed: FIXED, aliases: ALIASES, filler: DISTRACTORS })
+}
+
+/// A training world: the same structure as [`timeline`] with none of its
+/// relations, value words, roles, names or filler (synthetic names).
+pub fn training_timeline(w: usize) -> Timeline {
+    let mut rng = SimpleRng::new(0x7A1A_0000 + w as u64);
+    let mut names: Vec<String> = Vec::new();
+    while names.len() < N_CHANGED + N_ALIAS + N_LURE {
+        let n = synthetic_name(&mut rng);
+        if !names.contains(&n) { names.push(n); }
+    }
+    build(rng, names, &Vocab { relations: TRAIN_RELATIONS, fixed: TRAIN_FIXED, aliases: TRAIN_ALIASES, filler: TRAIN_FILLER })
+}
+
+fn build(mut rng: SimpleRng, names: Vec<String>, v: &Vocab) -> Timeline {
     let n_sessions = DAYS.len() * SESSIONS_PER_DAY;
     // Every place hosts the same number of conversations, and a day's two
     // conversations are at two different places.
@@ -142,8 +191,6 @@ pub fn timeline(w: usize) -> Timeline {
         shuffle(&mut rng, &mut p);
         if p.chunks(SESSIONS_PER_DAY).all(|d| d.iter().enumerate().all(|(i, x)| !d[..i].contains(x))) { break p; }
     };
-    let mut names: Vec<&str> = NAMES.to_vec();
-    shuffle(&mut rng, &mut names);
     let mut names = names.into_iter();
 
     // (session, text) events; questions refer to events by index until the
@@ -154,8 +201,8 @@ pub fn timeline(w: usize) -> Timeline {
     let push = |events: &mut Vec<(usize, String)>, s: usize, t: String| { events.push((s, t)); events.len() - 1 };
 
     for i in 0..N_CHANGED {
-        let r = &RELATIONS[i % RELATIONS.len()];
-        let p = names.next().unwrap();
+        let r = &v.relations[i % v.relations.len()];
+        let p = &names.next().unwrap();
         let mut vals = r.values.to_vec();
         shuffle(&mut rng, &mut vals);
         let (old, new) = (vals[0], vals[1]);
@@ -175,11 +222,11 @@ pub fn timeline(w: usize) -> Timeline {
             choices(&mut rng, PLACES[places[a]], &[], &PLACES), vec![ea], vec![ea]));
     }
 
-    let mut aliases = ALIASES.to_vec();
+    let mut aliases = v.aliases.to_vec();
     shuffle(&mut rng, &mut aliases);
     for i in 0..N_ALIAS {
-        let r = &RELATIONS[(i + 2) % RELATIONS.len()];
-        let (p, rel) = (names.next().unwrap(), aliases[i]);
+        let r = &v.relations[(i + 2) % v.relations.len()];
+        let (p, rel) = (&names.next().unwrap(), aliases[i]);
         let x = r.values[rng.below(r.values.len())];
         let a = rng.below(n_sessions / 2);
         let b = later_session(&mut rng, a, n_sessions);
@@ -189,8 +236,8 @@ pub fn timeline(w: usize) -> Timeline {
     }
 
     for i in 0..N_LURE {
-        let r = &FIXED[i % FIXED.len()];
-        let p = names.next().unwrap();
+        let r = &v.fixed[i % v.fixed.len()];
+        let p = &names.next().unwrap();
         let mut vals = r.values.to_vec();
         shuffle(&mut rng, &mut vals);
         // Two people called `p`, each only ever met at their own place.
@@ -210,7 +257,7 @@ pub fn timeline(w: usize) -> Timeline {
 
     // Lay out the turns: each session gets its events plus distractors,
     // shuffled within the session.
-    let mut d: Vec<&str> = DISTRACTORS.to_vec();
+    let mut d: Vec<&str> = v.filler.to_vec();
     shuffle(&mut rng, &mut d);
     let mut d = d.into_iter().cycle();
     let mut turns = Vec::new();
@@ -272,6 +319,25 @@ mod tests {
                 let (a, b) = (&t.turns[q.evidence[0]], &t.turns[q.evidence[1]]);
                 assert_ne!(a.place, b.place);
             }
+        }
+    }
+
+    #[test]
+    fn training_worlds_share_nothing_with_evaluation() {
+        let words = |t: &Timeline| -> std::collections::BTreeSet<String> {
+            t.turns.iter().map(|x| x.text.as_str()).chain(t.questions.iter().flat_map(|q| q.candidates.iter().map(String::as_str)))
+                .flat_map(|s| s.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect::<Vec<_>>())
+                .filter(|w| w.len() > 3).collect()
+        };
+        let eval: std::collections::BTreeSet<String> = (0..8).flat_map(|w| words(&timeline(w))).collect();
+        // What may be shared: function and filler words, the generic verbs of
+        // stating and updating a fact, and the environment's day/place labels.
+        let allowed = ["arrived", "corner", "door", "left", "more", "over", "someone", "bought", "called", "moved", "switched", "came", "round", "dinner", "with", "have", "does", "what", "which", "that", "from", "before", "now", "this", "were", "they", "there", "their", "your", "been", "about", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "office", "home", "café", "again"];
+        for w in 0..20 {
+            let t = training_timeline(w);
+            assert_eq!(t.questions.len(), N_CHANGED * 4 + N_ALIAS + N_LURE * 2);
+            let shared: Vec<String> = words(&t).intersection(&eval).filter(|x| !allowed.contains(&x.as_str())).cloned().collect();
+            assert!(shared.is_empty(), "training world {w} shares {shared:?}");
         }
     }
 
