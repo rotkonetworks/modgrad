@@ -1,0 +1,11 @@
+P1 coreference probe, HuggingFaceTB/SmolLM2-360M: is who "she" is decodable from a pronoun turn's stored states? (chance 50)
+ layer  feature     mapped        raw      ALONE            λ
+     8     mean       67.5       51.7       50.4        0.001
+     8      She       69.6       51.2       50.0        0.001
+    16     mean       59.6       50.0       52.5        0.001
+    16      She       73.8       50.8       50.0        0.001
+    22     mean       63.8       52.1       46.2        0.001
+    22      She       76.7       50.4       50.0        0.001
+    28     mean       69.2       52.5       45.8        0.001
+    28      She       68.8       50.4       50.0        0.001
+primary (layer 22, mean, mapped): 63.8, ALONE 46.2 → WEAK

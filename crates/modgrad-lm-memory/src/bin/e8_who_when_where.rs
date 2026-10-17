@@ -4,7 +4,8 @@
 //!   cargo run --release -p modgrad-lm-memory --bin e8_who_when_where
 //!   E8_MODEL=HuggingFaceTB/SmolLM3-3B   E8_WORLDS=8   E8_GATE=1 (only
 //!   NONE / ORACLE / ORACLE-1)   E8_ALL=1 (add the long-context arm)
-//!   E8_DUMP=1 prints world 0.   E8_SET=heldout: the held-out set
+//!   E8_DUMP=1 prints world 0.   E8_DEVICE_GEMM=1 (with --features rocm):
+//!   forward GEMMs on the GPU via hipBLAS.   E8_SET=heldout: the held-out set
 //!   (`heldout_timeline`, 2026-10-17), run once per frozen memory version.   E8_FAULTS=1 prints every IDENTITY miss
 //!   (notes, raw / prior / calibrated scores).
 //!
@@ -209,6 +210,9 @@ fn main() {
         _ if only.is_some() => only.as_ref().unwrap().iter().any(|x| x == ARMS[a]),
         AGENT | STAMPED | IDENTITY | IDENTITY_LIST | UPDATES => !gate, ALL => all, _ => true,
     };
+    // E8_DEVICE_GEMM=1 (build with --features rocm): forward GEMMs through
+    // hipBLAS, weights uploaded per call. Timing only; results must match.
+    if flag("E8_DEVICE_GEMM") { modgrad_transformer::seq::set_device_gemm(true); }
     let snap = hf_cache_snapshot(&name).expect("snapshot");
     let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
     let model = load_hf_llama_family(&snap, 2048, None).unwrap();

@@ -17,7 +17,8 @@
 //!   state is closer than the other person's (chance 50%). Also reported
 //!   unmapped (raw cosine).
 //! - Training: 300 conversations, synthetic names, hobbies not in E10.
-//!   Test: E10's pronoun items, worlds 0–39 (240 turns).
+//!   Test: E10's pronoun items, worlds 0–39 (240 turns). (Fixed before any
+//!   result: the first build's de-duplication dropped pairs, leaving 116.)
 //! - Control ALONE: the same turns taken with only their header (no
 //!   introductions); must be near 50%, or the probe reads something other
 //!   than context.
@@ -27,6 +28,14 @@
 //! - Prediction: PRESENT at 22 (attention from "She" to the last-named
 //!   person is the model's own coreference), so E10's read is the
 //!   bottleneck.
+//!
+//! RESULT (2026-10-17, 240 test turns): WEAK. Primary (layer 22, mean,
+//! mapped) 63.8, ALONE 46.2. Exploratory: the "She" row 69.6 / 73.8 / 76.7 /
+//! 68.8 at layers 8 / 16 / 22 / 28; mean 67.5 / 59.6 / 63.8 / 69.2; raw
+//! (unmapped) ≈ 50 everywhere; ALONE 46–52 everywhere. The referent is
+//! partly in the stored states (best in the pronoun's own row at 22), and
+//! E10's read, which was handed those rows, got 48: the read (never trained
+//! on pronouns) is a bottleneck, not only the storage.
 
 use modgrad_compute::neuron::SimpleRng;
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family};
@@ -142,10 +151,11 @@ fn main() {
     let mut test: Vec<Item> = Vec::new();
     for w in 0..40 {
         let c = contextual(w);
-        for q in c.questions.iter().filter(|q| q.kind == CKind::Pronoun) {
+        // Each pair asks two questions over the same two fact turns; take
+        // the pair once.
+        for q in c.questions.iter().filter(|q| q.kind == CKind::Pronoun).step_by(2) {
             let (a, b) = (q.fact_turns[0], q.fact_turns[1]);
             let s = c.turns[a].session;
-            if test.iter().any(|t| t.turns[t.fact] == c.turns[a].text && t.header == header(c.turns[a].day, c.turns[a].place) && t.fact == 1) { continue; }
             let conv: Vec<String> = c.turns.iter().filter(|t| t.session == s).map(|t| t.text.clone()).collect();
             let who = |t: &str| t.split_whitespace().find(|x| x.chars().next().is_some_and(char::is_uppercase) && *x != "I" && *x != "Later").unwrap().to_string();
             let (p, q2) = (who(&conv[0]), who(&conv[3]));

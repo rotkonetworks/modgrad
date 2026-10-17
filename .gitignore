@@ -100,3 +100,4 @@ benchmarks/**/*.pkl
 
 # Downloaded engine binaries (e.g. Stockfish for modgrad-chess); never commit
 /tools/
+/target-rocm
