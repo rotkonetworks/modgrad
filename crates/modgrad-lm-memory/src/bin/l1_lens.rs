@@ -70,7 +70,16 @@ fn main() {
     let parts: Vec<u32> = std::env::var("L_PARTS").unwrap_or_else(|_| "0,1,2".into()).split(',').filter_map(|s| s.parse().ok()).collect();
     let snap = hf_cache_snapshot(&name).expect("snapshot");
     let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
-    let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 2048, None).unwrap(), tok, name: name.clone() };
+    #[allow(unused_mut)]
+    let mut model = load_hf_llama_family_bf16(&snap, 2048, None).unwrap();
+    // L_GPU=1 (--features rocm build): frozen weights resident on the GPU.
+    if std::env::var("L_GPU").is_ok_and(|v| v == "1") {
+        #[cfg(feature = "rocm")]
+        { let b = model.upload_weights_to_device().expect("upload"); eprintln!("L_GPU: {:.2} GB resident", b as f64 / 1e9); }
+        #[cfg(not(feature = "rocm"))]
+        panic!("L_GPU needs a --features rocm build");
+    }
+    let lm = FrozenLm { model, tok, name: name.clone() };
     let d = lm.model.config.model_dim.get();
     let nb = lm.model.blocks.len();
     let long = std::env::var("L_CORPUS").is_ok_and(|v| v == "long");
