@@ -78,6 +78,31 @@ pub fn teacher(model: &GptModel, context: &[u32], cue: &[u32], latent: &LayerSta
     Target { cue_len: cue.len(), z, logp: log_softmax_rows(&logits, vocab) }
 }
 
+/// The teacher with a memory prefix instead of a text context (§13 dreams):
+/// the frozen model reading `prefix` (per-layer K/V, e.g. a moment through
+/// the K/V read) before `cue`. Same target shape as [`teacher`].
+pub fn teacher_prefix(model: &GptModel, prefix: &[(usize, Vec<f32>, Vec<f32>)], cue: &[u32], latent: &LayerStats) -> Target {
+    use modgrad_transformer::seq::MemPrefix;
+    assert!(!cue.is_empty(), "empty cue");
+    let vocab = model.config.vocab_size.get();
+    let segs = [Segment { start: 0, len: cue.len() }];
+    let mut h = model.embed_seq(cue);
+    let mut z = Vec::new();
+    for (li, blk) in model.blocks.iter().enumerate() {
+        match prefix.iter().find(|p| p.0 == li).filter(|p| !p.1.is_empty()) {
+            Some((_, k, v)) => {
+                let kvd = blk.attn.head_dims().1 * blk.attn.head_dims().2;
+                blk.forward_seq_prefix(&mut h, &segs, &model.rope, &model.lambdas, MemPrefix { keys: k, values: v, n: k.len() / kvd }, None);
+            }
+            None => blk.forward_seq(&mut h, &segs, &model.rope, &model.lambdas, None),
+        }
+        if li == latent.layer { z = standardise(latent, &h); }
+    }
+    let rows: Vec<usize> = (0..cue.len()).collect();
+    let (logits, _) = model.logits_rows(&h, &rows);
+    Target { cue_len: cue.len(), z, logp: log_softmax_rows(&logits, vocab) }
+}
+
 /// The student's frozen part: `filler` then `cue` through blocks
 /// `0..=layer` (the read comes after block `layer`). It doesn't depend on
 /// the bank, so it can be computed once and reused across steps.
@@ -239,6 +264,22 @@ mod tests {
         check(0.0, 1.0, &[7, 8]);
         check(1.0, 0.5, &[]);
         check(1.0, 0.5, &[7, 8, 21, 40]);
+    }
+
+    /// The prefix teacher over a context's true K/V equals the text teacher
+    /// with that context (a cache).
+    #[test]
+    fn prefix_teacher_over_true_kv_is_the_text_teacher() {
+        use crate::moments::{capture_tokens_kv, TurnKv};
+        use modgrad_memory::episode::{EncoderId, Precision};
+        let (model, _, _, cfg, _) = setup(1.0, 1.0);
+        let (head, ctx, cue) = (vec![3u32], vec![14u32, 15, 9, 2], vec![6u32, 5, 35]);
+        let enc = EncoderId { model: "tiny".into(), layer: 3, precision: Precision::F32, version: 1 };
+        let kv = capture_tokens_kv(&model, enc, &head, &[ctx.clone()]);
+        let a = teacher_prefix(&model, &TurnKv::prefix(&kv), &cue, &cfg.latent);
+        let full: Vec<u32> = head.iter().chain(&ctx).copied().collect();
+        let b = teacher(&model, &full, &cue, &cfg.latent);
+        for (x, y) in a.z.iter().zip(&b.z).chain(a.logp.iter().zip(&b.logp)) { assert!((x - y).abs() < 1e-3, "{x} vs {y}"); }
     }
 
     /// With the episode as filler and an empty bank read, the student is the
