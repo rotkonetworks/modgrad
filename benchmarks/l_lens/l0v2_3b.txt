@@ -1,0 +1,7 @@
+L-series Jacobian lens, HuggingFaceTB/SmolLM3-3B (36 blocks), J on 160 prompts
+L0: position 11 = " boot"
+  layer  8: jacobian best Italian @    859 | logit Rome @  26704 | jacobian top [" _", "\u{2009}", " <", " [", " ", "\u{a0}", " (", " >"]
+  layer 16: jacobian best euro @  11582 | logit Rome @  30596 | jacobian top [" กรก", "♡", "♀", ",www", "?“\n\n", ",strong", "CCCCCC", "?#"]
+  layer 22: jacobian best Italy @     33 | logit Rome @  36787 | jacobian top [" is", " [", " ", " named", " (", " Ball", " called", " sexkontakte"]
+  layer 28: jacobian best Italy @    644 | logit Italy @  52442 | jacobian top ["?\";\n", "€\n", "!!)\n", "».\n\n", ",www", "⠀", "@js", " Ekim"]
+L0 → VALID

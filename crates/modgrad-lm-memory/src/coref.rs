@@ -27,9 +27,18 @@ impl Coref for RecencyCoref {
     }
 }
 
+/// Worked examples (generic names and activities, none from any benchmark):
+/// the last-named referent, a first-named referent decided by gender, both
+/// pronouns. Chosen on calibration worlds (bin/p2_coref_probe: zero-shot
+/// 60 / 77, these 87 / 100 on E10 / E10b calibration turns).
+const SHOTS: &str = "I saw Harriet at the station. Later Victor arrived.\nHe bought a newspaper.\nIn the last sentence, \"he\" refers to Victor\n\n\
+I had lunch with Gloria and Desmond.\nShe ordered the soup.\nIn the last sentence, \"she\" refers to Gloria\n\n\
+Walter called me, and then Agnes texted.\nHe sounded tired.\nIn the last sentence, \"he\" refers to Walter\n\n\
+I met Rupert at the library. Later Edith joined us.\nShe was reading a novel.\nIn the last sentence, \"she\" refers to Edith\n\n";
+
 /// The frozen model reads the recent conversation and scores "the pronoun
-/// refers to <name>" for each recently mentioned name.
-pub struct LmCoref<'a> { pub lm: &'a FrozenLm, pub window: usize, pub max_candidates: usize }
+/// refers to <name>" for each recently mentioned name, after `SHOTS`.
+pub struct LmCoref<'a> { pub lm: &'a FrozenLm, pub window: usize, pub max_candidates: usize, pub few_shot: bool }
 
 impl Coref for LmCoref<'_> {
     fn resolve(&self, history: &[String], turn: &str, names: &[String]) -> Vec<String> {
@@ -38,7 +47,8 @@ impl Coref for LmCoref<'_> {
         if cands.is_empty() { return Vec::new(); }
         if cands.len() == 1 { return vec![cands[0].clone()]; }
         let recent = &history[history.len().saturating_sub(self.window)..];
-        let prompt = self.lm.encode(&format!("{}\n{turn}\nIn the last sentence, \"{p}\" refers to", recent.join("\n")));
+        let shots = if self.few_shot { SHOTS } else { "" };
+        let prompt = self.lm.encode(&format!("{shots}{}\n{turn}\nIn the last sentence, \"{p}\" refers to", recent.join("\n")));
         let conts: Vec<Vec<u32>> = cands.iter().map(|n| self.lm.encode(&format!(" {n}"))).collect();
         let s = self.lm.score(&prompt, &conts, &LmInputs::default());
         let best = (0..s.len()).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap();

@@ -47,6 +47,15 @@
 //! all 64 source positions × 160 prompts cost hours per layer on 3B): v2
 //! averages J over 8 evenly spaced source positions per prompt
 //! (`transport_sampled`), the same expectation estimated with fewer copies.
+//!
+//! RESULT L0 v2 (2026-10-18, 3B, GPU weights): VALID by the rule — Italy @ 33
+//! at layer 22 (logit lens 36787). But noisy: layer 8 Italian @ 859, 16 euro
+//! @ 11582, 28 Italy @ 644 (v1: 1104 / 186 / 109 / 9), top tokens junk.
+//! Eight sampled sources and bf16 activations make J noisy. L1 on 3B is not
+//! run: one J·v costs ~160k token-rows and L1 needs ~480; the feasible form is
+//! reverse mode, one backward per (candidate name, prompt) giving uᵀJ, left
+//! for when the lens is needed again (P1 and E13 answered the coreference
+//! question meanwhile).
 
 use std::sync::Arc;
 

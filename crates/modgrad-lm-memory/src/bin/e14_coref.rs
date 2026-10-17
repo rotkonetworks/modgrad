@@ -28,6 +28,13 @@
 //! both. Linking works when the resolver is right; 3B uses gender (E10b)
 //! but on E10 picks the first-named person for the second "she" more often
 //! than recency does.
+//!
+//! PRE-REGISTERED v2 (written 2026-10-18 after P2, before any v2 run on these
+//! worlds): adds LM-3B-FEWSHOT (`LmCoref { few_shot: true }`, the four worked
+//! examples chosen on calibration worlds 100–104 by bin/p2_coref_probe:
+//! 87 / 100 there). Same bar: COREF WORKS if LM-3B-FEWSHOT evidence ≥ 90 on
+//! both sets and its answer within 10 of ORACLE. Prediction: passes on E10b,
+//! borderline on E10 (calibration 87 on 15 turns).
 
 use std::path::PathBuf;
 
@@ -82,8 +89,9 @@ fn main() {
         let resolvers: Vec<(&str, Option<Box<dyn Coref + '_>>)> = vec![
             ("NONE", None),
             ("RECENCY", Some(Box::new(RecencyCoref))),
-            ("LM-360M", Some(Box::new(LmCoref { lm: &lm, window: 4, max_candidates: 4 }))),
-            ("LM-3B", Some(Box::new(LmCoref { lm: &big, window: 4, max_candidates: 4 }))),
+            ("LM-360M", Some(Box::new(LmCoref { lm: &lm, window: 4, max_candidates: 4, few_shot: false }))),
+            ("LM-3B", Some(Box::new(LmCoref { lm: &big, window: 4, max_candidates: 4, few_shot: false }))),
+            ("LM-3B-FEWSHOT", Some(Box::new(LmCoref { lm: &big, window: 4, max_candidates: 4, few_shot: true }))),
         ];
         for (rname, coref) in resolvers {
             let coref: Option<std::rc::Rc<Box<dyn Coref + '_>>> = coref.map(std::rc::Rc::new);
@@ -109,7 +117,7 @@ fn main() {
                     ans += answer(notes, j, w, qi) as usize;
                 }
             }
-            println!("  {rname:8} evidence {:5.1} | answer {:5.1}", 100.0 * ev as f32 / qs.len() as f32, 100.0 * ans as f32 / qs.len() as f32);
+            println!("  {rname:13} evidence {:5.1} | answer {:5.1}", 100.0 * ev as f32 / qs.len() as f32, 100.0 * ans as f32 / qs.len() as f32);
         }
     }
 }
