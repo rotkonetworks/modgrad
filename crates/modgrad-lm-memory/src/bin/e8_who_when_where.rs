@@ -158,6 +158,9 @@
 //! 33 / 23 / 34 / 53. Better than the dev set (Current 87.5 there): the
 //! prediction of a drop was wrong. (The ORACLE arm wasn't run, so the
 //! ORACLE-1 − ORACLE lines of that output are empty.)
+//! RESULT held-out, 3B reader + 3B judge: PASSES. IDENTITY+UPDATES 100 /
+//! 91.7 / 100 / 100 / 100 / 100 = ORACLE-1 in every category (raw 100 /
+//! 97.9 / 100 …); AGENT 60 / 35 / 25 / 19 / 44 / 50.
 
 use std::path::PathBuf;
 

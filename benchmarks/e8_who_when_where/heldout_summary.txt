@@ -1,0 +1,2 @@
+heldout 360M: 920 s, max RSS 19.17 GB, exit 0
+heldout 3B: 3457 s, max RSS 19.17 GB, exit 0

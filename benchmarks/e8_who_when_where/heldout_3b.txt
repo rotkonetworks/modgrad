@@ -1,0 +1,26 @@
+E8 v4 who/when/where (HELD-OUT set), HuggingFaceTB/SmolLM3-3B,
+  HuggingFaceTB/SmolLM3-3B, 8 worlds × 32 questions, chance 25%, calibrated scoring (no-notes prior), recall top-4
+(6 days × 2 conversations, places ["at the office", "at the gym", "at the café", "at home"])
+                       Current      Previous          When         Where         Alias          Lure
+NONE (raw)         27.1 ± 15.3   20.8 ± 14.8   27.1 ± 12.4   22.9 ± 17.7   15.6 ± 12.9   28.1 ± 20.9
+AGENT              60.4 ± 21.7   35.4 ± 24.3   25.0 ± 12.6   18.8 ± 22.6   43.8 ± 22.2   50.0 ± 26.7
+ORACLE-1           100.0 ± 0.0    91.7 ± 8.9   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+IDENTITY+UPDATES   100.0 ± 0.0    91.7 ± 8.9   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+AGENT raw          70.8 ± 17.3   33.3 ± 17.8   22.9 ± 17.7   16.7 ± 21.8   43.8 ± 25.9   43.8 ± 11.6
+ORACLE-1 raw       100.0 ± 0.0    97.9 ± 5.9   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+IDENTITY+UPDATES raw   100.0 ± 0.0    97.9 ± 5.9   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+AGENT ev.recall    77.1 ± 12.4   68.8 ± 20.8    87.5 ± 7.7   70.8 ± 17.3   12.5 ± 13.4   62.5 ± 23.1
+IDENTITY+UPDATES ev.recall   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+Current   ORACLE-1 − ORACLE +100.0 (pooled std 0.0) → RESOLVE BEFORE READ
+Previous  ORACLE-1 − ORACLE +91.7 (pooled std 6.3) → RESOLVE BEFORE READ
+When      ORACLE-1 − ORACLE +100.0 (pooled std 0.0) → RESOLVE BEFORE READ
+Where     ORACLE-1 − ORACLE +100.0 (pooled std 0.0) → RESOLVE BEFORE READ
+Alias     ORACLE-1 − ORACLE +100.0 (pooled std 0.0) → RESOLVE BEFORE READ
+Lure      ORACLE-1 − ORACLE +100.0 (pooled std 0.0) → RESOLVE BEFORE READ
+IDENTITY+UPDATES Current   100.0 closes 100% of AGENT→ORACLE-1 → ok
+IDENTITY+UPDATES Previous  91.7 closes 100% of AGENT→ORACLE-1 → ok
+IDENTITY+UPDATES When      100.0 closes 100% of AGENT→ORACLE-1 → ok
+IDENTITY+UPDATES Where     100.0 closes 100% of AGENT→ORACLE-1 → ok
+IDENTITY+UPDATES Alias     100.0 closes 100% of AGENT→ORACLE-1 → ok
+IDENTITY+UPDATES Lure      100.0 closes 100% of AGENT→ORACLE-1 → ok
+IDENTITY+UPDATES bar: PASSES
