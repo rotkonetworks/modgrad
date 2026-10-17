@@ -30,6 +30,19 @@
 //! - Predictions: L0 valid on 3B, borderline on 360M; L1 ≈ 65 (like P1's
 //!   probe), logit lens near 50; L2 shows the read injecting the
 //!   question's relation words more than the value.
+//!
+//! RESULT L0 (2026-10-17): NOT VALID on both. 360M: best Italy-set rank
+//! 3744–5610 at every layer; the lens at "boot" reads word pieces ("strap",
+//! "leg", "-ers"). 3B: Italian @ 1104 / 186, Italy @ 109 / 9 at layers
+//! 8 / 16 / 22 / 28, logit lens 27k–53k throughout: the lens transports the
+//! concept (it rises to rank 9 at 28) but misses the top-50-by-layer-22 bar.
+//! J was averaged over 42 short sentences (the paper: 1000 × 128 tokens).
+//!
+//! PRE-REGISTERED L0 v2 (written after that result, before running it):
+//! L_CORPUS=long builds J from 160 prompts of ~64 tokens (concatenated
+//! training-timeline turns and filler; still disjoint from L1/L2 probes).
+//! Same L0 rule. If v2 passes on 3B, L1 runs on 3B; L2 stays 360M
+//! (that's where the read was trained) and descriptive.
 
 use std::sync::Arc;
 
@@ -56,7 +69,16 @@ fn main() {
     let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 2048, None).unwrap(), tok, name: name.clone() };
     let d = lm.model.config.model_dim.get();
     let nb = lm.model.blocks.len();
-    let corpus_prompts: Vec<Vec<u32>> = CALIBRATION.iter().chain(DISTRACTORS).map(|t| lm.encode(t)).collect();
+    let corpus_prompts: Vec<Vec<u32>> = if std::env::var("L_CORPUS").is_ok_and(|v| v == "long") {
+        // v2: 160 prompts of ~64 tokens from training-timeline turns.
+        (0..160).map(|w| {
+            let t = modgrad_lm_memory::timeline::training_timeline(w);
+            let mut toks = Vec::new();
+            for turn in &t.turns { if toks.len() >= 64 { break; } toks.extend(lm.encode(&format!("{} ", turn.text))); }
+            toks.truncate(64);
+            toks
+        }).collect()
+    } else { CALIBRATION.iter().chain(DISTRACTORS).map(|t| lm.encode(t)).collect() };
     println!("L-series Jacobian lens, {name} ({nb} blocks), J on {} prompts", corpus_prompts.len());
 
     if parts.contains(&0) {
