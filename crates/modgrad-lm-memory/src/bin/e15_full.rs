@@ -51,6 +51,12 @@
 //! Bar: E16's (open When/Where within 10 of NOTES, values within 5 of
 //! MOMENTS, both sets). Prediction: passes (values are MOMENTS' by
 //! construction when the cue is right; When/Where get E16's tag).
+//!
+//! RESULT E17 (2026-10-18): PASSES on both sets. Open MOMENTS+STAMP-IF-ASKED
+//! dev 91.7 / 87.5 / 97.9 / 62.5 / 90.6 / 100 (mean 88.4; NOTES 89.6),
+//! held-out 85.4 / 97.9 / 91.7 / 47.9 / 87.5 / 96.9 (mean 84.6; NOTES 88.9).
+//! The memory's content comes only from the model's own states; the
+//! environment's time/place travels as a tag when the question asks for it.
 
 use std::path::PathBuf;
 use std::sync::Arc;
