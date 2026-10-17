@@ -41,6 +41,16 @@
 //! 0.026 (untrained +0.085): training taught the read to stay quiet off-cue.
 //! Predictions: "≥ 4 of 6 but not all" was too pessimistic; context +6 vs
 //! predicted +10, verdict NO rather than PARTIAL.
+//!
+//! PRE-REGISTERED E20 (2026-10-18, before running): the same on SmolLM3-3B
+//! (E11_MODEL=HuggingFaceTB/SmolLM3-3B E11_LAYER=25 E11_LATENT=30 E11_GPU=1
+//! E11_SEEDS=1 E11_OUT=benchmarks/e20_kv_read_3b): moments after block 25,
+//! read into 26–35, latent at 30 (proportional to 360M's 22 / 27), weights
+//! resident on the GPU (bf16 activations there: one answer flipped in the
+//! timing check). One seed. Same bars. MOMENT-1 (360M reads) is skipped.
+//! Prediction: UNTRAINED-KV ≈ TEXT-1 again; KV READS; on 3B the whole
+//! conversation reads pronouns far better than 360M, so context gets closer
+//! but stays under +20 (E13: K/V of the turn alone carries no referent).
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -58,8 +68,11 @@ use modgrad_lm_memory::moments::{capture_session, Moment};
 use modgrad_lm_memory::timeline::{timeline, training_timeline, KINDS};
 use modgrad_lm_memory::{FrozenLm, LmInputs, MemoryAdapter, ReadPath, Recalled, TextRead};
 
-const L: usize = 22;
-const LATENT: usize = 27;
+/// Moment layer and latent layer: 22 / 27 for SmolLM2-360M (as E9);
+/// E11_LAYER / E11_LATENT override (E20 on SmolLM3-3B: 25 / 30).
+fn layer() -> usize { std::env::var("E11_LAYER").ok().and_then(|s| s.parse().ok()).unwrap_or(22) }
+fn latent_layer() -> usize { std::env::var("E11_LATENT").ok().and_then(|s| s.parse().ok()).unwrap_or(27) }
+fn out_dir() -> String { std::env::var("E11_OUT").unwrap_or_else(|_| "benchmarks/e11_kv_read".into()) }
 const BATCH: usize = 8;
 const LR: f32 = 2e-4;
 
@@ -74,7 +87,7 @@ fn capture_c(lm: &FrozenLm, c: CWorld) -> CW {
         let idx: Vec<usize> = (0..c.turns.len()).filter(|&i| c.turns[i].session == s).collect();
         let h = header(c.turns[idx[0]].day, c.turns[idx[0]].place);
         let texts: Vec<String> = idx.iter().map(|&i| c.turns[i].text.clone()).collect();
-        for (i, m) in idx.iter().zip(capture_session(lm, L, &h, &texts)) { moments[*i] = Some(m); }
+        for (i, m) in idx.iter().zip(capture_session(lm, layer(), &h, &texts)) { moments[*i] = Some(m); }
         sessions.push((h, idx));
     }
     CW { c, moments: moments.into_iter().map(Option::unwrap).collect(), sessions }
@@ -119,17 +132,26 @@ fn acc(lm: &FrozenLm, qs: &[Q], nk: usize, inp: &dyn Fn(usize) -> LmInputs) -> (
 fn main() {
     let env = |k: &str, v: usize| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
     let (steps, seeds) = (env("E11_STEPS", 600), env("E11_SEEDS", 3) as u64);
-    let name = "HuggingFaceTB/SmolLM2-360M";
+    let name_s = std::env::var("E11_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM2-360M".into());
+    let name = name_s.as_str();
     let snap = hf_cache_snapshot(name).expect("snapshot");
     let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
-    let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 2048, None).unwrap(), tok, name: name.into() };
+    #[allow(unused_mut)]
+    let mut model = load_hf_llama_family_bf16(&snap, 2048, None).unwrap();
+    if std::env::var("E11_GPU").is_ok_and(|v| v == "1") {
+        #[cfg(feature = "rocm")]
+        { let b = model.upload_weights_to_device().expect("upload"); eprintln!("E11_GPU: {:.2} GB resident", b as f64 / 1e9); }
+        #[cfg(not(feature = "rocm"))]
+        panic!("E11_GPU needs --features rocm");
+    }
+    let lm = FrozenLm { model, tok, name: name.into() };
     let d = lm.model.config.model_dim.get();
-    let calib: Vec<f32> = CALIBRATION.iter().flat_map(|t| lm.token_hidden(&lm.encode(t), LATENT)).collect();
-    let cfg = DistillConfig { latent: LayerStats::from_rows(LATENT, &calib, d), w_latent: 1.0, w_kl: 1.0 };
+    let calib: Vec<f32> = CALIBRATION.iter().flat_map(|t| lm.token_hidden(&lm.encode(t), latent_layer())).collect();
+    let cfg = DistillConfig { latent: LayerStats::from_rows(latent_layer(), &calib, d), w_latent: 1.0, w_kl: 1.0 };
     let t0 = Instant::now();
-    let train_t: Vec<World> = (0..160).map(|w| world(&lm, L, training_timeline(w))).collect();
+    let train_t: Vec<World> = (0..160).map(|w| world(&lm, layer(), training_timeline(w))).collect();
     let train_c: Vec<CW> = (0..120).map(|w| capture_c(&lm, contextual_training(w))).collect();
-    let dev: Vec<World> = (0..8).map(|w| world(&lm, L, timeline(w))).collect();
+    let dev: Vec<World> = (0..8).map(|w| world(&lm, layer(), timeline(w))).collect();
     let ctx: Vec<CW> = (0..8).map(|w| capture_c(&lm, contextual(w))).collect();
     eprintln!("moments captured in {:.0}s", t0.elapsed().as_secs_f32());
 
@@ -155,7 +177,7 @@ fn main() {
     let text1_1 = acc(&lm, &q1, 6, &|i| { let w = &dev[e1[i].0]; TextRead.inputs(&lm, &Recalled { texts: res1(i).iter().map(|&t| w.t.turns[t].stamped()).collect(), ..Default::default() }) });
     let text1_2 = acc(&lm, &q2, 2, &|i| { let w = &ctx[e2[i].0]; TextRead.inputs(&lm, &Recalled { texts: fact2(i).iter().map(|&t| w.c.turns[t].stamped()).collect(), ..Default::default() }) });
     let conv_2 = acc(&lm, &q2, 2, &|i| LmInputs { prefix: lm.encode(&c_lived(&ctx[e2[i].0], &fact2(i))), ..Default::default() });
-    let read0 = MomentKvRead::from_model(&lm.model, L);
+    let read0 = MomentKvRead::from_model(&lm.model, layer());
     let untr_1 = acc(&lm, &q1, 6, &|i| kv_inputs(&read0, &raw_rows(&dev[e1[i].0], &res1(i))));
     let untr_2 = acc(&lm, &q2, 2, &|i| kv_inputs(&read0, &c_rows(&ctx[e2[i].0], &fact2(i))));
     let mut m1 = Vec::new();
@@ -188,18 +210,18 @@ fn main() {
                         let mut turns = q.resolved.clone();
                         if rng.below(2) == 0 { for _ in 0..1 + rng.below(6) { let j = rng.below(w.t.turns.len()); if !turns.contains(&j) { turns.push(j); } } }
                         let c = lm.encode(&cue(&q.text, &q.candidates[0]));
-                        (student_input(&lm.model, L, &[], &c), teacher(&lm.model, &lm.encode(&lived(w, &q.resolved)), &c, &cfg.latent), raw_rows(w, &turns))
+                        (student_input(&lm.model, layer(), &[], &c), teacher(&lm.model, &lm.encode(&lived(w, &q.resolved)), &c, &cfg.latent), raw_rows(w, &turns))
                     } else {
                         let w = &train_c[rng.below(train_c.len())];
                         let q = &w.c.questions[rng.below(w.c.questions.len())];
                         let c = lm.encode(&cue(&q.text, &q.candidates[0]));
-                        (student_input(&lm.model, L, &[], &c), teacher(&lm.model, &lm.encode(&c_lived(w, &q.fact_turns)), &c, &cfg.latent), c_rows(w, &q.fact_turns))
+                        (student_input(&lm.model, layer(), &[], &c), teacher(&lm.model, &lm.encode(&c_lived(w, &q.fact_turns)), &c, &cfg.latent), c_rows(w, &q.fact_turns))
                     }
                 } else {
                     let w = &train_t[rng.below(train_t.len())];
                     let c = lm.encode(TRAIN_FILLER[rng.below(TRAIN_FILLER.len())]);
                     let turns: Vec<usize> = (0..1 + rng.below(6)).map(|_| rng.below(w.t.turns.len())).collect();
-                    (student_input(&lm.model, L, &[], &c), teacher(&lm.model, &[], &c, &cfg.latent), raw_rows(w, &turns))
+                    (student_input(&lm.model, layer(), &[], &c), teacher(&lm.model, &[], &c, &cfg.latent), raw_rows(w, &turns))
                 };
                 let (p, gr) = kv_student_grads(&lm.model, &read, &rows, &inp, &tg, &cfg);
                 lat += p.latent;
@@ -213,8 +235,8 @@ fn main() {
                 eprintln!("seed {seed} step {step}: latent {:.3} kl {:.3} ({:.2}s/step)", lat / BATCH as f32, kl / BATCH as f32, t1.elapsed().as_secs_f32() / (step + 1) as f32);
             }
         }
-        let _ = std::fs::create_dir_all("benchmarks/e11_kv_read");
-        let _ = std::fs::write(format!("benchmarks/e11_kv_read/read_seed{seed}.bin"), bincode::serialize(&(name, &read)).unwrap());
+        let _ = std::fs::create_dir_all(out_dir());
+        let _ = std::fs::write(format!("{}/read_seed{seed}.bin", out_dir()), bincode::serialize(&(name, &read)).unwrap());
         let a1 = acc(&lm, &q1, 6, &|i| kv_inputs(&read, &raw_rows(&dev[e1[i].0], &res1(i))));
         let a2 = acc(&lm, &q2, 2, &|i| kv_inputs(&read, &c_rows(&ctx[e2[i].0], &fact2(i))));
         let w0 = &dev[seed as usize % dev.len()];
