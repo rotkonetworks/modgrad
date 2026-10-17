@@ -118,6 +118,19 @@ fn student_pass(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], inp: &Studen
         model.blocks[li].forward_seq(&mut h, &segs, &model.rope, &model.lambdas, Some(&mut saved[li]));
         if li == at_lat { zs = standardise(&cfg.latent, &h[start * d..]); }
     }
+    let (parts, dlogits, dz, rows) = loss_head(model, &h, &zs, start, inp.len, target, cfg);
+    Pass { parts, h, saved, dlogits, dz, rows, pm, rc, segs }
+}
+
+/// §11's loss on the cue rows `start..len` of a student pass: standardised
+/// latent MSE against `target.z` (`zs` = the student's standardised rows at
+/// the latent layer) plus KL to the teacher's next-token distribution.
+/// Returns the parts and the gradients w.r.t. the cue logits and the latent
+/// rows, and the cue row indices.
+pub(crate) fn loss_head(model: &GptModel, h: &[f32], zs: &[f32], start: usize, len: usize, target: &Target, cfg: &DistillConfig)
+    -> (LossParts, Vec<f32>, Vec<f32>, Vec<usize>)
+{
+    let (d, vocab) = (model.config.model_dim.get(), model.config.vocab_size.get());
     let n_el = (target.cue_len * d) as f32;
     let mut latent = 0.0f32;
     let mut dz = vec![0.0f32; target.cue_len * d];
@@ -128,8 +141,8 @@ fn student_pass(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], inp: &Studen
         dz[i] = cfg.w_latent * 2.0 * e * cfg.latent.inv_sd[i % d] / n_el;
     }
     latent *= cfg.w_latent / n_el;
-    let rows: Vec<usize> = (start..inp.len).collect();
-    let (logits, _) = model.logits_rows(&h, &rows);
+    let rows: Vec<usize> = (start..len).collect();
+    let (logits, _) = model.logits_rows(h, &rows);
     let logq = log_softmax_rows(&logits, vocab);
     let mut kl = 0.0f32;
     let mut dlogits = vec![0.0f32; logits.len()];
@@ -142,8 +155,10 @@ fn student_pass(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], inp: &Studen
         }
     }
     kl *= cfg.w_kl / nr;
-    Pass { parts: LossParts { latent, kl }, h, saved, dlogits, dz, rows, pm, rc, segs }
+    (LossParts { latent, kl }, dlogits, dz, rows)
 }
+
+pub(crate) fn standardise_rows(stats: &LayerStats, rows: &[f32]) -> Vec<f32> { standardise(stats, rows) }
 
 /// The student's loss on one cue (no gradients).
 pub fn student_loss(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> LossParts {

@@ -17,6 +17,7 @@ pub mod supersede;
 pub mod moments;
 pub mod moment_read;
 pub mod contextual;
+pub mod kv_read;
 pub mod recall;
 
 pub use agent::{Agent, AgentConfig, Manifest};
