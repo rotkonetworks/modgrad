@@ -96,7 +96,8 @@ impl MemoryAdapter {
         let (nh, nkv, hd) = blk.attn.head_dims();
         let d = model.config.model_dim.get();
         let w = &blk.attn.weights;
-        let (wq_all, wk_all, wv_all, wo_all) = (w.wq.as_slice(), w.wk.as_slice(), w.wv.as_slice(), w.wo.as_slice());
+        // Either precision: the read's own copies are f32 (they train).
+        let (wq_all, wk_all, wv_all, wo_all) = (w.wq.to_f32(), w.wk.to_f32(), w.wv.to_f32(), w.wo.to_f32());
         let group = nh / nkv;
         // Our score divides by √r; the model scales q by query_scale(hd).
         let qs = query_scale(hd) * (hd as f32).sqrt();

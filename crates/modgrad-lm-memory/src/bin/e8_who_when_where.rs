@@ -5,7 +5,8 @@
 //!   E8_MODEL=HuggingFaceTB/SmolLM3-3B   E8_WORLDS=8   E8_GATE=1 (only
 //!   NONE / ORACLE / ORACLE-1)   E8_ALL=1 (add the long-context arm)
 //!   E8_DUMP=1 prints world 0.   E8_DEVICE_GEMM=1 (with --features rocm):
-//!   forward GEMMs on the GPU via hipBLAS.   E8_SET=heldout: the held-out set
+//!   forward GEMMs on the GPU via hipBLAS.   E8_BF16=1: weights stored bf16
+//!   (half the memory; answers must match f32).   E8_SET=heldout: the held-out set
 //!   (`heldout_timeline`, 2026-10-17), run once per frozen memory version.   E8_FAULTS=1 prints every IDENTITY miss
 //!   (notes, raw / prior / calibrated scores).
 //!
@@ -144,7 +145,7 @@
 
 use std::path::PathBuf;
 
-use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family};
+use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::bench::CALIBRATION;
 use modgrad_lm_memory::timeline::{heldout_timeline, timeline, Kind, Timeline, DAYS, KINDS, PLACES};
@@ -215,13 +216,13 @@ fn main() {
     if flag("E8_DEVICE_GEMM") { modgrad_transformer::seq::set_device_gemm(true); }
     let snap = hf_cache_snapshot(&name).expect("snapshot");
     let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
-    let model = load_hf_llama_family(&snap, 2048, None).unwrap();
+    let model = (if flag("E8_BF16") { load_hf_llama_family_bf16(&snap, 2048, None) } else { load_hf_llama_family(&snap, 2048, None) }).unwrap();
     let lm = FrozenLm { model, tok, name: name.clone() };
     let judge_name = std::env::var("E8_JUDGE_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM3-3B".into());
     let judge_lm = (on(UPDATES) && judge_name != name).then(|| {
         let snap = hf_cache_snapshot(&judge_name).expect("judge snapshot");
         let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
-        FrozenLm { model: load_hf_llama_family(&snap, 2048, None).unwrap(), tok, name: judge_name.clone() }
+        FrozenLm { model: (if flag("E8_BF16") { load_hf_llama_family_bf16(&snap, 2048, None) } else { load_hf_llama_family(&snap, 2048, None) }).unwrap(), tok, name: judge_name.clone() }
     });
     let judge_lm: &FrozenLm = judge_lm.as_ref().unwrap_or(&lm);
     // The late-layer index key (ctm-lm.md §10.1): next-to-last block.

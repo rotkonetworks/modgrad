@@ -26,6 +26,7 @@ use super::model::GptModel;
 use super::residual::ResidualLambdas;
 use super::rope::RotaryEmbedding;
 use super::train::{backward_rope, backward_scaled_rms_norm};
+use super::tensor::{bf16_to_f32, WeightView};
 
 // ─── GEMM helpers ───────────────────────────────────────────
 
@@ -75,8 +76,47 @@ pub fn query_scale(head_dim: usize) -> f32 {
     m / (head_dim as f32).sqrt()
 }
 
-/// `y[m×n] = x[m×k] @ w[n×k]^T` (row-major; `w` is a PyTorch-layout Linear weight).
-pub fn gemm_nt(x: &[f32], w: &[f32], y: &mut [f32], m: usize, k: usize, n: usize) {
+/// Rows (or columns) of a bf16 weight widened to f32 at a time: the tile a
+/// thread converts before handing it to sgemm (≤ 64 × K floats).
+const BF16_TILE: usize = 64;
+
+/// `y[m×n] = x[m×k] @ w[n×k]^T` (row-major; `w` is a PyTorch-layout Linear
+/// weight, f32 or bf16; bf16 is widened per tile, accumulation is f32).
+pub fn gemm_nt(x: &[f32], w: WeightView<'_>, y: &mut [f32], m: usize, k: usize, n: usize) {
+    match w {
+        WeightView::F32(w) => gemm_nt_f32(x, w, y, m, k, n),
+        WeightView::Bf16(w) => gemm_nt_bf16(x, w, y, m, k, n),
+    }
+}
+
+fn gemm_nt_bf16(x: &[f32], w: &[u16], y: &mut [f32], m: usize, k: usize, n: usize) {
+    assert!(x.len() >= m * k && w.len() >= n * k && y.len() >= m * n);
+    let chunk = col_chunk(n);
+    let yp = SendPtr(y.as_mut_ptr());
+    (0..n.div_ceil(chunk)).into_par_iter().for_each(|c| {
+        let j0 = c * chunk;
+        let nj = chunk.min(n - j0);
+        let yp = yp;
+        let mut buf = vec![0.0f32; BF16_TILE.min(nj) * k];
+        let mut s0 = 0;
+        while s0 < nj {
+            let ns = BF16_TILE.min(nj - s0);
+            for (b, &v) in buf[..ns * k].iter_mut().zip(&w[(j0 + s0) * k..(j0 + s0 + ns) * k]) { *b = bf16_to_f32(v); }
+            unsafe {
+                matrixmultiply::sgemm(
+                    m, k, ns, 1.0,
+                    x.as_ptr(), k as isize, 1,
+                    buf.as_ptr(), 1, k as isize,
+                    0.0,
+                    yp.0.add(j0 + s0), n as isize, 1,
+                );
+            }
+            s0 += ns;
+        }
+    });
+}
+
+fn gemm_nt_f32(x: &[f32], w: &[f32], y: &mut [f32], m: usize, k: usize, n: usize) {
     assert!(x.len() >= m * k && w.len() >= n * k && y.len() >= m * n);
     if m >= 64 && DEVICE_GEMM.load(std::sync::atomic::Ordering::Relaxed) {
         modgrad_device::backend::ops::matmul_nt(&x[..m * k], &w[..n * k], &mut y[..m * n], None, m, k, n)
@@ -103,8 +143,47 @@ pub fn gemm_nt(x: &[f32], w: &[f32], y: &mut [f32], m: usize, k: usize, n: usize
 }
 
 /// `dx[m×k] (+)= dy[m×n] @ w[n×k]` — the input gradient of `y = x @ w^T`.
-/// `accumulate = true` adds into `dx`.
-pub fn gemm_nn(dy: &[f32], w: &[f32], dx: &mut [f32], m: usize, n: usize, k: usize, accumulate: bool) {
+/// `accumulate = true` adds into `dx`. `w` f32 or bf16 (widened per tile).
+pub fn gemm_nn(dy: &[f32], w: WeightView<'_>, dx: &mut [f32], m: usize, n: usize, k: usize, accumulate: bool) {
+    match w {
+        WeightView::F32(w) => gemm_nn_f32(dy, w, dx, m, n, k, accumulate),
+        WeightView::Bf16(w) => gemm_nn_bf16(dy, w, dx, m, n, k, accumulate),
+    }
+}
+
+fn gemm_nn_bf16(dy: &[f32], w: &[u16], dx: &mut [f32], m: usize, n: usize, k: usize, accumulate: bool) {
+    assert!(dy.len() >= m * n && w.len() >= n * k && dx.len() >= m * k);
+    let chunk = col_chunk(k);
+    let xp = SendPtr(dx.as_mut_ptr());
+    let beta = if accumulate { 1.0 } else { 0.0 };
+    (0..k.div_ceil(chunk)).into_par_iter().for_each(|c| {
+        let p0 = c * chunk;
+        let np = chunk.min(k - p0);
+        let xp = xp;
+        let mut buf = vec![0.0f32; n * BF16_TILE.min(np)];
+        let mut s0 = 0;
+        while s0 < np {
+            let ns = BF16_TILE.min(np - s0);
+            // buf[r × ns] = w[r, p0+s0 .. p0+s0+ns], widened.
+            for r in 0..n {
+                let src = &w[r * k + p0 + s0..r * k + p0 + s0 + ns];
+                for (b, &v) in buf[r * ns..(r + 1) * ns].iter_mut().zip(src) { *b = bf16_to_f32(v); }
+            }
+            unsafe {
+                matrixmultiply::sgemm(
+                    m, n, ns, 1.0,
+                    dy.as_ptr(), n as isize, 1,
+                    buf.as_ptr(), ns as isize, 1,
+                    beta,
+                    xp.0.add(p0 + s0), k as isize, 1,
+                );
+            }
+            s0 += ns;
+        }
+    });
+}
+
+fn gemm_nn_f32(dy: &[f32], w: &[f32], dx: &mut [f32], m: usize, n: usize, k: usize, accumulate: bool) {
     assert!(dy.len() >= m * n && w.len() >= n * k && dx.len() >= m * k);
     let chunk = col_chunk(k);
     let xp = SendPtr(dx.as_mut_ptr());
@@ -241,9 +320,9 @@ impl TransformerBlock {
         let mut q = vec![0.0f32; t_rows * qd];
         let mut k = vec![0.0f32; t_rows * kvd];
         let mut v = vec![0.0f32; t_rows * kvd];
-        gemm_nt(&n1, w.wq.as_slice(), &mut q, t_rows, d, qd);
-        gemm_nt(&n1, w.wk.as_slice(), &mut k, t_rows, d, kvd);
-        gemm_nt(&n1, w.wv.as_slice(), &mut v, t_rows, d, kvd);
+        gemm_nt(&n1, w.wq.view(), &mut q, t_rows, d, qd);
+        gemm_nt(&n1, w.wk.view(), &mut k, t_rows, d, kvd);
+        gemm_nt(&n1, w.wv.view(), &mut v, t_rows, d, kvd);
         drop(n1);
         // Applied on every layer, before RoPE (a rotation, so it commutes).
         let scale = query_scale(hd);
@@ -266,7 +345,7 @@ impl TransformerBlock {
             Some(m) => { attn_forward_mem(&q, &k, &v, &mut ctx, segs, nh, nkv, hd, m); Vec::new() }
         };
         let mut attn_out = vec![0.0f32; t_rows * d];
-        gemm_nt(&ctx, w.wo.as_slice(), &mut attn_out, t_rows, qd, d);
+        gemm_nt(&ctx, w.wo.view(), &mut attn_out, t_rows, qd, d);
         drop(ctx);
         for (hv, a) in h.iter_mut().zip(&attn_out) { *hv += r * a; }
         drop(attn_out);
@@ -277,14 +356,14 @@ impl TransformerBlock {
         n2.par_chunks_mut(d).zip(h.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g2, o, eps));
         let mut gate = vec![0.0f32; t_rows * f];
         let mut up = vec![0.0f32; t_rows * f];
-        gemm_nt(&n2, mlp.weights.gate.as_slice(), &mut gate, t_rows, d, f);
-        gemm_nt(&n2, mlp.weights.up.as_slice(), &mut up, t_rows, d, f);
+        gemm_nt(&n2, mlp.weights.gate.view(), &mut gate, t_rows, d, f);
+        gemm_nt(&n2, mlp.weights.up.view(), &mut up, t_rows, d, f);
         drop(n2);
         let mut act = vec![0.0f32; t_rows * f];
         act.par_iter_mut().zip(gate.par_iter().zip(up.par_iter()))
             .for_each(|(a, (&g, &u))| *a = (g / (1.0 + (-g).exp())) * u);
         let mut mlp_out = vec![0.0f32; t_rows * d];
-        gemm_nt(&act, mlp.weights.down.as_slice(), &mut mlp_out, t_rows, f, d);
+        gemm_nt(&act, mlp.weights.down.view(), &mut mlp_out, t_rows, f, d);
         for (hv, m) in h.iter_mut().zip(&mlp_out) { *hv += r * m; }
 
         if let Some(sv) = save {
@@ -321,7 +400,7 @@ impl TransformerBlock {
         // ── MLP backward: h2 = h1 + r * down(silu(gate) * up) ──
         let d_out: Vec<f32> = dh.iter().map(|v| r * v).collect();
         let mut d_act = vec![0.0f32; t_rows * f];
-        gemm_nn(&d_out, mlp.weights.down.as_slice(), &mut d_act, t_rows, d, f, false);
+        gemm_nn(&d_out, mlp.weights.down.view(), &mut d_act, t_rows, d, f, false);
         drop(d_out);
         let mut d_gate = vec![0.0f32; t_rows * f];
         // d_act becomes d_up in place.
@@ -334,8 +413,8 @@ impl TransformerBlock {
                 *da *= silu;
             });
         let mut d_n2 = vec![0.0f32; t_rows * d];
-        gemm_nn(&d_gate, mlp.weights.gate.as_slice(), &mut d_n2, t_rows, f, d, false);
-        gemm_nn(&d_act, mlp.weights.up.as_slice(), &mut d_n2, t_rows, f, d, true);
+        gemm_nn(&d_gate, mlp.weights.gate.view(), &mut d_n2, t_rows, f, d, false);
+        gemm_nn(&d_act, mlp.weights.up.view(), &mut d_n2, t_rows, f, d, true);
         drop(d_gate);
         drop(d_act);
         rms_backward_add(&d_n2, &saved.h_mid, g2, dh, d, eps);
@@ -343,7 +422,7 @@ impl TransformerBlock {
         // ── attention backward: h1 = x + r * o_proj(attn(rms(x))) ──
         let d_attn_out: Vec<f32> = dh.iter().map(|v| r * v).collect();
         let mut d_ctx = vec![0.0f32; t_rows * qd];
-        gemm_nn(&d_attn_out, w.wo.as_slice(), &mut d_ctx, t_rows, d, qd, false);
+        gemm_nn(&d_attn_out, w.wo.view(), &mut d_ctx, t_rows, d, qd, false);
         drop(d_attn_out);
         let mut dq = vec![0.0f32; t_rows * qd];
         let mut dk = vec![0.0f32; t_rows * kvd];
@@ -375,9 +454,9 @@ impl TransformerBlock {
         let scale = query_scale(hd); // same constant as the forward
         for v in dq.iter_mut() { *v *= scale; }
         let mut d_n1 = vec![0.0f32; t_rows * d];
-        gemm_nn(&dq, w.wq.as_slice(), &mut d_n1, t_rows, qd, d, false);
-        gemm_nn(&dk, w.wk.as_slice(), &mut d_n1, t_rows, kvd, d, true);
-        gemm_nn(&dv, w.wv.as_slice(), &mut d_n1, t_rows, kvd, d, true);
+        gemm_nn(&dq, w.wq.view(), &mut d_n1, t_rows, qd, d, false);
+        gemm_nn(&dk, w.wk.view(), &mut d_n1, t_rows, kvd, d, true);
+        gemm_nn(&dv, w.wv.view(), &mut d_n1, t_rows, kvd, d, true);
         rms_backward_add(&d_n1, &saved.x, g1, dh, d, eps);
     }
 }
@@ -451,9 +530,9 @@ impl TransformerBlock {
         let mut q = vec![0.0f32; n * qd];
         let mut k = vec![0.0f32; n * kvd];
         let mut v = vec![0.0f32; n * kvd];
-        gemm_nt(&n1, w.wq.as_slice(), &mut q, n, d, qd);
-        gemm_nt(&n1, w.wk.as_slice(), &mut k, n, d, kvd);
-        gemm_nt(&n1, w.wv.as_slice(), &mut v, n, d, kvd);
+        gemm_nt(&n1, w.wq.view(), &mut q, n, d, qd);
+        gemm_nt(&n1, w.wk.view(), &mut k, n, d, kvd);
+        gemm_nt(&n1, w.wv.view(), &mut v, n, d, kvd);
         let scale = query_scale(hd);
         for x in q.iter_mut() { *x *= scale; }
         let p0 = cache.next_pos;
@@ -506,17 +585,17 @@ impl TransformerBlock {
         }).collect();
         for m in masses { for (acc, x) in cache.mass.iter_mut().zip(m) { *acc += x; } }
         let mut attn_out = vec![0.0f32; n * d];
-        gemm_nt(&ctx, w.wo.as_slice(), &mut attn_out, n, qd, d);
+        gemm_nt(&ctx, w.wo.view(), &mut attn_out, n, qd, d);
         for (hv, a) in h.iter_mut().zip(&attn_out) { *hv += r * a; }
         let mut n2 = vec![0.0f32; n * d];
         n2.par_chunks_mut(d).zip(h.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g2, o, eps));
         let mut gate = vec![0.0f32; n * f];
         let mut up = vec![0.0f32; n * f];
-        gemm_nt(&n2, mlp.weights.gate.as_slice(), &mut gate, n, d, f);
-        gemm_nt(&n2, mlp.weights.up.as_slice(), &mut up, n, d, f);
+        gemm_nt(&n2, mlp.weights.gate.view(), &mut gate, n, d, f);
+        gemm_nt(&n2, mlp.weights.up.view(), &mut up, n, d, f);
         let act: Vec<f32> = gate.par_iter().zip(up.par_iter()).map(|(&g, &u)| (g / (1.0 + (-g).exp())) * u).collect();
         let mut mlp_out = vec![0.0f32; n * d];
-        gemm_nt(&act, mlp.weights.down.as_slice(), &mut mlp_out, n, f, d);
+        gemm_nt(&act, mlp.weights.down.view(), &mut mlp_out, n, f, d);
         for (hv, m) in h.iter_mut().zip(&mlp_out) { *hv += r * m; }
     }
 }
@@ -694,11 +773,28 @@ fn attn_backward(
 
 impl GptModel {
     /// Embedding rows for `tokens` → `[T × D]`.
+    /// Store every weight matrix (embedding, LM head, attention and MLP
+    /// projections) as bf16, freeing the f32 copies. Norm scales stay f32.
+    /// Exact for checkpoints released in bf16. The seq path (forward, input
+    /// gradients, generation) reads either precision; paths that need f32
+    /// weights (training them, uploading to the resident GPU model) refuse a
+    /// bf16 model loudly.
+    pub fn into_bf16_weights(mut self) -> Self {
+        self.embed.make_bf16();
+        self.lm_head.make_bf16();
+        for b in &mut self.blocks {
+            let w = &mut b.attn.weights;
+            w.wq.make_bf16(); w.wk.make_bf16(); w.wv.make_bf16(); w.wo.make_bf16();
+            if let Some(m) = b.swiglu.as_mut() { m.weights.gate.make_bf16(); m.weights.up.make_bf16(); m.weights.down.make_bf16(); }
+        }
+        self
+    }
+
     pub fn embed_seq(&self, tokens: &[u32]) -> Vec<f32> {
         let d = self.config.model_dim.get();
         let mut h = vec![0.0f32; tokens.len() * d];
         for (t, &id) in tokens.iter().enumerate() {
-            h[t * d..(t + 1) * d].copy_from_slice(self.embed.row(id as usize));
+            h[t * d..(t + 1) * d].copy_from_slice(&self.embed.row_f32(id as usize));
         }
         h
     }
@@ -720,7 +816,7 @@ impl GptModel {
             self.final_norm.forward(&h[r * d..(r + 1) * d], &mut normed[i * d..(i + 1) * d]);
         }
         let mut logits = vec![0.0f32; rows.len() * vocab];
-        gemm_nt(&normed, self.lm_head.as_slice(), &mut logits, rows.len(), d, vocab);
+        gemm_nt(&normed, self.lm_head.view(), &mut logits, rows.len(), d, vocab);
         if self.config.logit_cap > 0.0 {
             let c = self.config.logit_cap;
             for v in logits.iter_mut() { *v = c * (*v / c).tanh(); }
@@ -745,7 +841,7 @@ impl GptModel {
         let d = self.config.model_dim.get();
         let vocab = self.config.vocab_size.get();
         let mut d_normed = vec![0.0f32; rows.len() * d];
-        gemm_nn(d_logits, self.lm_head.as_slice(), &mut d_normed, rows.len(), vocab, d, false);
+        gemm_nn(d_logits, self.lm_head.view(), &mut d_normed, rows.len(), vocab, d, false);
         let g = self.final_norm.scale.as_slice();
         let eps = self.config.norm_eps;
         let mut tmp = vec![0.0f32; d];
@@ -1028,17 +1124,76 @@ mod tests {
         let x: Vec<f32> = (0..m * k).map(|i| ((i * 7 % 13) as f32 - 6.0) * 0.1).collect();
         let w: Vec<f32> = (0..n * k).map(|i| ((i * 5 % 11) as f32 - 5.0) * 0.1).collect();
         let mut y = vec![0.0f32; m * n];
-        gemm_nt(&x, &w, &mut y, m, k, n);
+        gemm_nt(&x, WeightView::F32(&w), &mut y, m, k, n);
         for i in 0..m { for j in 0..n {
             let r: f32 = (0..k).map(|p| x[i * k + p] * w[j * k + p]).sum();
             assert!((r - y[i * n + j]).abs() < 1e-4);
         }}
         let mut dx = vec![1.0f32; m * k];
-        gemm_nn(&y, &w, &mut dx, m, n, k, true);
+        gemm_nn(&y, WeightView::F32(&w), &mut dx, m, n, k, true);
         for i in 0..m { for p in 0..k {
             let r: f32 = 1.0 + (0..n).map(|j| y[i * n + j] * w[j * k + p]).sum::<f32>();
             assert!((r - dx[i * k + p]).abs() < 1e-3 * (1.0 + r.abs()));
         }}
+    }
+
+    /// bf16 kernels equal the f32 kernels run on the same values widened,
+    /// across tile boundaries (n, k > the 64-row tile).
+    #[test]
+    fn bf16_gemms_match_f32_on_widened_weights() {
+        use super::super::tensor::f32_to_bf16;
+        let (m, k, n) = (7, 150, 203);
+        let x: Vec<f32> = (0..m * k).map(|i| ((i * 7 % 13) as f32 - 6.0) * 0.1).collect();
+        let wb: Vec<u16> = (0..n * k).map(|i| f32_to_bf16(((i * 5 % 11) as f32 - 5.0) * 0.037)).collect();
+        let wf: Vec<f32> = wb.iter().map(|&b| bf16_to_f32(b)).collect();
+        let (mut yf, mut yb) = (vec![0.0f32; m * n], vec![0.0f32; m * n]);
+        gemm_nt(&x, WeightView::F32(&wf), &mut yf, m, k, n);
+        gemm_nt(&x, WeightView::Bf16(&wb), &mut yb, m, k, n);
+        for (a, b) in yf.iter().zip(&yb) { assert!((a - b).abs() <= 1e-5 * (1.0 + a.abs()), "{a} vs {b}"); }
+        let (mut df, mut db) = (vec![0.5f32; m * k], vec![0.5f32; m * k]);
+        gemm_nn(&yf, WeightView::F32(&wf), &mut df, m, n, k, true);
+        gemm_nn(&yf, WeightView::Bf16(&wb), &mut db, m, n, k, true);
+        for (a, b) in df.iter().zip(&db) { assert!((a - b).abs() <= 1e-5 * (1.0 + a.abs()), "{a} vs {b}"); }
+    }
+
+    /// A model stored in bf16 computes what its f32 twin (same weights,
+    /// rounded to bf16 but stored as f32) computes: logits and input
+    /// gradients, so generation, scoring and training a read all carry over.
+    #[test]
+    fn bf16_model_matches_its_rounded_f32_twin() {
+        use super::super::tensor::f32_to_bf16;
+        let round = |v: &mut Vec<f32>| v.iter_mut().for_each(|x| *x = bf16_to_f32(f32_to_bf16(*x)));
+        let mut a = tiny_model(11);
+        round(&mut a.embed.data);
+        round(&mut a.lm_head.data);
+        for b in &mut a.blocks {
+            let w = &mut b.attn.weights;
+            round(&mut w.wq.data); round(&mut w.wk.data); round(&mut w.wv.data); round(&mut w.wo.data);
+            let m = b.swiglu.as_mut().unwrap();
+            round(&mut m.weights.gate.data); round(&mut m.weights.up.data); round(&mut m.weights.down.data);
+        }
+        let b = tiny_model(11).into_bf16_weights();
+        assert!(b.blocks[0].attn.weights.wq.is_bf16() && b.embed.is_bf16());
+        let toks: Vec<u32> = vec![3, 17, 42, 8, 8, 1, 49];
+        let segs = vec![Segment { start: 0, len: 4 }, Segment { start: 4, len: 3 }];
+        let rows = vec![1usize, 3, 5, 6];
+        let targets = vec![5u32, 9, 0, 33];
+        let vocab = a.config.vocab_size.get();
+        let run = |m: &GptModel| -> (Vec<f32>, Vec<f32>) {
+            let mut h = m.embed_seq(&toks);
+            let mut saved: Vec<BlockSaved> = vec![BlockSaved::default(); m.blocks.len()];
+            for (li, blk) in m.blocks.iter().enumerate() { blk.forward_seq(&mut h, &segs, &m.rope, &m.lambdas, Some(&mut saved[li])); }
+            let (lg, _) = m.logits_rows(&h, &rows);
+            let (_, dl) = cross_entropy_rows(&lg, &targets, vocab);
+            let mut dh = vec![0.0f32; h.len()];
+            m.backward_logits_rows(&h, &rows, &dl, &mut dh);
+            for li in (0..m.blocks.len()).rev() { m.blocks[li].backward_seq_input(&mut dh, &saved[li], &segs, &m.rope, &m.lambdas); }
+            (lg, dh)
+        };
+        let ((la, ga), (lb, gb)) = (run(&a), run(&b));
+        for (x, y) in la.iter().zip(&lb).chain(ga.iter().zip(&gb)) {
+            assert!((x - y).abs() <= 1e-5 * (1.0 + x.abs()), "{x} vs {y}");
+        }
     }
 }
 

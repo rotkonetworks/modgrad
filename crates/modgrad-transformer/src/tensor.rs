@@ -5,13 +5,45 @@
 
 use std::marker::PhantomData;
 
+/// bf16 bits → f32 (exact: bf16 is the upper half of an f32).
+#[inline]
+pub fn bf16_to_f32(b: u16) -> f32 { f32::from_bits((b as u32) << 16) }
+
+/// f32 → bf16 bits, round to nearest even (NaN stays NaN).
+#[inline]
+pub fn f32_to_bf16(x: f32) -> u16 {
+    let bits = x.to_bits();
+    if x.is_nan() { return ((bits >> 16) | 0x40) as u16; }
+    let round = 0x7FFF + ((bits >> 16) & 1);
+    ((bits + round) >> 16) as u16
+}
+
+/// Read-only view of a weight matrix's storage, for kernels that accept
+/// either precision (they widen bf16 to f32 per tile and accumulate in f32).
+#[derive(Debug, Clone, Copy)]
+pub enum WeightView<'a> {
+    F32(&'a [f32]),
+    Bf16(&'a [u16]),
+}
+
+impl WeightView<'_> {
+    pub fn len(&self) -> usize { match self { WeightView::F32(w) => w.len(), WeightView::Bf16(w) => w.len() } }
+    pub fn is_empty(&self) -> bool { self.len() == 0 }
+}
+
 /// A 2D row-major tensor tagged with dimension newtypes.
 ///
 /// The phantom types R and C carry the semantic meaning (e.g., ModelDim, HeadDim)
 /// but the actual shape is stored as plain usize for runtime flexibility.
+///
+/// Storage is f32 (`data`) or bf16 (`bf16`), never both: a bf16 tensor has an
+/// empty `data`. bf16 is for frozen weights read through [`Tensor2::view`];
+/// the f32 accessors (`as_slice`, `row`, …) refuse a bf16 tensor, so paths
+/// that train or upload f32 fail loudly instead of reading nothing.
 #[derive(Debug, Clone)]
 pub struct Tensor2<R, C> {
     pub data: Vec<f32>,
+    pub bf16: Vec<u16>,
     pub rows: usize,
     pub cols: usize,
     _phantom: PhantomData<(R, C)>,
@@ -21,7 +53,7 @@ impl<R, C> Tensor2<R, C> {
     /// Create a new tensor, verifying data length matches shape.
     pub fn new(data: Vec<f32>, rows: usize, cols: usize) -> Option<Self> {
         if data.len() == rows * cols {
-            Some(Self { data, rows, cols, _phantom: PhantomData })
+            Some(Self { data, bf16: Vec::new(), rows, cols, _phantom: PhantomData })
         } else {
             None
         }
@@ -31,31 +63,81 @@ impl<R, C> Tensor2<R, C> {
     pub fn zeros(rows: usize, cols: usize) -> Self {
         Self {
             data: vec![0.0; rows * cols],
+            bf16: Vec::new(),
             rows,
             cols,
             _phantom: PhantomData,
         }
     }
 
-    /// Row slice (no copy).
+    /// A bf16-stored tensor from raw bf16 bits.
+    pub fn new_bf16(bits: Vec<u16>, rows: usize, cols: usize) -> Option<Self> {
+        (bits.len() == rows * cols && rows * cols > 0)
+            .then(|| Self { data: Vec::new(), bf16: bits, rows, cols, _phantom: PhantomData })
+    }
+
+    pub fn is_bf16(&self) -> bool { !self.bf16.is_empty() }
+
+    /// Convert to bf16 storage (round to nearest even), freeing the f32.
+    /// Exact for weights that were bf16 to begin with.
+    pub fn into_bf16(mut self) -> Self { self.make_bf16(); self }
+
+    /// [`into_bf16`](Self::into_bf16) in place.
+    pub fn make_bf16(&mut self) {
+        if !self.is_bf16() && !self.data.is_empty() {
+            self.bf16 = self.data.iter().map(|&x| f32_to_bf16(x)).collect();
+            self.data = Vec::new();
+        }
+    }
+
+    #[track_caller]
+    fn f32_only(&self) {
+        assert!(!self.is_bf16(), "Tensor2 {}×{} is stored as bf16; this path needs f32 weights (read it through view())", self.rows, self.cols);
+    }
+
+    /// The storage, whichever precision it is.
     #[inline]
+    pub fn view(&self) -> WeightView<'_> {
+        if self.is_bf16() { WeightView::Bf16(&self.bf16) } else { WeightView::F32(&self.data) }
+    }
+
+    /// The whole matrix as f32: borrowed if stored f32, widened if bf16.
+    pub fn to_f32(&self) -> std::borrow::Cow<'_, [f32]> {
+        if self.is_bf16() { std::borrow::Cow::Owned(self.bf16.iter().map(|&b| bf16_to_f32(b)).collect()) }
+        else { std::borrow::Cow::Borrowed(&self.data) }
+    }
+
+    /// Row `r` widened to f32 (a copy), for either precision.
+    pub fn row_f32(&self, r: usize) -> Vec<f32> {
+        let span = r * self.cols..(r + 1) * self.cols;
+        if self.is_bf16() { self.bf16[span].iter().map(|&b| bf16_to_f32(b)).collect() } else { self.data[span].to_vec() }
+    }
+
+    /// Row slice (no copy). f32 storage only.
+    #[inline]
+    #[track_caller]
     pub fn row(&self, r: usize) -> &[f32] {
+        self.f32_only();
         &self.data[r * self.cols..(r + 1) * self.cols]
     }
 
-    /// Mutable row slice.
+    /// Mutable row slice. f32 storage only.
     #[inline]
+    #[track_caller]
     pub fn row_mut(&mut self, r: usize) -> &mut [f32] {
+        self.f32_only();
         &mut self.data[r * self.cols..(r + 1) * self.cols]
     }
 
-    /// Full data as slice.
+    /// Full data as slice. f32 storage only.
     #[inline]
-    pub fn as_slice(&self) -> &[f32] { &self.data }
+    #[track_caller]
+    pub fn as_slice(&self) -> &[f32] { self.f32_only(); &self.data }
 
-    /// Full data as mutable slice.
+    /// Full data as mutable slice. f32 storage only.
     #[inline]
-    pub fn as_mut_slice(&mut self) -> &mut [f32] { &mut self.data }
+    #[track_caller]
+    pub fn as_mut_slice(&mut self) -> &mut [f32] { self.f32_only(); &mut self.data }
 }
 
 /// A 1D vector tagged with a dimension newtype.
@@ -90,3 +172,31 @@ impl<D> Tensor1<D> {
 /// Bias-free weight matrix for transformer linears.
 /// Distinct from the existing `Linear` (which has bias) in ctm.rs.
 pub type WeightMatrix<R, C> = Tensor2<R, C>;
+
+#[cfg(test)]
+mod bf16_tests {
+    use super::*;
+
+    #[test]
+    fn bf16_round_trip_and_rounding() {
+        // Values that are already bf16 survive exactly.
+        for x in [0.0f32, 1.0, -2.5, 3.140625, 1e-20, -6.5e30] {
+            let b = f32_to_bf16(x);
+            assert_eq!(bf16_to_f32(f32_to_bf16(bf16_to_f32(b))), bf16_to_f32(b));
+        }
+        assert_eq!(bf16_to_f32(f32_to_bf16(1.0)), 1.0);
+        // Round to nearest even: 1 + 2^-8 is halfway between 1 and 1 + 2^-7.
+        assert_eq!(bf16_to_f32(f32_to_bf16(1.0 + 1.0 / 256.0)), 1.0);
+        assert_eq!(bf16_to_f32(f32_to_bf16(1.0 + 3.0 / 256.0)), 1.0 + 4.0 / 256.0);
+        assert!(bf16_to_f32(f32_to_bf16(f32::NAN)).is_nan());
+    }
+
+    #[test]
+    fn bf16_tensor_refuses_f32_access() {
+        let t: Tensor2<(), ()> = Tensor2::new(vec![1.0, 2.0, 3.0, 4.0], 2, 2).unwrap().into_bf16();
+        assert!(t.is_bf16() && t.data.is_empty());
+        assert_eq!(t.row_f32(1), vec![3.0, 4.0]);
+        assert!(matches!(t.view(), WeightView::Bf16(b) if b.len() == 4));
+        assert!(std::panic::catch_unwind(|| t.as_slice().len()).is_err());
+    }
+}

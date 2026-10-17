@@ -147,6 +147,13 @@ pub fn load_hf_llama_family(dir: &Path, max_seq: usize, n_layers: Option<usize>)
     Ok(llama_family_model(config, embed, final_norm, lm_head, layers)?)
 }
 
+/// [`load_hf_llama_family`] with every weight matrix stored as bf16 (half
+/// the memory; exact for checkpoints released in bf16). Norm scales stay
+/// f32. Peak RAM during loading is still the f32 size.
+pub fn load_hf_llama_family_bf16(dir: &Path, max_seq: usize, n_layers: Option<usize>) -> Result<GptModel, BoxErr> {
+    Ok(load_hf_llama_family(dir, max_seq, n_layers)?.into_bf16_weights())
+}
+
 /// Locate a snapshot dir in the default HF cache: `models--{org}--{name}/snapshots/*`.
 pub fn hf_cache_snapshot(repo: &str) -> Option<PathBuf> {
     let home = std::env::var("HF_HOME").map(PathBuf::from).ok()

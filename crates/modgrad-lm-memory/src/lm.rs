@@ -290,9 +290,33 @@ impl FrozenLm {
         }).collect()
     }
 
-    /// Mean log-probability of each continuation after `prompt`, all scored
-    /// in one packed pass (one segment per candidate).
+    /// Mean log-probability of each continuation after `prompt`. With only a
+    /// text prefix (or nothing) as input, the shared prefix + prompt runs
+    /// once and each candidate continues from its K/V cache
+    /// ([`score_shared`](Self::score_shared)); otherwise all candidates run
+    /// in one packed pass, each with its own copy of the prefix.
     pub fn score(&self, prompt: &[u32], continuations: &[Vec<u32>], inputs: &LmInputs) -> Vec<f32> {
+        let plain = inputs.kv.is_empty() && inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none();
+        if plain && continuations.iter().all(|c| !c.is_empty()) && std::env::var("MODGRAD_NO_PREFIX_REUSE").is_err() {
+            let shared: Vec<u32> = inputs.prefix.iter().chain(prompt).copied().collect();
+            return self.score_shared(&shared, continuations);
+        }
+        self.score_packed(prompt, continuations, inputs)
+    }
+
+    /// Prefix reuse (ctm-lm.md §14): `shared` runs once, filling every
+    /// layer's K/V cache and giving the first candidate token's
+    /// distribution; each continuation then runs only its own tokens
+    /// against a copy of that cache. Same numbers as the packed pass
+    /// (`incremental_equals_full`), without recomputing the prefix per
+    /// candidate.
+    pub fn score_shared(&self, shared: &[u32], continuations: &[Vec<u32>]) -> Vec<f32> {
+        score_shared(&self.model, shared, continuations)
+    }
+
+    /// All candidates in one packed pass (one segment per candidate, each
+    /// with its own copy of the prefix).
+    pub fn score_packed(&self, prompt: &[u32], continuations: &[Vec<u32>], inputs: &LmInputs) -> Vec<f32> {
         let d = self.model.config.model_dim.get();
         let vocab = self.model.config.vocab_size.get();
         let mut toks = Vec::new();
@@ -322,5 +346,64 @@ impl FrozenLm {
             let _ = d;
             total / n as f32
         }).collect()
+    }
+}
+
+/// [`FrozenLm::score_shared`] on a bare model.
+pub fn score_shared(model: &GptModel, shared: &[u32], continuations: &[Vec<u32>]) -> Vec<f32> {
+    assert!(!shared.is_empty(), "score_shared: empty prefix");
+    let vocab = model.config.vocab_size.get();
+    let lsm = |row: &[f32], t: u32| -> f32 {
+        let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        row[t as usize] - (m + row.iter().map(|x| (x - m).exp()).sum::<f32>().ln())
+    };
+    let mut caches: Vec<LayerCache> = vec![LayerCache::default(); model.blocks.len()];
+    let mut h = model.embed_seq(shared);
+    for (i, blk) in model.blocks.iter().enumerate() {
+        blk.forward_incremental(&mut h, &model.rope, &model.lambdas, &mut caches[i], None);
+    }
+    let (first, _) = model.logits_rows(&h, &[shared.len() - 1]);
+    continuations.iter().map(|c| {
+        let mut total = lsm(&first[..vocab], c[0]);
+        if c.len() > 1 {
+            let mut cs = caches.clone();
+            let mut hc = model.embed_seq(&c[..c.len() - 1]);
+            for (i, blk) in model.blocks.iter().enumerate() {
+                blk.forward_incremental(&mut hc, &model.rope, &model.lambdas, &mut cs[i], None);
+            }
+            let rows: Vec<usize> = (0..c.len() - 1).collect();
+            let (logits, _) = model.logits_rows(&hc, &rows);
+            for (j, row) in logits.chunks(vocab).enumerate() { total += lsm(row, c[j + 1]); }
+        }
+        total / c.len() as f32
+    }).collect()
+}
+
+
+#[cfg(test)]
+mod prefix_reuse_tests {
+    use super::*;
+    use modgrad_transformer::seq::{tiny_llama_model, Segment};
+
+    /// Prefix reuse gives what a full forward over prefix + candidate gives.
+    #[test]
+    fn shared_prefix_scoring_matches_full_forward() {
+        let model = tiny_llama_model(5);
+        let vocab = model.config.vocab_size.get();
+        let shared: Vec<u32> = vec![3, 17, 42, 8, 1, 22, 9];
+        let conts: Vec<Vec<u32>> = vec![vec![4], vec![11, 30], vec![2, 7, 40]];
+        let got = score_shared(&model, &shared, &conts);
+        for (c, g) in conts.iter().zip(&got) {
+            let toks: Vec<u32> = shared.iter().chain(c).copied().collect();
+            let mut h = model.embed_seq(&toks);
+            for blk in &model.blocks { blk.forward_seq(&mut h, &[Segment { start: 0, len: toks.len() }], &model.rope, &model.lambdas, None); }
+            let rows: Vec<usize> = (0..c.len()).map(|j| shared.len() + j - 1).collect();
+            let (lg, _) = model.logits_rows(&h, &rows);
+            let want = lg.chunks(vocab).zip(c).map(|(row, &t)| {
+                let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                row[t as usize] - (m + row.iter().map(|x| (x - m).exp()).sum::<f32>().ln())
+            }).sum::<f32>() / c.len() as f32;
+            assert!((g - want).abs() < 1e-4, "{g} vs {want}");
+        }
     }
 }
