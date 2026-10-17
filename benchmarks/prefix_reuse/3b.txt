@@ -1,0 +1,18 @@
+E8 v4 who/when/where (dev set), HuggingFaceTB/SmolLM3-3B,
+  HuggingFaceTB/SmolLM3-3B, 1 worlds × 32 questions, chance 25%, calibrated scoring (no-notes prior), recall top-4
+(6 days × 2 conversations, places ["at the office", "at the gym", "at the café", "at home"])
+                       Current      Previous          When         Where         Alias          Lure
+NONE (raw)           0.0 ± 0.0    33.3 ± 0.0    33.3 ± 0.0    33.3 ± 0.0    25.0 ± 0.0    25.0 ± 0.0
+AGENT               66.7 ± 0.0    83.3 ± 0.0    33.3 ± 0.0    33.3 ± 0.0    75.0 ± 0.0    75.0 ± 0.0
+ORACLE-1           100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+IDENTITY-LIST       66.7 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+AGENT raw           50.0 ± 0.0    66.7 ± 0.0    50.0 ± 0.0    33.3 ± 0.0    75.0 ± 0.0    50.0 ± 0.0
+ORACLE-1 raw       100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+IDENTITY-LIST raw    66.7 ± 0.0    83.3 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0   100.0 ± 0.0
+AGENT ev.recall     66.7 ± 0.0    66.7 ± 0.0   100.0 ± 0.0    66.7 ± 0.0    50.0 ± 0.0   100.0 ± 0.0
+Current   ORACLE-1 − ORACLE +100.0 (pooled std 0.0) → RESOLVE BEFORE READ
+Previous  ORACLE-1 − ORACLE +100.0 (pooled std 0.0) → RESOLVE BEFORE READ
+When      ORACLE-1 − ORACLE +100.0 (pooled std 0.0) → RESOLVE BEFORE READ
+Where     ORACLE-1 − ORACLE +100.0 (pooled std 0.0) → RESOLVE BEFORE READ
+Alias     ORACLE-1 − ORACLE +100.0 (pooled std 0.0) → RESOLVE BEFORE READ
+Lure      ORACLE-1 − ORACLE +100.0 (pooled std 0.0) → RESOLVE BEFORE READ

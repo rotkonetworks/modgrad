@@ -297,7 +297,14 @@ impl FrozenLm {
     /// in one packed pass, each with its own copy of the prefix.
     pub fn score(&self, prompt: &[u32], continuations: &[Vec<u32>], inputs: &LmInputs) -> Vec<f32> {
         let plain = inputs.kv.is_empty() && inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none();
-        if plain && continuations.iter().all(|c| !c.is_empty()) && std::env::var("MODGRAD_NO_PREFIX_REUSE").is_err() {
+        // Measured (benchmarks/prefix_reuse): reuse is 7% faster on SmolLM3-3B
+        // but 13% slower on SmolLM2-360M at E8's ~50-token prefixes, where the
+        // packed pass parallelises better than per-candidate continuations.
+        // So reuse only for wide models or long prefixes, until continuations
+        // are batched over one shared cache.
+        let shared_len = inputs.prefix.len() + prompt.len();
+        let worth = self.model.config.model_dim.get() >= 1536 || shared_len >= 256;
+        if plain && worth && continuations.iter().all(|c| !c.is_empty()) && std::env::var("MODGRAD_NO_PREFIX_REUSE").is_err() {
             let shared: Vec<u32> = inputs.prefix.iter().chain(prompt).copied().collect();
             return self.score_shared(&shared, continuations);
         }

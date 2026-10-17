@@ -1,0 +1,4 @@
+360M reuse: 510 s, max RSS 2.35 GB, exit 0
+360M: identical to no-reuse f32 run
+3B bf16 reuse: 290 s, max RSS 18.31 GB, exit 0
+world 0: NONE [0, 2, 2, 2, 1, 1] | AGENT [4, 5, 2, 2, 3, 3] | ORACLE-1 [6, 6, 6, 6, 4, 4] | IDENTITY-LIST [4, 6, 6, 6, 4, 4]

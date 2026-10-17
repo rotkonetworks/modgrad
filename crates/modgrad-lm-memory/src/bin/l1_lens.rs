@@ -1,0 +1,156 @@
+//! L-series (ctm-lm.md §15): the Jacobian lens on our memory. What is a
+//! stored moment, or the memory read's injection, disposed to make the
+//! model say? No probe, no training: `lens_l(v) = unembed(J_l v)`
+//! (`modgrad_transformer::lens`).
+//!   cargo run --release -p modgrad-lm-memory --bin l1_lens
+//!   L_MODEL (default SmolLM2-360M), L_PARTS=0,1,2
+//!
+//! PRE-REGISTERED (written 2026-10-17, before the first run):
+//! - J_l estimated on CALIBRATION + DISTRACTORS (42 prompts; disjoint from
+//!   every probe below), central differences ε = 1e-2 × |v|.
+//! - L0 validation. "Fact: The currency used in the country shaped like a
+//!   boot is", the "boot" position (README's positions=[-2]); layers
+//!   8/16/22/28. Report the best rank of " Italy", " Italian", " euro",
+//!   " Rome" under the Jacobian lens and the plain logit lens (unembed(h)).
+//!   VALID if at some middle layer (8–22) the Jacobian lens ranks one of them
+//!   in the top 50 and ranks them better than the logit lens there. If not,
+//!   L1/L2 are reported but not interpreted (lens or model too weak).
+//! - L1 coreference, E10 pronoun turns, worlds 0–39 (as P1): the "She" row
+//!   at layer 22 in its live conversation. RIGHT if the referent's first
+//!   name token outranks the other person's under the lens (chance 50; pairs
+//!   whose first tokens coincide are skipped). ALONE control: the same turn
+//!   with only its header. Logit lens reported beside it.
+//!   READABLE WITHOUT TRAINING if lens ≥ 70 with ALONE ≤ 60.
+//! - L2 the read: E9-recipe read (benchmarks/e10_context/read_seed0.bin) over
+//!   the resolved moments of each E8 dev question (worlds 0–7); its
+//!   injection at layer 22 on the "A:" row, lens-decoded. Report how often
+//!   the gold value's first token outranks the competing candidate (the
+//!   other value for Current/Previous/Lure, else the best distractor), and
+//!   the top tokens for the first 6 questions. Descriptive; no bar.
+//! - Predictions: L0 valid on 3B, borderline on 360M; L1 ≈ 65 (like P1's
+//!   probe), logit lens near 50; L2 shows the read injecting the
+//!   question's relation words more than the value.
+
+use std::sync::Arc;
+
+use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
+use modgrad_io::tokenizer::HfTokenizer;
+use modgrad_lm_memory::bench::{CALIBRATION, DISTRACTORS};
+use modgrad_lm_memory::contextual::{contextual, CKind};
+use modgrad_lm_memory::moment_read::{bank, header, load, world};
+use modgrad_lm_memory::moments::capture_session;
+use modgrad_lm_memory::timeline::{timeline, Kind};
+use modgrad_lm_memory::{FrozenLm, MemoryAdapter};
+use modgrad_transformer::lens::{lens, rank_of, unembed, LensCorpus};
+
+const L: usize = 22;
+const EPS: f32 = 1e-2;
+
+fn first_tok(lm: &FrozenLm, word: &str) -> u32 { lm.encode(&format!(" {word}"))[0] }
+
+fn main() {
+    let name = std::env::var("L_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM2-360M".into());
+    let parts: Vec<u32> = std::env::var("L_PARTS").unwrap_or_else(|_| "0,1,2".into()).split(',').filter_map(|s| s.parse().ok()).collect();
+    let snap = hf_cache_snapshot(&name).expect("snapshot");
+    let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
+    let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 2048, None).unwrap(), tok, name: name.clone() };
+    let d = lm.model.config.model_dim.get();
+    let nb = lm.model.blocks.len();
+    let corpus_prompts: Vec<Vec<u32>> = CALIBRATION.iter().chain(DISTRACTORS).map(|t| lm.encode(t)).collect();
+    println!("L-series Jacobian lens, {name} ({nb} blocks), J on {} prompts", corpus_prompts.len());
+
+    if parts.contains(&0) {
+        let p = lm.encode("Fact: The currency used in the country shaped like a boot is");
+        let pos = p.len() - 2;
+        let targets: Vec<(&str, u32)> = ["Italy", "Italian", "euro", "Rome"].iter().map(|w| (*w, first_tok(&lm, w))).collect();
+        println!("L0: position {pos} = {:?}", lm.tok.decode(&[p[pos]]).unwrap_or_default());
+        let mut valid = false;
+        for layer in [8usize, 16, 22, 28].into_iter().filter(|&l| l + 1 < nb) {
+            let corpus = LensCorpus::new(&lm.model, layer, &corpus_prompts);
+            let h = lm.token_hidden(&p, layer);
+            let v = h[pos * d..(pos + 1) * d].to_vec();
+            let jl = &lens(&lm.model, &corpus, &[v.clone()], EPS)[0];
+            let ll = unembed(&lm.model, &v);
+            let best = |lg: &[f32]| targets.iter().map(|(w, t)| (rank_of(lg, *t), *w)).min().unwrap();
+            let (bj, bl) = (best(jl), best(&ll));
+            let top: Vec<String> = { let mut i: Vec<usize> = (0..jl.len()).collect(); i.sort_by(|&a, &b| jl[b].total_cmp(&jl[a]));
+                i.iter().take(8).map(|&t| lm.tok.decode(&[t as u32]).unwrap_or_default()).collect() };
+            println!("  layer {layer:2}: jacobian best {} @ {:6} | logit {} @ {:6} | jacobian top {:?}", bj.1, bj.0, bl.1, bl.0, top);
+            if layer <= 22 && bj.0 < 50 && bj.0 < bl.0 { valid = true; }
+        }
+        println!("L0 → {}", if valid { "VALID" } else { "NOT VALID (L1/L2 reported, not interpreted)" });
+    }
+
+    let corpus = LensCorpus::new(&lm.model, L, &corpus_prompts);
+    if parts.contains(&1) {
+        let (mut right, mut right_logit, mut right_alone, mut n) = (0, 0, 0, 0);
+        for w in 0..40 {
+            let c = contextual(w);
+            for q in c.questions.iter().filter(|q| q.kind == CKind::Pronoun).step_by(2) {
+                let s = c.turns[q.fact_turns[0]].session;
+                let conv: Vec<String> = c.turns.iter().filter(|t| t.session == s).map(|t| t.text.clone()).collect();
+                let who = |t: &str| t.split_whitespace().find(|x| x.chars().next().is_some_and(char::is_uppercase) && *x != "I" && *x != "Later").unwrap().to_string();
+                let names = [who(&conv[0]), who(&conv[3])];
+                let toks = [first_tok(&lm, &names[0]), first_tok(&lm, &names[1])];
+                if toks[0] == toks[1] { continue; }
+                let h = header(c.turns[q.fact_turns[0]].day, c.turns[q.fact_turns[0]].place);
+                let hn = lm.encode(&format!("{h}\n")).len();
+                let live = capture_session(&lm, L, &h, &conv);
+                for (fact, refer) in [(1usize, 0usize), (4, 1)] {
+                    let she = live[fact].rows[hn * d..(hn + 1) * d].to_vec();
+                    let alone = capture_session(&lm, L, &h, &conv[fact..=fact]).remove(0);
+                    let she_alone = alone.rows[hn * d..(hn + 1) * d].to_vec();
+                    let out = lens(&lm.model, &corpus, &[she.clone(), she_alone], EPS);
+                    let logit = unembed(&lm.model, &she);
+                    let beats = |lg: &[f32]| (rank_of(lg, toks[refer]) < rank_of(lg, toks[1 - refer])) as usize;
+                    right += beats(&out[0]);
+                    right_alone += beats(&out[1]);
+                    right_logit += beats(&logit);
+                    n += 1;
+                }
+            }
+        }
+        let pct = |x: usize| 100.0 * x as f32 / n.max(1) as f32;
+        let (j, a) = (pct(right), pct(right_alone));
+        println!("L1 coreference ({n} turns): jacobian {j:.1} | logit {:.1} | ALONE {a:.1} → {}", pct(right_logit),
+            if j >= 70.0 && a <= 60.0 { "READABLE WITHOUT TRAINING" } else { "not" });
+    }
+
+    if parts.contains(&2) {
+        let path = std::path::Path::new("benchmarks/e10_context/read_seed0.bin");
+        match load(path, &name) {
+            Err(e) => println!("L2 skipped: {e}"),
+            Ok(ad) => {
+                let (mut gold_wins, mut n, mut shown) = (0, 0, 0);
+                for wi in 0..8 {
+                    let w = world(&lm, L, timeline(wi));
+                    for q in &w.t.questions {
+                        let rows = bank(&ad, &w, &q.resolved);
+                        let pm = ad.prepare_rows(&rows);
+                        let prompt = lm.encode(&format!("Q: {}\nA:", q.text));
+                        let h = lm.token_hidden(&prompt, L);
+                        let (delta, _) = ad.forward(&h, &pm);
+                        let last = prompt.len() - 1;
+                        let v = delta[last * d..(last + 1) * d].to_vec();
+                        let lg = &lens(&lm.model, &corpus, &[v], EPS)[0];
+                        let gold = rank_of(lg, first_tok(&lm, &q.candidates[0]));
+                        let rival = match q.kind { Kind::Current | Kind::Previous | Kind::Lure => rank_of(lg, first_tok(&lm, &q.candidates[1])),
+                            _ => q.candidates[1..].iter().map(|c| rank_of(lg, first_tok(&lm, c))).min().unwrap() };
+                        gold_wins += (gold < rival) as usize;
+                        n += 1;
+                        if shown < 6 {
+                            let mut i: Vec<usize> = (0..lg.len()).collect();
+                            i.sort_by(|&a, &b| lg[b].total_cmp(&lg[a]));
+                            let top: Vec<String> = i.iter().take(8).map(|&t| lm.tok.decode(&[t as u32]).unwrap_or_default()).collect();
+                            println!("  L2 {:?}: {} | gold {} @ {gold}, rival @ {rival} | top {:?}", q.kind, q.text, q.candidates[0], top);
+                            shown += 1;
+                        }
+                    }
+                }
+                println!("L2 read injection ({n} questions): gold outranks its rival in {:.1}%", 100.0 * gold_wins as f32 / n as f32);
+                let _ = Arc::new(());
+                let _: Option<MemoryAdapter> = None;
+            }
+        }
+    }
+}

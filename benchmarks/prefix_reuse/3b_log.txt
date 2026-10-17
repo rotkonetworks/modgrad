@@ -1,0 +1,3 @@
+LlmWeights (safetensors): loaded 326 tensors, 12210 MB host RAM
+hf_llama: safetensors → f32 in 2.7s
+world 0: NONE [0, 2, 2, 2, 1, 1] | AGENT [4, 5, 2, 2, 3, 3] | ORACLE-1 [6, 6, 6, 6, 4, 4] | IDENTITY-LIST [4, 6, 6, 6, 4, 4]
