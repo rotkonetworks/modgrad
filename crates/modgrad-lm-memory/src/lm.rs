@@ -171,7 +171,10 @@ impl FrozenLm {
         assert!(inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none(), "residual reinstatement is not wired into generate yet");
         let d = self.model.config.model_dim.get();
         let vocab = self.model.config.vocab_size.get();
-        let mut caches: Vec<LayerCache> = vec![LayerCache::default(); self.model.blocks.len()];
+        let mut caches: Vec<LayerCache> = match &inputs.kv_prefix {
+            Some(p) => self.model.prefix_caches(p),
+            None => vec![LayerCache::default(); self.model.blocks.len()],
+        };
         let mut toks: Vec<u32> = inputs.prefix.iter().chain(prompt).copied().collect();
         let mut h = self.model.embed_seq(&toks);
         let mut out: Vec<u32> = Vec::new();
@@ -201,7 +204,10 @@ impl FrozenLm {
         assert!(inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none(), "residual reinstatement is not wired into generate yet");
         let d = self.model.config.model_dim.get();
         let mut rng = modgrad_compute::neuron::SimpleRng::new(seed);
-        let mut caches: Vec<LayerCache> = vec![LayerCache::default(); self.model.blocks.len()];
+        let mut caches: Vec<LayerCache> = match &inputs.kv_prefix {
+            Some(p) => self.model.prefix_caches(p),
+            None => vec![LayerCache::default(); self.model.blocks.len()],
+        };
         let toks: Vec<u32> = inputs.prefix.iter().chain(prompt).copied().collect();
         let mut h = self.model.embed_seq(&toks);
         let mut out: Vec<u32> = Vec::new();

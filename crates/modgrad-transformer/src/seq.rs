@@ -1038,6 +1038,28 @@ impl GptModel {
         self
     }
 
+    /// Per-layer K/V caches pre-filled with memory prefixes
+    /// (`(layer, keys before RoPE, values)`, as for [`MemPrefix`]): the
+    /// prefix rows sit at positions `0..n` of their layer, so incremental
+    /// decoding (`forward_incremental`) attends to them exactly as
+    /// `forward_seq_prefix` does. Layers without a prefix start empty.
+    pub fn prefix_caches(&self, prefix: &[(usize, Vec<f32>, Vec<f32>)]) -> Vec<LayerCache> {
+        let mut caches: Vec<LayerCache> = vec![LayerCache::default(); self.blocks.len()];
+        for (layer, keys, values) in prefix {
+            let b = &self.blocks[*layer];
+            let (_, nkv, hd) = b.attn.head_dims();
+            let kvd = nkv * hd;
+            assert_eq!(keys.len(), values.len(), "prefix keys / values");
+            let n = keys.len() / kvd;
+            let mut k = keys.clone();
+            if b.attn.use_rope {
+                for j in 0..n { for hh in 0..nkv { self.rope.apply(&mut k[j * kvd + hh * hd..j * kvd + (hh + 1) * hd], j); } }
+            }
+            caches[*layer] = LayerCache { keys: k, values: values.clone(), rows: n, next_pos: n, mass: vec![0.0; n] };
+        }
+        caches
+    }
+
     /// Embedding rows for `tokens` → `[T × D]`.
     pub fn embed_seq(&self, tokens: &[u32]) -> Vec<f32> {
         let d = self.config.model_dim.get();
@@ -1280,6 +1302,37 @@ mod tests {
         blk.forward_seq_prefix(&mut hb, &[Segment { start: 0, len: b.len() }], &m.rope, &m.lambdas,
             MemPrefix { keys: &k, values: &v, n: a.len() }, None);
         for (x, y) in hb.iter().zip(&joint[a.len() * d..]) { assert!((x - y).abs() < 1e-5, "{x} vs {y}"); }
+    }
+
+    /// Decoding token by token from pre-filled prefix caches equals the
+    /// packed forward with the same memory prefixes.
+    #[test]
+    fn prefix_caches_match_prefix_forward() {
+        let m = tiny_model(17);
+        let d = m.config.model_dim.get();
+        let toks: Vec<u32> = vec![4, 19, 33, 7, 12];
+        let mut prefix = Vec::new();
+        for li in [1usize, 2] {
+            let (_, nkv, hd) = m.blocks[li].attn.head_dims();
+            let kvd = nkv * hd;
+            let k: Vec<f32> = (0..3 * kvd).map(|i| ((i * 7 % 17) as f32 - 8.0) * 0.07).collect();
+            let v: Vec<f32> = (0..3 * kvd).map(|i| ((i * 5 % 13) as f32 - 6.0) * 0.08).collect();
+            prefix.push((li, k, v));
+        }
+        let segs = [Segment { start: 0, len: toks.len() }];
+        let mut packed = m.embed_seq(&toks);
+        for (li, b) in m.blocks.iter().enumerate() {
+            match prefix.iter().find(|p| p.0 == li) {
+                Some((_, k, v)) => b.forward_seq_prefix(&mut packed, &segs, &m.rope, &m.lambdas, MemPrefix { keys: k, values: v, n: 3 }, None),
+                None => b.forward_seq(&mut packed, &segs, &m.rope, &m.lambdas, None),
+            }
+        }
+        let mut caches = m.prefix_caches(&prefix);
+        for (t, &tok) in toks.iter().enumerate() {
+            let mut h = m.embed_seq(&[tok]);
+            for (li, b) in m.blocks.iter().enumerate() { b.forward_incremental(&mut h, &m.rope, &m.lambdas, &mut caches[li], None); }
+            for (x, y) in h.iter().zip(&packed[t * d..(t + 1) * d]) { assert!((x - y).abs() < 1e-5, "token {t}: {x} vs {y}"); }
+        }
     }
 
     /// FD gradcheck of the memory-prefix backward: input rows, prefix keys
