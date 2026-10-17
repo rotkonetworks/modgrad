@@ -1,0 +1,7 @@
+LlmWeights (safetensors): loaded 290 tensors, 1308 MB host RAM
+hf_llama: safetensors → f32 in 0.7s
+moments captured in 957s
+fixed arms (2005s): TEXT-1 [1.0, 1.0, 1.0, 1.0, 0.96875, 0.96875] | UNTRAINED-KV [1.0, 1.0, 0.9791667, 1.0, 0.96875, 0.96875] | ctx TEXT-1 [0.47916666, 0.21875] CONV [0.6875, 0.4375] UNTRAINED-KV [0.5208333, 0.25]
+seed 0 step 0: latent 0.472 kl 0.993 (5.41s/step)
+seed 0 step 2: latent 0.465 kl 0.809 (5.36s/step)
+seed 0: KV-1 [1.0, 1.0, 0.9791667, 1.0, 0.96875, 0.96875] | ctx [0.5416667, 0.25] | drift +0.0847
