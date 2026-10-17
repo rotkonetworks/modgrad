@@ -151,6 +151,13 @@
 //! it shows is the generalisation result. Prediction: passes on 3B; on
 //! 360M, Current/Previous drop a few points where the judge misses the new
 //! update phrasings ("renamed the boat", "gone over to reading").
+//!
+//! RESULT held-out, 360M reader + 3B judge (2026-10-17): PASSES.
+//! IDENTITY+UPDATES 100 / 97.9 / 100 / 100 / 100 / 100 (Current / Previous /
+//! When / Where / Alias / Lure) = ORACLE-1 in every category; AGENT 44 / 60 /
+//! 33 / 23 / 34 / 53. Better than the dev set (Current 87.5 there): the
+//! prediction of a drop was wrong. (The ORACLE arm wasn't run, so the
+//! ORACLE-1 − ORACLE lines of that output are empty.)
 
 use std::path::PathBuf;
 
