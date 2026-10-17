@@ -1,0 +1,4 @@
+LlmWeights (safetensors): loaded 290 tensors, 1308 MB host RAM
+hf_llama: safetensors → f32 in 0.4s
+LlmWeights (safetensors): loaded 326 tensors, 12210 MB host RAM
+hf_llama: safetensors → f32 in 3.0s

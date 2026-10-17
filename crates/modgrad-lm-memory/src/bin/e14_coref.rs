@@ -21,6 +21,13 @@
 //!   within 10 of ORACLE.
 //! - Predictions: NONE ≈ 0 evidence; RECENCY 100 on E10, ≈ 50 on E10b;
 //!   LM-360M ≈ 75 on E10b; LM-3B ≥ 90 on both.
+//!
+//! RESULT (2026-10-18): COREF WORKS: NO. Evidence / answer — E10: NONE 0 /
+//! 31, RECENCY 100 / 100, LM-360M 88 / 88, LM-3B 73 / 67; E10b: NONE 0 / 21,
+//! RECENCY 58 / 69, LM-360M 56 / 69, LM-3B 83 / 85; ORACLE answer 100 on
+//! both. Linking works when the resolver is right; 3B uses gender (E10b)
+//! but on E10 picks the first-named person for the second "she" more often
+//! than recency does.
 
 use std::path::PathBuf;
 
