@@ -32,6 +32,15 @@
 //!   Alias (the model's own attention reads value tokens); KV READS in ≥ 4
 //!   of 6 but not all (When stays hard); Pronoun KV-1 − TEXT-1 ≈ +10, short
 //!   of the +20 bar: PARTIAL.
+//!
+//! RESULT (2026-10-18, 3 seeds): KV READS: YES. KV-1 100 / 100 / 100 / 100 /
+//! 96.9 / 100 (± 0) vs TEXT-1 100 / 100 / 100 / 100 / 96.9 / 96.9; untrained
+//! already 100 / 100 / 97.9 / 100 / 96.9 / 96.9; E9's adapter 55.6 / 59.7 /
+//! 18.8 / 99.3 / 44.8 / 74.0. CARRIES CONTEXT: NO (Pronoun KV-1 54.2 ± 3.6 vs
+//! TEXT-1 47.9, +6.3; TEXT-CONV 68.8; Ellipsis invalid). Drift −0.081 ±
+//! 0.026 (untrained +0.085): training taught the read to stay quiet off-cue.
+//! Predictions: "≥ 4 of 6 but not all" was too pessimistic; context +6 vs
+//! predicted +10, verdict NO rather than PARTIAL.
 
 use std::sync::Arc;
 use std::time::Instant;
