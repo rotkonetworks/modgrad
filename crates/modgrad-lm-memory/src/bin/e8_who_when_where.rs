@@ -236,6 +236,16 @@ fn main() {
     let snap = hf_cache_snapshot(&name).expect("snapshot");
     let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
     let model = (if flag("E8_BF16") { load_hf_llama_family_bf16(&snap, 2048, None) } else { load_hf_llama_family(&snap, 2048, None) }).unwrap();
+    #[allow(unused_mut)]
+    let mut model = model;
+    // E8_GPU=1 (build with --features rocm): frozen weights resident on the
+    // GPU, matmuls there; attention and the memory hooks stay on the host.
+    if flag("E8_GPU") {
+        #[cfg(feature = "rocm")]
+        { let b = model.upload_weights_to_device().expect("upload weights"); eprintln!("E8_GPU: {:.2} GB of weights resident", b as f64 / 1e9); }
+        #[cfg(not(feature = "rocm"))]
+        panic!("E8_GPU needs a --features rocm build");
+    }
     let lm = FrozenLm { model, tok, name: name.clone() };
     let judge_name = std::env::var("E8_JUDGE_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM3-3B".into());
     let judge_lm = (on(UPDATES) && judge_name != name).then(|| {

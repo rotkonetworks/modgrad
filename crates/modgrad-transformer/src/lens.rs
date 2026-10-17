@@ -39,6 +39,13 @@ impl LensCorpus {
 /// times the vector's own norm. Every prompt and every source position is a
 /// packed segment: `2 × Σ prompt lengths` copies per vector.
 pub fn transport(model: &GptModel, corpus: &LensCorpus, vs: &[Vec<f32>], eps: f32) -> Vec<Vec<f32>> {
+    transport_sampled(model, corpus, vs, eps, usize::MAX)
+}
+
+/// [`transport`] averaging over at most `max_sources` evenly spaced source
+/// positions per prompt (all of them if the prompt is shorter): the same
+/// expectation, estimated with fewer packed copies.
+pub fn transport_sampled(model: &GptModel, corpus: &LensCorpus, vs: &[Vec<f32>], eps: f32, max_sources: usize) -> Vec<Vec<f32>> {
     let d = model.config.model_dim.get();
     let range = corpus.layer + 1..model.blocks.len();
     vs.iter().map(|v| {
@@ -48,10 +55,11 @@ pub fn transport(model: &GptModel, corpus: &LensCorpus, vs: &[Vec<f32>], eps: f3
         let mut acc = vec![0.0f64; d];
         let mut n_src = 0usize;
         for (h0, &n) in corpus.states.iter().zip(&corpus.lens) {
-            // Copies: (source s, sign) for s in 0..n.
-            let mut h = Vec::with_capacity(2 * n * n * d);
-            let mut segs = Vec::with_capacity(2 * n);
-            for s in 0..n {
+            // Copies: (source s, sign) for each sampled source.
+            let srcs: Vec<usize> = if n <= max_sources { (0..n).collect() } else { (0..max_sources).map(|i| i * n / max_sources).collect() };
+            let mut h = Vec::with_capacity(2 * srcs.len() * n * d);
+            let mut segs = Vec::with_capacity(2 * srcs.len());
+            for &s in &srcs {
                 for sign in [1.0f32, -1.0] {
                     let start = h.len() / d;
                     h.extend_from_slice(h0);
@@ -60,8 +68,8 @@ pub fn transport(model: &GptModel, corpus: &LensCorpus, vs: &[Vec<f32>], eps: f3
                 }
             }
             model.forward_blocks_seq(&mut h, &segs, range.clone());
-            for s in 0..n {
-                let (p, m) = (segs[2 * s].start, segs[2 * s + 1].start);
+            for (si, &s) in srcs.iter().enumerate() {
+                let (p, m) = (segs[2 * si].start, segs[2 * si + 1].start);
                 for t in s..n {
                     for j in 0..d {
                         acc[j] += (h[(p + t) * d + j] - h[(m + t) * d + j]) as f64 / (2.0 * step as f64);

@@ -26,7 +26,7 @@ use super::model::GptModel;
 use super::residual::ResidualLambdas;
 use super::rope::RotaryEmbedding;
 use super::train::{backward_rope, backward_scaled_rms_norm};
-use super::tensor::{bf16_to_f32, WeightView};
+use super::tensor::{bf16_to_f32, Tensor2, WeightView};
 
 // ─── GEMM helpers ───────────────────────────────────────────
 
@@ -74,6 +74,125 @@ pub fn set_query_scale_mult_for_test(m: f32) {
 pub fn query_scale(head_dim: usize) -> f32 {
     let m = QUERY_SCALE_MULT.with(|c| c.get());
     m / (head_dim as f32).sqrt()
+}
+
+/// [`gemm_nt`] on a weight tensor: on its device copy if it has one (see
+/// [`GptModel::upload_weights_to_device`]), else on the host.
+pub fn gemm_nt_w<R, C>(x: &[f32], w: &Tensor2<R, C>, y: &mut [f32], m: usize, k: usize, n: usize) {
+    #[cfg(feature = "rocm")]
+    if let Some(dw) = &w.dev {
+        device_gemm::nt(x, dw, y, m, k, n).expect("device gemm_nt");
+        return;
+    }
+    gemm_nt(x, w.view(), y, m, k, n)
+}
+
+/// [`gemm_nn`] on a weight tensor, device copy first (as [`gemm_nt_w`]).
+pub fn gemm_nn_w<R, C>(dy: &[f32], w: &Tensor2<R, C>, dx: &mut [f32], m: usize, n: usize, k: usize, accumulate: bool) {
+    #[cfg(feature = "rocm")]
+    if let Some(dw) = &w.dev {
+        device_gemm::nn(dy, dw, dx, m, n, k, accumulate).expect("device gemm_nn");
+        return;
+    }
+    gemm_nn(dy, w.view(), dx, m, n, k, accumulate)
+}
+
+/// Frozen weights resident in device memory (ctm-lm.md §14, "GPU"): each
+/// weight is uploaded once; a matmul uploads only its activations and
+/// downloads its result (which also synchronises the device every call, so
+/// no queue builds up). f32 weights compute in f32; bf16 weights compute
+/// with bf16 activations and output, f32 accumulation.
+#[cfg(feature = "rocm")]
+mod device_gemm {
+    use super::super::tensor::{bf16_to_f32, f32_to_bf16, DeviceWeight, Tensor2};
+    use modgrad_device::backend::ops;
+    use modgrad_device::backend::rocm::HipBuffer;
+
+    fn err<E: std::fmt::Debug>(e: E) -> String { format!("{e:?}") }
+
+    pub fn upload<R, C>(t: &Tensor2<R, C>) -> Result<DeviceWeight, String> {
+        let (rows, cols) = (t.rows, t.cols);
+        if t.is_bf16() {
+            let buf = HipBuffer::new((rows * cols * 2).div_ceil(4) * 4).map_err(err)?;
+            let bytes: Vec<u8> = t.bf16.iter().flat_map(|b| b.to_le_bytes()).collect();
+            buf.copy_from_host_bytes(&bytes).map_err(err)?;
+            Ok(DeviceWeight { handle: Box::new(buf), bf16: true, rows, cols })
+        } else {
+            let buf = HipBuffer::new(rows * cols * 4).map_err(err)?;
+            buf.copy_from_host(&t.data).map_err(err)?;
+            Ok(DeviceWeight { handle: Box::new(buf), bf16: false, rows, cols })
+        }
+    }
+
+    fn weight(dw: &DeviceWeight) -> Result<&HipBuffer, String> {
+        dw.handle.downcast_ref::<HipBuffer>().ok_or_else(|| "device weight from another backend".to_string())
+    }
+
+    /// Upload `x` as f32 or bf16; returns the device buffer.
+    fn put(x: &[f32], bf16: bool) -> Result<HipBuffer, String> {
+        if bf16 {
+            let buf = HipBuffer::new((x.len() * 2).div_ceil(4) * 4).map_err(err)?;
+            let bytes: Vec<u8> = x.iter().flat_map(|&v| f32_to_bf16(v).to_le_bytes()).collect();
+            buf.copy_from_host_bytes(&bytes).map_err(err)?;
+            Ok(buf)
+        } else {
+            let buf = HipBuffer::new(x.len() * 4).map_err(err)?;
+            buf.copy_from_host(x).map_err(err)?;
+            Ok(buf)
+        }
+    }
+
+    /// Download `n` values (f32, or bf16 widened) from `buf` (synchronises).
+    fn get(buf: &HipBuffer, n: usize, bf16: bool) -> Result<Vec<f32>, String> {
+        if bf16 {
+            let mut raw = vec![0.0f32; n.div_ceil(2)];
+            buf.copy_to_host(&mut raw).map_err(err)?;
+            Ok(raw.iter().flat_map(|w| { let b = w.to_bits(); [(b & 0xFFFF) as u16, (b >> 16) as u16] }).take(n).map(bf16_to_f32).collect())
+        } else {
+            let mut out = vec![0.0f32; n];
+            buf.copy_to_host(&mut out).map_err(err)?;
+            Ok(out)
+        }
+    }
+
+    /// `y[m×n] = x[m×k] · Wᵀ` with `W` `[n×k]` resident.
+    pub fn nt(x: &[f32], dw: &DeviceWeight, y: &mut [f32], m: usize, k: usize, n: usize) -> Result<(), String> {
+        if dw.rows != n || dw.cols != k || x.len() < m * k || y.len() < m * n || m == 0 {
+            return Err(format!("device gemm_nt shape: W {}×{} vs n {n} k {k}, x {} y {} m {m}", dw.rows, dw.cols, x.len(), y.len()));
+        }
+        let w = weight(dw)?;
+        let a = put(&x[..m * k], dw.bf16)?;
+        let c = HipBuffer::new(if dw.bf16 { (m * n * 2).div_ceil(4) * 4 } else { m * n * 4 }).map_err(err)?;
+        unsafe {
+            if dw.bf16 {
+                ops::matmul_resident_bf16_nt(a.device_ptr() as *const u16, w.device_ptr() as *const u16, c.device_ptr() as *mut u16, m, k, n, 1.0, 0.0).map_err(err)?;
+            } else {
+                ops::matmul_resident_nt(a.device_ptr() as *const f32, w.device_ptr() as *const f32, c.device_ptr() as *mut f32, m, k, n).map_err(err)?;
+            }
+        }
+        y[..m * n].copy_from_slice(&get(&c, m * n, dw.bf16)?);
+        Ok(())
+    }
+
+    /// `dx[m×k] (+)= dy[m×n] · W` with `W` `[n×k]` resident.
+    pub fn nn(dy: &[f32], dw: &DeviceWeight, dx: &mut [f32], m: usize, n: usize, k: usize, accumulate: bool) -> Result<(), String> {
+        if dw.rows != n || dw.cols != k || dy.len() < m * n || dx.len() < m * k || m == 0 {
+            return Err(format!("device gemm_nn shape: W {}×{} vs n {n} k {k}, dy {} dx {} m {m}", dw.rows, dw.cols, dy.len(), dx.len()));
+        }
+        let w = weight(dw)?;
+        let a = put(&dy[..m * n], dw.bf16)?;
+        let c = HipBuffer::new(if dw.bf16 { (m * k * 2).div_ceil(4) * 4 } else { m * k * 4 }).map_err(err)?;
+        unsafe {
+            if dw.bf16 {
+                ops::matmul_resident_bf16_nn(a.device_ptr() as *const u16, w.device_ptr() as *const u16, c.device_ptr() as *mut u16, m, n, k, 1.0, 0.0).map_err(err)?;
+            } else {
+                ops::matmul_resident_nn(a.device_ptr() as *const f32, w.device_ptr() as *const f32, c.device_ptr() as *mut f32, m, n, k).map_err(err)?;
+            }
+        }
+        let out = get(&c, m * k, dw.bf16)?;
+        if accumulate { for (d, o) in dx[..m * k].iter_mut().zip(&out) { *d += o; } } else { dx[..m * k].copy_from_slice(&out); }
+        Ok(())
+    }
 }
 
 /// Rows (or columns) of a bf16 weight widened to f32 at a time: the tile a
@@ -370,9 +489,9 @@ impl TransformerBlock {
         let mut q = vec![0.0f32; t_rows * qd];
         let mut k = vec![0.0f32; t_rows * kvd];
         let mut v = vec![0.0f32; t_rows * kvd];
-        gemm_nt(&n1, w.wq.view(), &mut q, t_rows, d, qd);
-        gemm_nt(&n1, w.wk.view(), &mut k, t_rows, d, kvd);
-        gemm_nt(&n1, w.wv.view(), &mut v, t_rows, d, kvd);
+        gemm_nt_w(&n1, &w.wq, &mut q, t_rows, d, qd);
+        gemm_nt_w(&n1, &w.wk, &mut k, t_rows, d, kvd);
+        gemm_nt_w(&n1, &w.wv, &mut v, t_rows, d, kvd);
         drop(n1);
         // Applied on every layer, before RoPE (a rotation, so it commutes).
         let scale = query_scale(hd);
@@ -407,7 +526,7 @@ impl TransformerBlock {
             Mem::Prefix(m) => attn_forward_prefix(&q, &k, &v, &mem_k, m.values, m.n, &mut ctx, segs, nh, nkv, hd),
         };
         let mut attn_out = vec![0.0f32; t_rows * d];
-        gemm_nt(&ctx, w.wo.view(), &mut attn_out, t_rows, qd, d);
+        gemm_nt_w(&ctx, &w.wo, &mut attn_out, t_rows, qd, d);
         drop(ctx);
         for (hv, a) in h.iter_mut().zip(&attn_out) { *hv += r * a; }
         drop(attn_out);
@@ -418,14 +537,14 @@ impl TransformerBlock {
         n2.par_chunks_mut(d).zip(h.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g2, o, eps));
         let mut gate = vec![0.0f32; t_rows * f];
         let mut up = vec![0.0f32; t_rows * f];
-        gemm_nt(&n2, mlp.weights.gate.view(), &mut gate, t_rows, d, f);
-        gemm_nt(&n2, mlp.weights.up.view(), &mut up, t_rows, d, f);
+        gemm_nt_w(&n2, &mlp.weights.gate, &mut gate, t_rows, d, f);
+        gemm_nt_w(&n2, &mlp.weights.up, &mut up, t_rows, d, f);
         drop(n2);
         let mut act = vec![0.0f32; t_rows * f];
         act.par_iter_mut().zip(gate.par_iter().zip(up.par_iter()))
             .for_each(|(a, (&g, &u))| *a = (g / (1.0 + (-g).exp())) * u);
         let mut mlp_out = vec![0.0f32; t_rows * d];
-        gemm_nt(&act, mlp.weights.down.view(), &mut mlp_out, t_rows, f, d);
+        gemm_nt_w(&act, &mlp.weights.down, &mut mlp_out, t_rows, f, d);
         for (hv, m) in h.iter_mut().zip(&mlp_out) { *hv += r * m; }
 
         if let Some(sv) = save {
@@ -492,7 +611,7 @@ impl TransformerBlock {
         // ── MLP backward: h2 = h1 + r * down(silu(gate) * up) ──
         let d_out: Vec<f32> = dh.iter().map(|v| r * v).collect();
         let mut d_act = vec![0.0f32; t_rows * f];
-        gemm_nn(&d_out, mlp.weights.down.view(), &mut d_act, t_rows, d, f, false);
+        gemm_nn_w(&d_out, &mlp.weights.down, &mut d_act, t_rows, d, f, false);
         drop(d_out);
         let mut d_gate = vec![0.0f32; t_rows * f];
         // d_act becomes d_up in place.
@@ -505,8 +624,8 @@ impl TransformerBlock {
                 *da *= silu;
             });
         let mut d_n2 = vec![0.0f32; t_rows * d];
-        gemm_nn(&d_gate, mlp.weights.gate.view(), &mut d_n2, t_rows, f, d, false);
-        gemm_nn(&d_act, mlp.weights.up.view(), &mut d_n2, t_rows, f, d, true);
+        gemm_nn_w(&d_gate, &mlp.weights.gate, &mut d_n2, t_rows, f, d, false);
+        gemm_nn_w(&d_act, &mlp.weights.up, &mut d_n2, t_rows, f, d, true);
         drop(d_gate);
         drop(d_act);
         rms_backward_add(&d_n2, &saved.h_mid, g2, dh, d, eps);
@@ -514,7 +633,7 @@ impl TransformerBlock {
         // ── attention backward: h1 = x + r * o_proj(attn(rms(x))) ──
         let d_attn_out: Vec<f32> = dh.iter().map(|v| r * v).collect();
         let mut d_ctx = vec![0.0f32; t_rows * qd];
-        gemm_nn(&d_attn_out, w.wo.view(), &mut d_ctx, t_rows, d, qd, false);
+        gemm_nn_w(&d_attn_out, &w.wo, &mut d_ctx, t_rows, d, qd, false);
         drop(d_attn_out);
         let mut dq = vec![0.0f32; t_rows * qd];
         let mut dk = vec![0.0f32; t_rows * kvd];
@@ -566,9 +685,9 @@ impl TransformerBlock {
         let scale = query_scale(hd); // same constant as the forward
         for v in dq.iter_mut() { *v *= scale; }
         let mut d_n1 = vec![0.0f32; t_rows * d];
-        gemm_nn(&dq, w.wq.view(), &mut d_n1, t_rows, qd, d, false);
-        gemm_nn(&dk, w.wk.view(), &mut d_n1, t_rows, kvd, d, true);
-        gemm_nn(&dv, w.wv.view(), &mut d_n1, t_rows, kvd, d, true);
+        gemm_nn_w(&dq, &w.wq, &mut d_n1, t_rows, qd, d, false);
+        gemm_nn_w(&dk, &w.wk, &mut d_n1, t_rows, kvd, d, true);
+        gemm_nn_w(&dv, &w.wv, &mut d_n1, t_rows, kvd, d, true);
         rms_backward_add(&d_n1, &saved.x, g1, dh, d, eps);
         mem_grads
     }
@@ -643,9 +762,9 @@ impl TransformerBlock {
         let mut q = vec![0.0f32; n * qd];
         let mut k = vec![0.0f32; n * kvd];
         let mut v = vec![0.0f32; n * kvd];
-        gemm_nt(&n1, w.wq.view(), &mut q, n, d, qd);
-        gemm_nt(&n1, w.wk.view(), &mut k, n, d, kvd);
-        gemm_nt(&n1, w.wv.view(), &mut v, n, d, kvd);
+        gemm_nt_w(&n1, &w.wq, &mut q, n, d, qd);
+        gemm_nt_w(&n1, &w.wk, &mut k, n, d, kvd);
+        gemm_nt_w(&n1, &w.wv, &mut v, n, d, kvd);
         let scale = query_scale(hd);
         for x in q.iter_mut() { *x *= scale; }
         let p0 = cache.next_pos;
@@ -698,17 +817,17 @@ impl TransformerBlock {
         }).collect();
         for m in masses { for (acc, x) in cache.mass.iter_mut().zip(m) { *acc += x; } }
         let mut attn_out = vec![0.0f32; n * d];
-        gemm_nt(&ctx, w.wo.view(), &mut attn_out, n, qd, d);
+        gemm_nt_w(&ctx, &w.wo, &mut attn_out, n, qd, d);
         for (hv, a) in h.iter_mut().zip(&attn_out) { *hv += r * a; }
         let mut n2 = vec![0.0f32; n * d];
         n2.par_chunks_mut(d).zip(h.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g2, o, eps));
         let mut gate = vec![0.0f32; n * f];
         let mut up = vec![0.0f32; n * f];
-        gemm_nt(&n2, mlp.weights.gate.view(), &mut gate, n, d, f);
-        gemm_nt(&n2, mlp.weights.up.view(), &mut up, n, d, f);
+        gemm_nt_w(&n2, &mlp.weights.gate, &mut gate, n, d, f);
+        gemm_nt_w(&n2, &mlp.weights.up, &mut up, n, d, f);
         let act: Vec<f32> = gate.par_iter().zip(up.par_iter()).map(|(&g, &u)| (g / (1.0 + (-g).exp())) * u).collect();
         let mut mlp_out = vec![0.0f32; n * d];
-        gemm_nt(&act, mlp.weights.down.view(), &mut mlp_out, n, f, d);
+        gemm_nt_w(&act, &mlp.weights.down, &mut mlp_out, n, f, d);
         for (hv, m) in h.iter_mut().zip(&mlp_out) { *hv += r * m; }
     }
 }
@@ -1038,6 +1157,28 @@ impl GptModel {
         self
     }
 
+    /// Upload every weight matrix (attention and MLP projections, LM head)
+    /// to device memory once; matmuls then run there (`gemm_nt_w`). For a
+    /// frozen model only: any later f32 mutation through the accessors drops
+    /// the copy. Returns the bytes uploaded.
+    #[cfg(feature = "rocm")]
+    pub fn upload_weights_to_device(&mut self) -> Result<usize, String> {
+        let mut bytes = 0usize;
+        fn up<R, C>(t: &mut Tensor2<R, C>, bytes: &mut usize) -> Result<(), String> {
+            let dw = device_gemm::upload(t)?;
+            *bytes += t.rows * t.cols * if dw.bf16 { 2 } else { 4 };
+            t.dev = Some(std::sync::Arc::new(dw));
+            Ok(())
+        }
+        up(&mut self.lm_head, &mut bytes)?;
+        for b in &mut self.blocks {
+            let w = &mut b.attn.weights;
+            up(&mut w.wq, &mut bytes)?; up(&mut w.wk, &mut bytes)?; up(&mut w.wv, &mut bytes)?; up(&mut w.wo, &mut bytes)?;
+            if let Some(m) = b.swiglu.as_mut() { up(&mut m.weights.gate, &mut bytes)?; up(&mut m.weights.up, &mut bytes)?; up(&mut m.weights.down, &mut bytes)?; }
+        }
+        Ok(bytes)
+    }
+
     /// Per-layer K/V caches pre-filled with memory prefixes
     /// (`(layer, keys before RoPE, values)`, as for [`MemPrefix`]): the
     /// prefix rows sit at positions `0..n` of their layer, so incremental
@@ -1087,7 +1228,7 @@ impl GptModel {
             self.final_norm.forward(&h[r * d..(r + 1) * d], &mut normed[i * d..(i + 1) * d]);
         }
         let mut logits = vec![0.0f32; rows.len() * vocab];
-        gemm_nt(&normed, self.lm_head.view(), &mut logits, rows.len(), d, vocab);
+        gemm_nt_w(&normed, &self.lm_head, &mut logits, rows.len(), d, vocab);
         if self.config.logit_cap > 0.0 {
             let c = self.config.logit_cap;
             for v in logits.iter_mut() { *v = c * (*v / c).tanh(); }
@@ -1112,7 +1253,7 @@ impl GptModel {
         let d = self.config.model_dim.get();
         let vocab = self.config.vocab_size.get();
         let mut d_normed = vec![0.0f32; rows.len() * d];
-        gemm_nn(d_logits, self.lm_head.view(), &mut d_normed, rows.len(), vocab, d, false);
+        gemm_nn_w(d_logits, &self.lm_head, &mut d_normed, rows.len(), vocab, d, false);
         let g = self.final_norm.scale.as_slice();
         let eps = self.config.norm_eps;
         let mut tmp = vec![0.0f32; d];
@@ -1332,6 +1473,45 @@ mod tests {
             let mut h = m.embed_seq(&[tok]);
             for (li, b) in m.blocks.iter().enumerate() { b.forward_incremental(&mut h, &m.rope, &m.lambdas, &mut caches[li], None); }
             for (x, y) in h.iter().zip(&packed[t * d..(t + 1) * d]) { assert!((x - y).abs() < 1e-5, "token {t}: {x} vs {y}"); }
+        }
+    }
+
+    /// Weights resident on the GPU give what the host path gives: forward
+    /// and input-gradient backward, f32 (exact up to summation order) and
+    /// bf16 (activations rounded on the device, within bf16 tolerance).
+    #[cfg(feature = "rocm")]
+    #[test]
+    fn device_weights_match_host() {
+        if !modgrad_device::backend::rocm::ffi::runtime_available() { eprintln!("no HIP runtime: skipped"); return; }
+        let _g = modgrad_device::test_lock::hip_test_lock();
+        let toks: Vec<u32> = vec![3, 17, 42, 8, 8, 1, 49];
+        let segs = vec![Segment { start: 0, len: 4 }, Segment { start: 4, len: 3 }];
+        let rows = vec![1usize, 3, 5, 6];
+        let targets = vec![5u32, 9, 0, 33];
+        let run = |m: &GptModel| -> (Vec<f32>, Vec<f32>) {
+            let vocab = m.config.vocab_size.get();
+            let mut h = m.embed_seq(&toks);
+            let mut saved: Vec<BlockSaved> = vec![BlockSaved::default(); m.blocks.len()];
+            for (li, blk) in m.blocks.iter().enumerate() { blk.forward_seq(&mut h, &segs, &m.rope, &m.lambdas, Some(&mut saved[li])); }
+            let (lg, _) = m.logits_rows(&h, &rows);
+            let (_, dl) = cross_entropy_rows(&lg, &targets, vocab);
+            let mut dh = vec![0.0f32; h.len()];
+            m.backward_logits_rows(&h, &rows, &dl, &mut dh);
+            for li in (0..m.blocks.len()).rev() { m.blocks[li].backward_seq_input(&mut dh, &saved[li], &segs, &m.rope, &m.lambdas); }
+            (lg, dh)
+        };
+        for bf16 in [false, true] {
+            let host = if bf16 { tiny_model(11).into_bf16_weights() } else { tiny_model(11) };
+            let mut dev = if bf16 { tiny_model(11).into_bf16_weights() } else { tiny_model(11) };
+            let bytes = dev.upload_weights_to_device().expect("upload");
+            assert!(bytes > 0);
+            let ((lh, gh), (ld, gd)) = (run(&host), run(&dev));
+            let tol = if bf16 { 3e-2 } else { 1e-4 };
+            let scale = lh.iter().chain(&gh).map(|x| x.abs()).fold(0.0f32, f32::max).max(1e-6);
+            for (x, y) in lh.iter().zip(&ld).chain(gh.iter().zip(&gd)) {
+                assert!((x - y).abs() <= tol * scale, "bf16 {bf16}: host {x} vs device {y} (scale {scale})");
+            }
+            eprintln!("device weights ({}): {bytes} bytes, matches host", if bf16 { "bf16" } else { "f32" });
         }
     }
 

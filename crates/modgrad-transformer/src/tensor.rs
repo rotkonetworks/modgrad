@@ -31,6 +31,17 @@ impl WeightView<'_> {
     pub fn is_empty(&self) -> bool { self.len() == 0 }
 }
 
+/// A frozen weight's copy in device memory (uploaded once, explicitly; see
+/// `GptModel::upload_weights_to_device`). Opaque here: the backend that
+/// made it reads it back. `bf16` says which precision it holds.
+pub struct DeviceWeight { pub handle: Box<dyn std::any::Any + Send + Sync>, pub bf16: bool, pub rows: usize, pub cols: usize }
+
+impl std::fmt::Debug for DeviceWeight {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "DeviceWeight({}×{}, {})", self.rows, self.cols, if self.bf16 { "bf16" } else { "f32" })
+    }
+}
+
 /// A 2D row-major tensor tagged with dimension newtypes.
 ///
 /// The phantom types R and C carry the semantic meaning (e.g., ModelDim, HeadDim)
@@ -46,6 +57,9 @@ pub struct Tensor2<R, C> {
     pub bf16: Vec<u16>,
     pub rows: usize,
     pub cols: usize,
+    /// Device copy of a frozen weight, if uploaded. Must not outlive a change
+    /// to the host data: the f32 mutators drop it.
+    pub dev: Option<std::sync::Arc<DeviceWeight>>,
     _phantom: PhantomData<(R, C)>,
 }
 
@@ -53,7 +67,7 @@ impl<R, C> Tensor2<R, C> {
     /// Create a new tensor, verifying data length matches shape.
     pub fn new(data: Vec<f32>, rows: usize, cols: usize) -> Option<Self> {
         if data.len() == rows * cols {
-            Some(Self { data, bf16: Vec::new(), rows, cols, _phantom: PhantomData })
+            Some(Self { data, bf16: Vec::new(), rows, cols, dev: None, _phantom: PhantomData })
         } else {
             None
         }
@@ -66,6 +80,7 @@ impl<R, C> Tensor2<R, C> {
             bf16: Vec::new(),
             rows,
             cols,
+            dev: None,
             _phantom: PhantomData,
         }
     }
@@ -73,7 +88,7 @@ impl<R, C> Tensor2<R, C> {
     /// A bf16-stored tensor from raw bf16 bits.
     pub fn new_bf16(bits: Vec<u16>, rows: usize, cols: usize) -> Option<Self> {
         (bits.len() == rows * cols && rows * cols > 0)
-            .then(|| Self { data: Vec::new(), bf16: bits, rows, cols, _phantom: PhantomData })
+            .then(|| Self { data: Vec::new(), bf16: bits, rows, cols, dev: None, _phantom: PhantomData })
     }
 
     pub fn is_bf16(&self) -> bool { !self.bf16.is_empty() }
@@ -84,6 +99,7 @@ impl<R, C> Tensor2<R, C> {
 
     /// [`into_bf16`](Self::into_bf16) in place.
     pub fn make_bf16(&mut self) {
+        self.dev = None;
         if !self.is_bf16() && !self.data.is_empty() {
             self.bf16 = self.data.iter().map(|&x| f32_to_bf16(x)).collect();
             self.data = Vec::new();
@@ -126,6 +142,7 @@ impl<R, C> Tensor2<R, C> {
     #[track_caller]
     pub fn row_mut(&mut self, r: usize) -> &mut [f32] {
         self.f32_only();
+        self.dev = None;
         &mut self.data[r * self.cols..(r + 1) * self.cols]
     }
 
@@ -137,7 +154,7 @@ impl<R, C> Tensor2<R, C> {
     /// Full data as mutable slice. f32 storage only.
     #[inline]
     #[track_caller]
-    pub fn as_mut_slice(&mut self) -> &mut [f32] { self.f32_only(); &mut self.data }
+    pub fn as_mut_slice(&mut self) -> &mut [f32] { self.f32_only(); self.dev = None; &mut self.data }
 }
 
 /// A 1D vector tagged with a dimension newtype.
@@ -197,6 +214,6 @@ mod bf16_tests {
         assert!(t.is_bf16() && t.data.is_empty());
         assert_eq!(t.row_f32(1), vec![3.0, 4.0]);
         assert!(matches!(t.view(), WeightView::Bf16(b) if b.len() == 4));
-        assert!(std::panic::catch_unwind(|| t.as_slice().len()).is_err());
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.as_slice().len())).is_err());
     }
 }

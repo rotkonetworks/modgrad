@@ -43,6 +43,10 @@
 //! training-timeline turns and filler; still disjoint from L1/L2 probes).
 //! Same L0 rule. If v2 passes on 3B, L1 runs on 3B; L2 stays 360M
 //! (that's where the read was trained) and descriptive.
+//! AMENDED before any v2 result (the first v2 launch was stopped unfinished:
+//! all 64 source positions × 160 prompts cost hours per layer on 3B): v2
+//! averages J over 8 evenly spaced source positions per prompt
+//! (`transport_sampled`), the same expectation estimated with fewer copies.
 
 use std::sync::Arc;
 
@@ -54,7 +58,7 @@ use modgrad_lm_memory::moment_read::{bank, header, load, world};
 use modgrad_lm_memory::moments::capture_session;
 use modgrad_lm_memory::timeline::{timeline, Kind};
 use modgrad_lm_memory::{FrozenLm, MemoryAdapter};
-use modgrad_transformer::lens::{lens, rank_of, unembed, LensCorpus};
+use modgrad_transformer::lens::{rank_of, transport_sampled, unembed, LensCorpus};
 
 const L: usize = 22;
 const EPS: f32 = 1e-2;
@@ -69,7 +73,12 @@ fn main() {
     let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 2048, None).unwrap(), tok, name: name.clone() };
     let d = lm.model.config.model_dim.get();
     let nb = lm.model.blocks.len();
-    let corpus_prompts: Vec<Vec<u32>> = if std::env::var("L_CORPUS").is_ok_and(|v| v == "long") {
+    let long = std::env::var("L_CORPUS").is_ok_and(|v| v == "long");
+    let max_src = if long { 8 } else { usize::MAX };
+    let lens = |model: &modgrad_transformer::model::GptModel, corpus: &LensCorpus, vs: &[Vec<f32>], eps: f32| -> Vec<Vec<f32>> {
+        transport_sampled(model, corpus, vs, eps, max_src).iter().map(|t| unembed(model, t)).collect()
+    };
+    let corpus_prompts: Vec<Vec<u32>> = if long {
         // v2: 160 prompts of ~64 tokens from training-timeline turns.
         (0..160).map(|w| {
             let t = modgrad_lm_memory::timeline::training_timeline(w);
