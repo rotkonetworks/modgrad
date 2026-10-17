@@ -99,7 +99,7 @@ struct Pass { parts: LossParts, h: Vec<f32>, saved: Vec<BlockSaved>, dlogits: Ve
               pm: crate::adapter::PreparedMemory, rc: crate::adapter::ReadCache, segs: [Segment; 1] }
 
 fn student_pass(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> Pass {
-    let (d, vocab) = (model.config.model_dim.get(), model.config.vocab_size.get());
+    let d = model.config.model_dim.get();
     let nb = model.blocks.len();
     let at_lat = cfg.latent.layer;
     assert!(ad.layer < at_lat && at_lat < nb, "latent layer {at_lat} must be above the read (after block {}) and exist", ad.layer);

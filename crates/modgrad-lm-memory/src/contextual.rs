@@ -63,46 +63,70 @@ fn choices(rng: &mut SimpleRng, gold: &str, must: &[&str], pool: &[&str]) -> Vec
 const PAIRS: usize = 3;
 const CHOICES: usize = 4;
 
+struct CVocab { hobbies: &'static [&'static str], items: &'static [&'static str], filler: &'static [&'static str] }
+
+// Training vocabulary for context-dependent turns: synthetic names, and
+// hobbies / items / filler disjoint from E10's (tested).
+const TRAIN_HOBBIES: &[&str] = &["surfing", "cycling", "boxing", "dancing", "golf", "hiking", "skating", "bowling", "origami", "kayaking"];
+const TRAIN_ITEMS: &[&str] = &["stool", "pillow", "jacket", "kettlebell", "bucket", "notebook", "spoon", "towel", "hammock", "globe"];
+
 /// World `w`: 3 pronoun pairs (6 questions) and 4 choices (4 questions),
 /// each in its own conversation with a filler turn, on its own day/place.
 pub fn contextual(w: usize) -> CWorld {
     let mut rng = SimpleRng::new(0xC0_7E_0000 + w as u64);
-    let mut names: Vec<&str> = CNAMES.to_vec();
+    let mut names: Vec<String> = CNAMES.iter().map(|s| s.to_string()).collect();
     shuffle(&mut rng, &mut names);
+    build(rng, names, &CVocab { hobbies: HOBBIES, items: ITEMS, filler: CFILLER })
+}
+
+/// A training world with E10's structure and none of its vocabulary.
+pub fn contextual_training(w: usize) -> CWorld {
+    let mut rng = SimpleRng::new(0x7C_7E_0000 + w as u64);
+    let mut names: Vec<String> = Vec::new();
+    while names.len() < PAIRS * 2 + CHOICES {
+        let n = crate::bench::synthetic_name(&mut rng);
+        if !names.contains(&n) { names.push(n); }
+    }
+    build(rng, names, &CVocab { hobbies: TRAIN_HOBBIES, items: TRAIN_ITEMS, filler: crate::bench::TRAIN_FILLER })
+}
+
+fn build(mut rng: SimpleRng, names: Vec<String>, v: &CVocab) -> CWorld {
     let mut names = names.into_iter();
     let mut turns: Vec<Turn> = Vec::new();
     let mut questions = Vec::new();
     let mut session = 0;
     let mut open = |rng: &mut SimpleRng| { let s = session; session += 1; (s, (s / 2).min(DAYS.len() - 1), rng.below(PLACES.len())) };
-    let mut say = |turns: &mut Vec<Turn>, (s, day, place): (usize, usize, usize), text: String| {
+    let say = |turns: &mut Vec<Turn>, (s, day, place): (usize, usize, usize), text: String| {
         turns.push(Turn { session: s, day, place, text });
         turns.len() - 1
     };
     for _ in 0..PAIRS {
         let (p, q) = (names.next().unwrap(), names.next().unwrap());
-        let mut h = HOBBIES.to_vec();
+        let (p, q) = (p.as_str(), q.as_str());
+        let mut h = v.hobbies.to_vec();
         shuffle(&mut rng, &mut h);
         let ctx = open(&mut rng);
         say(&mut turns, ctx, format!("I ran into {p} at the market."));
         let a = say(&mut turns, ctx, format!("She has taken up {}.", h[0]));
-        say(&mut turns, ctx, CFILLER[rng.below(CFILLER.len())].to_string());
+        say(&mut turns, ctx, v.filler[rng.below(v.filler.len())].to_string());
         say(&mut turns, ctx, format!("Later {q} came over."));
         let b = say(&mut turns, ctx, format!("She has taken up {}.", h[1]));
         for (who, gold, other) in [(p, h[0], h[1]), (q, h[1], h[0])] {
             questions.push(CQuestion { kind: CKind::Pronoun, text: format!("Which hobby has {who} taken up?"),
-                candidates: choices(&mut rng, gold, &[other], HOBBIES), fact_turns: vec![a, b] });
+                candidates: choices(&mut rng, gold, &[other], v.hobbies), fact_turns: vec![a, b] });
         }
     }
     for _ in 0..CHOICES {
         let p = names.next().unwrap();
-        let mut it = ITEMS.to_vec();
+        let p = p.as_str();
+        let mut it = v.items.to_vec();
         shuffle(&mut rng, &mut it);
         let ctx = open(&mut rng);
         say(&mut turns, ctx, format!("{p} offered me the {} or the {}.", it[0], it[1]));
-        say(&mut turns, ctx, CFILLER[rng.below(CFILLER.len())].to_string());
+        say(&mut turns, ctx, v.filler[rng.below(v.filler.len())].to_string());
         let f = say(&mut turns, ctx, "I took the second one.".to_string());
         questions.push(CQuestion { kind: CKind::Ellipsis, text: format!("Which item did I take from {p}?"),
-            candidates: choices(&mut rng, it[1], &[it[0]], ITEMS), fact_turns: vec![f] });
+            candidates: choices(&mut rng, it[1], &[it[0]], v.items), fact_turns: vec![f] });
     }
     CWorld { turns, questions }
 }
@@ -111,6 +135,22 @@ pub fn contextual(w: usize) -> CWorld {
 mod tests {
     use super::*;
     use crate::timeline::{timeline, training_timeline};
+
+    #[test]
+    fn contextual_training_shares_no_content_with_e10() {
+        let words = |c: &CWorld| -> std::collections::BTreeSet<String> {
+            c.turns.iter().map(|t| t.text.clone()).chain(c.questions.iter().flat_map(|q| q.candidates.clone()))
+                .flat_map(|s| s.split(|ch: char| !ch.is_alphanumeric()).map(str::to_lowercase).collect::<Vec<_>>()).filter(|w| w.len() > 3).collect()
+        };
+        let eval: std::collections::BTreeSet<String> = (0..40).flat_map(|w| words(&contextual(w))).collect();
+        let allowed = ["came", "over", "offered", "took", "second", "later", "market", "into", "taken", "which", "item", "from", "hobby", "with"];
+        for w in 0..50 {
+            let t = contextual_training(w);
+            assert_eq!(t.questions.len(), PAIRS * 2 + CHOICES);
+            let shared: Vec<String> = words(&t).intersection(&eval).filter(|x| !allowed.contains(&x.as_str())).cloned().collect();
+            assert!(shared.is_empty(), "training world {w} shares {shared:?}");
+        }
+    }
 
     #[test]
     fn contextual_worlds_are_well_formed_and_disjoint() {

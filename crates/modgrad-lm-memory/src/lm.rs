@@ -2,7 +2,7 @@
 
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_transformer::model::GptModel;
-use modgrad_transformer::seq::{KvCapture, LayerCache, MemKv, Segment};
+use modgrad_transformer::seq::{KvCapture, LayerCache, MemKv, MemPrefix, Segment};
 
 /// A layer without positional encoding: the only kind of layer stored keys
 /// may be injected into (they carry no position). Constructed only after
@@ -66,6 +66,9 @@ pub struct LmInputs {
     pub episodic: Option<std::sync::Arc<crate::neurons::EpisodicLayer>>,
     /// Trained memory read (§0e) over prepared episode states.
     pub adapter: Option<std::sync::Arc<(crate::adapter::MemoryAdapter, crate::adapter::PreparedMemory)>>,
+    /// Moment K/V read (§14): per read layer, (layer, keys, values) of the
+    /// memory prefix, from `MomentKvRead::prepare`.
+    pub kv_prefix: Option<std::sync::Arc<Vec<(usize, Vec<f32>, Vec<f32>)>>>,
 }
 
 pub struct FrozenLm {
@@ -90,7 +93,12 @@ impl FrozenLm {
         for (i, blk) in self.model.blocks.iter().enumerate().take(last + 1) {
             let mem = inputs.kv.iter().find(|m| m.layer == i)
                 .map(|m| { debug_assert_eq!(m.keys.len(), m.rows * kvd); MemKv { keys: &m.keys, values: &m.values, n: m.rows } });
-            if capture_at.iter().any(|c| c.index() == i) {
+            let prefix = inputs.kv_prefix.as_ref().and_then(|p| p.iter().find(|(l, _, _)| *l == i));
+            if let Some((_, k, v)) = prefix.filter(|(_, k, _)| !k.is_empty()) {
+                assert!(mem.is_none() && !capture_at.iter().any(|c| c.index() == i), "kv prefix and NoPE memory/capture on one layer");
+                blk.forward_seq_prefix(h, segs, &self.model.rope, &self.model.lambdas,
+                    MemPrefix { keys: k, values: v, n: k.len() / kvd }, None);
+            } else if capture_at.iter().any(|c| c.index() == i) {
                 let mut cap = KvCapture::default();
                 blk.forward_seq_mem(h, segs, &self.model.rope, &self.model.lambdas, mem, Some(&mut cap), None);
                 captured.push(LayerKv { layer: i, keys: cap.keys, values: cap.values, rows: cap.rows });
@@ -296,7 +304,7 @@ impl FrozenLm {
     /// ([`score_shared`](Self::score_shared)); otherwise all candidates run
     /// in one packed pass, each with its own copy of the prefix.
     pub fn score(&self, prompt: &[u32], continuations: &[Vec<u32>], inputs: &LmInputs) -> Vec<f32> {
-        let plain = inputs.kv.is_empty() && inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none();
+        let plain = inputs.kv.is_empty() && inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none() && inputs.kv_prefix.is_none();
         // Measured (benchmarks/prefix_reuse): reuse is 7% faster on SmolLM3-3B
         // but 13% slower on SmolLM2-360M at E8's ~50-token prefixes, where the
         // packed pass parallelises better than per-candidate continuations.
