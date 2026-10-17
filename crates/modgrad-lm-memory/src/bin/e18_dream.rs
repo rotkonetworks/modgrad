@@ -29,6 +29,15 @@
 //! pass the moment teacher's anchor check vs 30). Ratios: cue 0.74, para-
 //! phrase 1.18. With fewer cues the moment night writes less cue-specific
 //! and more transferable memory. Neither reaches night-0's "writes" bar.
+//!
+//! PRE-REGISTERED E19 (2026-10-18, before running; E18_TRAIN_READ=1):
+//! night-0's stated next arm. The read trains with the bank (Wq / Wk / Wv /
+//! Wo / null bias, Adam 5e-4; bank Adam 3e-3 as before), both teachers,
+//! otherwise E18. INIT is the untrained read and initial bank; TRAINED both
+//! trained. Bar: night-0's — WRITES if cue ≥ +30 and paraphrase ≥ +15 (and
+//! > 2× pooled std), SPECIFIC if control within ±10, drift within ±0.05.
+//! Prediction: TEXT writes (cue ≈ +35, paraphrase ≈ +18); MOMENT within 0.75
+//! of TEXT on both, as E18's ratio suggested once cues aren't the limit.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -227,16 +236,22 @@ fn main() {
             return;
         }
         let (mut m1, mut m2) = (vec![0.0f32; bank.len()], vec![0.0f32; bank.len()]);
+        let train_read = std::env::var("E18_TRAIN_READ").is_ok_and(|v| v == "1");
+        let mut ad_s = ad.clone();
+        let mut opt = modgrad_lm_memory::AdapterAdam::new(&ad_s, 5e-4);
         let t1 = Instant::now();
         for step in 0..steps {
             let mut g = vec![0.0f32; bank.len()];
+            let mut gread: Option<modgrad_lm_memory::adapter::AdapterGrads> = None;
             let (mut lat, mut kl) = (0.0, 0.0);
             for _ in 0..BATCH {
                 let it = &items[rng.below(items.len())];
-                let (p, _, db) = student_grads(&lm.model, &ad, &bank, &it.input, &it.target, &cfg);
+                let (p, ga, db) = student_grads(&lm.model, &ad_s, &bank, &it.input, &it.target, &cfg);
                 lat += p.latent; kl += p.kl;
                 for (a, x) in g.iter_mut().zip(&db) { *a += x / BATCH as f32; }
+                if train_read { match &mut gread { Some(acc) => acc.add(&ga), None => gread = Some(ga) } }
             }
+            if let Some(mut gr) = gread.take() { gr.scale(1.0 / BATCH as f32); opt.step(&mut ad_s, &gr); }
             let t = (step + 1) as i32;
             for i in 0..bank.len() {
                 m1[i] = 0.9 * m1[i] + 0.1 * g[i];
@@ -248,14 +263,13 @@ fn main() {
                     t1.elapsed().as_secs_f32() / (step + 1) as f32);
             }
         }
-        let on = |b: &[f32]| with_bank(&ad, Some(b));
-        let (bi, bt) = (on(&init), on(&bank));
+        let (bi, bt) = (with_bank(&ad, Some(&init)), with_bank(&ad_s, Some(&bank)));
         let r = [four_way(&lm, &trained, &para, &|_| bi.clone()), four_way(&lm, &trained, &cue_p, &|_| bi.clone()),
                  four_way(&lm, &trained, &para, &|_| bt.clone()), four_way(&lm, &trained, &cue_p, &|_| bt.clone()),
                  four_way(&lm, &control, &para, &|_| bt.clone()), four_way(&lm, &control, &cue_p, &|_| bt.clone()),
                  calib_nll(&lm, &bt) - nll_none,
-                 latent_error(&lm, &ad, &init, &trained, &cfg), latent_error(&lm, &ad, &bank, &trained, &cfg),
-                 latent_error(&lm, &ad, &init, &control, &cfg), latent_error(&lm, &ad, &bank, &control, &cfg)];
+                 latent_error(&lm, &ad, &init, &trained, &cfg), latent_error(&lm, &ad_s, &bank, &trained, &cfg),
+                 latent_error(&lm, &ad, &init, &control, &cfg), latent_error(&lm, &ad_s, &bank, &control, &cfg)];
         eprintln!("seed {seed}: INIT para {:.1} cue {:.1} | TRAINED para {:.1} cue {:.1} | control TRAINED para {:.1} cue {:.1} | NLL drift {:+.4} | e trained {:.3}→{:.3} control {:.3}→{:.3}",
             r[0] * 100.0, r[1] * 100.0, r[2] * 100.0, r[3] * 100.0, r[4] * 100.0, r[5] * 100.0, r[6], r[7], r[8], r[9], r[10]);
         rows.push(r);
@@ -266,7 +280,7 @@ fn main() {
     let n = rows.len();
     let ctrl_para = mean_std(&col(4)).0 - base[4];
     let ctrl_cue = mean_std(&col(5)).0 - base[5];
-    println!("E18 teacher {mode} | {name}, {} trained facts, {n} seeds, {steps} steps × {BATCH}, {n_cues} cues, w_latent {} w_kl {}, replay {replay}", trained.len(), cfg.w_latent, cfg.w_kl);
+    println!("E18 teacher {mode}{} | {name}, {} trained facts, {n} seeds, {steps} steps × {BATCH}, {n_cues} cues, w_latent {} w_kl {}, replay {replay}", if std::env::var("E18_TRAIN_READ").is_ok_and(|v| v == "1") { " + read trained (E19)" } else { "" }, trained.len(), cfg.w_latent, cfg.w_kl);
     println!("PARAPHRASE: NONE {:.1} INIT {:.1} TRAINED {:.1} TEXT {:.1} → gain {:+.1} (pooled std {:.1})",
         base[0] * 100.0, mean_std(&col(0)).0 * 100.0, mean_std(&col(2)).0 * 100.0, base[2] * 100.0, g_para * 100.0, s_para * 100.0);
     println!("CUE:        NONE {:.1} INIT {:.1} TRAINED {:.1} TEXT {:.1} → gain {:+.1} (pooled std {:.1})",
