@@ -57,6 +57,9 @@ impl RotaryEmbedding {
         &self.sin[base..base + self.half_dim]
     }
 
+    /// Largest position + 1 the tables cover.
+    pub fn max_seq_len(&self) -> usize { self.max_seq_len }
+
     /// Half dimension (head_dim / 2).
     pub fn half_dim(&self) -> usize {
         self.half_dim

@@ -239,6 +239,10 @@ pub struct BlockSaved {
     /// MLP gate / up pre-activations `[T × F]`.
     pub gate: Vec<f32>,
     pub up: Vec<f32>,
+    /// Memory-prefix keys after RoPE `[mem_n × Hkv·hd]` (empty without one).
+    pub mem_k: Vec<f32>,
+    /// Memory-prefix rows (0 without one); probs rows are then `mem_n + len` wide.
+    pub mem_n: usize,
 }
 
 fn check_llama_block(b: &TransformerBlock, lambdas: &ResidualLambdas) {
@@ -256,6 +260,18 @@ fn check_llama_block(b: &TransformerBlock, lambdas: &ResidualLambdas) {
 /// Inference only; valid only on a NoPE layer (stored keys carry no position).
 #[derive(Clone, Copy)]
 pub struct MemKv<'a> { pub keys: &'a [f32], pub values: &'a [f32], pub n: usize }
+
+/// Per-layer memory K/V placed as a virtual prefix (ctm-lm.md §14): its rows
+/// sit at positions `0..n` (RoPE layers rotate the keys there) and every
+/// segment's rows shift to positions `n..`; all memory rows are visible to
+/// every query, the segment's own rows causally, under one softmax. Keys
+/// before RoPE, `[n × n_kv_heads·head_dim]`. Works on RoPE and NoPE layers
+/// and has a backward ([`TransformerBlock::backward_seq_input_prefix`]).
+#[derive(Clone, Copy)]
+pub struct MemPrefix<'a> { pub keys: &'a [f32], pub values: &'a [f32], pub n: usize }
+
+#[derive(Clone, Copy)]
+enum Mem<'a> { None, Kv(MemKv<'a>), Prefix(MemPrefix<'a>) }
 
 /// A layer's K/V for the processed rows (`[rows × n_kv_heads·head_dim]`),
 /// after RoPE where the layer applies it.
@@ -290,7 +306,6 @@ impl TransformerBlock {
         capture: Option<&mut KvCapture>,
         save: Option<&mut BlockSaved>,
     ) {
-        check_llama_block(self, lambdas);
         if let Some(m) = &mem {
             assert!(!self.attn.use_rope, "memory K/V injected into a RoPE layer (layer {}): \
                 stored keys carry no position; use a NoPE layer", self.layer_idx.get());
@@ -299,6 +314,41 @@ impl TransformerBlock {
             assert_eq!(m.keys.len(), m.n * kvd, "MemKv keys shape");
             assert_eq!(m.values.len(), m.n * kvd, "MemKv values shape");
         }
+        let m = match mem { Some(m) => Mem::Kv(m), None => Mem::None };
+        self.forward_impl(h, segs, rope, lambdas, m, capture, save)
+    }
+
+    /// [`Self::forward_seq`] with a memory prefix ([`MemPrefix`]). `save`
+    /// records what [`Self::backward_seq_input_prefix`] needs.
+    pub fn forward_seq_prefix(
+        &self,
+        h: &mut [f32],
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+        mem: MemPrefix<'_>,
+        save: Option<&mut BlockSaved>,
+    ) {
+        let kvd = self.attn.head_dims().1 * self.attn.head_dims().2;
+        assert_eq!(mem.keys.len(), mem.n * kvd, "MemPrefix keys shape");
+        assert_eq!(mem.values.len(), mem.n * kvd, "MemPrefix values shape");
+        assert!(segs.iter().all(|s| mem.n + s.len <= rope.max_seq_len()), "memory prefix + segment exceed max_seq_len");
+        self.forward_impl(h, segs, rope, lambdas, if mem.n == 0 { Mem::None } else { Mem::Prefix(mem) }, None, save)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn forward_impl(
+        &self,
+        h: &mut [f32],
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+        mem: Mem<'_>,
+        capture: Option<&mut KvCapture>,
+        save: Option<&mut BlockSaved>,
+    ) {
+        check_llama_block(self, lambdas);
+        let off = match mem { Mem::Prefix(m) => m.n, _ => 0 };
         let li = self.layer_idx.get();
         let r = lambdas.resid[li];
         let (nh, nkv, hd) = self.attn.head_dims();
@@ -331,18 +381,30 @@ impl TransformerBlock {
             for s in segs {
                 for t in 0..s.len {
                     let row = s.start + t;
-                    for hh in 0..nh { rope.apply(&mut q[row * qd + hh * hd..row * qd + (hh + 1) * hd], t); }
-                    for hh in 0..nkv { rope.apply(&mut k[row * kvd + hh * hd..row * kvd + (hh + 1) * hd], t); }
+                    for hh in 0..nh { rope.apply(&mut q[row * qd + hh * hd..row * qd + (hh + 1) * hd], t + off); }
+                    for hh in 0..nkv { rope.apply(&mut k[row * kvd + hh * hd..row * kvd + (hh + 1) * hd], t + off); }
                 }
             }
         }
         if let Some(c) = capture {
             *c = KvCapture { keys: k.clone(), values: v.clone(), rows: t_rows };
         }
+        // Memory-prefix keys at positions 0..n.
+        let mem_k: Vec<f32> = match mem {
+            Mem::Prefix(m) => {
+                let mut mk = m.keys.to_vec();
+                if self.attn.use_rope {
+                    for j in 0..m.n { for hh in 0..nkv { rope.apply(&mut mk[j * kvd + hh * hd..j * kvd + (hh + 1) * hd], j); } }
+                }
+                mk
+            }
+            _ => Vec::new(),
+        };
         let mut ctx = vec![0.0f32; t_rows * qd];
         let probs = match mem {
-            None => attn_forward(&q, &k, &v, &mut ctx, segs, nh, nkv, hd),
-            Some(m) => { attn_forward_mem(&q, &k, &v, &mut ctx, segs, nh, nkv, hd, m); Vec::new() }
+            Mem::None => attn_forward(&q, &k, &v, &mut ctx, segs, nh, nkv, hd),
+            Mem::Kv(m) => { attn_forward_mem(&q, &k, &v, &mut ctx, segs, nh, nkv, hd, m); Vec::new() }
+            Mem::Prefix(m) => attn_forward_prefix(&q, &k, &v, &mem_k, m.values, m.n, &mut ctx, segs, nh, nkv, hd),
         };
         let mut attn_out = vec![0.0f32; t_rows * d];
         gemm_nt(&ctx, w.wo.view(), &mut attn_out, t_rows, qd, d);
@@ -367,7 +429,7 @@ impl TransformerBlock {
         for (hv, m) in h.iter_mut().zip(&mlp_out) { *hv += r * m; }
 
         if let Some(sv) = save {
-            *sv = BlockSaved { x: x_in, q, k, v, probs, h_mid, gate, up };
+            *sv = BlockSaved { x: x_in, q, k, v, probs, h_mid, gate, up, mem_n: off, mem_k };
         }
     }
 
@@ -382,7 +444,37 @@ impl TransformerBlock {
         rope: &RotaryEmbedding,
         lambdas: &ResidualLambdas,
     ) {
+        assert_eq!(saved.mem_n, 0, "saved with a memory prefix: use backward_seq_input_prefix");
+        self.backward_impl(dh, saved, segs, rope, lambdas, None);
+    }
+
+    /// [`Self::backward_seq_input`] for a forward with a memory prefix:
+    /// also returns the gradient w.r.t. the prefix keys (before RoPE) and
+    /// values, summed over segments. `mem_values` are the forward's values.
+    pub fn backward_seq_input_prefix(
+        &self,
+        dh: &mut [f32],
+        saved: &BlockSaved,
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+        mem_values: &[f32],
+    ) -> (Vec<f32>, Vec<f32>) {
+        assert!(saved.mem_n > 0, "saved without a memory prefix");
+        self.backward_impl(dh, saved, segs, rope, lambdas, Some(mem_values)).expect("prefix grads")
+    }
+
+    fn backward_impl(
+        &self,
+        dh: &mut [f32],
+        saved: &BlockSaved,
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+        mem_values: Option<&[f32]>,
+    ) -> Option<(Vec<f32>, Vec<f32>)> {
         check_llama_block(self, lambdas);
+        let off = saved.mem_n;
         let li = self.layer_idx.get();
         let r = lambdas.resid[li];
         let (nh, nkv, hd) = self.attn.head_dims();
@@ -427,8 +519,28 @@ impl TransformerBlock {
         let mut dq = vec![0.0f32; t_rows * qd];
         let mut dk = vec![0.0f32; t_rows * kvd];
         let mut dv = vec![0.0f32; t_rows * kvd];
-        attn_backward(&saved.q, &saved.k, &saved.v, &saved.probs, &d_ctx,
-            &mut dq, &mut dk, &mut dv, segs, nh, nkv, hd);
+        let mut mem_grads = None;
+        match mem_values {
+            None => attn_backward(&saved.q, &saved.k, &saved.v, &saved.probs, &d_ctx,
+                &mut dq, &mut dk, &mut dv, segs, nh, nkv, hd),
+            Some(mv) => {
+                let (mut dmk, dmv) = attn_backward_prefix(&saved.q, &saved.k, &saved.v, &saved.mem_k, mv, off,
+                    &saved.probs, &d_ctx, &mut dq, &mut dk, &mut dv, segs, nh, nkv, hd);
+                if self.attn.use_rope {
+                    let half = hd / 2;
+                    let mut tmp = vec![0.0f32; hd];
+                    for j in 0..off {
+                        let (cos, sin) = (rope.cos_at(j), rope.sin_at(j));
+                        for hh in 0..nkv {
+                            let sl = &mut dmk[j * kvd + hh * hd..j * kvd + (hh + 1) * hd];
+                            backward_rope(sl, cos, sin, &mut tmp, half);
+                            sl.copy_from_slice(&tmp);
+                        }
+                    }
+                }
+                mem_grads = Some((dmk, dmv));
+            }
+        }
         drop(d_ctx);
         // Undo RoPE (orthogonal → transpose) and the 1/sqrt(hd) query scale.
         if self.attn.use_rope {
@@ -437,7 +549,7 @@ impl TransformerBlock {
             for s in segs {
                 for t in 0..s.len {
                     let row = s.start + t;
-                    let (cos, sin) = (rope.cos_at(t), rope.sin_at(t));
+                    let (cos, sin) = (rope.cos_at(t + off), rope.sin_at(t + off));
                     for hh in 0..nh {
                         let sl = &mut dq[row * qd + hh * hd..row * qd + (hh + 1) * hd];
                         backward_rope(sl, cos, sin, &mut tmp, half);
@@ -458,6 +570,7 @@ impl TransformerBlock {
         gemm_nn(&dk, w.wk.view(), &mut d_n1, t_rows, kvd, d, true);
         gemm_nn(&dv, w.wv.view(), &mut d_n1, t_rows, kvd, d, true);
         rms_backward_add(&d_n1, &saved.x, g1, dh, d, eps);
+        mem_grads
     }
 }
 
@@ -704,6 +817,142 @@ fn attn_forward(
     probs
 }
 
+/// Causal attention over a memory prefix (`nm` rows, visible to every
+/// query) and each segment's own rows. Probabilities kept per (segment,
+/// head) as `[len × (nm + len)]` rows: columns `0..nm` memory, `nm + u` the
+/// segment's row `u`.
+#[allow(clippy::too_many_arguments)]
+fn attn_forward_prefix(
+    q: &[f32], k: &[f32], v: &[f32], mk: &[f32], mv: &[f32], nm: usize, ctx: &mut [f32], segs: &[Segment],
+    nh: usize, nkv: usize, hd: usize,
+) -> Vec<Vec<f32>> {
+    let qd = nh * hd;
+    let kvd = nkv * hd;
+    let jobs: Vec<(usize, usize)> = (0..segs.len()).flat_map(|si| (0..nh).map(move |h| (si, h))).collect();
+    let results: Vec<(Vec<f32>, Vec<f32>)> = jobs.par_iter().map(|&(si, h)| {
+        let s = segs[si];
+        let kvh = h / (nh / nkv);
+        let (n, w) = (s.len, nm + s.len);
+        let mut p = vec![0.0f32; n * w];
+        let mut out = vec![0.0f32; n * hd];
+        for t in 0..n {
+            let qr = &q[(s.start + t) * qd + h * hd..][..hd];
+            let row = &mut p[t * w..(t + 1) * w];
+            let mut mx = f32::NEG_INFINITY;
+            for j in 0..nm {
+                let kr = &mk[j * kvd + kvh * hd..][..hd];
+                let dot: f32 = qr.iter().zip(kr).map(|(a, b)| a * b).sum();
+                row[j] = dot;
+                mx = mx.max(dot);
+            }
+            for u in 0..=t {
+                let kr = &k[(s.start + u) * kvd + kvh * hd..][..hd];
+                let dot: f32 = qr.iter().zip(kr).map(|(a, b)| a * b).sum();
+                row[nm + u] = dot;
+                mx = mx.max(dot);
+            }
+            let used = nm + t + 1;
+            let mut sum = 0.0f32;
+            for x in row[..used].iter_mut() { *x = (*x - mx).exp(); sum += *x; }
+            let inv = 1.0 / sum;
+            for x in row[..used].iter_mut() { *x *= inv; }
+            let o = &mut out[t * hd..(t + 1) * hd];
+            for j in 0..nm {
+                let vr = &mv[j * kvd + kvh * hd..][..hd];
+                for i in 0..hd { o[i] += row[j] * vr[i]; }
+            }
+            for u in 0..=t {
+                let vr = &v[(s.start + u) * kvd + kvh * hd..][..hd];
+                for i in 0..hd { o[i] += row[nm + u] * vr[i]; }
+            }
+        }
+        (p, out)
+    }).collect();
+    let mut probs = Vec::with_capacity(jobs.len());
+    for (&(si, h), (p, out)) in jobs.iter().zip(results) {
+        let s = segs[si];
+        for t in 0..s.len {
+            ctx[(s.start + t) * qd + h * hd..][..hd].copy_from_slice(&out[t * hd..(t + 1) * hd]);
+        }
+        probs.push(p);
+    }
+    probs
+}
+
+/// Backward of [`attn_forward_prefix`]: dq, dk, dv for the segments' rows,
+/// and the memory prefix's (RoPE'd) key and value gradients, summed over
+/// segments.
+#[allow(clippy::too_many_arguments)]
+fn attn_backward_prefix(
+    q: &[f32], k: &[f32], v: &[f32], mk: &[f32], mv: &[f32], nm: usize, probs: &[Vec<f32>], d_ctx: &[f32],
+    dq: &mut [f32], dk: &mut [f32], dv: &mut [f32], segs: &[Segment],
+    nh: usize, nkv: usize, hd: usize,
+) -> (Vec<f32>, Vec<f32>) {
+    let qd = nh * hd;
+    let kvd = nkv * hd;
+    let rep = nh / nkv;
+    let jobs: Vec<(usize, usize)> = (0..segs.len()).flat_map(|si| (0..nkv).map(move |g| (si, g))).collect();
+    let results: Vec<[Vec<f32>; 5]> = jobs.par_iter().map(|&(si, g)| {
+        let s = segs[si];
+        let (n, w) = (s.len, nm + s.len);
+        let mut dq_l = vec![0.0f32; n * rep * hd];
+        let mut dk_l = vec![0.0f32; n * hd];
+        let mut dv_l = vec![0.0f32; n * hd];
+        let mut dmk_l = vec![0.0f32; nm * hd];
+        let mut dmv_l = vec![0.0f32; nm * hd];
+        let mut ds = vec![0.0f32; w];
+        for hr in 0..rep {
+            let h = g * rep + hr;
+            let p = &probs[si * nh + h];
+            for t in 0..n {
+                let dor = &d_ctx[(s.start + t) * qd + h * hd..][..hd];
+                let prow = &p[t * w..(t + 1) * w];
+                let mut dot_pdp = 0.0f32;
+                for j in 0..nm + t + 1 {
+                    let (vr, dvr) = if j < nm { (&mv[j * kvd + g * hd..][..hd], &mut dmv_l[j * hd..(j + 1) * hd]) }
+                        else { let u = j - nm; (&v[(s.start + u) * kvd + g * hd..][..hd], &mut dv_l[u * hd..(u + 1) * hd]) };
+                    let mut dp = 0.0f32;
+                    for i in 0..hd { dp += dor[i] * vr[i]; }
+                    ds[j] = dp;
+                    dot_pdp += prow[j] * dp;
+                    for i in 0..hd { dvr[i] += prow[j] * dor[i]; }
+                }
+                let qr = &q[(s.start + t) * qd + h * hd..][..hd];
+                let dqr = &mut dq_l[(t * rep + hr) * hd..(t * rep + hr + 1) * hd];
+                for j in 0..nm + t + 1 {
+                    let dsj = prow[j] * (ds[j] - dot_pdp);
+                    let (kr, dkr) = if j < nm { (&mk[j * kvd + g * hd..][..hd], &mut dmk_l[j * hd..(j + 1) * hd]) }
+                        else { let u = j - nm; (&k[(s.start + u) * kvd + g * hd..][..hd], &mut dk_l[u * hd..(u + 1) * hd]) };
+                    for i in 0..hd { dqr[i] += dsj * kr[i]; }
+                    for i in 0..hd { dkr[i] += dsj * qr[i]; }
+                }
+            }
+        }
+        [dq_l, dk_l, dv_l, dmk_l, dmv_l]
+    }).collect();
+    let mut dmk = vec![0.0f32; nm * kvd];
+    let mut dmv = vec![0.0f32; nm * kvd];
+    for (&(si, g), [dq_l, dk_l, dv_l, dmk_l, dmv_l]) in jobs.iter().zip(results) {
+        let s = segs[si];
+        for t in 0..s.len {
+            let row = s.start + t;
+            for hr in 0..rep {
+                let h = g * rep + hr;
+                dq[row * qd + h * hd..][..hd].copy_from_slice(&dq_l[(t * rep + hr) * hd..][..hd]);
+            }
+            dk[row * kvd + g * hd..][..hd].copy_from_slice(&dk_l[t * hd..(t + 1) * hd]);
+            dv[row * kvd + g * hd..][..hd].copy_from_slice(&dv_l[t * hd..(t + 1) * hd]);
+        }
+        for j in 0..nm {
+            for i in 0..hd {
+                dmk[j * kvd + g * hd + i] += dmk_l[j * hd + i];
+                dmv[j * kvd + g * hd + i] += dmv_l[j * hd + i];
+            }
+        }
+    }
+    (dmk, dmv)
+}
+
 /// Backward of [`attn_forward`] w.r.t. the (scaled, RoPE'd) q, k and v.
 #[allow(clippy::too_many_arguments)]
 fn attn_backward(
@@ -772,7 +1021,6 @@ fn attn_backward(
 // ─── Model-level helpers ────────────────────────────────────
 
 impl GptModel {
-    /// Embedding rows for `tokens` → `[T × D]`.
     /// Store every weight matrix (embedding, LM head, attention and MLP
     /// projections) as bf16, freeing the f32 copies. Norm scales stay f32.
     /// Exact for checkpoints released in bf16. The seq path (forward, input
@@ -790,6 +1038,7 @@ impl GptModel {
         self
     }
 
+    /// Embedding rows for `tokens` → `[T × D]`.
     pub fn embed_seq(&self, tokens: &[u32]) -> Vec<f32> {
         let d = self.config.model_dim.get();
         let mut h = vec![0.0f32; tokens.len() * d];
@@ -998,6 +1247,87 @@ mod tests {
     use super::*;
 
     pub(crate) use super::tiny_llama_model as tiny_model;
+
+    /// Pre-RoPE K and V of rows `x` at block `b` (what a prefix would store).
+    fn kv_pre_rope(b: &TransformerBlock, x: &[f32]) -> (Vec<f32>, Vec<f32>) {
+        let d = b.attn.weights.wq.cols;
+        let (_, nkv, hd) = b.attn.head_dims();
+        let n = x.len() / d;
+        let mut n1 = vec![0.0f32; n * d];
+        for (o, r) in n1.chunks_mut(d).zip(x.chunks(d)) { scaled_rms(r, b.attn_norm_scale.as_ref().unwrap(), o, b.norm_eps()); }
+        let (mut k, mut v) = (vec![0.0f32; n * nkv * hd], vec![0.0f32; n * nkv * hd]);
+        gemm_nt(&n1, b.attn.weights.wk.view(), &mut k, n, d, nkv * hd);
+        gemm_nt(&n1, b.attn.weights.wv.view(), &mut v, n, d, nkv * hd);
+        (k, v)
+    }
+
+    /// On a RoPE layer, B run with A's K/V as a memory prefix equals B's rows
+    /// of the joint [A; B] pass: the prefix is exactly a cached prefix.
+    #[test]
+    fn memory_prefix_equals_real_prefix_on_rope_layer() {
+        let m = tiny_model(7);
+        let d = m.config.model_dim.get();
+        let blk = &m.blocks[0];
+        assert!(blk.attn.use_rope);
+        let a: Vec<u32> = vec![3, 17, 42];
+        let b: Vec<u32> = vec![8, 1, 30, 22];
+        let ab: Vec<u32> = a.iter().chain(&b).copied().collect();
+        let mut joint = m.embed_seq(&ab);
+        blk.forward_seq(&mut joint, &[Segment { start: 0, len: ab.len() }], &m.rope, &m.lambdas, None);
+        let xa = m.embed_seq(&a);
+        let (k, v) = kv_pre_rope(blk, &xa);
+        let mut hb = m.embed_seq(&b);
+        blk.forward_seq_prefix(&mut hb, &[Segment { start: 0, len: b.len() }], &m.rope, &m.lambdas,
+            MemPrefix { keys: &k, values: &v, n: a.len() }, None);
+        for (x, y) in hb.iter().zip(&joint[a.len() * d..]) { assert!((x - y).abs() < 1e-5, "{x} vs {y}"); }
+    }
+
+    /// FD gradcheck of the memory-prefix backward: input rows, prefix keys
+    /// and prefix values, two segments sharing the prefix, RoPE and NoPE
+    /// layers.
+    #[test]
+    fn memory_prefix_backward_matches_fd() {
+        let m = tiny_model(13);
+        let d = m.config.model_dim.get();
+        for li in [0usize, 2] {
+            let blk = &m.blocks[li];
+            let (_, nkv, hd) = blk.attn.head_dims();
+            let kvd = nkv * hd;
+            let nm = 3;
+            let mk: Vec<f32> = (0..nm * kvd).map(|i| ((i * 7 % 17) as f32 - 8.0) * 0.08).collect();
+            let mv: Vec<f32> = (0..nm * kvd).map(|i| ((i * 5 % 13) as f32 - 6.0) * 0.09).collect();
+            let segs = vec![Segment { start: 0, len: 3 }, Segment { start: 3, len: 2 }];
+            let h0 = m.embed_seq(&[5, 9, 2, 40, 11]);
+            let wout: Vec<f32> = (0..h0.len()).map(|i| ((i * 3 % 11) as f32 - 5.0) * 0.1).collect();
+            let loss = |h: &[f32], k: &[f32], v: &[f32]| -> f64 {
+                let mut x = h.to_vec();
+                blk.forward_seq_prefix(&mut x, &segs, &m.rope, &m.lambdas, MemPrefix { keys: k, values: v, n: nm }, None);
+                x.iter().zip(&wout).map(|(a, b)| (a * b) as f64).sum()
+            };
+            let mut x = h0.clone();
+            let mut saved = BlockSaved::default();
+            blk.forward_seq_prefix(&mut x, &segs, &m.rope, &m.lambdas, MemPrefix { keys: &mk, values: &mv, n: nm }, Some(&mut saved));
+            let mut dh = wout.clone();
+            let (dmk, dmv) = blk.backward_seq_input_prefix(&mut dh, &saved, &segs, &m.rope, &m.lambdas, &mv);
+            // Error relative to the gradient's own scale (f32 FD on a nonlinear
+            // block is noisy for elements ≪ the largest one), at two steps:
+            // a real bug doesn't shrink with the step, FD noise does.
+            let check = |what: &str, analytic: &[f32], f: &dyn Fn(usize, f32) -> f64, n: usize| {
+                let scale = analytic.iter().map(|x| x.abs() as f64).fold(0.0, f64::max).max(1e-6);
+                let worst = |eps: f32| (0..n).step_by(3).map(|i| {
+                    let fd = (f(i, eps) - f(i, -eps)) / (2.0 * eps as f64);
+                    (fd - analytic[i] as f64).abs() / scale
+                }).fold(0.0, f64::max);
+                let (w1, w2) = (worst(1e-2), worst(3e-3));
+                eprintln!("layer {li} {what}: worst error / max|g| {w1:.2e} (ε 1e-2), {w2:.2e} (ε 3e-3)");
+                assert!(w1.min(w2) < 1e-2, "layer {li} {what}: error {w1:.2e} / {w2:.2e} of the gradient scale");
+            };
+            check("dh", &dh, &|i, e| { let mut h = h0.clone(); h[i] += e; loss(&h, &mk, &mv) }, h0.len());
+            check("dmk", &dmk, &|i, e| { let mut k = mk.clone(); k[i] += e; loss(&h0, &k, &mv) }, mk.len());
+            check("dmv", &dmv, &|i, e| { let mut v = mv.clone(); v[i] += e; loss(&h0, &mk, &v) }, mv.len());
+            let _ = d;
+        }
+    }
 
     /// The batched seq path and the existing per-token host decode path
     /// (forward_one, now honouring use_qk_norm=false + NoPE + norm scales +
