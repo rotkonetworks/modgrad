@@ -21,6 +21,14 @@
 //!   the text one).
 //! - Night-0 (f32, text teacher, replay, w_latent 3, 1 seed) got cue +13.3,
 //!   paraphrase +10.0, drift +0.040: TEXT here should land near that.
+//!
+//! RESULT (2026-10-18, 3 seeds each): CONSOLIDATES FROM MOMENTS: NO, by
+//! 0.01. TEXT: cue +21.1 (std 5.9), paraphrase +12.2 (1.4), control −5.6 /
+//! −4.4, drift +0.029, 46 cues. MOMENT: cue +15.6 (3.6), paraphrase +14.4
+//! (3.6), control −3.3 / +3.3, drift +0.021, 28 cues (only 14 prefix cues
+//! pass the moment teacher's anchor check vs 30). Ratios: cue 0.74, para-
+//! phrase 1.18. With fewer cues the moment night writes less cue-specific
+//! and more transferable memory. Neither reaches night-0's "writes" bar.
 
 use std::sync::Arc;
 use std::time::Instant;
