@@ -37,6 +37,13 @@
 //! of NOTES on When and on Where, both sets, and not more than 5 below
 //! MOMENTS on any value category (Current / Previous / Alias / Lure).
 //! Prediction: When and Where reach NOTES; values unchanged.
+//!
+//! RESULT E16 (2026-10-18): bar fails on held-out values. Open MOMENTS+STAMP
+//! When / Where: dev 97.9 / 62.5 (NOTES 97.9 / 56.2), held-out 91.7 / 47.9
+//! (NOTES 100 / 52.1) — fixed. Values held-out: Previous 81.2 vs MOMENTS
+//! 97.9, Alias 81.2 vs 87.5 (Current 87.5 vs 85.4, Lure 100 vs 96.9); dev
+//! values unchanged or better. The tag fixes time/place but pulls some value
+//! answers toward it.
 
 use std::path::PathBuf;
 use std::sync::Arc;
