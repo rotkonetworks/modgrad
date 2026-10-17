@@ -1,0 +1,11 @@
+LlmWeights (safetensors): loaded 290 tensors, 1308 MB host RAM
+hf_llama: safetensors → f32 in 1.0s
+E8_GPU: 1.45 GB of weights resident
+world 0: NONE [2, 1, 0, 0, 0, 1] | AGENT [1, 3, 1, 3, 3, 2] | ORACLE-1 [6, 6, 6, 6, 3, 3] | IDENTITY-LIST [4, 4, 6, 6, 3, 3]
+world 1: NONE [3, 1, 1, 2, 2, 0] | AGENT [3, 1, 2, 2, 2, 2] | ORACLE-1 [6, 6, 6, 6, 4, 4] | IDENTITY-LIST [2, 4, 6, 6, 4, 4]
+world 2: NONE [1, 1, 2, 3, 1, 2] | AGENT [2, 4, 0, 3, 3, 2] | ORACLE-1 [6, 6, 6, 6, 4, 4] | IDENTITY-LIST [4, 3, 6, 6, 4, 4]
+world 3: NONE [3, 2, 1, 0, 1, 0] | AGENT [2, 4, 1, 4, 2, 1] | ORACLE-1 [6, 6, 6, 6, 4, 4] | IDENTITY-LIST [3, 3, 6, 6, 4, 4]
+world 4: NONE [3, 0, 2, 0, 0, 2] | AGENT [2, 5, 2, 2, 0, 1] | ORACLE-1 [6, 6, 6, 6, 4, 4] | IDENTITY-LIST [2, 5, 6, 6, 4, 4]
+world 5: NONE [1, 3, 2, 2, 1, 0] | AGENT [3, 4, 2, 1, 1, 1] | ORACLE-1 [6, 6, 6, 6, 4, 4] | IDENTITY-LIST [2, 4, 6, 6, 4, 4]
+world 6: NONE [4, 1, 2, 1, 0, 0] | AGENT [1, 5, 0, 0, 3, 2] | ORACLE-1 [6, 6, 6, 6, 4, 4] | IDENTITY-LIST [2, 5, 6, 6, 4, 4]
+world 7: NONE [3, 0, 1, 3, 0, 1] | AGENT [3, 4, 1, 1, 2, 2] | ORACLE-1 [6, 6, 6, 6, 4, 4] | IDENTITY-LIST [3, 4, 6, 6, 4, 4]

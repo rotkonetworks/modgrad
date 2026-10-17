@@ -1,0 +1,2 @@
+360M f32 GPU: 612 s, max RSS 2.35 GB, exit 0
+360M GPU: identical tables to CPU f32

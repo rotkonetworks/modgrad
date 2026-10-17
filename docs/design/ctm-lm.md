@@ -336,3 +336,11 @@ The report (user-provided) solves a cousin of our problem at scale: most of what
 Not adopted: MoE, mHC, DSpark and the RL pipeline: they're about scale and serving, not memory. Engram (hashed n-gram lookup tables) is noted as a separate memory kind beside the entity index, not planned.
 
 **E11 untrained arm (2026-10-17, from the smoke run; the untrained arms are deterministic and identical in the full run): the moment K/V read works without training.** Feeding the stored layer-22 moments into every upper block (23–31) as a memory prefix, each block projecting them with its own `wk`/`wv`, the frozen 360M answers E9's questions from moments alone as well as from text notes: 100 / 100 / 98 / 100 / 97 / 97 (Current / Previous / When / Where / Alias / Lure) vs text 100 / 100 / 100 / 100 / 97 / 97, where E9's trained one-layer adapter got 56 / 60 / 19 / 99 / 45 / 74. The model reads its own past states with its own attention. Not yet: context (E10 pronouns 52 vs text 48 vs conversation 69), and ordinary-text drift with 6 unrelated moments as prefix (+0.085 nats; to compare against text notes as prefix).
+
+**Progress on §14 (2026-10-17/18):**
+- *Held-out E8* (vocabulary never seen while building): identity + updates passes on both readers, equal to the one-resolved-note ceiling in every category (360M with the 3B judge, and 3B).
+- *Memory prefix* (`seq::MemPrefix`): per-layer K/V as a virtual prefix on RoPE and NoPE layers, with backward; equals a real cached prefix; gradchecked. Generation uses it as pre-filled K/V caches (`GptModel::prefix_caches`).
+- *Moment K/V read* (`kv_read.rs`): untrained, reads moments as well as text notes on E9's questions (above). E11 trains it.
+- *bf16 weights*, identical E8 answers, 3B faster on CPU. *Prefix reuse* in scoring: only pays on wide models at E8's prefix lengths.
+- *GPU*: frozen weights resident on the 7600M (uploaded once, f32 or bf16), matmuls there, attention and the memory hooks on the host; identical E8 answers on 360M. Timing on a quiet machine is pending.
+- *Open-generation check* (demo, then E12 pre-registered): multiple choice flatters recall; asked openly, "where" fails from moments and partly from notes.
