@@ -142,6 +142,15 @@
 //! templated text; the mention extractor and the past cue were written
 //! knowing E8's phrasing; the judge threshold comes from the same
 //! generator's calibration worlds; at most one changing fact per person.
+//!
+//! PRE-REGISTERED, held-out run (2026-10-17, memory frozen at 887cab1, before
+//! any held-out run): `E8_SET=heldout`, worlds 0–7, readers 360M (3B judge)
+//! and 3B, arms AGENT / ORACLE-1 / IDENTITY+UPDATES, bf16 weights. Same
+//! bar as the dev set: IDENTITY+UPDATES closes ≥ half the AGENT → ORACLE-1
+//! gap in every category and Lure > 75. Nothing is tuned on it; whatever
+//! it shows is the generalisation result. Prediction: passes on 3B; on
+//! 360M, Current/Previous drop a few points where the judge misses the new
+//! update phrasings ("renamed the boat", "gone over to reading").
 
 use std::path::PathBuf;
 
