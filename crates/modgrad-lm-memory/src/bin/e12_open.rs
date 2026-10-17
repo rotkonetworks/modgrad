@@ -19,6 +19,13 @@
 //! - Reported, not a pass/fail: MOMENTS vs NOTES per kind. Prediction:
 //!   NOTES ≥ MOMENTS-UNTRAINED by 10–25 points overall (demo: 9 vs 7 of 12),
 //!   Where low for both, NONE near 0.
+//!
+//! RESULT (2026-10-18): overall dev / held-out — NONE 3.1 / 1.2, NOTES 91.7 /
+//! 88.9, MOMENTS-UNTRAINED 65.6 / 44.8, MOMENTS-TRAINED (E11 seed 0) 80.7 /
+//! 76.6. Trained moments reach notes on values (dev Current 95.8, Previous
+//! 97.9, Lure 100; held-out 85–98) but not on When (81 / 75 vs 98 / 100) and
+//! not on Where (19 / 17 vs 56 / 52). Prediction (notes ahead of untrained
+//! by 10–25) was too small: 26 / 44.
 
 use std::sync::Arc;
 
