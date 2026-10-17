@@ -29,6 +29,14 @@
 //! values (dev Current 91.7 vs 83.3), behind on When (81 / 75 vs 98 / 100)
 //! and Where (19 / 17 vs 56 / 52): time and place live only in the moment's
 //! header rows and aren't said back.
+//!
+//! PRE-REGISTERED E16 (2026-10-18, before running; E15_STAMP=1): adds
+//! MOMENTS+STAMP — the same moments through the K/V read plus, as text, only
+//! the environment's stamp of each recalled turn ("Notes: (on Saturday, at the
+//! gym)"), no content words. Bar: in open generation MOMENTS+STAMP within 10
+//! of NOTES on When and on Where, both sets, and not more than 5 below
+//! MOMENTS on any value category (Current / Previous / Alias / Lure).
+//! Prediction: When and Where reach NOTES; values unchanged.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -83,9 +91,11 @@ fn main() {
     println!("E15 full system: reader SmolLM2-360M, judge + resolver SmolLM3-3B, E11 trained K/V read");
     for (set, make) in [("dev", timeline as fn(usize) -> Timeline), ("held-out", heldout_timeline)] {
         // [arm][kind] (4-way, open) per world
-        let arms = ["NONE", "NOTES", "MOMENTS"];
-        let mut mc = vec![vec![Vec::new(); 6]; 3];
-        let mut open = vec![vec![Vec::new(); 6]; 3];
+        let stamp_arm = std::env::var("E15_STAMP").is_ok_and(|v| v == "1");
+        let arms: Vec<&str> = if stamp_arm { vec!["NONE", "NOTES", "MOMENTS", "MOMENTS+STAMP"] } else { vec!["NONE", "NOTES", "MOMENTS"] };
+        let na = arms.len();
+        let mut mc = vec![vec![Vec::new(); 6]; na];
+        let mut open = vec![vec![Vec::new(); 6]; na];
         for w in 0..8 {
             let t = make(w);
             let dir = PathBuf::from(format!("/tmp/claude-1000/e15-{set}-w{w}"));
@@ -101,7 +111,7 @@ fn main() {
                 if turn.session != session { agent.begin_conversation_at(&header(turn.day, turn.place)); session = turn.session; }
                 agent.observe_at(&turn.text, Stamp { time: turn.session as u64, place: PLACES[turn.place].into() });
             }
-            let (mut r_mc, mut r_open, mut n) = (vec![[0usize; 6]; 3], vec![[0usize; 6]; 3], [0usize; 6]);
+            let (mut r_mc, mut r_open, mut n) = (vec![[0usize; 6]; na], vec![[0usize; 6]; na], [0usize; 6]);
             for q in &t.questions {
                 let k = KINDS.iter().position(|x| *x == q.kind).unwrap();
                 n[k] += 1;
@@ -109,11 +119,18 @@ fn main() {
                 let notes: Vec<String> = got.iter().map(|e| { let st = agent.stamp(*e).unwrap();
                     format!("On {}, {}: {}", DAYS[st.time as usize / 2], st.place, agent.text(*e).unwrap()) }).collect();
                 let rows: Vec<f32> = got.iter().flat_map(|e| agent.moment(*e).unwrap().rows.clone()).collect();
-                let inputs = [
+                let stamps: Vec<String> = got.iter().map(|e| { let st = agent.stamp(*e).unwrap(); format!("(on {}, {})", DAYS[st.time as usize / 2], st.place) }).collect();
+                let moments = if rows.is_empty() { none.clone() } else { LmInputs { kv_prefix: Some(Arc::new(read.prepare(&rows))), ..Default::default() } };
+                let mut inputs = vec![
                     none.clone(),
                     TextRead.inputs(&lm, &Recalled { texts: notes, ..Default::default() }),
-                    if rows.is_empty() { none.clone() } else { LmInputs { kv_prefix: Some(Arc::new(read.prepare(&rows))), ..Default::default() } },
+                    moments.clone(),
                 ];
+                if stamp_arm {
+                    let mut both = moments.clone();
+                    if !stamps.is_empty() { both.prefix = lm.encode(&format!("Notes: {}\n", stamps.join(" "))); }
+                    inputs.push(both);
+                }
                 let prior = scores(&lm, &none, &q.text, &q.candidates);
                 let prompt = lm.encode(&format!("Q: {}\nA:", q.text));
                 for (a, inp) in inputs.iter().enumerate() {
@@ -123,7 +140,7 @@ fn main() {
                     r_open[a][k] += hit(&lm.generate(&prompt, inp, 10, &stop), &q.candidates[0]) as usize;
                 }
             }
-            for a in 0..3 { for k in 0..6 {
+            for a in 0..na { for k in 0..6 {
                 mc[a][k].push(r_mc[a][k] as f32 / n[k] as f32);
                 open[a][k].push(r_open[a][k] as f32 / n[k] as f32);
             } }
@@ -139,5 +156,10 @@ fn main() {
         }
         let ok = (0..6).all(|k| mean(&mc[2][k]) >= mean(&mc[1][k]) - 5.0);
         println!("  MOMENTS within 5 of NOTES (4-way, every category): {}", if ok { "YES" } else { "NO" });
+        if stamp_arm {
+            let when_where = [2usize, 3].iter().all(|&k| mean(&open[3][k]) >= mean(&open[1][k]) - 10.0);
+            let values = [0usize, 1, 4, 5].iter().all(|&k| mean(&open[3][k]) >= mean(&open[2][k]) - 5.0);
+            println!("  E16: When/Where within 10 of NOTES (open): {} | values within 5 of MOMENTS (open): {}", when_where, values);
+        }
     }
 }
