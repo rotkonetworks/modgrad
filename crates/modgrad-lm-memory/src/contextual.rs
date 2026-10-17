@@ -131,10 +131,61 @@ fn build(mut rng: SimpleRng, names: Vec<String>, v: &CVocab) -> CWorld {
     CWorld { turns, questions }
 }
 
+const FEMALE: &[&str] = &["Matilda", "Rosalind", "Beatrix", "Henrietta", "Ophelia", "Philippa", "Winifred", "Gwendolyn", "Clementine", "Imogen", "Lavinia", "Marigold"];
+const MALE: &[&str] = &["Bartholomew", "Cornelius", "Ignatius", "Lysander", "Montgomery", "Reginald", "Thaddeus", "Ambrose", "Barnaby", "Cuthbert", "Ferdinand", "Horatio"];
+
+/// E10b (pre-registered in `bin/e14_coref`): two people named together,
+/// one woman and one man, then a pronoun for one of them. The referent is
+/// the first-named person half the time, so "the last name" is right only
+/// half the time; gender decides. One fact turn per conversation.
+pub fn contextual_gendered(w: usize) -> CWorld {
+    let mut rng = SimpleRng::new(0x6E_7E_0000 + w as u64);
+    let (mut f, mut m) = (FEMALE.to_vec(), MALE.to_vec());
+    shuffle(&mut rng, &mut f);
+    shuffle(&mut rng, &mut m);
+    let mut turns: Vec<Turn> = Vec::new();
+    let mut questions = Vec::new();
+    for i in 0..6 {
+        let (woman, man) = (f[i], m[i]);
+        let she = rng.below(2) == 0;
+        let first_is_referent = rng.below(2) == 0;
+        let (referent, other) = if she { (woman, man) } else { (man, woman) };
+        let (a, b) = if first_is_referent { (referent, other) } else { (other, referent) };
+        let mut hb = HOBBIES.to_vec();
+        shuffle(&mut rng, &mut hb);
+        let (s, day, place) = (i, (i / 2).min(DAYS.len() - 1), rng.below(PLACES.len()));
+        turns.push(Turn { session: s, day, place, text: format!("I ran into {a} and {b} at the market.") });
+        let fact = turns.len();
+        turns.push(Turn { session: s, day, place, text: format!("{} has taken up {}.", if she { "She" } else { "He" }, hb[0]) });
+        turns.push(Turn { session: s, day, place, text: CFILLER[rng.below(CFILLER.len())].to_string() });
+        questions.push(CQuestion { kind: CKind::Pronoun, text: format!("Which hobby has {referent} taken up?"),
+            candidates: choices(&mut rng, hb[0], &[], HOBBIES), fact_turns: vec![fact] });
+    }
+    CWorld { turns, questions }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::timeline::{timeline, training_timeline};
+
+    #[test]
+    fn gendered_worlds_defeat_recency_half_the_time() {
+        let mut last_is_referent = 0;
+        let mut n = 0;
+        for w in 0..20 {
+            let c = contextual_gendered(w);
+            for q in &c.questions {
+                let intro = &c.turns[q.fact_turns[0] - 1].text;
+                let referent = q.text.split_whitespace().nth(3).unwrap();
+                let last = intro.split_whitespace().nth(5).unwrap();
+                last_is_referent += (last == referent) as usize;
+                n += 1;
+            }
+        }
+        let share = last_is_referent as f32 / n as f32;
+        assert!((0.35..=0.65).contains(&share), "recency would be right {share:.2} of the time");
+    }
 
     #[test]
     fn contextual_training_shares_no_content_with_e10() {

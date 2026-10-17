@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use modgrad_memory::entity::{EntityIndex, Mentions, UpdateJudge};
+use modgrad_memory::entity::{Coref, EntityIndex, Mention, Mentions, UpdateJudge};
 use modgrad_memory::episode::{Affect, Cue, EpisodeId, EpisodeStore, Precision, Stamp, StoreConfig};
 use modgrad_mouth::facet::LmFacetEncoder;
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,10 @@ pub struct Agent<'a> {
     entities: EntityIndex,
     mentions: Option<Box<dyn Mentions + 'a>>,
     judge: Option<Box<dyn UpdateJudge + 'a>>,
+    coref: Option<Box<dyn Coref + 'a>>,
+    /// The current conversation: its turns so far and the names mentioned
+    /// in it, most recent last (for coreference).
+    conversation: (Vec<String>, Vec<String>),
     dir: PathBuf,
     session: u32,
 }
@@ -112,7 +116,7 @@ impl<'a> Agent<'a> {
             Ok(s) => serde_json::from_str(&s).map_err(|e| e.to_string())?,
             Err(_) => EntityIndex::new(),
         };
-        Ok(Agent { lm, enc, cfg, store, texts, kv, tok, tok_center, entities, mentions: None, judge: None, dir: dir.to_path_buf(), session })
+        Ok(Agent { lm, enc, cfg, store, texts, kv, tok, tok_center, entities, mentions: None, judge: None, coref: None, conversation: (Vec::new(), Vec::new()), dir: dir.to_path_buf(), session })
     }
 
     /// Link every observed episode to the entities `m` finds in it.
@@ -121,6 +125,13 @@ impl<'a> Agent<'a> {
     /// Ask `j`, for each new episode, whether it updates an earlier
     /// still-current episode about one of the same entities.
     pub fn with_judge(mut self, j: Box<dyn UpdateJudge + 'a>) -> Self { self.judge = Some(j); self }
+
+    /// Resolve pronouns at write time with `c`; a turn whose pronoun stands
+    /// for a name is linked to that name's entity.
+    pub fn with_coref(mut self, c: Box<dyn Coref + 'a>) -> Self { self.coref = Some(c); self }
+
+    /// A new conversation starts: coreference looks back no further.
+    pub fn begin_conversation(&mut self) { self.conversation = (Vec::new(), Vec::new()); }
 
     pub fn entities(&self) -> &EntityIndex { &self.entities }
 
@@ -150,7 +161,18 @@ impl<'a> Agent<'a> {
         self.kv.insert(id_key(id), kv);
         self.tok.insert(id_key(id), tok);
         if let Some(m) = &self.mentions {
-            let found = m.extract(text);
+            let mut found = m.extract(text);
+            if let Some(c) = &self.coref {
+                for name in c.resolve(&self.conversation.0, text, &self.conversation.1) {
+                    if !found.iter().any(|f| f.surface.eq_ignore_ascii_case(&name)) { found.push(Mention { surface: name, alias_of: None }); }
+                }
+            }
+            for f in &found {
+                let n = f.alias_of.clone().unwrap_or_else(|| f.surface.clone());
+                self.conversation.1.retain(|x| *x != n);
+                self.conversation.1.push(n);
+            }
+            self.conversation.0.push(text.to_string());
             let linked = self.entities.observe(id, &found);
             if let Some(j) = &self.judge {
                 let mut earlier: Vec<EpisodeId> = Vec::new();

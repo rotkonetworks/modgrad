@@ -31,6 +31,14 @@ pub trait Mentions {
     fn extract(&self, text: &str) -> Vec<Mention>;
 }
 
+/// Resolves who a turn refers to by pronoun, at write time: given the
+/// conversation so far and the names already mentioned in it (most recent
+/// last), the names the new turn's pronouns stand for (empty if none).
+/// Implementations may be rules or a model.
+pub trait Coref {
+    fn resolve(&self, history: &[String], turn: &str, names: &[String]) -> Vec<String>;
+}
+
 /// Decides whether a newer statement updates an older one (the same fact,
 /// a new value). Implementations may ask a model.
 pub trait UpdateJudge {
