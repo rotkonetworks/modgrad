@@ -90,6 +90,79 @@ pub fn capture_tokens(model: &GptModel, enc: EncoderId, head: &[u32], turns: &[V
     }).collect()
 }
 
+/// A turn's actual per-layer K/V from its live conversation (§14, after
+/// DeepSeek's persistent KV cache): for every layer, the keys (before RoPE)
+/// and values of the header's and the turn's rows, exactly what the model
+/// attended to at the time. Readable as a memory prefix
+/// (`LmInputs::kv_prefix`) with no projection and no training.
+#[derive(Debug, Clone)]
+pub struct TurnKv { pub enc: EncoderId, pub layers: Vec<(usize, Vec<f32>, Vec<f32>)> }
+
+impl TurnKv {
+    /// The memory prefix for several turns (rows concatenated per layer).
+    pub fn prefix<'t>(turns: impl IntoIterator<Item = &'t TurnKv>) -> Vec<(usize, Vec<f32>, Vec<f32>)> {
+        let mut out: Vec<(usize, Vec<f32>, Vec<f32>)> = Vec::new();
+        for t in turns {
+            for (l, k, v) in &t.layers {
+                match out.iter_mut().find(|(ol, _, _)| ol == l) {
+                    Some((_, ok, ov)) => { ok.extend_from_slice(k); ov.extend_from_slice(v); }
+                    None => out.push((*l, k.clone(), v.clone())),
+                }
+            }
+        }
+        out
+    }
+}
+
+/// [`capture_session`]'s K/V counterpart: one pass over the conversation,
+/// every layer's K/V captured, keys un-rotated to before RoPE.
+pub fn capture_session_kv(lm: &FrozenLm, header: &str, turns: &[String]) -> Vec<TurnKv> {
+    let head = lm.encode(&format!("{header}\n"));
+    let tt: Vec<Vec<u32>> = turns.iter().map(|t| lm.encode(&format!("{t}\n"))).collect();
+    capture_tokens_kv(&lm.model, encoder_id(lm, lm.model.blocks.len(), 1), &head, &tt)
+}
+
+/// [`capture_session_kv`] on token ids.
+pub fn capture_tokens_kv(model: &GptModel, enc: EncoderId, head: &[u32], turns: &[Vec<u32>]) -> Vec<TurnKv> {
+    let mut toks = head.to_vec();
+    let mut spans = Vec::new();
+    for tt in turns {
+        spans.push((toks.len(), tt.len()));
+        toks.extend_from_slice(tt);
+    }
+    let segs = [Segment { start: 0, len: toks.len() }];
+    let mut h = model.embed_seq(&toks);
+    let mut per_layer: Vec<(Vec<f32>, Vec<f32>, usize)> = Vec::new();
+    for blk in &model.blocks {
+        let mut cap = modgrad_transformer::seq::KvCapture::default();
+        blk.forward_seq_mem(&mut h, &segs, &model.rope, &model.lambdas, None, Some(&mut cap), None);
+        let (_, nkv, hd) = blk.attn.head_dims();
+        let kvd = nkv * hd;
+        let mut k = cap.keys;
+        if blk.attn.use_rope {
+            let half = hd / 2;
+            let mut tmp = vec![0.0f32; hd];
+            for t in 0..toks.len() {
+                let (cos, sin) = (model.rope.cos_at(t), model.rope.sin_at(t));
+                for hh in 0..nkv {
+                    let sl = &mut k[t * kvd + hh * hd..t * kvd + (hh + 1) * hd];
+                    modgrad_transformer::train::backward_rope(sl, cos, sin, &mut tmp, half);
+                    sl.copy_from_slice(&tmp);
+                }
+            }
+        }
+        per_layer.push((k, cap.values, kvd));
+    }
+    spans.iter().map(|&(s, n)| {
+        let rows: Vec<usize> = (0..head.len()).chain(s..s + n).collect::<Vec<usize>>();
+        let layers = per_layer.iter().enumerate().map(|(l, (k, v, kvd))| {
+            let pick = |m: &Vec<f32>| rows.iter().flat_map(|&r| m[r * kvd..(r + 1) * kvd].to_vec()).collect::<Vec<f32>>();
+            (l, pick(k), pick(v))
+        }).collect();
+        TurnKv { enc: enc.clone(), layers }
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +184,29 @@ mod tests {
         let tail = |m: &Moment| m.rows[head.len() * d..].to_vec();
         assert_ne!(tail(&m1[1]), tail(&m2[1]), "same turn after a different context must differ");
         assert!(m1.iter().all(|m| m.nll.is_finite() && m.nll > 0.0));
+    }
+
+    /// A turn's captured K/V is a real cache: [header + A] replayed as a
+    /// memory prefix in front of B gives B's rows of the joint pass.
+    #[test]
+    fn turn_kv_is_a_cache() {
+        use modgrad_transformer::seq::{MemPrefix, Segment};
+        let model = tiny_llama_model(9);
+        let d = model.config.model_dim.get();
+        let enc = EncoderId { model: "tiny".into(), layer: 3, precision: Precision::F32, version: 1 };
+        let (head, a, b) = (vec![1u32, 2], vec![5u32, 6, 7], vec![9u32, 10, 11]);
+        let kv = capture_tokens_kv(&model, enc, &head, &[a.clone()]);
+        let prefix = TurnKv::prefix(&kv);
+        let joint: Vec<u32> = head.iter().chain(&a).chain(&b).copied().collect();
+        let mut hj = model.embed_seq(&joint);
+        model.forward_blocks_seq(&mut hj, &[Segment { start: 0, len: joint.len() }], 0..model.blocks.len());
+        let mut hb = model.embed_seq(&b);
+        for (li, blk) in model.blocks.iter().enumerate() {
+            let (_, k, v) = prefix.iter().find(|p| p.0 == li).unwrap();
+            let n = head.len() + a.len();
+            blk.forward_seq_prefix(&mut hb, &[Segment { start: 0, len: b.len() }], &model.rope, &model.lambdas, MemPrefix { keys: k, values: v, n }, None);
+        }
+        for (x, y) in hb.iter().zip(&hj[(head.len() + a.len()) * d..]) { assert!((x - y).abs() < 1e-4, "{x} vs {y}"); }
     }
 
     /// A moment from other weights (or another layer) is refused, never read.
