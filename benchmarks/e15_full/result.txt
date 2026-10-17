@@ -1,0 +1,17 @@
+E15 full system: reader SmolLM2-360M, judge + resolver SmolLM3-3B, E11 trained K/V read
+dev: Current / Previous / When / Where / Alias / Lure
+  4-way NONE      41.7  18.8  22.9  22.9  15.6  18.8
+  4-way NOTES     87.5  95.8 100.0 100.0  96.9  96.9
+  4-way MOMENTS   89.6  93.8 100.0 100.0  96.9 100.0
+  open  NONE       2.1   2.1   0.0   2.1   6.2   6.2
+  open  NOTES     83.3 100.0  97.9  56.2 100.0 100.0
+  open  MOMENTS   91.7  87.5  81.2  18.8  90.6 100.0
+  MOMENTS within 5 of NOTES (4-way, every category): YES
+held-out: Current / Previous / When / Where / Alias / Lure
+  4-way NONE      31.2  22.9  18.8  22.9  18.8  34.4
+  4-way NOTES    100.0  97.9 100.0 100.0 100.0 100.0
+  4-way MOMENTS  100.0  91.7 100.0 100.0  93.8  96.9
+  open  NONE       0.0   2.1   0.0   2.1   3.1   0.0
+  open  NOTES     93.8  93.8 100.0  52.1  96.9  96.9
+  open  MOMENTS   85.4  97.9  75.0  16.7  87.5  96.9
+  MOMENTS within 5 of NOTES (4-way, every category): NO

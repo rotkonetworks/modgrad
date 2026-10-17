@@ -20,6 +20,15 @@
 //!   both sets; open generation reported (no bar).
 //! - Predictions: 4-way passes (E11 + E8 IDENTITY+UPDATES); open generation
 //!   MOMENTS ≈ 10 behind NOTES overall, Where far behind (E12).
+//!
+//! RESULT (2026-10-18): bar missed on held-out by 1–2 questions. 4-way
+//! MOMENTS vs NOTES — dev 89.6 / 93.8 / 100 / 100 / 96.9 / 100 vs 87.5 /
+//! 95.8 / 100 / 100 / 96.9 / 96.9 (within 5: yes); held-out 100 / 91.7 /
+//! 100 / 100 / 93.8 / 96.9 vs 100 / 97.9 / 100 / 100 / 100 / 100 (Previous
+//! and Alias −6.2: no). Open generation — moments match or beat notes on
+//! values (dev Current 91.7 vs 83.3), behind on When (81 / 75 vs 98 / 100)
+//! and Where (19 / 17 vs 56 / 52): time and place live only in the moment's
+//! header rows and aren't said back.
 
 use std::path::PathBuf;
 use std::sync::Arc;
