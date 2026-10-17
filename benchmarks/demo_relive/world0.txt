@@ -1,0 +1,60 @@
+Current: What is Boris's cat called now?   (gold: Clover)
+  moments: Boris's cat is called Boris.
+  notes:   Clover.
+  none:    Boris's cat is called "Boris
+  (turns: On Thursday, at home: Boris adopted a new cat called Clover.)
+Previous: What was Boris's cat called before the new one?   (gold: Pepper)
+  moments: Pepper
+  notes:   Pepper.
+  none:    Boris the cat
+  (turns: On Wednesday, at home: Boris's cat is called Pepper.)
+When: On which day did you hear that Boris adopted a new cat called Clover?   (gold: Thursday)
+  moments: On the 10th of April
+  notes:   On Thursday.
+  none:    On the 10th of May
+  (turns: On Thursday, at home: Boris adopted a new cat called Clover.)
+Where: Where were you when you heard that Boris's cat is called Pepper?   (gold: at home)
+  moments: I was at the airport.
+  notes:   I was at the grocery store.
+  none:    I was in the kitchen, and I
+  (turns: On Wednesday, at home: Boris's cat is called Pepper.)
+Current: What does Ines do for a living now?   (gold: baker)
+  moments: Ines is a baker. She makes
+  notes:   She is a baker.
+  none:    I am a freelance writer. I write
+  (turns: On Saturday, at the office: Ines has started a new job as a baker.)
+Previous: What did Ines do for a living before?   (gold: nurse)
+  moments: Ines worked as a nurse.
+  notes:   She was a nurse.
+  none:    She was a teacher.
+  (turns: On Monday, at the gym: Ines works as a nurse.)
+When: On which day did you hear that Ines has started a new job as a baker?   (gold: Saturday)
+  moments: Saturday.
+  notes:   On Saturday.
+  none:    On the 15th of April
+  (turns: On Saturday, at the office: Ines has started a new job as a baker.)
+Where: Where were you when you heard that Ines works as a nurse?   (gold: at the gym)
+  moments: I was at home.
+  notes:   I was in the hospital.
+  none:    I was in the hospital.
+  (turns: On Monday, at the gym: Ines works as a nurse.)
+Current: Which city does Milo live in now?   (gold: Adelaide)
+  moments: Milo lives in Adelaide.
+  notes:   Adelaide.
+  none:    Milo lives in a city called New
+  (turns: On Saturday, at the gym: Milo has moved to Adelaide.)
+Previous: Which city did Milo live in before moving?   (gold: Porto)
+  moments: Milo lived in Porto, Portugal
+  notes:   Porto.
+  none:    Milo lived in a city called K
+  (turns: On Monday, at the gym: Milo lives in Porto.)
+When: On which day did you hear that Milo has moved to Adelaide?   (gold: Saturday)
+  moments: Saturday, 10th of May
+  notes:   Saturday.
+  none:    I heard it on the radio.
+  (turns: On Saturday, at the gym: Milo has moved to Adelaide.)
+Where: Where were you when you heard that Milo lives in Porto?   (gold: at the gym)
+  moments: I was in the office.
+  notes:   I was in the gym.
+  none:    I was in the office.
+  (turns: On Monday, at the gym: Milo lives in Porto.)
