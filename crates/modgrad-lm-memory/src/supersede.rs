@@ -38,8 +38,23 @@ pub fn asks_past(query: &str) -> bool {
     CUES.iter().any(|c| q.split(|ch: char| !ch.is_alphanumeric() && ch != ' ').any(|part| part.contains(c)))
 }
 
+/// Lexical "asks when or where" (English, v1): the question wants the
+/// environment's stamp of the episode, not its content.
+pub fn asks_when_where(query: &str) -> bool {
+    let q = query.to_lowercase();
+    let words: Vec<&str> = q.split(|c: char| !c.is_alphanumeric()).collect();
+    words.iter().any(|w| matches!(*w, "when" | "where" | "day" | "date" | "time" | "place"))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn when_where_cues() {
+        assert!(super::asks_when_where("On which day did you hear that Vera moved?"));
+        assert!(super::asks_when_where("Where were you when you heard that?"));
+        assert!(!super::asks_when_where("What is Farid's cat called now?"));
+    }
+
     #[test]
     fn past_cues() {
         assert!(super::asks_past("What did Emil do for a living before?"));

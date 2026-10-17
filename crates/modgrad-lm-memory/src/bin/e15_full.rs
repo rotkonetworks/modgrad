@@ -44,6 +44,13 @@
 //! 97.9, Alias 81.2 vs 87.5 (Current 87.5 vs 85.4, Lure 100 vs 96.9); dev
 //! values unchanged or better. The tag fixes time/place but pulls some value
 //! answers toward it.
+//!
+//! PRE-REGISTERED E17 (2026-10-18, before running; E15_STAMP=2): adds
+//! MOMENTS+STAMP-IF-ASKED — the stamp tag only when the question asks when
+//! or where (`supersede::asks_when_where`, lexical), else moments alone.
+//! Bar: E16's (open When/Where within 10 of NOTES, values within 5 of
+//! MOMENTS, both sets). Prediction: passes (values are MOMENTS' by
+//! construction when the cue is right; When/Where get E16's tag).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -98,8 +105,13 @@ fn main() {
     println!("E15 full system: reader SmolLM2-360M, judge + resolver SmolLM3-3B, E11 trained K/V read");
     for (set, make) in [("dev", timeline as fn(usize) -> Timeline), ("held-out", heldout_timeline)] {
         // [arm][kind] (4-way, open) per world
-        let stamp_arm = std::env::var("E15_STAMP").is_ok_and(|v| v == "1");
-        let arms: Vec<&str> = if stamp_arm { vec!["NONE", "NOTES", "MOMENTS", "MOMENTS+STAMP"] } else { vec!["NONE", "NOTES", "MOMENTS"] };
+        let stamp_mode = std::env::var("E15_STAMP").ok().and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
+        let stamp_arm = stamp_mode > 0;
+        let arms: Vec<&str> = match stamp_mode {
+            0 => vec!["NONE", "NOTES", "MOMENTS"],
+            1 => vec!["NONE", "NOTES", "MOMENTS", "MOMENTS+STAMP"],
+            _ => vec!["NONE", "NOTES", "MOMENTS", "MOMENTS+STAMP-IF-ASKED"],
+        };
         let na = arms.len();
         let mut mc = vec![vec![Vec::new(); 6]; na];
         let mut open = vec![vec![Vec::new(); 6]; na];
@@ -135,7 +147,8 @@ fn main() {
                 ];
                 if stamp_arm {
                     let mut both = moments.clone();
-                    if !stamps.is_empty() { both.prefix = lm.encode(&format!("Notes: {}\n", stamps.join(" "))); }
+                    let tag = stamp_mode == 1 || modgrad_lm_memory::supersede::asks_when_where(&q.text);
+                    if tag && !stamps.is_empty() { both.prefix = lm.encode(&format!("Notes: {}\n", stamps.join(" "))); }
                     inputs.push(both);
                 }
                 let prior = scores(&lm, &none, &q.text, &q.candidates);
@@ -166,7 +179,7 @@ fn main() {
         if stamp_arm {
             let when_where = [2usize, 3].iter().all(|&k| mean(&open[3][k]) >= mean(&open[1][k]) - 10.0);
             let values = [0usize, 1, 4, 5].iter().all(|&k| mean(&open[3][k]) >= mean(&open[2][k]) - 5.0);
-            println!("  E16: When/Where within 10 of NOTES (open): {} | values within 5 of MOMENTS (open): {}", when_where, values);
+            println!("  E1{}: When/Where within 10 of NOTES (open): {} | values within 5 of MOMENTS (open): {}", if stamp_mode == 1 { 6 } else { 7 }, when_where, values);
         }
     }
 }
