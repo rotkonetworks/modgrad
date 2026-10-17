@@ -35,6 +35,12 @@
 //! 87 / 100 there). Same bar: COREF WORKS if LM-3B-FEWSHOT evidence ≥ 90 on
 //! both sets and its answer within 10 of ORACLE. Prediction: passes on E10b,
 //! borderline on E10 (calibration 87 on 15 turns).
+//!
+//! RESULT v2 (2026-10-18): COREF WORKS: NO, by one question. LM-3B-FEWSHOT
+//! evidence / answer E10 89.6 / 87.5 (bar 90 / within 10 of 100), E10b
+//! 95.8 / 95.8. Earlier resolvers reproduced exactly. As predicted: E10b
+//! passes, E10 borderline. Write-time resolution reaches 90–96% of pronoun
+//! turns vs 50–54% for any read-side approach (E11, E13).
 
 use std::path::PathBuf;
 

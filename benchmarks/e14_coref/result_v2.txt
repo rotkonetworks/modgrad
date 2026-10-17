@@ -1,0 +1,13 @@
+E14 write-time coreference, reader SmolLM2-360M bf16; % evidence / % answer (calibrated)
+E10 (48 questions): ORACLE answer 100.0
+  NONE          evidence   0.0 | answer  31.2
+  RECENCY       evidence 100.0 | answer 100.0
+  LM-360M       evidence  87.5 | answer  87.5
+  LM-3B         evidence  72.9 | answer  66.7
+  LM-3B-FEWSHOT evidence  89.6 | answer  87.5
+E10b (48 questions): ORACLE answer 100.0
+  NONE          evidence   0.0 | answer  20.8
+  RECENCY       evidence  58.3 | answer  68.8
+  LM-360M       evidence  56.2 | answer  68.8
+  LM-3B         evidence  83.3 | answer  85.4
+  LM-3B-FEWSHOT evidence  95.8 | answer  95.8
