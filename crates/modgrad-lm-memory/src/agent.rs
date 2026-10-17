@@ -52,6 +52,12 @@ pub struct Agent<'a> {
     /// The current conversation: its turns so far and the names mentioned
     /// in it, most recent last (for coreference).
     conversation: (Vec<String>, Vec<String>),
+    /// The current conversation's header (environment's time and place).
+    header: String,
+    /// Moments of observed turns, taken at `.0` in their live conversation
+    /// (ctm-lm.md §13–14). A cache over the conversation log: not persisted,
+    /// recomputable, refused if the encoder changes (`Moment::enc`).
+    moments: Option<(usize, HashMap<(u32, u32), crate::moments::Moment>)>,
     dir: PathBuf,
     session: u32,
 }
@@ -116,7 +122,7 @@ impl<'a> Agent<'a> {
             Ok(s) => serde_json::from_str(&s).map_err(|e| e.to_string())?,
             Err(_) => EntityIndex::new(),
         };
-        Ok(Agent { lm, enc, cfg, store, texts, kv, tok, tok_center, entities, mentions: None, judge: None, coref: None, conversation: (Vec::new(), Vec::new()), dir: dir.to_path_buf(), session })
+        Ok(Agent { lm, enc, cfg, store, texts, kv, tok, tok_center, entities, mentions: None, judge: None, coref: None, conversation: (Vec::new(), Vec::new()), header: String::new(), moments: None, dir: dir.to_path_buf(), session })
     }
 
     /// Link every observed episode to the entities `m` finds in it.
@@ -131,7 +137,20 @@ impl<'a> Agent<'a> {
     pub fn with_coref(mut self, c: Box<dyn Coref + 'a>) -> Self { self.coref = Some(c); self }
 
     /// A new conversation starts: coreference looks back no further.
-    pub fn begin_conversation(&mut self) { self.conversation = (Vec::new(), Vec::new()); }
+    pub fn begin_conversation(&mut self) { self.begin_conversation_at(""); }
+
+    /// A new conversation with its header ("On Monday, at the gym."): the
+    /// header is part of every turn's moment.
+    pub fn begin_conversation_at(&mut self, header: &str) {
+        self.conversation = (Vec::new(), Vec::new());
+        self.header = header.to_string();
+    }
+
+    /// Keep each observed turn's moment (states after block `layer`, taken
+    /// in its live conversation).
+    pub fn with_moments(mut self, layer: usize) -> Self { self.moments = Some((layer, HashMap::new())); self }
+
+    pub fn moment(&self, id: EpisodeId) -> Option<&crate::moments::Moment> { self.moments.as_ref()?.1.get(&id_key(id)) }
 
     pub fn entities(&self) -> &EntityIndex { &self.entities }
 
@@ -160,6 +179,12 @@ impl<'a> Agent<'a> {
         self.texts.insert(id_key(id), text.to_string());
         self.kv.insert(id_key(id), kv);
         self.tok.insert(id_key(id), tok);
+        if let Some((layer, _)) = &self.moments {
+            let turns: Vec<String> = self.conversation.0.iter().cloned().chain(std::iter::once(text.to_string())).collect();
+            let m = crate::moments::capture_session(self.lm, *layer, &self.header, &turns).pop().expect("one moment per turn");
+            self.moments.as_mut().unwrap().1.retain(|k, _| k.0 != id.slot);
+            self.moments.as_mut().unwrap().1.insert(id_key(id), m);
+        }
         if let Some(m) = &self.mentions {
             let mut found = m.extract(text);
             if let Some(c) = &self.coref {
@@ -172,7 +197,6 @@ impl<'a> Agent<'a> {
                 self.conversation.1.retain(|x| *x != n);
                 self.conversation.1.push(n);
             }
-            self.conversation.0.push(text.to_string());
             let linked = self.entities.observe(id, &found);
             if let Some(j) = &self.judge {
                 let mut earlier: Vec<EpisodeId> = Vec::new();
@@ -187,6 +211,7 @@ impl<'a> Agent<'a> {
                 }
             }
         }
+        self.conversation.0.push(text.to_string());
         id
     }
 
