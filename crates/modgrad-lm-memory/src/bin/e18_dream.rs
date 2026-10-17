@@ -38,6 +38,15 @@
 //! > 2× pooled std), SPECIFIC if control within ±10, drift within ±0.05.
 //! Prediction: TEXT writes (cue ≈ +35, paraphrase ≈ +18); MOMENT within 0.75
 //! of TEXT on both, as E18's ratio suggested once cues aren't the limit.
+//!
+//! RESULT E19 (2026-10-18, 3 seeds each): the night writes. TEXT + trained
+//! read: cue +34.4 (std 2.7), paraphrase +26.7 (4.7), control +3.3 / +5.6,
+//! drift +0.015 → WRITES AND TRANSFERS; SPECIFIC (first night past night-0's
+//! bar). MOMENT + trained read: cue +24.4 (1.4), paraphrase +25.6 (1.4),
+//! control +6.7 / +5.6, drift −0.004 → DOESN'T WRITE (cue < 30); ratios to
+//! TEXT cue 0.71, paraphrase 0.96. The moment teacher again trains on 28
+//! cues vs 46. Prediction: TEXT right (cue ≈ 35), paraphrase better than
+//! predicted; MOMENT within 0.75 held for paraphrase only.
 
 use std::sync::Arc;
 use std::time::Instant;
