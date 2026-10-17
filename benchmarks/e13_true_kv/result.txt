@@ -1,0 +1,14 @@
+E13 true per-layer K/V replay, HuggingFaceTB/SmolLM2-360M bf16, untrained (calibrated %, raw in brackets)
+E10 (80 questions): Pronoun / Ellipsis
+  TEXT-1       47.9  21.9   [ 43.8  18.8]
+  TEXT-CONV    68.8  43.8   [ 75.0  34.4]
+  KV-PROJ      52.1  25.0   [ 33.3  18.8]
+  TRUE-UPPER   54.2  28.1   [ 31.2  18.8]
+  TRUE-ALL     50.0  31.2   [ 37.5  18.8]
+  Pronoun TRUE-ALL − TEXT-1 +2.1 → no
+E9 (256 questions): Current / Previous / When / Where / Alias / Lure
+  TEXT-1      100.0 100.0 100.0 100.0  96.9  96.9   [ 93.8  77.1 100.0 100.0  90.6 100.0]
+  TEXT-CONV     NaN   NaN   NaN   NaN   NaN   NaN   [  NaN   NaN   NaN   NaN   NaN   NaN]
+  KV-PROJ     100.0 100.0  97.9 100.0  96.9  96.9   [ 85.4  70.8  97.9  54.2  81.2 100.0]
+  TRUE-UPPER  100.0 100.0 100.0 100.0  96.9  96.9   [ 81.2  64.6 100.0  54.2  78.1  96.9]
+  TRUE-ALL    100.0 100.0 100.0 100.0  96.9  96.9   [ 93.8  81.2 100.0 100.0  90.6 100.0]

@@ -20,6 +20,14 @@
 //!   > 20 points. Ellipsis reported (invalid in E10: TEXT-CONV < 60).
 //! - Prediction: TRUE-ALL ≈ 62 on Pronoun (between TEXT-1 48 and TEXT-CONV
 //!   69), TRUE-UPPER lower; on E9's questions TRUE-ALL ≈ TEXT-1.
+//!
+//! RESULT (2026-10-18): CARRIES CONTEXT: NO. Pronoun TEXT-1 47.9, TEXT-CONV
+//! 68.8, KV-PROJ 52.1, TRUE-UPPER 54.2, TRUE-ALL 50.0 (+2.1). On E9's
+//! questions TRUE-ALL = TEXT-1 calibrated and nearly raw (93.8 / 81.2 / 100
+//! / 100 / 90.6 / 100 vs 93.8 / 77.1 / …): replaying a turn's true K/V is
+//! having its text in context, and no more. The referent of "She" is not in
+//! a form a question about "Ansel" can find; coreference has to be resolved
+//! at write time, in the index (as names are), not left to the read.
 
 use std::sync::Arc;
 
