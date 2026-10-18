@@ -72,6 +72,13 @@
 //! - Prediction: JUDGE-MAJOR passes (≈ LABEL-TIERED: the judge's major set
 //!   is mostly the salient turns); JUDGE-MAJOR-60 trades a few salient
 //!   points (≈ 72) for routine (≈ 65).
+//!
+//! RESULT E25 (2026-10-18): TIGHTER WHERE IT MATTERED: YES. The judge's
+//! margin > 0 picks exactly the salient turns (96 / 96; routine 0, filler
+//! 0). JUDGE-MAJOR at 29.6%: salient 77.1 / 76.0 (= FULL), routine 52.1 /
+//! 32.3 (= LABEL-TIERED). JUDGE-MAJOR-60 at 30.7%: salient 76.0 / 66.7,
+//! routine 70.8 / 42.7: keeping 60% of a vivid turn's rows costs one
+//! salient point on 4-way and buys 19 routine points.
 
 use std::sync::Arc;
 
