@@ -19,6 +19,19 @@
 //! - SAME READERS if KV-TRAINED's mean cosine to NOTES exceeds NONE's by
 //!   > 0.10 and SHUFFLED's by > 0.05, and its top-64 overlap is ≥ 1.5×
 //!   NONE's. Prediction: yes, rising with depth (answers converge late).
+//!
+//! RESULT (2026-10-18): SAME READERS: NO by the bar, but ordered as
+//! expected: mean cosine to NOTES — SHUFFLED 0.851 < NONE 0.872 <
+//! KV-UNTRAINED 0.891 < KV-TRAINED 0.899; at blocks 27–29 TRAINED 0.89–0.91
+//! vs NONE 0.83–0.84 vs SHUFFLED 0.79–0.82. The metric is saturated: the
+//! answer row is mostly the question itself (NONE already 0.87), so raw
+//! similarity can't separate much.
+//!
+//! PRE-REGISTERED N1b (2026-10-18, after N1, before running): compare what
+//! the memory *adds*: Δ_arm = act_arm − act_NONE vs Δ_NOTES = act_NOTES −
+//! act_NONE, cosine per layer, mean over questions. ALIGNED if KV-TRAINED's
+//! mean Δ-cosine over blocks 23–31 is > 0.30 and exceeds SHUFFLED's by >
+//! 0.15. Prediction: ≈ 0.4, peaking at 27–30; SHUFFLED ≈ 0.1.
 
 use std::sync::Arc;
 
@@ -88,6 +101,7 @@ fn main() {
     let arms = ["NONE", "KV-UNTRAINED", "KV-TRAINED", "SHUFFLED"];
     // sums[arm][layer] of cosine and jaccard vs NOTES
     let (mut cs, mut js, mut n) = (vec![vec![0.0f64; nl]; 4], vec![vec![0.0f64; nl]; 4], 0usize);
+    let mut ds = vec![vec![0.0f64; nl]; 4];
     for w in 0..8 {
         let wd = world(&lm, L, timeline(w));
         let qs = &wd.t.questions;
@@ -106,6 +120,9 @@ fn main() {
                 for l in 0..nl {
                     cs[a][l] += cos(&aa[l], &a_notes[l]) as f64;
                     js[a][l] += jaccard(&top(&aa[l]), &top(&a_notes[l])) as f64;
+                    let dn: Vec<f32> = a_notes[l].iter().zip(&arm_acts[0][l]).map(|(x, y)| x - y).collect();
+                    let da: Vec<f32> = aa[l].iter().zip(&arm_acts[0][l]).map(|(x, y)| x - y).collect();
+                    ds[a][l] += if a == 0 { 0.0 } else { cos(&da, &dn) as f64 };
                 }
             }
             n += 1;
@@ -124,6 +141,15 @@ fn main() {
         mean[a] = (c.iter().sum::<f64>() / nl as f64, j.iter().sum::<f64>() / nl as f64);
     }
     for (a, name) in arms.iter().enumerate() { println!("mean {name:13} cos {:.3} top{TOPK} {:.3}", mean[a].0, mean[a].1); }
+    println!("N1b: cosine of what memory adds (Δ vs NONE) with what NOTES add");
+    let mut dm = vec![0.0f64; 4];
+    for a in 1..4 {
+        let d: Vec<f64> = ds[a].iter().map(|x| x / n as f64).collect();
+        println!("{:14} {}", format!("{} Δcos", arms[a]), d.iter().map(|x| format!("{x:6.3}")).collect::<String>());
+        dm[a] = d.iter().sum::<f64>() / nl as f64;
+    }
+    println!("mean Δcos: KV-UNTRAINED {:.3} | KV-TRAINED {:.3} | SHUFFLED {:.3}", dm[1], dm[2], dm[3]);
+    println!("ALIGNED (N1b): {}", if dm[2] > 0.30 && dm[2] - dm[3] > 0.15 { "YES" } else { "NO" });
     let same = mean[2].0 - mean[0].0 > 0.10 && mean[2].0 - mean[3].0 > 0.05 && mean[2].1 >= 1.5 * mean[0].1;
     println!("SAME READERS: {}", if same { "YES" } else { "NO" });
 }
