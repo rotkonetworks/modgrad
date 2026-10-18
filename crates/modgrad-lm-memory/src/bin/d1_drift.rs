@@ -20,6 +20,17 @@
 //!   context would. Run on SmolLM2-360M (layer 22) and SmolLM3-3B (layer 25).
 //! - Prediction: passes on both; TRAINED-KV lands between NONE and NOTES
 //!   (E11: training taught the read to stay quiet off-cue).
+//!
+//! PRE-REGISTERED D2 (2026-10-18, before running; same items, arms printed
+//! after D1's): D1 compares a memory against text, but any text before a
+//! sentence lowers its NLL by telling the model it is in a document (3B,
+//! first worlds: NONE 6.14, NEUTRAL 2.98), so D1 mostly measures how good a
+//! prefix is as context. D2 asks what the memory does once context is
+//! there, as in use: CTX = NEUTRAL; CTX+NOTES (notes after the neutral
+//! text); CTX+UNTRAINED-KV and CTX+TRAINED-KV (the K/V read before the
+//! neutral text). Shift = arm − CTX. HARMLESS IN CONTEXT if CTX+TRAINED-KV's
+//! shift ≤ max(0, CTX+NOTES' shift) + 0.05 nats. Prediction: passes on
+//! both models; shifts within ±0.1.
 
 use std::sync::Arc;
 
@@ -32,7 +43,7 @@ use modgrad_lm_memory::moment_read::world;
 use modgrad_lm_memory::timeline::timeline;
 use modgrad_lm_memory::{FrozenLm, LmInputs, ReadPath, Recalled, TextRead};
 
-const ARMS: [&str; 5] = ["NONE", "NEUTRAL", "NOTES", "UNTRAINED-KV", "TRAINED-KV"];
+const ARMS: [&str; 8] = ["NONE", "NEUTRAL", "NOTES", "UNTRAINED-KV", "TRAINED-KV", "CTX+NOTES", "CTX+UNTRAINED-KV", "CTX+TRAINED-KV"];
 
 fn main() {
     let name = std::env::var("D1_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM2-360M".into());
@@ -57,7 +68,7 @@ fn main() {
     let cal: Vec<Vec<u32>> = CALIBRATION.iter().map(|t| lm.encode(t)).collect();
     let nll = |inp: &LmInputs| cal.iter().map(|k| -lm.score(&k[..1], &[k[1..].to_vec()], inp)[0]).sum::<f32>() / cal.len() as f32;
 
-    let mut sums = [0f64; 5];
+    let mut sums = [0f64; 8];
     let mut n = 0usize;
     for wi in 0..8 {
         let w = world(&lm, layer, timeline(wi));
@@ -70,7 +81,9 @@ fn main() {
             let len = notes.prefix.len().min(neutral_all.len());
             let neutral = LmInputs { prefix: neutral_all[..len].to_vec(), ..Default::default() };
             let kv = |r: &MomentKvRead| LmInputs { kv_prefix: Some(Arc::new(r.prepare(&rows))), ..Default::default() };
-            let arms = [LmInputs::default(), neutral, notes, kv(&untrained), kv(&trained)];
+            let ctx_notes = LmInputs { prefix: neutral.prefix.iter().chain(&notes.prefix).copied().collect(), ..Default::default() };
+            let ctx_kv = |r: &MomentKvRead| LmInputs { prefix: neutral.prefix.clone(), ..kv(r) };
+            let arms = [LmInputs::default(), neutral.clone(), notes, kv(&untrained), kv(&trained), ctx_notes, ctx_kv(&untrained), ctx_kv(&trained)];
             for (a, inp) in arms.iter().enumerate() { sums[a] += nll(inp) as f64; }
             n += 1;
         }
@@ -78,7 +91,11 @@ fn main() {
     }
     let m = sums.map(|s| (s / n as f64) as f32);
     println!("D1 drift on unrelated text, {name} layer {layer}, {n} items × {} calibration sentences (mean NLL, nats)", cal.len());
-    for (a, nm) in ARMS.iter().enumerate() { println!("  {nm:13} {:.4}  ({:+.4} vs NONE)", m[a], m[a] - m[0]); }
+    for (a, nm) in ARMS.iter().enumerate().take(5) { println!("  {nm:16} {:.4}  ({:+.4} vs NONE)", m[a], m[a] - m[0]); }
     let ok = m[4] <= m[2] + 0.05 && m[4] <= m[1] + 0.05;
     println!("TRAINED-KV − NOTES {:+.4} | − NEUTRAL {:+.4} → {}", m[4] - m[2], m[4] - m[1], if ok { "HARMLESS" } else { "DRIFTS" });
+    println!("D2, after neutral context (CTX = NEUTRAL {:.4}):", m[1]);
+    for (a, nm) in ARMS.iter().enumerate().skip(5) { println!("  {nm:16} {:.4}  (shift {:+.4})", m[a], m[a] - m[1]); }
+    let ok2 = m[7] - m[1] <= (m[5] - m[1]).max(0.0) + 0.05;
+    println!("HARMLESS IN CONTEXT: {}", if ok2 { "YES" } else { "NO" });
 }
