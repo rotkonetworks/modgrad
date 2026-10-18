@@ -6,7 +6,8 @@ use std::sync::Arc;
 use modgrad_memory::episode::Stamp;
 
 use crate::kv_read::MomentKvRead;
-use crate::lm::{FrozenLm, LayerKv, LmInputs};
+use crate::lm::{LayerKv, LmInputs};
+use crate::model::MemoryModel;
 
 /// What recall produced: the recalled items' text and their stored K/V.
 #[derive(Debug, Clone, Default)]
@@ -31,10 +32,10 @@ mod tests {
 
 pub trait ReadPath {
     fn name(&self) -> &'static str;
-    fn inputs(&self, lm: &FrozenLm, recalled: &Recalled) -> LmInputs;
+    fn inputs(&self, lm: &dyn MemoryModel, recalled: &Recalled) -> LmInputs;
     /// The inputs for answering `query` (paths that adapt to the question
     /// override this; the default ignores it).
-    fn inputs_for(&self, lm: &FrozenLm, recalled: &Recalled, query: &str) -> LmInputs {
+    fn inputs_for(&self, lm: &dyn MemoryModel, recalled: &Recalled, query: &str) -> LmInputs {
         let _ = query;
         self.inputs(lm, recalled)
     }
@@ -70,12 +71,12 @@ pub struct MomentRead<'a> {
 
 impl ReadPath for MomentRead<'_> {
     fn name(&self) -> &'static str { "moments" }
-    fn inputs(&self, _: &FrozenLm, r: &Recalled) -> LmInputs {
+    fn inputs(&self, _: &dyn MemoryModel, r: &Recalled) -> LmInputs {
         let rows: Vec<f32> = r.moments.iter().flatten().copied().collect();
         if rows.is_empty() { return LmInputs::default(); }
         LmInputs { kv_prefix: Some(Arc::new(self.read.prepare(&rows))), ..Default::default() }
     }
-    fn inputs_for(&self, lm: &FrozenLm, r: &Recalled, query: &str) -> LmInputs {
+    fn inputs_for(&self, lm: &dyn MemoryModel, r: &Recalled, query: &str) -> LmInputs {
         let mut inp = self.inputs(lm, r);
         if inp.kv_prefix.is_some() && self.stamps.tag(query) {
             let tags: Vec<String> = r.stamps.iter().flatten().map(|s| format!("({})", (self.label)(s))).collect();
@@ -89,14 +90,14 @@ impl ReadPath for MomentRead<'_> {
 pub struct NoRead;
 impl ReadPath for NoRead {
     fn name(&self) -> &'static str { "none" }
-    fn inputs(&self, _: &FrozenLm, _: &Recalled) -> LmInputs { LmInputs::default() }
+    fn inputs(&self, _: &dyn MemoryModel, _: &Recalled) -> LmInputs { LmInputs::default() }
 }
 
 /// Recalled text prepended to the prompt (the baseline every read must beat).
 pub struct TextRead;
 impl ReadPath for TextRead {
     fn name(&self) -> &'static str { "text" }
-    fn inputs(&self, lm: &FrozenLm, r: &Recalled) -> LmInputs {
+    fn inputs(&self, lm: &dyn MemoryModel, r: &Recalled) -> LmInputs {
         if r.texts.is_empty() { return LmInputs::default(); }
         let note = format!("Notes: {}\n", r.texts.join(" "));
         LmInputs { prefix: lm.encode(&note), ..Default::default() }
@@ -119,7 +120,7 @@ pub fn resolved_note(items: &[(String, String)]) -> String {
 pub struct KvRead;
 impl ReadPath for KvRead {
     fn name(&self) -> &'static str { "kv" }
-    fn inputs(&self, _: &FrozenLm, r: &Recalled) -> LmInputs {
+    fn inputs(&self, _: &dyn MemoryModel, r: &Recalled) -> LmInputs {
         let mut per_layer: Vec<LayerKv> = Vec::new();
         for item in &r.kv {
             for lk in item {

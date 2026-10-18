@@ -4819,6 +4819,7 @@ dependencies = [
  "modgrad-io",
  "modgrad-memory",
  "modgrad-mouth",
+ "modgrad-serve",
  "modgrad-transformer",
  "serde",
  "serde_json",

@@ -19,10 +19,12 @@ pub mod coref;
 pub mod recall;
 pub mod budget;
 pub mod model;
+pub mod chat;
 
 pub use agent::{Agent, AgentConfig, Manifest};
 pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};
 pub use model::MemoryModel;
+pub use chat::{plain_template, MemoryChat};
 pub use adapter::{AdapterAdam, MemoryAdapter, PreparedMemory};
 pub use neurons::{solve_value, EpisodicLayer, Firing, Solve};
 pub use read::{resolved_note, AsksWhenWhere, KvRead, MomentRead, NoRead, NoStamp, ReadPath, Recalled, StampPolicy, TextRead};

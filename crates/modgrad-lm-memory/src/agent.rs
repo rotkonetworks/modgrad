@@ -277,6 +277,16 @@ impl<'a> Agent<'a> {
         scored.into_iter().take(k).map(|(key, s)| (EpisodeId { slot: key.0, generation: key.1 }, s)).collect()
     }
 
+    /// The `k` best episodes for `query`: the episodes about whoever it
+    /// names ([`resolve`](Self::resolve)), ranked by late interaction
+    /// inside; late interaction over everything if it names no one known
+    /// (R1's INDEX→LATE). Best first.
+    pub fn recall_ranked(&self, query: &str, k: usize) -> Vec<EpisodeId> {
+        let late = self.recall_late_scored(query, usize::MAX);
+        let cands: Vec<EpisodeId> = self.resolve(query).into_iter().map(|c| c.id).collect();
+        late.into_iter().map(|(e, _)| e).filter(|e| cands.is_empty() || cands.contains(e)).take(k).collect()
+    }
+
     /// Candidate episodes about whoever `query` names, oldest first (by
     /// stamp time, then by when they were stored). Several names narrow to
     /// the episodes they share, if any. Empty if `query` names no known
@@ -358,7 +368,11 @@ impl<'a> Agent<'a> {
     }
 
     /// Persist everything atomically (temp file + rename per file).
-    pub fn close(self) -> Result<(), String> {
+    pub fn close(self) -> Result<(), String> { self.save() }
+
+    /// Persist everything now, keeping the agent open (temp file + rename
+    /// per file; what [`close`](Self::close) does).
+    pub fn save(&self) -> Result<(), String> {
         let w = |p: PathBuf, bytes: Vec<u8>| -> Result<(), String> {
             let tmp = p.with_extension("tmp");
             std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
