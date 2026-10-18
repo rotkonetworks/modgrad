@@ -167,7 +167,8 @@ impl<'a> Agent<'a> {
     fn observe_with(&mut self, text: &str, stamp: Option<Stamp>) -> EpisodeId {
         let toks = self.lm.encode(text);
         let what = self.enc.facet(&toks);
-        let context = match &stamp { Some(s) => s.place.clone(), None => format!("conversation session {}", self.session) };
+        // No place known (empty label): the session is the context.
+        let context = match &stamp { Some(s) if !s.place.is_empty() => s.place.clone(), _ => format!("conversation session {}", self.session) };
         let where_ = self.enc.facet(&self.lm.encode(&context));
         let id = self.store.store_at(what, where_, Affect::default(), stamp).expect("encoder ids match by construction");
         let kv = self.lm.capture_kv(&toks, &self.cfg.kv_layers);
