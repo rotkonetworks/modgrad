@@ -26,6 +26,9 @@ pub struct Moment {
     /// Mean next-token NLL over the turn's tokens, in that context (nats).
     /// Relative to a baseline it is the episode's arousal.
     pub nll: f32,
+    /// Per row of `rows`: that token's NLL in its live context (nats; the
+    /// conversation's first token, which has no prediction, gets 0).
+    pub row_nll: Vec<f32>,
 }
 
 /// The identity of moments taken from `lm` at `layer` (weights `version`).
@@ -86,7 +89,9 @@ pub fn capture_tokens(model: &GptModel, enc: EncoderId, head: &[u32], turns: &[V
         let mut r = at_layer[..head.len() * d].to_vec();
         r.extend_from_slice(&at_layer[s * d..(s + n) * d]);
         let nll = (s..s + n).map(nll_at).sum::<f32>() / n as f32;
-        Moment { enc: enc.clone(), rows: r, nll }
+        let at = |i: usize| if i == 0 { 0.0 } else { nll_at(i) };
+        let row_nll = (0..head.len()).map(at).chain((s..s + n).map(at)).collect();
+        Moment { enc: enc.clone(), rows: r, nll, row_nll }
     }).collect()
 }
 
@@ -184,6 +189,7 @@ mod tests {
         let tail = |m: &Moment| m.rows[head.len() * d..].to_vec();
         assert_ne!(tail(&m1[1]), tail(&m2[1]), "same turn after a different context must differ");
         assert!(m1.iter().all(|m| m.nll.is_finite() && m.nll > 0.0));
+        assert!(m1.iter().all(|m| m.row_nll.len() * d == m.rows.len()));
     }
 
     /// A turn's captured K/V is a real cache: [header + A] replayed as a
