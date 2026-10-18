@@ -6,11 +6,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use modgrad_memory::entity::{Coref, EntityIndex, Mention, Mentions, UpdateJudge};
-use modgrad_memory::episode::{Affect, Cue, EpisodeId, EpisodeStore, Precision, Stamp, StoreConfig};
-use modgrad_mouth::facet::LmFacetEncoder;
+use modgrad_memory::episode::{Affect, Cue, EncoderId, EpisodeId, EpisodeStore, Facet, Precision, Stamp, StoreConfig};
 use serde::{Deserialize, Serialize};
 
-use crate::lm::{FrozenLm, LayerKv, NopeLayer};
+use crate::lm::{LayerKv, NopeLayer};
+use crate::model::MemoryModel;
 use crate::read::Recalled;
 use crate::recall::{self, AtNamedPlace, Candidate, Current, Narrow, Query, Quoted};
 
@@ -34,8 +34,8 @@ pub struct AgentConfig {
 }
 
 pub struct Agent<'a> {
-    lm: &'a FrozenLm,
-    enc: LmFacetEncoder<'a>,
+    lm: &'a dyn MemoryModel,
+    enc: Facets,
     cfg: AgentConfig,
     store: EpisodeStore,
     texts: HashMap<(u32, u32), String>,
@@ -64,20 +64,45 @@ pub struct Agent<'a> {
 
 fn id_key(id: EpisodeId) -> (u32, u32) { (id.slot, id.generation) }
 
+/// Episode facets: the model's mean-pooled hidden state after block
+/// `layer`, minus the calibration texts' mean (pooled states share a large
+/// common direction). Carries the encoder id the store checks.
+struct Facets { layer: usize, id: EncoderId, center: Vec<f32> }
+
+impl Facets {
+    fn calibrated(lm: &dyn MemoryModel, layer: usize, calibration: &[&[u32]]) -> Self {
+        assert!(!calibration.is_empty(), "facet calibration set is empty");
+        let mut center = vec![0.0f32; lm.model_dim()];
+        for t in calibration { for (m, x) in center.iter_mut().zip(lm.pooled_hidden(t, layer)) { *m += x; } }
+        let inv = 1.0 / calibration.len() as f32;
+        center.iter_mut().for_each(|m| *m *= inv);
+        // Layer counts blocks run (as the episode store has always recorded it).
+        Facets { layer, id: EncoderId { model: lm.name().to_string(), layer: (layer + 1) as u16, precision: Precision::F32, version: 1 }, center }
+    }
+    fn id(&self) -> &EncoderId { &self.id }
+    fn dim(&self) -> usize { self.center.len() }
+    fn facet(&self, lm: &dyn MemoryModel, toks: &[u32]) -> Facet {
+        assert!(!toks.is_empty(), "facet of an empty token sequence");
+        let mut v = lm.pooled_hidden(toks, self.layer);
+        v.iter_mut().zip(&self.center).for_each(|(x, m)| *x -= m);
+        Facet { enc: self.id.clone(), v }
+    }
+}
+
 impl<'a> Agent<'a> {
-    fn manifest(lm: &FrozenLm, cfg: &AgentConfig) -> Manifest {
-        Manifest { format: 2, model: lm.name.clone(), key_layer: cfg.key_layer,
+    fn manifest(lm: &dyn MemoryModel, cfg: &AgentConfig) -> Manifest {
+        Manifest { format: 2, model: lm.name().to_string(), key_layer: cfg.key_layer,
                    kv_layers: cfg.kv_layers.iter().map(|l| l.index()).collect(), key_version: 1 }
     }
 
     /// Open (or create) an agent directory. A directory written for another
     /// model or key/K-V layout is refused.
-    pub fn open(dir: &Path, lm: &'a FrozenLm, cfg: AgentConfig) -> Result<Agent<'a>, String> {
+    pub fn open(dir: &Path, lm: &'a dyn MemoryModel, cfg: AgentConfig) -> Result<Agent<'a>, String> {
         std::fs::create_dir_all(dir.join("kv")).map_err(|e| e.to_string())?;
         let calib: Vec<Vec<u32>> = cfg.calibration.iter().map(|t| lm.encode(t)).collect();
         let calib: Vec<&[u32]> = calib.iter().map(|v| v.as_slice()).collect();
-        let enc = LmFacetEncoder::new(&lm.model, cfg.key_layer + 1, &lm.name, Precision::F32, 1).calibrated(&calib);
-        let d = lm.model.config.model_dim.get();
+        let enc = Facets::calibrated(lm, cfg.key_layer, &calib);
+        let d = lm.model_dim();
         let mut tok_center = vec![0.0f32; d];
         let mut rows = 0usize;
         for t in &calib {
@@ -166,10 +191,10 @@ impl<'a> Agent<'a> {
 
     fn observe_with(&mut self, text: &str, stamp: Option<Stamp>) -> EpisodeId {
         let toks = self.lm.encode(text);
-        let what = self.enc.facet(&toks);
+        let what = self.enc.facet(self.lm, &toks);
         // No place known (empty label): the session is the context.
         let context = match &stamp { Some(s) if !s.place.is_empty() => s.place.clone(), _ => format!("conversation session {}", self.session) };
-        let where_ = self.enc.facet(&self.lm.encode(&context));
+        let where_ = self.enc.facet(self.lm, &self.lm.encode(&context));
         let id = self.store.store_at(what, where_, Affect::default(), stamp).expect("encoder ids match by construction");
         let kv = self.lm.capture_kv(&toks, &self.cfg.kv_layers);
         let tok = self.token_keys(&toks);
@@ -182,7 +207,7 @@ impl<'a> Agent<'a> {
         self.tok.insert(id_key(id), tok);
         if let Some((layer, _)) = &self.moments {
             let turns: Vec<String> = self.conversation.0.iter().cloned().chain(std::iter::once(text.to_string())).collect();
-            let m = crate::moments::capture_session(self.lm, *layer, &self.header, &turns).pop().expect("one moment per turn");
+            let m = self.lm.capture_moments(*layer, &self.header, &turns).pop().expect("one moment per turn");
             self.moments.as_mut().unwrap().1.retain(|k, _| k.0 != id.slot);
             self.moments.as_mut().unwrap().1.insert(id_key(id), m);
         }
@@ -312,7 +337,7 @@ impl<'a> Agent<'a> {
 
     /// The `k` best-matching episodes for `query` (by key facet).
     pub fn recall(&self, query: &str, k: usize) -> (Vec<EpisodeId>, Recalled) {
-        let cue = Cue { what: Some(self.enc.facet(&self.lm.encode(query))), ..Default::default() };
+        let cue = Cue { what: Some(self.enc.facet(self.lm, &self.lm.encode(query))), ..Default::default() };
         let ids: Vec<EpisodeId> = self.store.nearest(&cue, k).expect("same encoder").into_iter().map(|(id, _)| id).collect();
         let recalled = self.recalled(&ids);
         (ids, recalled)
