@@ -27,6 +27,19 @@
 //!   fact and copies its value or day. The query needs nothing from the
 //!   context in block 0, so the read is exact up to positions: MEMORY ≈
 //!   IN-CONTEXT. Chance: 12.5 (values), 16.7 (days).
+//!
+//! RESULT (2026-10-18): VOID — training missed its precondition. The toy
+//! plateaued at loss ≈ 1.2: IN-CONTEXT 39.0 / 40.6 (value / day), NONE
+//! 14.9 / 17.1, MEMORY 22.4 / 34.1. The read carries something (day +17
+//! over NONE) but the model never learnt the recall it was meant to read.
+//!
+//! PRE-REGISTERED M1b (2026-10-18, before running; M1_STEPS / M1_LR /
+//! M1_D / M1_BATCH): the same task and evaluation, trained longer and
+//! gentler: 20000 steps, Adam 1e-3, batch 64; d 16 (5648 parameters) and,
+//! separately, d 32 (MLP 64; ≈ 19k parameters). Same bar; reported for
+//! each model that reaches IN-CONTEXT ≥ 95. Prediction: d 32 gets there
+//! (associative recall needs an induction-like circuit, which forms late),
+//! d 16 perhaps not; where trained, MEMORY within 5 of IN-CONTEXT.
 
 use modgrad_compute::neuron::SimpleRng;
 use modgrad_lm_memory::kv_read::MomentKvRead;
@@ -45,7 +58,7 @@ const Q: u32 = 25;
 const QM: u32 = 26;
 const WHEN: u32 = 27;
 const VOCAB: usize = 28;
-const D: usize = 16;
+fn dim() -> usize { std::env::var("M1_D").ok().and_then(|s| s.parse().ok()).unwrap_or(16) }
 
 struct World { facts: Vec<[u32; 5]>, query: [u32; 3], answer: u32 }
 
@@ -61,9 +74,10 @@ fn world(rng: &mut SimpleRng) -> World {
 fn context(w: &World) -> Vec<u32> { std::iter::once(BOS).chain(w.facts.iter().flatten().copied()).collect() }
 
 fn toy_model(seed: u64) -> GptModel {
-    let (nh, hd, f, nl) = (2, 8, 32, 2);
+    let d = dim();
+    let (nh, hd, f, nl) = (2, d / 2, 2 * d, 2);
     let config = GptConfig {
-        model_dim: ModelDim::new(D), num_heads: NumHeads::new(nh), num_kv_heads: NumKvHeads::new(nh),
+        model_dim: ModelDim::new(d), num_heads: NumHeads::new(nh), num_kv_heads: NumKvHeads::new(nh),
         head_dim: HeadDim::new(hd), num_layers: NumLayers::new(nl), vocab_size: VocabSize::new(VOCAB),
         mlp_dim: MlpDim::new(f), max_seq_len: SeqLen::new(64), rope_base: 10_000.0,
         qk_norm_scale: 1.0, use_qk_norm: false, window_pattern: WindowPattern::Full,
@@ -74,13 +88,13 @@ fn toy_model(seed: u64) -> GptModel {
     };
     let mut rng = SimpleRng::new(seed);
     let mut v = |n: usize, s: f32| -> Vec<f32> { (0..n).map(|_| (rng.below(20001) as f32 / 10000.0 - 1.0) * s).collect() };
-    let s_in = (3.0 / D as f32).sqrt();
+    let s_in = (3.0 / d as f32).sqrt();
     let layers = (0..nl).map(|_| LlamaLayerWeights {
-        wq: v(D * D, s_in), wk: v(D * D, s_in), wv: v(D * D, s_in), wo: v(D * D, s_in * 0.5),
-        gate: v(f * D, s_in), up: v(f * D, s_in), down: v(D * f, (3.0 / f as f32).sqrt() * 0.5),
-        attn_norm: vec![1.0; D], mlp_norm: vec![1.0; D],
+        wq: v(d * d, s_in), wk: v(d * d, s_in), wv: v(d * d, s_in), wo: v(d * d, s_in * 0.5),
+        gate: v(f * d, s_in), up: v(f * d, s_in), down: v(d * f, (3.0 / f as f32).sqrt() * 0.5),
+        attn_norm: vec![1.0; d], mlp_norm: vec![1.0; d],
     }).collect();
-    llama_family_model(config, v(VOCAB * D, 1.0), vec![1.0; D], None, layers).unwrap()
+    llama_family_model(config, v(VOCAB * d, 1.0), vec![1.0; d], None, layers).unwrap()
 }
 
 fn argmax(x: &[f32]) -> usize { (0..x.len()).max_by(|&a, &b| x[a].total_cmp(&x[b])).unwrap() }
@@ -105,14 +119,16 @@ fn moments(m: &GptModel, w: &World) -> Vec<f32> {
     let segs = [Segment { start: 0, len: toks.len() }];
     let mut h = m.embed_seq(&toks);
     m.blocks[0].forward_seq(&mut h, &segs, &m.rope, &m.lambdas, None);
-    h[D..].to_vec() // fact rows (BOS dropped)
+    h[dim()..].to_vec() // fact rows (BOS dropped)
 }
 
 fn main() {
     let mut model = toy_model(0x70_0000);
     let n_params: usize = model.params_mut().iter().map(|p| p.len()).sum();
-    println!("M1 toy memory: 2 blocks, d {D}, {n_params} parameters");
-    let (lr, b1, b2, steps, batch) = (3e-3f32, 0.9f32, 0.999f32, 4000, 32);
+    let dd = dim();
+    println!("M1 toy memory: 2 blocks, d {dd}, {n_params} parameters");
+    let env = |k: &str, v: f32| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()).unwrap_or(v);
+    let (lr, b1, b2, steps, batch) = (env("M1_LR", 3e-3), 0.9f32, 0.999f32, env("M1_STEPS", 4000.0) as usize, env("M1_BATCH", 32.0) as usize);
     let sizes: Vec<usize> = model.params_mut().iter().map(|p| p.len()).collect();
     let (mut m1, mut m2): (Vec<Vec<f32>>, Vec<Vec<f32>>) = (sizes.iter().map(|&n| vec![0.0; n]).collect(), sizes.iter().map(|&n| vec![0.0; n]).collect());
     let mut rng = SimpleRng::new(0x71_0000);
@@ -152,7 +168,7 @@ fn main() {
         let full: Vec<u32> = context(&w).into_iter().chain(w.query).collect();
         let rows = moments(&model, &w);
         let prefix = read.prepare(&rows);
-        let mem = prefix.iter().find(|(l, _, _)| *l == 1).map(|(_, k, v)| (k.clone(), v.clone(), rows.len() / D)).expect("block 1 prefix");
+        let mem = prefix.iter().find(|(l, _, _)| *l == 1).map(|(_, k, v)| (k.clone(), v.clone(), rows.len() / dd)).expect("block 1 prefix");
         let picks = [argmax(&last_logits(&model, &full, None)), argmax(&last_logits(&model, &q, None)), argmax(&last_logits(&model, &q, Some(&mem)))];
         for (a, p) in picks.iter().enumerate() { acc[a][kind].0 += (*p as u32 == w.answer) as usize; acc[a][kind].1 += 1; }
     }
@@ -163,5 +179,5 @@ fn main() {
     let ok = (0..2).all(|k| pct(acc[0][k]) >= 95.0 && pct(acc[2][k]) >= pct(acc[0][k]) - 5.0);
     println!("MEMORY READS: {}", if ok { "YES" } else { "NO" });
     let _ = std::fs::create_dir_all("benchmarks/m1_toy");
-    let _ = std::fs::write("benchmarks/m1_toy/model.bin", bincode::serialize(&model.params_mut().iter().map(|p| p.to_vec()).collect::<Vec<_>>()).unwrap());
+    let _ = std::fs::write(format!("benchmarks/m1_toy/model_d{dd}.bin"), bincode::serialize(&model.params_mut().iter().map(|p| p.to_vec()).collect::<Vec<_>>()).unwrap());
 }
