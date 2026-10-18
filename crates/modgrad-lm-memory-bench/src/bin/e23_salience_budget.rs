@@ -84,6 +84,7 @@ use std::sync::Arc;
 
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
+use modgrad_lm_memory::budget::{Importance, LmImportance, RowSelect, SurpriseRows, TieredBudget, IMPORTANCE_SHOTS};
 use modgrad_lm_memory::kv_read::MomentKvRead;
 use modgrad_lm_memory_bench::moment_read::header;
 use modgrad_lm_memory::moments::{capture_session, Moment};
@@ -97,10 +98,7 @@ const VIVID: f32 = 0.25;
 const VIVID_ROWS_CAP: f32 = 0.25;
 const ARMS: [&str; 7] = ["FULL", "UNIFORM", "SURPRISE-TIERED", "LABEL-TIERED", "JUDGE-TIERED", "JUDGE-MAJOR", "JUDGE-MAJOR-60"];
 
-const JUDGE_SHOTS: &str = "The printer ran out of paper.\nFor the people involved, this is a minor event.\n\n\
-Her father died last night.\nFor the people involved, this is a major event.\n\n\
-He ordered a sandwich for dinner.\nFor the people involved, this is a minor event.\n\n\
-They were offered jobs on another continent and are moving.\nFor the people involved, this is a major event.\n\n";
+const JUDGE_SHOTS: &str = IMPORTANCE_SHOTS;
 
 fn capture(lm: &FrozenLm, turns: &[Turn]) -> Vec<Moment> {
     let n_s = turns.iter().map(|t| t.session).max().unwrap() + 1;
@@ -115,43 +113,15 @@ fn capture(lm: &FrozenLm, turns: &[Turn]) -> Vec<Moment> {
 }
 
 /// The `k` highest-NLL rows of `m` (at least one), ascending.
-fn top_rows(m: &Moment, k: usize) -> Vec<usize> {
-    let n = m.row_nll.len();
-    let mut idx: Vec<usize> = (0..n).collect();
-    idx.sort_by(|&a, &b| m.row_nll[b].total_cmp(&m.row_nll[a]));
-    idx.truncate(k.clamp(1, n));
-    idx.sort_unstable();
-    idx
-}
-
-/// Rows kept per turn under a tiering: `vivid` turns keep everything, the
-/// rest a common fraction that fills the remaining budget.
+// The policies live in the library (`modgrad_lm_memory::budget`); these
+// wrappers keep the arms' names.
+fn top_rows(m: &Moment, k: usize) -> Vec<usize> { SurpriseRows.select(m, k) }
 fn tiered(moments: &[Moment], vivid: &[bool]) -> Vec<Vec<usize>> { tiered_at(moments, vivid, 1.0) }
-
-/// As `tiered`, with vivid turns keeping their top `keep` fraction of rows.
 fn tiered_at(moments: &[Moment], vivid: &[bool], keep: f32) -> Vec<Vec<usize>> {
-    let kv = |m: &Moment| (m.row_nll.len() as f32 * keep).round() as usize;
-    let total: usize = moments.iter().map(|m| m.row_nll.len()).sum();
-    let vivid_rows: usize = moments.iter().zip(vivid).filter(|(_, v)| **v).map(|(m, _)| kv(m).clamp(1, m.row_nll.len())).sum();
-    let rest: usize = moments.iter().zip(vivid).filter(|(_, v)| !**v).map(|(m, _)| m.row_nll.len()).sum();
-    let frac = if rest == 0 { 0.0 } else { ((BUDGET * total as f32 - vivid_rows as f32) / rest as f32).max(0.0) };
-    moments.iter().zip(vivid).map(|(m, &v)| if v { top_rows(m, kv(m)) } else { top_rows(m, (m.row_nll.len() as f32 * frac).round() as usize) }).collect()
+    TieredBudget { budget: BUDGET, vivid_cap: VIVID_ROWS_CAP, vivid_keep: keep }.keep(moments, vivid, &SurpriseRows)
 }
-
-/// Turns with margin > 0, highest margin first, while they hold at most
-/// `VIVID_ROWS_CAP` of all rows.
 fn major_tier(moments: &[Moment], margin: &[f32]) -> Vec<bool> {
-    let total: usize = moments.iter().map(|m| m.row_nll.len()).sum();
-    let mut ord: Vec<usize> = (0..margin.len()).filter(|&i| margin[i] > 0.0).collect();
-    ord.sort_by(|&a, &b| margin[b].total_cmp(&margin[a]));
-    let (mut v, mut rows) = (vec![false; margin.len()], 0usize);
-    for i in ord {
-        let r = moments[i].row_nll.len();
-        if (rows + r) as f32 > VIVID_ROWS_CAP * total as f32 { break; }
-        rows += r;
-        v[i] = true;
-    }
-    v
+    TieredBudget { budget: BUDGET, vivid_cap: VIVID_ROWS_CAP, vivid_keep: 1.0 }.vivid(moments, margin)
 }
 
 fn scores(lm: &FrozenLm, inp: &LmInputs, q: &str, cands: &[String]) -> Vec<f32> {
@@ -210,11 +180,8 @@ fn main() {
             tiered(&moments, &is_salient_turn),
         ];
         if let Some(b) = &big {
-            let margin: Vec<f32> = sw.turns.iter().map(|t| {
-                let p = b.encode(&format!("{JUDGE_SHOTS}{}\nFor the people involved, this is a", t.text));
-                let s = b.score(&p, &[b.encode(" major"), b.encode(" minor")], &LmInputs::default());
-                s[0] - s[1]
-            }).collect();
+            let judge = LmImportance { lm: b, shots: JUDGE_SHOTS };
+            let margin: Vec<f32> = sw.turns.iter().map(|t| judge.importance(&t.text)).collect();
             let mut ord: Vec<usize> = (0..n).collect();
             ord.sort_by(|&a, &b| margin[b].total_cmp(&margin[a]));
             let mut vj = vec![false; n];

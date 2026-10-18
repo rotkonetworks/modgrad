@@ -17,6 +17,7 @@ pub mod moments;
 pub mod kv_read;
 pub mod coref;
 pub mod recall;
+pub mod budget;
 
 pub use agent::{Agent, AgentConfig, Manifest};
 pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};
