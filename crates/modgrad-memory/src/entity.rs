@@ -73,6 +73,8 @@ impl EntityIndex {
     pub fn len(&self) -> usize { self.entities.len() }
     pub fn is_empty(&self) -> bool { self.entities.is_empty() }
     pub fn get(&self, id: EntityId) -> Option<&Entity> { self.entities.get(id.0 as usize) }
+    /// Every entity, in the order first met.
+    pub fn iter(&self) -> impl Iterator<Item = &Entity> { self.entities.iter() }
 
     /// The entity known by `surface`, if any.
     pub fn find(&self, surface: &str) -> Option<EntityId> {
