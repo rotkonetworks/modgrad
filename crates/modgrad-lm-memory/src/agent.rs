@@ -325,6 +325,8 @@ impl<'a> Agent<'a> {
             if let (Some(t), Some(kv)) = (self.texts.get(&id_key(*id)), self.kv.get(&id_key(*id))) {
                 r.texts.push(t.clone());
                 r.kv.push(kv.clone());
+                r.moments.push(self.moment(*id).map(|m| m.rows.clone()).unwrap_or_default());
+                r.stamps.push(self.stamp(*id).cloned());
             }
         }
         r

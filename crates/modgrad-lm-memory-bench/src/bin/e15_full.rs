@@ -70,7 +70,11 @@ use modgrad_lm_memory::mentions::LexicalMentions;
 use modgrad_lm_memory_bench::moment_read::header;
 use modgrad_lm_memory::supersede::{asks_past, LmUpdateJudge};
 use modgrad_lm_memory_bench::timeline::{heldout_timeline, timeline, Timeline, DAYS, KINDS, PLACES};
-use modgrad_lm_memory::{Agent, AgentConfig, FrozenLm, LmInputs, ReadPath, Recalled, TextRead};
+use modgrad_lm_memory::{Agent, AgentConfig, AsksWhenWhere, FrozenLm, LmInputs, MomentRead, ReadPath, Recalled, StampPolicy, TextRead};
+
+/// E16's policy: always tag.
+struct Always;
+impl StampPolicy for Always { fn tag(&self, _: &str) -> bool { true } }
 use modgrad_memory::episode::Stamp;
 
 fn load(name: &str, gpu: bool) -> FrozenLm {
@@ -144,7 +148,6 @@ fn main() {
                 let notes: Vec<String> = got.iter().map(|e| { let st = agent.stamp(*e).unwrap();
                     format!("On {}, {}: {}", DAYS[st.time as usize / 2], st.place, agent.text(*e).unwrap()) }).collect();
                 let rows: Vec<f32> = got.iter().flat_map(|e| agent.moment(*e).unwrap().rows.clone()).collect();
-                let stamps: Vec<String> = got.iter().map(|e| { let st = agent.stamp(*e).unwrap(); format!("(on {}, {})", DAYS[st.time as usize / 2], st.place) }).collect();
                 let moments = if rows.is_empty() { none.clone() } else { LmInputs { kv_prefix: Some(Arc::new(read.prepare(&rows))), ..Default::default() } };
                 let mut inputs = vec![
                     none.clone(),
@@ -152,10 +155,11 @@ fn main() {
                     moments.clone(),
                 ];
                 if stamp_arm {
-                    let mut both = moments.clone();
-                    let tag = stamp_mode == 1 || modgrad_lm_memory::supersede::asks_when_where(&q.text);
-                    if tag && !stamps.is_empty() { both.prefix = lm.encode(&format!("Notes: {}\n", stamps.join(" "))); }
-                    inputs.push(both);
+                    // The library read path (E16: always tag; E17: only when asked).
+                    let policy: Box<dyn StampPolicy> = if stamp_mode == 1 { Box::new(Always) } else { Box::new(AsksWhenWhere) };
+                    let mr = MomentRead { read: read.clone(), stamps: policy,
+                        label: Box::new(|st: &Stamp| format!("on {}, {}", DAYS[st.time as usize / 2], st.place)) };
+                    inputs.push(mr.inputs_for(&lm, &agent.recalled(&got), &q.text));
                 }
                 let prior = scores(&lm, &none, &q.text, &q.candidates);
                 let prompt = lm.encode(&format!("Q: {}\nA:", q.text));

@@ -1,6 +1,11 @@
 //! How recalled memory reaches the frozen model. One trait, swappable
 //! implementations; experiments compare them (docs/design/llm-memory.md §2).
 
+use std::sync::Arc;
+
+use modgrad_memory::episode::Stamp;
+
+use crate::kv_read::MomentKvRead;
 use crate::lm::{FrozenLm, LayerKv, LmInputs};
 
 /// What recall produced: the recalled items' text and their stored K/V.
@@ -8,6 +13,10 @@ use crate::lm::{FrozenLm, LayerKv, LmInputs};
 pub struct Recalled {
     pub texts: Vec<String>,
     pub kv: Vec<Vec<LayerKv>>,
+    /// Each item's moment rows (`[rows × d]`, empty if none was taken).
+    pub moments: Vec<Vec<f32>>,
+    /// Each item's environment stamp, if it had one.
+    pub stamps: Vec<Option<Stamp>>,
 }
 
 #[cfg(test)]
@@ -23,6 +32,57 @@ mod tests {
 pub trait ReadPath {
     fn name(&self) -> &'static str;
     fn inputs(&self, lm: &FrozenLm, recalled: &Recalled) -> LmInputs;
+    /// The inputs for answering `query` (paths that adapt to the question
+    /// override this; the default ignores it).
+    fn inputs_for(&self, lm: &FrozenLm, recalled: &Recalled, query: &str) -> LmInputs {
+        let _ = query;
+        self.inputs(lm, recalled)
+    }
+}
+
+/// Whether the environment's stamp should travel with a recall, as text,
+/// for this question.
+pub trait StampPolicy {
+    fn tag(&self, query: &str) -> bool;
+}
+
+/// Tag only when the question asks when or where (E17: values stay the
+/// moments' own; time and place come back as a tag).
+pub struct AsksWhenWhere;
+impl StampPolicy for AsksWhenWhere {
+    fn tag(&self, query: &str) -> bool { crate::supersede::asks_when_where(query) }
+}
+
+/// Never tag.
+pub struct NoStamp;
+impl StampPolicy for NoStamp {
+    fn tag(&self, _: &str) -> bool { false }
+}
+
+/// Recalled moments through the model's own (trained) K/V read: no memory
+/// text at all, except the stamps' labels when `stamps` says the question
+/// needs them ("Notes: (<label>) (<label>)").
+pub struct MomentRead<'a> {
+    pub read: MomentKvRead,
+    pub stamps: Box<dyn StampPolicy + 'a>,
+    pub label: Box<dyn Fn(&Stamp) -> String + 'a>,
+}
+
+impl ReadPath for MomentRead<'_> {
+    fn name(&self) -> &'static str { "moments" }
+    fn inputs(&self, _: &FrozenLm, r: &Recalled) -> LmInputs {
+        let rows: Vec<f32> = r.moments.iter().flatten().copied().collect();
+        if rows.is_empty() { return LmInputs::default(); }
+        LmInputs { kv_prefix: Some(Arc::new(self.read.prepare(&rows))), ..Default::default() }
+    }
+    fn inputs_for(&self, lm: &FrozenLm, r: &Recalled, query: &str) -> LmInputs {
+        let mut inp = self.inputs(lm, r);
+        if inp.kv_prefix.is_some() && self.stamps.tag(query) {
+            let tags: Vec<String> = r.stamps.iter().flatten().map(|s| format!("({})", (self.label)(s))).collect();
+            if !tags.is_empty() { inp.prefix = lm.encode(&format!("Notes: {}\n", tags.join(" "))); }
+        }
+        inp
+    }
 }
 
 /// No memory (the ablation).
