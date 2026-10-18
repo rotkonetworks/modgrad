@@ -55,6 +55,23 @@
 //! that clause too, 52.1). The routine clause was too strict for a 30%
 //! budget spent mostly on the important third; the policy, not the signal,
 //! needs tuning (vivid size = what the judge calls major, not a fixed 25%).
+//!
+//! PRE-REGISTERED E25 (2026-10-18, before running; E23_JUDGE=1 runs it with
+//! E24, same judge prompt and margins):
+//! - JUDGE-MAJOR: the vivid tier is every turn the judge calls major
+//!   (margin > 0), not a fixed share; if those turns hold more than 25% of
+//!   the world's rows, the lowest-margin ones drop out until they fit, so
+//!   the rest always get ≥ 5% of the budget. Vivid turns keep all rows.
+//! - JUDGE-MAJOR-60 (exploratory): the same tier, vivid turns keep their
+//!   top 60% rows by NLL; the saving goes to everything else.
+//! - Bar (JUDGE-MAJOR): budget ≤ 31%, salient 4-way within 5 of FULL and
+//!   ≥ UNIFORM + 10, routine 4-way ≥ LABEL-TIERED − 5. The routine clause is
+//!   now relative to the label oracle: with ~30% of rows, fading routine
+//!   events to oracle level is what a right tiering costs (E24).
+//!   Also reported: margin > 0 counts among salient / routine / filler turns.
+//! - Prediction: JUDGE-MAJOR passes (≈ LABEL-TIERED: the judge's major set
+//!   is mostly the salient turns); JUDGE-MAJOR-60 trades a few salient
+//!   points (≈ 72) for routine (≈ 65).
 
 use std::sync::Arc;
 
@@ -70,7 +87,8 @@ use modgrad_lm_memory::{FrozenLm, LmInputs};
 const L: usize = 22;
 const BUDGET: f32 = 0.30;
 const VIVID: f32 = 0.25;
-const ARMS: [&str; 5] = ["FULL", "UNIFORM", "SURPRISE-TIERED", "LABEL-TIERED", "JUDGE-TIERED"];
+const VIVID_ROWS_CAP: f32 = 0.25;
+const ARMS: [&str; 7] = ["FULL", "UNIFORM", "SURPRISE-TIERED", "LABEL-TIERED", "JUDGE-TIERED", "JUDGE-MAJOR", "JUDGE-MAJOR-60"];
 
 const JUDGE_SHOTS: &str = "The printer ran out of paper.\nFor the people involved, this is a minor event.\n\n\
 Her father died last night.\nFor the people involved, this is a major event.\n\n\
@@ -101,13 +119,32 @@ fn top_rows(m: &Moment, k: usize) -> Vec<usize> {
 
 /// Rows kept per turn under a tiering: `vivid` turns keep everything, the
 /// rest a common fraction that fills the remaining budget.
-fn tiered(moments: &[Moment], vivid: &[bool]) -> Vec<Vec<usize>> {
-    let n: Vec<usize> = moments.iter().map(|m| m.row_nll.len()).collect();
-    let total: usize = n.iter().sum();
-    let vivid_rows: usize = n.iter().zip(vivid).filter(|(_, v)| **v).map(|(x, _)| *x).sum();
-    let rest: usize = total - vivid_rows;
+fn tiered(moments: &[Moment], vivid: &[bool]) -> Vec<Vec<usize>> { tiered_at(moments, vivid, 1.0) }
+
+/// As `tiered`, with vivid turns keeping their top `keep` fraction of rows.
+fn tiered_at(moments: &[Moment], vivid: &[bool], keep: f32) -> Vec<Vec<usize>> {
+    let kv = |m: &Moment| (m.row_nll.len() as f32 * keep).round() as usize;
+    let total: usize = moments.iter().map(|m| m.row_nll.len()).sum();
+    let vivid_rows: usize = moments.iter().zip(vivid).filter(|(_, v)| **v).map(|(m, _)| kv(m).clamp(1, m.row_nll.len())).sum();
+    let rest: usize = moments.iter().zip(vivid).filter(|(_, v)| !**v).map(|(m, _)| m.row_nll.len()).sum();
     let frac = if rest == 0 { 0.0 } else { ((BUDGET * total as f32 - vivid_rows as f32) / rest as f32).max(0.0) };
-    moments.iter().zip(vivid).map(|(m, &v)| if v { (0..m.row_nll.len()).collect() } else { top_rows(m, (m.row_nll.len() as f32 * frac).round() as usize) }).collect()
+    moments.iter().zip(vivid).map(|(m, &v)| if v { top_rows(m, kv(m)) } else { top_rows(m, (m.row_nll.len() as f32 * frac).round() as usize) }).collect()
+}
+
+/// Turns with margin > 0, highest margin first, while they hold at most
+/// `VIVID_ROWS_CAP` of all rows.
+fn major_tier(moments: &[Moment], margin: &[f32]) -> Vec<bool> {
+    let total: usize = moments.iter().map(|m| m.row_nll.len()).sum();
+    let mut ord: Vec<usize> = (0..margin.len()).filter(|&i| margin[i] > 0.0).collect();
+    ord.sort_by(|&a, &b| margin[b].total_cmp(&margin[a]));
+    let (mut v, mut rows) = (vec![false; margin.len()], 0usize);
+    for i in ord {
+        let r = moments[i].row_nll.len();
+        if (rows + r) as f32 > VIVID_ROWS_CAP * total as f32 { break; }
+        rows += r;
+        v[i] = true;
+    }
+    v
 }
 
 fn scores(lm: &FrozenLm, inp: &LmInputs, q: &str, cands: &[String]) -> Vec<f32> {
@@ -134,10 +171,12 @@ fn main() {
         let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
         FrozenLm { model: load_hf_llama_family_bf16(&snap, 2048, None).unwrap(), tok, name: "HuggingFaceTB/SmolLM3-3B".into() }
     });
-    let na = if judge { 5 } else { 4 };
-    let mut acc = [[(0usize, 0usize, 0usize); 2]; 5];
-    let (mut used, mut total_rows) = ([0usize; 5], 0usize);
+    let na = if judge { 7 } else { 4 };
+    let mut acc = [[(0usize, 0usize, 0usize); 2]; 7];
+    let (mut used, mut total_rows) = ([0usize; 7], 0usize);
     let mut vivid_judge_salient = 0usize;
+    // margin > 0 counts: salient / routine / filler, and major-tier salient
+    let (mut major, mut major_salient) = ([0usize; 3], 0usize);
     let (mut vivid_salient, mut salient_turns) = (0usize, 0usize);
     let (mut nll_s, mut nll_r, mut nll_f) = (Vec::new(), Vec::new(), Vec::new());
     for w in 0..16 {
@@ -175,6 +214,13 @@ fn main() {
             for &i in ord.iter().take(k) { vj[i] = true; }
             vivid_judge_salient += (0..n).filter(|&i| vj[i] && is_salient_turn[i]).count();
             keeps.push(tiered(&moments, &vj));
+            for i in 0..n {
+                if margin[i] > 0.0 { major[if is_salient_turn[i] { 0 } else if is_event[i] { 1 } else { 2 }] += 1; }
+            }
+            let mt = major_tier(&moments, &margin);
+            major_salient += (0..n).filter(|&i| mt[i] && is_salient_turn[i]).count();
+            keeps.push(tiered(&moments, &mt));
+            keeps.push(tiered_at(&moments, &mt, 0.6));
         }
         total_rows += moments.iter().map(|m| m.row_nll.len()).sum::<usize>();
         for a in 0..na { used[a] += keeps[a].iter().map(|k| k.len()).sum::<usize>(); }
@@ -200,7 +246,10 @@ fn main() {
     println!("mean turn NLL: salient {:.2} | routine {:.2} | filler {:.2}; salient event turns in the surprise-vivid tier: {}/{}",
         mean(&nll_s), mean(&nll_r), mean(&nll_f), vivid_salient, salient_turns);
     let pct = |x: usize, n: usize| 100.0 * x as f32 / n.max(1) as f32;
-    if judge { println!("salient event turns in the judge-vivid tier: {vivid_judge_salient}/{salient_turns}"); }
+    if judge {
+        println!("salient event turns in the judge-vivid tier: {vivid_judge_salient}/{salient_turns}");
+        println!("judge margin > 0: salient {} | routine {} | filler {}; salient turns in the major tier (after the cap): {major_salient}/{salient_turns}", major[0], major[1], major[2]);
+    }
     for (a, nm) in ARMS.iter().enumerate().take(na) {
         let (s, r) = (acc[a][1], acc[a][0]);
         println!("  {nm:16} budget {:5.1}% | salient 4-way {:5.1} open {:5.1} | routine 4-way {:5.1} open {:5.1}",
@@ -213,5 +262,7 @@ fn main() {
     if judge {
         let okj = pct(used[4], total_rows) <= 31.0 && sal(4) >= sal(1) + 10.0 && sal(4) >= sal(0) - 5.0 && rou(4) >= rou(1) - 15.0;
         println!("TIGHTER WHERE IT MATTERED (judge-tiered, E24): {}", if okj { "YES" } else { "NO" });
+        let ok25 = pct(used[5], total_rows) <= 31.0 && sal(5) >= sal(1) + 10.0 && sal(5) >= sal(0) - 5.0 && rou(5) >= rou(3) - 5.0;
+        println!("TIGHTER WHERE IT MATTERED (judge-major, E25): {}", if ok25 { "YES" } else { "NO" });
     }
 }
