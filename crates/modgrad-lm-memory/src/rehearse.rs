@@ -167,21 +167,6 @@ pub fn rehearse_with(lm: &FrozenLm, episode: &str, cfg: &Sampling) -> Rehearsal 
 mod tests {
     use super::*;
 
-    /// Prefix cues (training input) never equal or contain the evaluation
-    /// question or the answer.
-    #[test]
-    fn prefix_cues_are_disjoint_from_evaluation() {
-        for rot in 0..3 {
-            for f in crate::bench::fact_set_large(rot) {
-                let c = prefix_cue(&f.statement).expect("cue");
-                assert!(f.statement.starts_with(&c));
-                assert!(!c.to_lowercase().contains(&f.answer.to_lowercase()), "{c}");
-                assert_ne!(c.to_lowercase(), f.question.to_lowercase());
-            }
-        }
-        assert_eq!(prefix_cue("Erik is allergic to strawberries.").as_deref(), Some("Erik is allergic to"));
-    }
-
     #[test]
     fn anchors_are_who_and_what() {
         let a = anchors("Kira drives a Saab.");

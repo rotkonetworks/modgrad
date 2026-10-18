@@ -4791,6 +4791,7 @@ name = "modgrad-io"
 version = "0.1.0"
 dependencies = [
  "half",
+ "memmap2",
  "modgrad-compute",
  "modgrad-device",
  "modgrad-persist",
@@ -4799,6 +4800,7 @@ dependencies = [
  "quinn",
  "rcgen",
  "rustls",
+ "safetensors",
  "serde",
  "serde_json",
  "tokenizers",
@@ -4815,6 +4817,21 @@ dependencies = [
  "bincode",
  "modgrad-compute",
  "modgrad-io",
+ "modgrad-memory",
+ "modgrad-mouth",
+ "modgrad-transformer",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "modgrad-lm-memory-bench"
+version = "0.1.0"
+dependencies = [
+ "bincode",
+ "modgrad-compute",
+ "modgrad-io",
+ "modgrad-lm-memory",
  "modgrad-memory",
  "modgrad-mouth",
  "modgrad-transformer",

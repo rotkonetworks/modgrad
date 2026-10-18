@@ -1,0 +1,11 @@
+//! Benchmark worlds for modgrad-lm-memory (docs/design/ctm-lm.md): who /
+//! when / where timelines, contextual (pronoun, ellipsis) worlds, salience
+//! worlds, fact sets, and the moment-read harness helpers. Task-specific by
+//! design; the library crate stays task-neutral. The experiment binaries
+//! live in `src/bin`, each with its pre-registration in its doc comment.
+
+pub mod bench;
+pub mod timeline;
+pub mod contextual;
+pub mod salience;
+pub mod moment_read;

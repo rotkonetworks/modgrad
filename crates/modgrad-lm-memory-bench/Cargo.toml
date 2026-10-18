@@ -1,0 +1,20 @@
+[package]
+name = "modgrad-lm-memory-bench"
+version = "0.1.0"
+edition = "2024"
+description = "Benchmarks and experiment harnesses for modgrad-lm-memory: generated worlds (timelines, contextual, salience), fact sets, and the pre-registered E/L/N/D/F/R/T/J/M runs (docs/design/ctm-lm.md)"
+license = "MIT"
+
+[dependencies]
+modgrad-lm-memory = { path = "../modgrad-lm-memory" }
+modgrad-transformer = { path = "../modgrad-transformer" }
+modgrad-memory = { path = "../modgrad-memory" }
+modgrad-mouth = { path = "../modgrad-mouth" }
+modgrad-io = { path = "../modgrad-io" }
+modgrad-compute = { path = "../modgrad-compute" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bincode = "1"
+
+[features]
+rocm = ["modgrad-lm-memory/rocm", "modgrad-transformer/rocm", "modgrad-compute/rocm"]
