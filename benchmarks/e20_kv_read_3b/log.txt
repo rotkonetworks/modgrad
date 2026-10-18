@@ -1,0 +1,19 @@
+LlmWeights (safetensors): loaded 326 tensors, 12210 MB host RAM
+hf_llama: safetensors → f32 in 4.5s
+E11_GPU: 6.15 GB resident
+moments captured in 820s
+fixed arms (1249s): TEXT-1 [1.0, 1.0, 1.0, 1.0, 1.0, 1.0] | UNTRAINED-KV [0.9583333, 0.9166667, 0.6458333, 0.9166667, 0.90625, 0.9375] | ctx TEXT-1 [0.47916666, 0.34375] CONV [0.7916667, 0.96875] UNTRAINED-KV [0.41666666, 0.1875]
+seed 0 step 0: latent 0.623 kl 2.134 (5.39s/step)
+seed 0 step 50: latent 0.470 kl 0.641 (5.19s/step)
+seed 0 step 100: latent 0.370 kl 0.461 (5.16s/step)
+seed 0 step 150: latent 0.381 kl 0.340 (5.22s/step)
+seed 0 step 200: latent 0.360 kl 0.281 (5.21s/step)
+seed 0 step 250: latent 0.313 kl 0.286 (5.20s/step)
+seed 0 step 300: latent 0.323 kl 0.256 (5.21s/step)
+seed 0 step 350: latent 0.321 kl 0.270 (5.20s/step)
+seed 0 step 400: latent 0.291 kl 0.238 (5.20s/step)
+seed 0 step 450: latent 0.303 kl 0.254 (5.19s/step)
+seed 0 step 500: latent 0.295 kl 0.225 (5.01s/step)
+seed 0 step 550: latent 0.281 kl 0.206 (4.84s/step)
+seed 0 step 599: latent 0.259 kl 0.220 (4.70s/step)
+seed 0: KV-1 [1.0, 0.9791667, 1.0, 1.0, 1.0, 1.0] | ctx [0.47916666, 0.3125] | drift -1.0176

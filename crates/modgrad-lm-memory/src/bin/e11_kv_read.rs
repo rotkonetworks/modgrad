@@ -51,6 +51,16 @@
 //! Prediction: UNTRAINED-KV ≈ TEXT-1 again; KV READS; on 3B the whole
 //! conversation reads pronouns far better than 360M, so context gets closer
 //! but stays under +20 (E13: K/V of the turn alone carries no referent).
+//!
+//! RESULT E20 (2026-10-18, 1 seed): KV READS: YES — trained 100 / 97.9 /
+//! 100 / 100 / 100 / 100 vs TEXT-1 100 everywhere; untrained weaker than on
+//! 360M (95.8 / 91.7 / 64.6 / 91.7 / 90.6 / 93.8). CARRIES CONTEXT: NO
+//! (Pronoun 47.9 = TEXT-1, TEXT-CONV 79.2; Ellipsis 31.2 vs 34.4, TEXT-CONV
+//! 96.9). Drift −1.02 nats is NOT a pass: the bar is one-sided, and on 3B
+//! the "no memory" baseline scores each calibration sentence from its first
+//! token with nothing before it, so any prefix (6 moments) acts as context
+//! and lowers NLL. The drift control has to compare against an equal-size
+//! neutral prefix (or text notes), not against none; not yet run.
 
 use std::sync::Arc;
 use std::time::Instant;

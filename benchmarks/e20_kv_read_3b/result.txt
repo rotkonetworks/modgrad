@@ -1,0 +1,13 @@
+E11 moment K/V read, HuggingFaceTB/SmolLM3-3B (bf16), 600 steps × 8, 1 seeds, calibrated % (raw in brackets)
+E9 questions (E8 dev worlds 0–7): Current / Previous / When / Where / Alias / Lure
+  TEXT-1        100.0 100.0 100.0 100.0 100.0 100.0   [ 97.9  97.9 100.0 100.0 100.0 100.0]
+  MOMENT-1 (E9)   NaN   NaN   NaN   NaN   NaN   NaN
+  UNTRAINED-KV   95.8  91.7  64.6  91.7  90.6  93.8   [ 54.2  62.5  41.7  87.5  37.5  71.9]
+  KV-1          100.0  97.9 100.0 100.0 100.0 100.0   ±   0.0   0.0   0.0   0.0   0.0   0.0
+  KV READS: YES
+E10 questions (worlds 0–7): Pronoun / Ellipsis
+  TEXT-1  47.9  34.4 | TEXT-CONV  79.2  96.9 | UNTRAINED-KV  41.7  18.8
+  Pronoun: KV-1 47.9 ± 0.0, KV-1 − TEXT-1 +0.0 → no
+  Ellipsis: KV-1 31.2 ± 0.0, KV-1 − TEXT-1 -3.1 → no
+  CARRIES CONTEXT: NO
+drift -1.0176 ± 0.0000 → within +0.05
