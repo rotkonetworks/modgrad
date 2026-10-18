@@ -28,6 +28,16 @@
 //! - Prediction: LABEL-TIERED passes; SURPRISE-TIERED passes only if
 //!   salient sentences really are more surprising than routine ones and
 //!   filler (expected: salient > routine; filler mixed), so partly.
+//!
+//! RESULT (2026-10-18): TIGHTER WHERE IT MATTERED: NO — surprise is the
+//! wrong importance signal. At the same ~30% budget: LABEL-TIERED keeps
+//! salient events exactly at FULL (4-way 77.1, open 76.0) while routine ones
+//! fade (97.9 → 52.1): the tiering idea works when importance is known.
+//! SURPRISE-TIERED is worse than UNIFORM everywhere (salient 38.5 vs 60.4):
+//! routine sentences are *more* surprising per token than salient ones (mean
+//! NLL 3.85 vs 3.58; filler 3.34), so the vivid tier got 25 of 96 salient
+//! turns. Token surprise picks rows within a turn (E22) but doesn't rank
+//! what mattered.
 
 use std::sync::Arc;
 
