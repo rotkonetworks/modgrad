@@ -1,0 +1,52 @@
+hf_llama: safetensors → bf16 (streamed) in 0.5s
+hf_llama: safetensors → bf16 (streamed) in 4.2s
+  [NONE] What did Caroline see at the council meeting for adoption? → "She saw a baby being adopted." (gold "many people wanting to create loving homes for children in need")
+  [ORACLE] What did Caroline see at the council meeting for adoption? → "Caroline saw people wanting to create loving homes for children in need at the council meeting for adoption." (gold "many people wanting to create loving homes for children in need")
+  [BM25-10] What did Caroline see at the council meeting for adoption? → "Caroline saw an inspiring and emotional experience at the council meeting for adoption, with many people wanting to create loving homes for children" (gold "many people wanting to create loving homes for children in need")
+  [INDEX→LATE-10] What did Caroline see at the council meeting for adoption? → "Caroline saw people wanting to create loving homes for children in need at the council meeting for adoption. She found it inspiring and" (gold "many people wanting to create loving homes for children in need")
+conversation 0: 419 turns, 139 questions, 292 entities
+  [NONE] Why did Gina decide to start her own clothing store? → "Gina decided to start her own clothing store because she wanted to create unique and fashionable clothing that reflected her personal style and cater" (gold "She always loved fashion trends and finding unique pieces and she lost her job so decided it was time to start her own business.")
+  [ORACLE] Why did Gina decide to start her own clothing store? → "Gina decided to start her own clothing store because she was passionate about fashion trends and wanted to blend her love for dance and" (gold "She always loved fashion trends and finding unique pieces and she lost her job so decided it was time to start her own business.")
+  [BM25-10] Why did Gina decide to start her own clothing store? → "Gina decided to start her own clothing store because she lost her job and wanted to be her own boss and do something she" (gold "She always loved fashion trends and finding unique pieces and she lost her job so decided it was time to start her own business.")
+  [INDEX→LATE-10] Why did Gina decide to start her own clothing store? → "Gina decided to start her own clothing store because she launched an ad campaign for her clothing store in hopes of growing the business" (gold "She always loved fashion trends and finding unique pieces and she lost her job so decided it was time to start her own business.")
+conversation 1: 369 turns, 81 questions, 257 entities
+  [NONE] What are the names of John's children? → "John has two children: a son named Michael and a daughter named Emily." (gold "Kyle, Sara")
+  [ORACLE] What are the names of John's children? → "John's children are named Kyle and Sara." (gold "Kyle, Sara")
+  [BM25-10] What are the names of John's children? → "The question does not provide any information about the names of John's children. Therefore, the answer is: There is not" (gold "Kyle, Sara")
+  [INDEX→LATE-10] What are the names of John's children? → "The problem does not provide any information about the names of John's children. Therefore, the answer is: The problem does" (gold "Kyle, Sara")
+conversation 2: 663 turns, 144 questions, 298 entities
+  [NONE] What kind of frosting did Joanna use on the cake she made recently in May 2022? → "I'm sorry, but I don't have access to specific information about Joanna's baking activities in May 2022." (gold "coconut cream")
+  [ORACLE] What kind of frosting did Joanna use on the cake she made recently in May 2022? → "Strawberry filling and coconut cream frosting." (gold "coconut cream")
+  [BM25-10] What kind of frosting did Joanna use on the cake she made recently in May 2022? → "white" (gold "coconut cream")
+  [INDEX→LATE-10] What kind of frosting did Joanna use on the cake she made recently in May 2022? → "Joanna used white frosting on the cake she made recently in May 2022." (gold "coconut cream")
+conversation 3: 629 turns, 188 questions, 347 entities
+  [NONE] How was John's experience in New York City? → "John's experience in New York City was overwhelming." (gold "Amazing")
+  [ORACLE] How was John's experience in New York City? → "John's experience in New York City was amazing. Everywhere he went, there was something new and exciting to see and try" (gold "Amazing")
+  [BM25-10] How was John's experience in New York City? → "John's experience in New York City was awesome. He enjoyed exploring the city and trying all the restaurants. He also shared" (gold "Amazing")
+  [INDEX→LATE-10] How was John's experience in New York City? → "John's experience in New York City was awesome, as he discovered new cities and enjoyed exploring different worlds through his hobby." (gold "Amazing")
+conversation 4: 680 turns, 164 questions, 397 entities
+  [NONE] When did Audrey adopt Pixie? → "Audrey adopted Pixie in 2009." (gold "around April 2, 2023")
+  [ORACLE] When did Audrey adopt Pixie? → "Audrey adopted Pixie on 2 April 2023." (gold "around April 2, 2023")
+  [BM25-10] When did Audrey adopt Pixie? → "On 2 April 2023, Audrey mentioned that Pixie is so cute and that she's been keeping them busy" (gold "around April 2, 2023")
+  [INDEX→LATE-10] When did Audrey adopt Pixie? → "On 2 April 2023" (gold "around April 2, 2023")
+conversation 5: 675 turns, 116 questions, 309 entities
+  [NONE] What kind of assignment was giving John a hard time at work? → "The math problem." (gold "Coding assignment")
+  [ORACLE] What kind of assignment was giving John a hard time at work? → "A coding assignment" (gold "Coding assignment")
+  [BM25-10] What kind of assignment was giving John a hard time at work? → "John was working on a difficult coding assignment. He was frustrated because he was stuck on it and not making progress." (gold "Coding assignment")
+  [INDEX→LATE-10] What kind of assignment was giving John a hard time at work? → "A difficult assignment that involves coding" (gold "Coding assignment")
+conversation 6: 689 turns, 137 questions, 392 entities
+  [NONE] Have Deborah and Jolene been to Rio de Janeiro? → "Deborah has been to Rio de Janeiro, but Jolene has not." (gold "yes")
+  [ORACLE] Have Deborah and Jolene been to Rio de Janeiro? → "Yes" (gold "yes")
+  [BM25-10] Have Deborah and Jolene been to Rio de Janeiro? → "Yes, they both have been to Rio de Janeiro. Deborah shared a photo from her trip there, and Jolene" (gold "yes")
+  [INDEX→LATE-10] Have Deborah and Jolene been to Rio de Janeiro? → "Yes, they have. Deborah mentioned going to Rio de Janeiro and taking a beautiful photo on one of the excursions there" (gold "yes")
+conversation 7: 681 turns, 181 questions, 357 entities
+  [NONE] How did Evan start his transformation journey two years ago? → "Evan started his transformation journey two years ago by setting clear goals and creating a structured plan. He researched various methods and consulted" (gold "Changed his diet and started walking regularly")
+  [ORACLE] How did Evan start his transformation journey two years ago? → "Evan started his transformation journey two years ago by changing his diet and starting to walk regularly." (gold "Changed his diet and started walking regularly")
+  [BM25-10] How did Evan start his transformation journey two years ago? → "Evan started his transformation journey two years ago by committing to a long-term healthy lifestyle change. He has been working on it" (gold "Changed his diet and started walking regularly")
+  [INDEX→LATE-10] How did Evan start his transformation journey two years ago? → "Evan started his transformation journey two years ago by changing his diet, starting to walk regularly, and focusing more on his well" (gold "Changed his diet and started walking regularly")
+conversation 8: 509 turns, 143 questions, 316 entities
+  [NONE] What event did Calvin attend in Boston? → "Calvin attended the First Continental Congress in Boston." (gold "Fancy gala")
+  [ORACLE] What event did Calvin attend in Boston? → "Calvin attended a fancy gala in Boston." (gold "Fancy gala")
+  [BM25-10] What event did Calvin attend in Boston? → "Calvin attended a networking event to meet more artists in Boston." (gold "Fancy gala")
+  [INDEX→LATE-10] What event did Calvin attend in Boston? → "Calvin attended a fancy gala in Boston yesterday and met some interesting people. He also went to a show and accepted an invitation" (gold "Fancy gala")
+conversation 9: 568 turns, 150 questions, 342 entities

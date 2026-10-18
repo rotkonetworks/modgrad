@@ -36,6 +36,18 @@
 //!   INDEX→LATE ≈ LATE < BM25 on coverage@10 (≈ 30 vs 40); bar NO. F1:
 //!   NONE ≈ 5, ORACLE ≈ 45, BM25-10 ≈ 25, INDEX→LATE-10 ≈ 20. The judge
 //!   would need > 10⁵ comparisons per conversation: infeasible as built.
+//!
+//! RESULT (2026-10-18, coreference off): STRUCTURE HELPS ON REAL DATA: NO —
+//! the predicted negatives, as predicted. The index collapses (candidates =
+//! 56% of a conversation's turns); the update judge would need 1,712,400
+//! comparisons. Coverage@10 (multi-hop / temporal / single-hop / all):
+//! RANDOM 0.0 / 2.5 / 2.3 / 1.9, BM25 7.1 / 57.8 / 59.7 / 49.0, LATE 6.0 /
+//! 56.9 / 50.7 / 43.3, INDEX→LATE 6.0 / 58.1 / 49.6 / 43.0 (@25: BM25 57.2,
+//! INDEX→LATE 50.2). Token F1 (400 questions): NONE 8.6, ORACLE 44.3,
+//! BM25-10 22.9, INDEX→LATE-10 22.0. On real conversation the identity
+//! layer adds nothing over late interaction, 360M MaxSim trails keyword
+//! search by 6 points, multi-hop evidence is almost never all retrieved,
+//! and retrieval costs half the reader's ceiling (22 vs 44).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
