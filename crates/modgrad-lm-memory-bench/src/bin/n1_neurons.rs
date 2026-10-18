@@ -65,7 +65,7 @@ fn acts(model: &GptModel, toks: &[u32], prefix: Option<&[(usize, Vec<f32>, Vec<f
         match prefix.and_then(|p| p.iter().find(|x| x.0 == li)).filter(|x| !x.1.is_empty()) {
             Some((_, k, v)) => {
                 let kvd = blk.attn.head_dims().1 * blk.attn.head_dims().2;
-                blk.forward_seq_prefix(&mut h, &segs, &model.rope, &model.lambdas, MemPrefix { keys: k, values: v, n: k.len() / kvd }, save);
+                blk.forward_seq_prefix(&mut h, &segs, &model.rope, &model.lambdas, MemPrefix { keys: k, values: v, n: k.len() / kvd, bias: 0.0 }, save);
             }
             None => blk.forward_seq(&mut h, &segs, &model.rope, &model.lambdas, save),
         }

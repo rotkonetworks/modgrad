@@ -69,6 +69,8 @@ pub struct LmInputs {
     /// Moment K/V read (§14): per read layer, (layer, keys, values) of the
     /// memory prefix, from `MomentKvRead::prepare`.
     pub kv_prefix: Option<std::sync::Arc<Vec<(usize, Vec<f32>, Vec<f32>)>>>,
+    /// Logit bias on the `kv_prefix` rows (a gate; 0 = none). Scoring only.
+    pub kv_bias: f32,
 }
 
 pub struct FrozenLm {
@@ -97,7 +99,7 @@ impl FrozenLm {
             if let Some((_, k, v)) = prefix.filter(|(_, k, _)| !k.is_empty()) {
                 assert!(mem.is_none() && !capture_at.iter().any(|c| c.index() == i), "kv prefix and NoPE memory/capture on one layer");
                 blk.forward_seq_prefix(h, segs, &self.model.rope, &self.model.lambdas,
-                    MemPrefix { keys: k, values: v, n: k.len() / kvd }, None);
+                    MemPrefix { keys: k, values: v, n: k.len() / kvd, bias: inputs.kv_bias }, None);
             } else if capture_at.iter().any(|c| c.index() == i) {
                 let mut cap = KvCapture::default();
                 blk.forward_seq_mem(h, segs, &self.model.rope, &self.model.lambdas, mem, Some(&mut cap), None);
@@ -169,6 +171,7 @@ impl FrozenLm {
     /// Stops at a newline, `max_new` tokens, or `stop` token ids.
     pub fn generate(&self, prompt: &[u32], inputs: &LmInputs, max_new: usize, stop: &[u32]) -> String {
         assert!(inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none(), "residual reinstatement is not wired into generate yet");
+        assert!(inputs.kv_bias == 0.0, "kv_bias is not wired into generate yet");
         let d = self.model.config.model_dim.get();
         let vocab = self.model.config.vocab_size.get();
         let mut caches: Vec<LayerCache> = match &inputs.kv_prefix {
@@ -202,6 +205,7 @@ impl FrozenLm {
     /// (nucleus). Deterministic for a given `seed`.
     pub fn generate_sampled(&self, prompt: &[u32], inputs: &LmInputs, max_new: usize, stop: &[u32], temp: f32, top_p: f32, seed: u64) -> String {
         assert!(inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none(), "residual reinstatement is not wired into generate yet");
+        assert!(inputs.kv_bias == 0.0, "kv_bias is not wired into generate yet");
         let d = self.model.config.model_dim.get();
         let mut rng = modgrad_compute::neuron::SimpleRng::new(seed);
         let mut caches: Vec<LayerCache> = match &inputs.kv_prefix {

@@ -1,0 +1,3 @@
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+corpus sampled (275s); first: "TheArt movement with the emerging student group,\u{a0}Red Roses and Fluorescent Blues, based in my home, Oakland, CA.\u{a0}As I mentioned before, Red Roses is where the r"
+J ready (1806s)

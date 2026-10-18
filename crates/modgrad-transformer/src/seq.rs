@@ -390,7 +390,12 @@ pub struct MemKv<'a> { pub keys: &'a [f32], pub values: &'a [f32], pub n: usize 
 /// before RoPE, `[n × n_kv_heads·head_dim]`. Works on RoPE and NoPE layers
 /// and has a backward ([`TransformerBlock::backward_seq_input_prefix`]).
 #[derive(Clone, Copy)]
-pub struct MemPrefix<'a> { pub keys: &'a [f32], pub values: &'a [f32], pub n: usize }
+pub struct MemPrefix<'a> {
+    pub keys: &'a [f32], pub values: &'a [f32], pub n: usize,
+    /// Added to every query's attention logit for the memory rows (a gate:
+    /// negative values make the memory quieter; 0 = plain prefix).
+    pub bias: f32,
+}
 
 #[derive(Clone, Copy)]
 enum Mem<'a> { None, Kv(MemKv<'a>), Prefix(MemPrefix<'a>) }
@@ -526,7 +531,7 @@ impl TransformerBlock {
         let probs = match mem {
             Mem::None => attn_forward(&q, &k, &v, &mut ctx, segs, nh, nkv, hd),
             Mem::Kv(m) => { attn_forward_mem(&q, &k, &v, &mut ctx, segs, nh, nkv, hd, m); Vec::new() }
-            Mem::Prefix(m) => attn_forward_prefix(&q, &k, &v, &mem_k, m.values, m.n, &mut ctx, segs, nh, nkv, hd),
+            Mem::Prefix(m) => attn_forward_prefix(&q, &k, &v, &mem_k, m.values, m.n, m.bias, &mut ctx, segs, nh, nkv, hd),
         };
         let mut attn_out = vec![0.0f32; t_rows * d];
         gemm_nt_w(&ctx, &w.wo, &mut attn_out, t_rows, qd, d);
@@ -1051,7 +1056,7 @@ fn attn_forward(
 /// segment's row `u`.
 #[allow(clippy::too_many_arguments)]
 fn attn_forward_prefix(
-    q: &[f32], k: &[f32], v: &[f32], mk: &[f32], mv: &[f32], nm: usize, ctx: &mut [f32], segs: &[Segment],
+    q: &[f32], k: &[f32], v: &[f32], mk: &[f32], mv: &[f32], nm: usize, bias: f32, ctx: &mut [f32], segs: &[Segment],
     nh: usize, nkv: usize, hd: usize,
 ) -> Vec<Vec<f32>> {
     let qd = nh * hd;
@@ -1069,7 +1074,7 @@ fn attn_forward_prefix(
             let mut mx = f32::NEG_INFINITY;
             for j in 0..nm {
                 let kr = &mk[j * kvd + kvh * hd..][..hd];
-                let dot: f32 = qr.iter().zip(kr).map(|(a, b)| a * b).sum();
+                let dot: f32 = qr.iter().zip(kr).map(|(a, b)| a * b).sum::<f32>() + bias;
                 row[j] = dot;
                 mx = mx.max(dot);
             }
@@ -1659,7 +1664,7 @@ mod tests {
         let (k, v) = kv_pre_rope(blk, &xa);
         let mut hb = m.embed_seq(&b);
         blk.forward_seq_prefix(&mut hb, &[Segment { start: 0, len: b.len() }], &m.rope, &m.lambdas,
-            MemPrefix { keys: &k, values: &v, n: a.len() }, None);
+            MemPrefix { keys: &k, values: &v, n: a.len(), bias: 0.0 }, None);
         for (x, y) in hb.iter().zip(&joint[a.len() * d..]) { assert!((x - y).abs() < 1e-5, "{x} vs {y}"); }
     }
 
@@ -1682,7 +1687,7 @@ mod tests {
         let mut packed = m.embed_seq(&toks);
         for (li, b) in m.blocks.iter().enumerate() {
             match prefix.iter().find(|p| p.0 == li) {
-                Some((_, k, v)) => b.forward_seq_prefix(&mut packed, &segs, &m.rope, &m.lambdas, MemPrefix { keys: k, values: v, n: 3 }, None),
+                Some((_, k, v)) => b.forward_seq_prefix(&mut packed, &segs, &m.rope, &m.lambdas, MemPrefix { keys: k, values: v, n: 3, bias: 0.0 }, None),
                 None => b.forward_seq(&mut packed, &segs, &m.rope, &m.lambdas, None),
             }
         }
@@ -1752,12 +1757,12 @@ mod tests {
             let wout: Vec<f32> = (0..h0.len()).map(|i| ((i * 3 % 11) as f32 - 5.0) * 0.1).collect();
             let loss = |h: &[f32], k: &[f32], v: &[f32]| -> f64 {
                 let mut x = h.to_vec();
-                blk.forward_seq_prefix(&mut x, &segs, &m.rope, &m.lambdas, MemPrefix { keys: k, values: v, n: nm }, None);
+                blk.forward_seq_prefix(&mut x, &segs, &m.rope, &m.lambdas, MemPrefix { keys: k, values: v, n: nm, bias: 0.0 }, None);
                 x.iter().zip(&wout).map(|(a, b)| (a * b) as f64).sum()
             };
             let mut x = h0.clone();
             let mut saved = BlockSaved::default();
-            blk.forward_seq_prefix(&mut x, &segs, &m.rope, &m.lambdas, MemPrefix { keys: &mk, values: &mv, n: nm }, Some(&mut saved));
+            blk.forward_seq_prefix(&mut x, &segs, &m.rope, &m.lambdas, MemPrefix { keys: &mk, values: &mv, n: nm, bias: 0.0 }, Some(&mut saved));
             let mut dh = wout.clone();
             let (dmk, dmv) = blk.backward_seq_input_prefix(&mut dh, &saved, &segs, &m.rope, &m.lambdas, &mv);
             // Error relative to the gradient's own scale (f32 FD on a nonlinear
@@ -2138,5 +2143,35 @@ mod weight_grad_tests {
                 assert!((fd - an).abs() < 2e-2 * (fd.abs() + an.abs()) + 2e-4, "part {pi} index {probe}: fd {fd} vs analytic {an}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod prefix_bias_tests {
+    use super::*;
+
+    /// A very negative memory bias shuts the memory out: the text rows equal
+    /// a forward without any prefix (RoPE is relative, so the offset alone
+    /// changes nothing).
+    #[test]
+    fn closed_gate_equals_no_memory() {
+        let m = tiny_llama_model(21);
+        let d = m.config.model_dim.get();
+        let (_, nkv, hd) = m.blocks[0].attn.head_dims();
+        let kvd = nkv * hd;
+        let toks = [3u32, 17, 42, 8, 9];
+        let segs = [Segment { start: 0, len: toks.len() }];
+        let mk: Vec<f32> = (0..4 * kvd).map(|i| ((i * 7 % 13) as f32 - 6.0) * 0.3).collect();
+        let mv: Vec<f32> = (0..4 * kvd).map(|i| ((i * 5 % 11) as f32 - 5.0) * 0.3).collect();
+        let b = &m.blocks[0];
+        let mut plain = m.embed_seq(&toks);
+        b.forward_seq(&mut plain, &segs, &m.rope, &m.lambdas, None);
+        let mut shut = m.embed_seq(&toks);
+        b.forward_seq_prefix(&mut shut, &segs, &m.rope, &m.lambdas, MemPrefix { keys: &mk, values: &mv, n: 4, bias: -1e4 }, None);
+        for (a, c) in plain.iter().zip(&shut) { assert!((a - c).abs() < 1e-4, "{a} vs {c}"); }
+        let mut open = m.embed_seq(&toks);
+        b.forward_seq_prefix(&mut open, &segs, &m.rope, &m.lambdas, MemPrefix { keys: &mk, values: &mv, n: 4, bias: 0.0 }, None);
+        assert!(plain.iter().zip(&open).any(|(a, c)| (a - c).abs() > 1e-3), "an open memory must change something");
+        let _ = d;
     }
 }

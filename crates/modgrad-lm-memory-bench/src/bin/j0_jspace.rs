@@ -31,6 +31,17 @@
 //! - Prediction: kurtosis J > logit > random; FVE excess ≈ 3 points (the
 //!   paper: never above 10); value top-25 J ≈ 40% vs logit ≈ 25%: PRESENT,
 //!   weakly.
+//!
+//! RESULT (2026-10-18): J-SPACE PRESENT: NO. J fitted in 31 min (10 × 128
+//! self-sampled tokens). Readout excess kurtosis J 0.7, logit 0.5, random
+//! 0.0 (peaked a little, far from the paper's sharp readouts). FVE at k =
+//! 25: J 4.8% (decomposition stops at 18.9 atoms on average: no positively
+//! correlated atom left), logit lens 15.3%, random 30.3% — the J-lens
+//! vectors crowd into a narrow subspace. The answer value after it is said:
+//! median rank 14199 (J) / 20569 (logit) of 49152, top-25 0% for both. At
+//! SmolLM2-360M layer 22 there is no usable J-space; J1 (J-space memory) is
+//! not run at this scale (the paper's evidence is at Claude scale; a 3B
+//! check is the next place to look).
 
 use std::time::Instant;
 

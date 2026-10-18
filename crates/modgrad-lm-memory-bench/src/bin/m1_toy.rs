@@ -130,7 +130,7 @@ fn last_logits(m: &GptModel, toks: &[u32], mem: Option<&(Vec<f32>, Vec<f32>, usi
     let mut h = m.embed_seq(toks);
     for (li, b) in m.blocks.iter().enumerate() {
         match (li, mem) {
-            (1, Some((k, v, n))) => b.forward_seq_prefix(&mut h, &segs, &m.rope, &m.lambdas, MemPrefix { keys: k, values: v, n: *n }, None),
+            (1, Some((k, v, n))) => b.forward_seq_prefix(&mut h, &segs, &m.rope, &m.lambdas, MemPrefix { keys: k, values: v, n: *n, bias: 0.0 }, None),
             _ => b.forward_seq(&mut h, &segs, &m.rope, &m.lambdas, None),
         }
     }

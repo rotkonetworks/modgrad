@@ -116,7 +116,7 @@ fn pass(model: &GptModel, read: &MomentKvRead, rows: &[f32], inp: &StudentInput,
             Some(i) if n_mem > 0 => {
                 let (n1, k, v) = read.kv(i, rows);
                 model.blocks[li].forward_seq_prefix(&mut h, &segs, &model.rope, &model.lambdas,
-                    MemPrefix { keys: &k, values: &v, n: n_mem }, Some(&mut saved[li]));
+                    MemPrefix { keys: &k, values: &v, n: n_mem, bias: 0.0 }, Some(&mut saved[li]));
                 mem.push((n1, k, v));
             }
             _ => {
