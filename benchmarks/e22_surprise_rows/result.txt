@@ -1,0 +1,14 @@
+E22 surprise rows, HuggingFaceTB/SmolLM2-360M bf16, E11 trained K/V read (calibrated 4-way % | open %)
+dev: Current / Previous / When / Where / Alias / Lure
+  FULL     4-way 100.0100.0100.0100.0 96.9100.0 | open  95.8 97.9 81.2 18.8 90.6100.0 | rows 100% of FULL
+  SURPRISE-50 4-way  95.8 93.8100.0100.0 87.5 93.8 | open  66.7 66.7100.0 43.8 46.9 90.6 | rows 51% of FULL
+  SURPRISE-30 4-way  77.1 64.6100.0 95.8 65.6 90.6 | open  43.8 39.6 93.8 27.1 28.1 71.9 | rows 30% of FULL
+  RANDOM-30 4-way  43.8 52.1 54.2 50.0 43.8 40.6 | open  25.0 27.1 29.2 14.6 18.8 25.0 | rows 30% of FULL
+  SURPRISE-30 within 5 of FULL everywhere and > RANDOM-30 by 10 on the mean (82.3 vs 47.4): false
+held-out: Current / Previous / When / Where / Alias / Lure
+  FULL     4-way 100.0 91.7100.0100.0 93.8 96.9 | open  85.4 97.9 75.0 16.7 87.5 96.9 | rows 100% of FULL
+  SURPRISE-50 4-way 100.0 85.4100.0100.0 84.4100.0 | open  56.2 41.7 95.8 37.5 59.4 75.0 | rows 52% of FULL
+  SURPRISE-30 4-way  89.6 75.0100.0 87.5 71.9 53.1 | open  29.2 27.1 95.8 27.1 50.0 21.9 | rows 30% of FULL
+  RANDOM-30 4-way  60.4 64.6 43.8 58.3 46.9 50.0 | open  33.3 18.8 22.9 12.5 25.0 12.5 | rows 30% of FULL
+  SURPRISE-30 within 5 of FULL everywhere and > RANDOM-30 by 10 on the mean (79.5 vs 54.0): false
+SURPRISE COMPRESSES: NO

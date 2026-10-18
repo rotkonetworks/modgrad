@@ -17,6 +17,14 @@
 //! - Prediction: SURPRISE-50 within 5; SURPRISE-30 within 5 except When /
 //!   Where (the header's day and place are predictable tokens after "On"),
 //!   so likely NO; RANDOM-30 well below.
+//!
+//! RESULT (2026-10-18): SURPRISE COMPRESSES: NO (strict bar). 4-way mean,
+//! dev / held-out: FULL 99.5 / 97.1, SURPRISE-50 95.1 / 94.9, SURPRISE-30
+//! 82.3 / 79.5, RANDOM-30 47.4 / 54.0. Surprise picks the right rows (+28
+//! to +35 over random at 30%), and 50% is within ~3 points of FULL on 4-way;
+//! 30% misses "within 5" mainly on Previous / Alias (and held-out Lure).
+//! Open generation: compression *helps* When (81 / 75 → 100 / 96 at 50%)
+//! and Where (19 / 17 → 44 / 38) and costs the values (Current 96 → 67).
 
 use std::sync::Arc;
 
