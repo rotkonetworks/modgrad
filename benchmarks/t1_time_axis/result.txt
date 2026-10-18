@@ -1,0 +1,7 @@
+T1 time axis, HuggingFaceTB/SmolLM2-360M bf16, layer 22, subspace k = 3
+(a) weekday means: PC1–2 59.7%, PC1–3 73.0% of variance; angular order ["Wed", "Tue", "Mon", "Sun", "Sat", "Fri", "Thu"] → CIRCULAR
+(b) day: subspace variance header 88.8% / content 94.6% (top 3); readout header 16.1 | content 21.1 (chance 16.7)
+(c) day, 48 When questions: NONE → target 0.0 / gold 100.0 | SUBSPACE → target 0.0 / gold 100.0 | FULL → target 0.0 / gold 100.0 | RANDOM → target 0.0 / gold 100.0
+(b) place: subspace variance header 100.0% / content 100.0% (top 3); readout header 100.0 | content 40.6 (chance 25.0)
+(c) place, 48 Where questions: NONE → target 0.0 / gold 100.0 | SUBSPACE → target 4.2 / gold 79.2 | FULL → target 4.2 / gold 79.2 | RANDOM → target 2.1 / gold 93.8
+TIME IS ON A NATIVE AXIS: PARTIAL (circular true, content readout ≥ 50 false, subspace moves answers false)

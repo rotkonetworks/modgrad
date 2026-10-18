@@ -1,0 +1,9 @@
+hf_llama: safetensors → bf16 (streamed) in 0.4s
+world 0: n 32, ALL 23, predicted 23, agree 28
+world 1: n 64, ALL 46, predicted 44, agree 54
+world 2: n 96, ALL 69, predicted 66, agree 85
+world 3: n 128, ALL 96, predicted 90, agree 114
+world 4: n 160, ALL 118, predicted 114, agree 142
+world 5: n 192, ALL 142, predicted 136, agree 170
+world 6: n 224, ALL 165, predicted 160, agree 199
+world 7: n 256, ALL 190, predicted 181, agree 227

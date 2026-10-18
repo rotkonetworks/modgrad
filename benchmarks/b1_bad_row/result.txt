@@ -1,0 +1,4 @@
+B1 one bad row, HuggingFaceTB/SmolLM2-360M, E11 trained K/V read, 256 questions, answer turns + 6 distractor turns (calibrated 4-way)
+  ALONE 99.6 | ALL 74.2 | predicted from pairs 70.7 | agreement 88.7%
+  predicted right & actual right 171 | predicted right & actual wrong 10 | predicted wrong & actual right 19 | both wrong 56
+THE ACCOUNT CARRIES OVER: NO

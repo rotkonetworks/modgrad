@@ -23,6 +23,15 @@
 //! - Prediction: agreement ≈ 90%, the misses mostly "ALL wrong though every
 //!   pair is right" (several moderate distractors adding up, which a 360M
 //!   read can do and the toy's sharp attention could not): borderline.
+//!
+//! RESULT (2026-10-18): THE ACCOUNT CARRIES OVER: NO, narrowly. 256
+//! questions: ALONE 99.6, ALL 74.2, predicted 70.7; agreement 88.7% (bar
+//! 90). Misses go the other way from my prediction: 19 questions survive
+//! all six distractors though one pair alone fails (a bad row diluted by
+//! the others), 10 fail with all six though every pair succeeds (rows
+//! adding up). The single-row account explains most of the 360M read's
+//! failures; what it lacks is dilution, which the toy's four-row softmax
+//! had too little of to show.
 
 use std::sync::Arc;
 

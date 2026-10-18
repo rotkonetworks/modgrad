@@ -38,6 +38,24 @@
 //!   answers needed the stamp tag); header readout ≈ 95; SUBSPACE ≈ 60,
 //!   FULL ≈ 80, RANDOM ≈ 5. So likely a partial: the axis exists and is
 //!   causal, but the content rows carry little of it.
+//!
+//! RESULT (2026-10-18): PARTIAL by the bar, and (b)/(c) were badly
+//! designed. (a) CIRCULAR: the 7 weekday means run in order around PC1–2
+//! (59.7% of variance; 73.0% in PC1–3). (b) day readout from header rows
+//! 16.1 (chance 16.7) while place reads 100.0: the header *mean* holds the
+//! day word in 1 of ~8 rows and the multi-token place phrase dominates it;
+//! content rows 21.1 (day), 40.6 (place). (c) no shift moved a single When
+//! answer (all arms 100% gold): the shift was a mean difference spread over
+//! every row, not a change to the day word's own row. Where answers moved
+//! a little (SUBSPACE/FULL gold 79.2, RANDOM 93.8, target ≤ 4.2).
+//!
+//! PRE-REGISTERED T1b (2026-10-18, before running; T1_ROW=1): read and move
+//! the day where it is said. Day statistics from the header's day-word row
+//! only (row 1, after "On"), per-day means from training timelines 0–79;
+//! (b) readout of that row in dev moments (nearest mean in its 3-dim
+//! subspace); (c) the same four arms, shifting only that row. Bar for T1b:
+//! row readout ≥ 90 and SUBSPACE moves ≥ 50% of When answers with RANDOM ≤
+//! 15. Prediction: readout ≈ 100; FULL ≈ 85, SUBSPACE ≈ 60, RANDOM ≈ 2.
 
 use std::sync::Arc;
 
