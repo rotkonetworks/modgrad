@@ -20,7 +20,7 @@ pub fn f32_to_bf16(x: f32) -> u16 {
 
 /// Read-only view of a weight matrix's storage, for kernels that accept
 /// either precision (they widen bf16 to f32 per tile and accumulate in f32).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WeightView<'a> {
     F32(&'a [f32]),
     Bf16(&'a [u16]),
@@ -103,6 +103,27 @@ impl<R, C> Tensor2<R, C> {
         if !self.is_bf16() && !self.data.is_empty() {
             self.bf16 = self.data.iter().map(|&x| f32_to_bf16(x)).collect();
             self.data = Vec::new();
+        }
+    }
+
+    /// Add i.i.d. N(0, sigma²) noise to every weight (a seeded stream; bf16
+    /// storage is widened, perturbed and rounded back). Drops any device copy.
+    pub fn add_gaussian(&mut self, sigma: f32, seed: u64) {
+        self.dev = None;
+        let mut s = seed;
+        let mut next = move || {
+            // splitmix64 → uniform in (0, 1]
+            s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = s;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64 + f64::EPSILON
+        };
+        let mut gauss = move || ((-2.0 * next().ln()).sqrt() * (std::f64::consts::TAU * next()).cos()) as f32 * sigma;
+        if self.is_bf16() {
+            for b in &mut self.bf16 { *b = f32_to_bf16(bf16_to_f32(*b) + gauss()); }
+        } else {
+            for x in &mut self.data { *x += gauss(); }
         }
     }
 
@@ -215,5 +236,27 @@ mod bf16_tests {
         assert_eq!(t.row_f32(1), vec![3.0, 4.0]);
         assert!(matches!(t.view(), WeightView::Bf16(b) if b.len() == 4));
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.as_slice().len())).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gaussian_noise_has_the_asked_scale_and_is_seeded() {
+        let mut a: Tensor2<(), ()> = Tensor2::zeros(200, 500);
+        a.add_gaussian(0.0025, 7);
+        let x = a.as_slice();
+        let m = x.iter().sum::<f32>() / x.len() as f32;
+        let sd = (x.iter().map(|v| (v - m).powi(2)).sum::<f32>() / x.len() as f32).sqrt();
+        assert!(m.abs() < 5e-5 && (sd - 0.0025).abs() < 5e-5, "mean {m} sd {sd}");
+        let mut b: Tensor2<(), ()> = Tensor2::zeros(200, 500);
+        b.add_gaussian(0.0025, 7);
+        assert_eq!(a.as_slice(), b.as_slice());
+        let mut c = Tensor2::<(), ()>::new(vec![0.5; 64], 8, 8).unwrap().into_bf16();
+        let before = c.bf16.clone();
+        c.add_gaussian(0.0, 1);
+        assert_eq!(c.bf16, before);
     }
 }

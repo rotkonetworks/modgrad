@@ -1157,6 +1157,22 @@ impl GptModel {
         self
     }
 
+    /// Add N(0, sigma²) noise to every weight matrix (embedding, attention
+    /// and MLP projections, LM head; norm gains untouched), one seeded
+    /// stream per matrix. A tied LM head gets the embedding's noise. Before
+    /// any device upload: the noisy weights are host-side.
+    pub fn perturb_weights(&mut self, sigma: f32, seed: u64) {
+        let tied = self.lm_head.view() == self.embed.view();
+        self.embed.add_gaussian(sigma, seed);
+        if tied { self.lm_head = self.embed.clone(); } else { self.lm_head.add_gaussian(sigma, seed ^ 1); }
+        for (i, b) in self.blocks.iter_mut().enumerate() {
+            let k = seed.wrapping_add(16 * (i as u64 + 1));
+            let w = &mut b.attn.weights;
+            w.wq.add_gaussian(sigma, k); w.wk.add_gaussian(sigma, k + 1); w.wv.add_gaussian(sigma, k + 2); w.wo.add_gaussian(sigma, k + 3);
+            if let Some(m) = b.swiglu.as_mut() { m.weights.gate.add_gaussian(sigma, k + 4); m.weights.up.add_gaussian(sigma, k + 5); m.weights.down.add_gaussian(sigma, k + 6); }
+        }
+    }
+
     /// Upload every weight matrix (attention and MLP projections, LM head)
     /// to device memory once; matmuls then run there (`gemm_nt_w`). For a
     /// frozen model only: any later f32 mutation through the accessors drops
