@@ -56,6 +56,15 @@
 //! subspace); (c) the same four arms, shifting only that row. Bar for T1b:
 //! row readout ≥ 90 and SUBSPACE moves ≥ 50% of When answers with RANDOM ≤
 //! 15. Prediction: readout ≈ 100; FULL ≈ 85, SUBSPACE ≈ 60, RANDOM ≈ 2.
+//!
+//! RESULT T1b (2026-10-18): THE DAY IS ON A MOVABLE NATIVE AXIS. The
+//! day-word row reads 100.0 (6 days, chance 16.7); shifting only that row
+//! within the 3-dim day subspace moves 87.5% of When answers to the target
+//! day (gold 10.4), the full mean difference 100%, a random 3-dim shift of
+//! the same norm 0%. A stored moment's "when" is ~3 coordinates on the
+//! model's own weekday circle, and editing them re-dates the memory.
+//! (Predictions: readout right; SUBSPACE 87.5 vs predicted 60, FULL 100 vs
+//! 85: the axis is cleaner than expected.)
 
 use std::sync::Arc;
 
