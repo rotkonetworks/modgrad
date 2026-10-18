@@ -1,0 +1,10 @@
+E23 salience under a 30% row budget, SmolLM2-360M bf16, E11 trained K/V read, 16 worlds × (6 salient + 6 routine)
+mean turn NLL: salient 3.58 | routine 3.85 | filler 3.34; salient event turns in the surprise-vivid tier: 25/96
+salient event turns in the judge-vivid tier: 96/96
+  FULL             budget 100.0% | salient 4-way  77.1 open  76.0 | routine 4-way  97.9 open  80.2
+  UNIFORM          budget  30.1% | salient 4-way  60.4 open  37.5 | routine 4-way  85.4 open  56.2
+  SURPRISE-TIERED  budget  29.4% | salient 4-way  38.5 open  27.1 | routine 4-way  65.6 open  44.8
+  LABEL-TIERED     budget  29.6% | salient 4-way  77.1 open  76.0 | routine 4-way  52.1 open  32.3
+  JUDGE-TIERED     budget  32.3% | salient 4-way  77.1 open  76.0 | routine 4-way  37.5 open  21.9
+TIGHTER WHERE IT MATTERED (surprise-tiered): NO
+TIGHTER WHERE IT MATTERED (judge-tiered, E24): NO

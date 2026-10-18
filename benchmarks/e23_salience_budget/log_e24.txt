@@ -1,0 +1,18 @@
+hf_llama: safetensors → bf16 (streamed) in 0.4s
+hf_llama: safetensors → bf16 (streamed) in 2.4s
+world 0 done
+world 1 done
+world 2 done
+world 3 done
+world 4 done
+world 5 done
+world 6 done
+world 7 done
+world 8 done
+world 9 done
+world 10 done
+world 11 done
+world 12 done
+world 13 done
+world 14 done
+world 15 done

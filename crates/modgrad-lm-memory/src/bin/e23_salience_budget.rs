@@ -46,6 +46,15 @@
 //! none from the benchmark; prompt fixed now, not tuned on any world).
 //! Same budget rule. Bar: E23's, for JUDGE-TIERED. Prediction: passes;
 //! salient turns fill most of the vivid tier (≥ 80 of 96).
+//!
+//! RESULT E24 (2026-10-18): the judge finds importance perfectly (96 / 96
+//! salient turns in its vivid tier) and keeps salient events at FULL (4-way
+//! 77.1, open 76.0, vs UNIFORM 60.4 / 37.5). The bar still fails: budget
+//! 32.3% (> 31: the vivid tier's 25% of turns also took 3 non-salient turns
+//! per world in full) and routine 37.5 < UNIFORM − 15 (LABEL-TIERED fails
+//! that clause too, 52.1). The routine clause was too strict for a 30%
+//! budget spent mostly on the important third; the policy, not the signal,
+//! needs tuning (vivid size = what the judge calls major, not a fixed 25%).
 
 use std::sync::Arc;
 
