@@ -1,0 +1,5 @@
+M1 toy memory: 2 blocks, d 32, 21536 parameters
+  IN-CONTEXT value  42.5 | day  42.4 | by fact position 1–4:  39.3  43.0  46.2  41.5
+  NONE       value  11.8 | day  15.5 | by fact position 1–4:   9.9  16.9  16.1  11.5
+  MEMORY     value  36.5 | day  27.8 | by fact position 1–4:  29.3  32.5  35.7  31.2
+MEMORY READS: NO

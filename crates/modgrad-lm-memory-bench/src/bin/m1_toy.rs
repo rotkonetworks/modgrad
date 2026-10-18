@@ -54,6 +54,15 @@
 //! the last fact near 100%, the others near chance (≈ 25% + 75%/4·chance)
 //! — and longer, warmed-up training breaks it (a late phase change, as
 //! induction heads form). Same bar.
+//!
+//! RESULT M1c (2026-10-18): VOID; the recency prediction was wrong. 40k
+//! warmed-up steps leave the same plateau (IN-CONTEXT 42.5 / 42.4), flat
+//! across the queried fact's position (39.3 / 43.0 / 46.2 / 41.5): not
+//! recency, but values known without their names. MEMORY 36.5 / 27.8 keeps
+//! most of it. M2 (name and value in one row) learns the read exactly, so
+//! what this toy lacks is binding across separate tokens, not the read.
+//! The mechanism tier continues from M2 (one row per fact), growing toward
+//! multi-token facts.
 
 use modgrad_compute::neuron::SimpleRng;
 use modgrad_lm_memory::kv_read::MomentKvRead;
