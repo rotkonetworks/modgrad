@@ -43,6 +43,24 @@
 //!   key (margin ≫ value leakage); E0 is biased high under noise (ignores
 //!   leakage) and loses to sampling; E1 beats matched sampling (its error is
 //!   the independence approximation, small when attention is sharp).
+//!
+//! RESULT (2026-10-18): MECHANISTIC ESTIMATE BEATS SAMPLING: NO. The read
+//! is learnt exactly (100.0000%; query–key margin 3.82, value leakage ≤
+//! 1.73, OV diagonal margin 12.2). At σ 0.1 (20 models, 94.9–100%, mean
+//! 98.1): E0 MSE 4.94 vs sampling-16 11.11 (×10⁻⁴; E0 wins), E1 18.59 vs
+//! sampling-912 0.26 (E1 loses badly). Predictions: training and sharp
+//! attention right; E0 "loses" wrong; E1 "wins" wrong. Errors are rare
+//! events (one distractor whose value leaks into the score); a Gaussian sum
+//! over distractors smears them.
+//!
+//! PRE-REGISTERED M2b (2026-10-18, before running; same seeds, so the same
+//! model and noisy models): E2, one bad distractor at a time. For each
+//! (query key, value), f = share of the 56 (key ≠ query, value) distractor
+//! choices for which the two-row world (the answer's row and that
+//! distractor) is answered wrong; P(correct) ≈ (1 − f)³. 64 × 56 two-row
+//! worlds = 7168 units; matched sampling: 1792 worlds. Bar: E2's MSE <
+//! sampling-1792's. Prediction: E2 wins (failures are single-distractor
+//! events at this σ), by a factor of a few.
 
 use modgrad_compute::neuron::SimpleRng;
 
@@ -160,6 +178,16 @@ fn e1(t: &Tables) -> f64 {
     total / (K * V) as f64
 }
 
+fn e2(t: &Tables) -> f64 {
+    let mut total = 0.0;
+    for q in 0..K { for ans in 0..V {
+        let mut bad = 0usize;
+        for k in (0..K).filter(|&k| k != q) { for v in 0..V { bad += !correct(t, q, &[(q, ans), (k, v)], ans) as usize; } }
+        total += (1.0 - bad as f64 / 56.0).powi(3);
+    } }
+    total / (K * V) as f64
+}
+
 fn loss_batch(p: &[f64], batch: &[(usize, Vec<(usize, usize)>, usize)]) -> f64 {
     let t = tables(p);
     batch.iter().map(|(q, f, a)| {
@@ -214,6 +242,7 @@ fn main() {
     }
     let mut srng = SimpleRng::new(0x34_0000);
     let (mut se0, mut se1, mut ss16, mut ss912, mut accs) = (0.0, 0.0, 0.0, 0.0, Vec::new());
+    let (mut se2, mut ss1792) = (0.0, 0.0);
     for _ in 0..20 {
         let tn = tables(&noisy(sigma, &mut nrng));
         let truth = exact(&tn);
@@ -222,9 +251,12 @@ fn main() {
         se1 += (e1(&tn) - truth).powi(2);
         ss16 += (sample(&tn, 16, &mut srng) - truth).powi(2);
         ss912 += (sample(&tn, 912, &mut srng) - truth).powi(2);
+        se2 += (e2(&tn) - truth).powi(2);
+        ss1792 += (sample(&tn, 1792, &mut srng) - truth).powi(2);
     }
     let n = 20.0;
     println!("  σ {sigma}: 20 noisy models, accuracy {:.1}–{:.1}% (mean {:.1})", 100.0 * accs.iter().cloned().fold(1.0, f64::min), 100.0 * accs.iter().cloned().fold(0.0, f64::max), 100.0 * accs.iter().sum::<f64>() / n);
     println!("  MSE (×10⁴): E0 {:.3} vs sampling-16 {:.3} (64 units) | E1 {:.3} vs sampling-912 {:.3} (3648 units)", 1e4 * se0 / n, 1e4 * ss16 / n, 1e4 * se1 / n, 1e4 * ss912 / n);
     println!("MECHANISTIC ESTIMATE BEATS SAMPLING: {}", if se1 < ss912 { "YES" } else { "NO" });
+    println!("  M2b: E2 {:.3} vs sampling-1792 {:.3} (7168 units) → E2 BEATS SAMPLING: {}", 1e4 * se2 / n, 1e4 * ss1792 / n, if se2 < ss1792 { "YES" } else { "NO" });
 }
