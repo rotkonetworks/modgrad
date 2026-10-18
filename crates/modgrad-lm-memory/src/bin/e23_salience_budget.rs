@@ -1,0 +1,159 @@
+//! E23 (ctm-lm.md §14): memory is lossy, but not uniformly. With a fixed
+//! storage budget, keep what mattered tighter: does spending rows by the
+//! model's own surprise keep salient events intact while routine ones fade?
+//!   cargo run --release -p modgrad-lm-memory --bin e23_salience_budget
+//!
+//! PRE-REGISTERED (written 2026-10-18, before the first run):
+//! - SmolLM2-360M bf16, E11's trained K/V read. `salience_world` 0–15: per
+//!   world 6 salient events (lottery, broken leg, secret wedding, house fire)
+//!   and 6 routine ones (lunch, shopping, bus, watering), each in its own
+//!   conversation with 2 filler turns; one question per event.
+//! - Store: every turn's moment (layer 22). Budget: 30% of all the world's
+//!   rows, fillers included. Within a kept turn, rows are its highest-NLL
+//!   rows (E22).
+//!   * FULL: no budget (reference).
+//!   * UNIFORM: every turn keeps 30% of its rows.
+//!   * SURPRISE-TIERED: turns ranked by their mean NLL in context
+//!     (`Moment::nll`); the top 25% keep all rows ("vivid"); the rest share
+//!     what remains of the budget at one common fraction.
+//!   * LABEL-TIERED: the same, with the salient event turns as the vivid
+//!     tier (the benchmark's labels: how much tiering could give if the
+//!     importance signal were right).
+//! - Read: the question's event turn, kept rows, through the read.
+//!   Calibrated 4-way and open generation, salient and routine separately.
+//! - TIGHTER WHERE IT MATTERED if SURPRISE-TIERED, within the budget (≤ 31%),
+//!   scores salient questions ≥ UNIFORM + 10 and within 5 of FULL on 4-way,
+//!   and routine ≥ UNIFORM − 15. Also reported: share of salient event turns
+//!   in the surprise-vivid tier.
+//! - Prediction: LABEL-TIERED passes; SURPRISE-TIERED passes only if
+//!   salient sentences really are more surprising than routine ones and
+//!   filler (expected: salient > routine; filler mixed), so partly.
+
+use std::sync::Arc;
+
+use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
+use modgrad_io::tokenizer::HfTokenizer;
+use modgrad_lm_memory::kv_read::MomentKvRead;
+use modgrad_lm_memory::moment_read::header;
+use modgrad_lm_memory::moments::{capture_session, Moment};
+use modgrad_lm_memory::salience::salience_world;
+use modgrad_lm_memory::timeline::Turn;
+use modgrad_lm_memory::{FrozenLm, LmInputs};
+
+const L: usize = 22;
+const BUDGET: f32 = 0.30;
+const VIVID: f32 = 0.25;
+const ARMS: [&str; 4] = ["FULL", "UNIFORM", "SURPRISE-TIERED", "LABEL-TIERED"];
+
+fn capture(lm: &FrozenLm, turns: &[Turn]) -> Vec<Moment> {
+    let n_s = turns.iter().map(|t| t.session).max().unwrap() + 1;
+    let mut out: Vec<Option<Moment>> = vec![None; turns.len()];
+    for s in 0..n_s {
+        let idx: Vec<usize> = (0..turns.len()).filter(|&i| turns[i].session == s).collect();
+        let h = header(turns[idx[0]].day, turns[idx[0]].place);
+        let texts: Vec<String> = idx.iter().map(|&i| turns[i].text.clone()).collect();
+        for (i, m) in idx.iter().zip(capture_session(lm, L, &h, &texts)) { out[*i] = Some(m); }
+    }
+    out.into_iter().map(Option::unwrap).collect()
+}
+
+/// The `k` highest-NLL rows of `m` (at least one), ascending.
+fn top_rows(m: &Moment, k: usize) -> Vec<usize> {
+    let n = m.row_nll.len();
+    let mut idx: Vec<usize> = (0..n).collect();
+    idx.sort_by(|&a, &b| m.row_nll[b].total_cmp(&m.row_nll[a]));
+    idx.truncate(k.clamp(1, n));
+    idx.sort_unstable();
+    idx
+}
+
+/// Rows kept per turn under a tiering: `vivid` turns keep everything, the
+/// rest a common fraction that fills the remaining budget.
+fn tiered(moments: &[Moment], vivid: &[bool]) -> Vec<Vec<usize>> {
+    let n: Vec<usize> = moments.iter().map(|m| m.row_nll.len()).collect();
+    let total: usize = n.iter().sum();
+    let vivid_rows: usize = n.iter().zip(vivid).filter(|(_, v)| **v).map(|(x, _)| *x).sum();
+    let rest: usize = total - vivid_rows;
+    let frac = if rest == 0 { 0.0 } else { ((BUDGET * total as f32 - vivid_rows as f32) / rest as f32).max(0.0) };
+    moments.iter().zip(vivid).map(|(m, &v)| if v { (0..m.row_nll.len()).collect() } else { top_rows(m, (m.row_nll.len() as f32 * frac).round() as usize) }).collect()
+}
+
+fn scores(lm: &FrozenLm, inp: &LmInputs, q: &str, cands: &[String]) -> Vec<f32> {
+    let prompt = lm.encode(&format!("Q: {q}\nA:"));
+    let conts: Vec<Vec<u32>> = cands.iter().map(|c| lm.encode(&format!(" {c}"))).collect();
+    lm.score(&prompt, &conts, inp)
+}
+fn argmax(s: &[f32]) -> usize { (0..s.len()).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap() }
+fn hit(text: &str, gold: &str) -> bool { text.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == gold.to_lowercase()) }
+
+fn main() {
+    let name = "HuggingFaceTB/SmolLM2-360M";
+    let snap = hf_cache_snapshot(name).expect("snapshot");
+    let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
+    let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 2048, None).unwrap(), tok, name: name.into() };
+    let d = lm.model.config.model_dim.get();
+    let read: MomentKvRead = bincode::deserialize::<(String, MomentKvRead)>(&std::fs::read("benchmarks/e11_kv_read/read_seed0.bin").expect("E11 read")).expect("decode").1;
+    let stop = lm.encode("\n");
+    let none = LmInputs::default();
+    // [arm][salient?] counts: (4-way right, open right, n)
+    let mut acc = [[(0usize, 0usize, 0usize); 2]; 4];
+    let (mut used, mut total_rows) = ([0usize; 4], 0usize);
+    let (mut vivid_salient, mut salient_turns) = (0usize, 0usize);
+    let (mut nll_s, mut nll_r, mut nll_f) = (Vec::new(), Vec::new(), Vec::new());
+    for w in 0..16 {
+        let sw = salience_world(w);
+        let moments = capture(&lm, &sw.turns);
+        let n = moments.len();
+        let is_salient_turn: Vec<bool> = (0..n).map(|i| sw.questions.iter().any(|q| q.turn == i && q.salient)).collect();
+        let is_event: Vec<bool> = (0..n).map(|i| sw.questions.iter().any(|q| q.turn == i)).collect();
+        for i in 0..n {
+            let x = moments[i].nll;
+            if is_salient_turn[i] { nll_s.push(x) } else if is_event[i] { nll_r.push(x) } else { nll_f.push(x) }
+        }
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&a, &b| moments[b].nll.total_cmp(&moments[a].nll));
+        let k = (n as f32 * VIVID).round() as usize;
+        let mut vivid = vec![false; n];
+        for &i in order.iter().take(k) { vivid[i] = true; }
+        vivid_salient += (0..n).filter(|&i| vivid[i] && is_salient_turn[i]).count();
+        salient_turns += is_salient_turn.iter().filter(|x| **x).count();
+        let keeps: [Vec<Vec<usize>>; 4] = [
+            moments.iter().map(|m| (0..m.row_nll.len()).collect()).collect(),
+            moments.iter().map(|m| top_rows(m, (m.row_nll.len() as f32 * BUDGET).round() as usize)).collect(),
+            tiered(&moments, &vivid),
+            tiered(&moments, &is_salient_turn),
+        ];
+        total_rows += moments.iter().map(|m| m.row_nll.len()).sum::<usize>();
+        for a in 0..4 { used[a] += keeps[a].iter().map(|k| k.len()).sum::<usize>(); }
+        for q in &sw.questions {
+            let prior = scores(&lm, &none, &q.text, &q.candidates);
+            let prompt = lm.encode(&format!("Q: {}\nA:", q.text));
+            for a in 0..4 {
+                let m = &moments[q.turn];
+                let rows: Vec<f32> = keeps[a][q.turn].iter().flat_map(|&r| m.rows[r * d..(r + 1) * d].to_vec()).collect();
+                let inp = LmInputs { kv_prefix: Some(Arc::new(read.prepare(&rows))), ..Default::default() };
+                let s = scores(&lm, &inp, &q.text, &q.candidates);
+                let cal: Vec<f32> = s.iter().zip(&prior).map(|(x, y)| x - y).collect();
+                let c = &mut acc[a][q.salient as usize];
+                c.0 += (argmax(&cal) == 0) as usize;
+                c.1 += hit(&lm.generate(&prompt, &inp, 10, &stop), &q.candidates[0]) as usize;
+                c.2 += 1;
+            }
+        }
+        eprintln!("world {w} done");
+    }
+    let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len().max(1) as f32;
+    println!("E23 salience under a {:.0}% row budget, SmolLM2-360M bf16, E11 trained K/V read, 16 worlds × (6 salient + 6 routine)", BUDGET * 100.0);
+    println!("mean turn NLL: salient {:.2} | routine {:.2} | filler {:.2}; salient event turns in the surprise-vivid tier: {}/{}",
+        mean(&nll_s), mean(&nll_r), mean(&nll_f), vivid_salient, salient_turns);
+    let pct = |x: usize, n: usize| 100.0 * x as f32 / n.max(1) as f32;
+    for (a, nm) in ARMS.iter().enumerate() {
+        let (s, r) = (acc[a][1], acc[a][0]);
+        println!("  {nm:16} budget {:5.1}% | salient 4-way {:5.1} open {:5.1} | routine 4-way {:5.1} open {:5.1}",
+            pct(used[a], total_rows), pct(s.0, s.2), pct(s.1, s.2), pct(r.0, r.2), pct(r.1, r.2));
+    }
+    let sal = |a: usize| pct(acc[a][1].0, acc[a][1].2);
+    let rou = |a: usize| pct(acc[a][0].0, acc[a][0].2);
+    let ok = pct(used[2], total_rows) <= 31.0 && sal(2) >= sal(1) + 10.0 && sal(2) >= sal(0) - 5.0 && rou(2) >= rou(1) - 15.0;
+    println!("TIGHTER WHERE IT MATTERED (surprise-tiered): {}", if ok { "YES" } else { "NO" });
+}
