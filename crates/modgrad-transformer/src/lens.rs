@@ -9,7 +9,9 @@
 //! (a `d × d` fit costs `d` backward passes per prompt): `J_l v` by central
 //! finite differences, perturbing the source row by `±ε v` in packed copies
 //! of each prompt and differencing the final-layer rows. Cheap for a few
-//! vectors; the full fitted lens is the alternative when many are needed.
+//! vectors. When many are needed (the whole vocabulary, for sparse
+//! decomposition), [`jacobian`] forms the matrix by reverse mode and
+//! [`lens_vectors`] gives every token's J-lens vector.
 
 use super::model::GptModel;
 use super::seq::Segment;
@@ -113,6 +115,119 @@ pub fn cotransport(model: &GptModel, corpus: &LensCorpus, us: &[Vec<f32>]) -> Ve
     }).collect()
 }
 
+/// The whole lens map at `corpus.layer`, by reverse mode: row `i` is
+/// `Jᵀ e_i`, so `(J v)_i = row_i · v`. `[d × d]` flat; `d` backward passes
+/// per prompt, `batch` of them at once as packed copies of the prompt (one
+/// segment per output dimension, so the GEMMs see `batch × n` rows).
+pub fn jacobian(model: &GptModel, corpus: &LensCorpus, batch: usize) -> Vec<f32> {
+    use super::seq::BlockSaved;
+    let d = model.config.model_dim.get();
+    let range = corpus.layer + 1..model.blocks.len();
+    let n_src: usize = corpus.lens.iter().sum();
+    let mut out = vec![0.0f64; d * d];
+    for i0 in (0..d).step_by(batch.max(1)) {
+        let b = batch.max(1).min(d - i0);
+        for (h0, &n) in corpus.states.iter().zip(&corpus.lens) {
+            let segs: Vec<Segment> = (0..b).map(|c| Segment { start: c * n, len: n }).collect();
+            let mut h: Vec<f32> = (0..b).flat_map(|_| h0.iter().copied()).collect();
+            let saved: Vec<BlockSaved> = range.clone().map(|li| {
+                let mut sv = BlockSaved::default();
+                model.blocks[li].forward_seq(&mut h, &segs, &model.rope, &model.lambdas, Some(&mut sv));
+                sv
+            }).collect();
+            let mut dh = vec![0.0f32; b * n * d];
+            for c in 0..b { for t in 0..n { dh[(c * n + t) * d + i0 + c] = 1.0; } }
+            for (k, li) in range.clone().enumerate().rev() {
+                model.blocks[li].backward_seq_input(&mut dh, &saved[k], &segs, &model.rope, &model.lambdas);
+            }
+            for c in 0..b {
+                let row = &mut out[(i0 + c) * d..(i0 + c + 1) * d];
+                for t in 0..n { for (a, x) in row.iter_mut().zip(&dh[(c * n + t) * d..(c * n + t + 1) * d]) { *a += *x as f64; } }
+            }
+        }
+    }
+    out.iter().map(|x| (x / n_src as f64) as f32).collect()
+}
+
+/// Every token's J-lens vector at the layer `jac` was fitted for: `v_t =
+/// Jᵀ u_t` with `u_t` the token's final-layer cotangent, so `v_t · h` ranks
+/// tokens as the lens does. `[vocab × d]` flat.
+pub fn lens_vectors(model: &GptModel, jac: &[f32]) -> Vec<f32> {
+    let d = model.config.model_dim.get();
+    let vocab = model.config.vocab_size.get();
+    assert_eq!(jac.len(), d * d, "jacobian must be d × d");
+    let u: Vec<f32> = (0..vocab).flat_map(|t| token_cotangent(model, t as u32)).collect();
+    // V = U · Jrows, i.e. U · (Jrowsᵀ)ᵀ for gemm_nt.
+    let mut jt = vec![0.0f32; d * d];
+    for i in 0..d { for j in 0..d { jt[j * d + i] = jac[i * d + j]; } }
+    let mut v = vec![0.0f32; vocab * d];
+    super::seq::gemm_nt(&u, super::tensor::WeightView::F32(&jt), &mut v, vocab, d, d);
+    v
+}
+
+/// Sparse non-negative decomposition (the J-space component, §2.3 of the
+/// workspace paper): for each of the `m` rows of `xs` (`[m × d]`), at most
+/// `k` atoms of `dict` (`[n × d]`, rows) with non-negative coefficients,
+/// chosen greedily by correlation with the residual against unit-normalised
+/// atoms (non-negative orthogonal matching pursuit), refitting all chosen
+/// coefficients each step by projected gradient. Returns `(atom, coef)` per
+/// row, coefficients on the unit-normalised atoms.
+pub fn sparse_nonneg(dict: &[f32], n: usize, d: usize, xs: &[f32], m: usize, k: usize) -> Vec<Vec<(u32, f32)>> {
+    use rayon::prelude::*;
+    assert!(dict.len() == n * d && xs.len() == m * d);
+    let unit: Vec<f32> = dict.par_chunks(d).flat_map_iter(|a| {
+        let nn = a.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-12);
+        a.iter().map(move |x| x / nn)
+    }).collect();
+    let mut resid = xs.to_vec();
+    let mut chosen: Vec<Vec<u32>> = vec![Vec::new(); m];
+    let mut coefs: Vec<Vec<f32>> = vec![Vec::new(); m];
+    let mut corr = vec![0.0f32; m * n];
+    for _ in 0..k {
+        super::seq::gemm_nt(&resid, super::tensor::WeightView::F32(&unit), &mut corr, m, d, n);
+        let picks: Vec<Option<u32>> = corr.par_chunks(n).zip(chosen.par_iter()).map(|(c, ch)| {
+            let mut best: Option<(u32, f32)> = None;
+            for (j, &v) in c.iter().enumerate() {
+                if v > 1e-9 && best.is_none_or(|b| v > b.1) && !ch.contains(&(j as u32)) { best = Some((j as u32, v)); }
+            }
+            best.map(|b| b.0)
+        }).collect();
+        if picks.iter().all(Option::is_none) { break; }
+        resid.par_chunks_mut(d).zip(chosen.par_iter_mut()).zip(coefs.par_iter_mut()).zip(picks.par_iter()).enumerate()
+            .for_each(|(r, (((res, ch), cf), p))| {
+                let Some(p) = p else { return };
+                ch.push(*p);
+                let s = ch.len();
+                let atom = |j: usize| &unit[ch[j] as usize * d..(ch[j] as usize + 1) * d];
+                let x = &xs[r * d..(r + 1) * d];
+                let g: Vec<f32> = (0..s * s).map(|ij| atom(ij / s).iter().zip(atom(ij % s)).map(|(a, b)| a * b).sum()).collect();
+                let b: Vec<f32> = (0..s).map(|j| atom(j).iter().zip(x).map(|(a, b)| a * b).sum()).collect();
+                // Step 1 / (Gershgorin bound on G's largest eigenvalue).
+                let lmax = (0..s).map(|i| (0..s).map(|j| g[i * s + j].abs()).sum::<f32>()).fold(0.0f32, f32::max).max(1e-6);
+                let mut c: Vec<f32> = cf.iter().copied().chain(std::iter::once(b[s - 1].max(0.0))).collect();
+                for _ in 0..200 {
+                    let grad: Vec<f32> = (0..s).map(|i| (0..s).map(|j| g[i * s + j] * c[j]).sum::<f32>() - b[i]).collect();
+                    for (ci, gi) in c.iter_mut().zip(&grad) { *ci = (*ci - gi / lmax).max(0.0); }
+                }
+                res.copy_from_slice(x);
+                for (j, cj) in c.iter().enumerate() { for (rr, a) in res.iter_mut().zip(atom(j)) { *rr -= cj * a; } }
+                *cf = c;
+            });
+    }
+    chosen.into_iter().zip(coefs).map(|(ch, cf)| ch.into_iter().zip(cf).filter(|(_, c)| *c > 0.0).collect()).collect()
+}
+
+/// The reconstruction `Σ c · unit(atom)` of one sparse code.
+pub fn reconstruct(dict: &[f32], d: usize, code: &[(u32, f32)]) -> Vec<f32> {
+    let mut out = vec![0.0f32; d];
+    for &(a, c) in code {
+        let row = &dict[a as usize * d..(a as usize + 1) * d];
+        let nn = row.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-12);
+        for (o, x) in out.iter_mut().zip(row) { *o += c * x / nn; }
+    }
+    out
+}
+
 /// The final-layer cotangent of token `t`'s logit, up to a positive scale
 /// per row: the unembedding row times the final norm's gain. `uᵀ(J v)` then
 /// ranks tokens as the lens does, without forming `J v`.
@@ -174,6 +289,43 @@ mod tests {
         let jtu = &cotransport(&model, &corpus, &[u.clone()])[0];
         let (a, b): (f32, f32) = (u.iter().zip(jv).map(|(x, y)| x * y).sum(), jtu.iter().zip(&v).map(|(x, y)| x * y).sum());
         assert!((a - b).abs() < 2e-2 * (a.abs() + b.abs() + 1e-3), "uᵀJv {a} vs (Jᵀu)ᵀv {b}");
+    }
+
+    /// The formed matrix applies J exactly as forward mode does.
+    #[test]
+    fn jacobian_rows_apply_j() {
+        let model = tiny_llama_model(6);
+        let d = model.config.model_dim.get();
+        let corpus = LensCorpus::new(&model, 0, &[vec![3, 17, 42, 8], vec![9, 1, 30]]);
+        let jac = jacobian(&model, &corpus, 3);
+        let v: Vec<f32> = (0..d).map(|i| ((i * 5 % 9) as f32 - 4.0) * 0.1).collect();
+        let jv = &transport(&model, &corpus, &[v.clone()], 1e-2)[0];
+        for i in 0..d {
+            let a: f32 = jac[i * d..(i + 1) * d].iter().zip(&v).map(|(x, y)| x * y).sum();
+            assert!((a - jv[i]).abs() < 2e-2 * (1.0 + jv[i].abs()), "row {i}: {a} vs {}", jv[i]);
+        }
+        let lv = lens_vectors(&model, &jac);
+        let t = 5u32;
+        let want = &cotransport(&model, &corpus, &[token_cotangent(&model, t)])[0];
+        for (a, b) in lv[t as usize * d..(t as usize + 1) * d].iter().zip(want) { assert!((a - b).abs() < 1e-3 * (1.0 + b.abs()), "{a} vs {b}"); }
+    }
+
+    /// A planted sparse non-negative combination is recovered.
+    #[test]
+    fn sparse_nonneg_recovers_a_planted_code() {
+        let (n, d) = (300, 48);
+        let mut s = 1u64;
+        let mut rnd = || { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); ((s >> 33) as f32 / (1u64 << 31) as f32) - 0.5 };
+        let dict: Vec<f32> = (0..n * d).map(|_| rnd()).collect();
+        let truth = [(7u32, 2.0f32), (120, 1.0), (250, 0.5)];
+        let x = reconstruct(&dict, d, &truth);
+        let code = &sparse_nonneg(&dict, n, d, &x, 1, 5)[0];
+        let mut got: Vec<u32> = code.iter().filter(|(_, c)| *c > 0.05).map(|(a, _)| *a).collect();
+        got.sort_unstable();
+        assert_eq!(got, vec![7, 120, 250], "{code:?}");
+        let r = reconstruct(&dict, d, code);
+        let err: f32 = r.iter().zip(&x).map(|(a, b)| (a - b).powi(2)).sum::<f32>() / x.iter().map(|b| b * b).sum::<f32>();
+        assert!(err < 1e-3, "relative error {err}");
     }
 
     /// On a model whose upper blocks are the identity (zero output weights),
