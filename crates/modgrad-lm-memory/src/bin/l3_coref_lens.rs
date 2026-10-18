@@ -20,6 +20,12 @@
 //!   and the plain logit lens beside each.
 //! - Prediction: ≈ 65 at 3B layer 22 (P1's untrained-raw cosine was ≈ 50,
 //!   its trained map 64–77); ALONE ≈ 50.
+//!
+//! RESULT (2026-10-18, 3B, GPU weights): NOT READABLE. Jacobian lens 53.3 /
+//! 49.2 / 53.8 / 54.6 at layers 22 / 16 / 25 / 30 (ALONE 50.0, logit lens
+//! 49–52). The referent is not in the "She" row along the directions that
+//! lead to saying the name; P1's trained map found it in other directions.
+//! Jacobian-space keys won't do coreference; it stays a write-time job.
 
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;

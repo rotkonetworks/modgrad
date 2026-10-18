@@ -1,0 +1,5 @@
+L3 coreference through the Jacobian lens, HuggingFaceTB/SmolLM3-3B, 240 turns, 24 candidate name tokens, J on 160 × 64-token prompts (chance 50)
+  layer 22: jacobian  53.3 | ALONE  50.0 | logit lens  50.0 (815s) → not readable
+  layer 16: jacobian  49.2 | ALONE  50.0 | logit lens  48.8 (674s)
+  layer 25: jacobian  53.8 | ALONE  50.0 | logit lens  51.7 (382s)
+  layer 30: jacobian  54.6 | ALONE  50.0 | logit lens  50.8 (270s)
