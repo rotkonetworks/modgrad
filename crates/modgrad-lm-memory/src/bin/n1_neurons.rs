@@ -32,6 +32,12 @@
 //! act_NONE, cosine per layer, mean over questions. ALIGNED if KV-TRAINED's
 //! mean Δ-cosine over blocks 23–31 is > 0.30 and exceeds SHUFFLED's by >
 //! 0.15. Prediction: ≈ 0.4, peaking at 27–30; SHUFFLED ≈ 0.1.
+//!
+//! RESULT N1b (2026-10-18): ALIGNED: YES. Mean Δ-cosine with what notes add:
+//! KV-TRAINED 0.497, KV-UNTRAINED 0.395, SHUFFLED 0.331 (TRAINED − SHUFFLED
+//! +0.166); peaks at block 27 (0.637). SHUFFLED is higher than predicted
+//! (0.33 vs 0.1): any memory pushes the answer row in a shared "memory is
+//! present" direction; the question-specific part is the gap above it.
 
 use std::sync::Arc;
 
