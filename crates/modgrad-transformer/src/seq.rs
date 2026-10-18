@@ -1290,10 +1290,25 @@ pub fn cross_entropy_rows(logits: &[f32], targets: &[u32], vocab: usize) -> (f32
 // ─── Llama-family GptModel assembly ─────────────────────────
 
 /// Raw weights of one Llama-family decoder layer (PyTorch `[out, in]` layout).
-pub struct LlamaLayerWeights {
-    pub wq: Vec<f32>, pub wk: Vec<f32>, pub wv: Vec<f32>, pub wo: Vec<f32>,
-    pub gate: Vec<f32>, pub up: Vec<f32>, pub down: Vec<f32>,
+pub struct LlamaLayerT<M> {
+    pub wq: M, pub wk: M, pub wv: M, pub wo: M,
+    pub gate: M, pub up: M, pub down: M,
     pub attn_norm: Vec<f32>, pub mlp_norm: Vec<f32>,
+}
+
+/// One decoder layer's weights, matrices in f32.
+pub type LlamaLayerWeights = LlamaLayerT<Vec<f32>>;
+
+/// Weight-matrix storage a Llama-family model can be built from: f32
+/// (`Vec<f32>`) or raw bf16 bits (`Vec<u16>`, kept as is: no f32 copy).
+pub trait MatrixStorage: Clone {
+    fn into_tensor<R, C>(self, rows: usize, cols: usize) -> Option<super::tensor::Tensor2<R, C>>;
+}
+impl MatrixStorage for Vec<f32> {
+    fn into_tensor<R, C>(self, rows: usize, cols: usize) -> Option<super::tensor::Tensor2<R, C>> { super::tensor::Tensor2::new(self, rows, cols) }
+}
+impl MatrixStorage for Vec<u16> {
+    fn into_tensor<R, C>(self, rows: usize, cols: usize) -> Option<super::tensor::Tensor2<R, C>> { super::tensor::Tensor2::new_bf16(self, rows, cols) }
 }
 
 /// Build a host [`GptModel`] for a Llama-family checkpoint (Llama / Qwen2-
@@ -1306,6 +1321,17 @@ pub fn llama_family_model(
     final_norm: Vec<f32>,
     lm_head: Option<Vec<f32>>,
     layers: Vec<LlamaLayerWeights>,
+) -> Result<GptModel, String> {
+    llama_family_model_from(config, embed, final_norm, lm_head, layers)
+}
+
+/// [`llama_family_model`] over either matrix storage (f32 or bf16 bits).
+pub fn llama_family_model_from<M: MatrixStorage>(
+    config: super::config::GptConfig,
+    embed: M,
+    final_norm: Vec<f32>,
+    lm_head: Option<M>,
+    layers: Vec<LlamaLayerT<M>>,
 ) -> Result<GptModel, String> {
     use super::attention::{AttentionWeights, CausalSelfAttention};
     use super::dims::LayerIdx;
@@ -1328,8 +1354,8 @@ pub fn llama_family_model(
     for (li, lw) in layers.into_iter().enumerate() {
         let qd = config.layer_q_dim(li);
         let kvd = config.layer_kv_dim(li);
-        fn sh<R, C>(v: Vec<f32>, r: usize, c: usize, what: &str) -> Result<Tensor2<R, C>, String> {
-            Tensor2::new(v, r, c).ok_or_else(|| format!("{what}: bad shape"))
+        fn sh<R, C, M: MatrixStorage>(v: M, r: usize, c: usize, what: &str) -> Result<Tensor2<R, C>, String> {
+            v.into_tensor(r, c).ok_or_else(|| format!("{what}: bad shape"))
         }
         let attn = CausalSelfAttention::new(AttentionWeights {
             wq: sh(lw.wq, qd, d, "wq")?, wk: sh(lw.wk, kvd, d, "wk")?,
@@ -1350,8 +1376,8 @@ pub fn llama_family_model(
     let rope = RotaryEmbedding::new(config.head_dim, config.max_seq_len, config.rope_base);
     let lm_head = lm_head.unwrap_or_else(|| embed.clone());
     Ok(GptModel {
-        embed: Tensor2::new(embed, vocab, d).ok_or("embed shape")?,
-        lm_head: Tensor2::new(lm_head, vocab, d).ok_or("lm_head shape")?,
+        embed: embed.into_tensor(vocab, d).ok_or("embed shape")?,
+        lm_head: lm_head.into_tensor(vocab, d).ok_or("lm_head shape")?,
         final_norm: ScaledRmsNorm::new(final_norm, config.norm_eps),
         smear_inference: Smear::<Inference>::new(SmearWeights::new(gate.clone(), config.model_dim, &config.smear)),
         smear_training: Smear::<Training>::new(SmearWeights::new(gate, config.model_dim, &config.smear)),

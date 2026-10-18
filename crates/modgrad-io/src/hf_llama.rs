@@ -148,9 +148,69 @@ pub fn load_hf_llama_family(dir: &Path, max_seq: usize, n_layers: Option<usize>)
 }
 
 /// [`load_hf_llama_family`] with every weight matrix stored as bf16 (half
-/// the memory; exact for checkpoints released in bf16). Norm scales stay
-/// f32. Peak RAM during loading is still the f32 size.
+/// the memory; exact for checkpoints released in bf16), streamed from the
+/// mmapped shards: no f32 copy of the model is ever built, so peak RAM is
+/// about the bf16 size. f32 / f16 tensors are rounded to bf16 (nearest
+/// even); norm scales stay f32.
 pub fn load_hf_llama_family_bf16(dir: &Path, max_seq: usize, n_layers: Option<usize>) -> Result<GptModel, BoxErr> {
+    use modgrad_transformer::seq::{llama_family_model_from, LlamaLayerT};
+    use modgrad_transformer::tensor::f32_to_bf16;
+    use safetensors::{Dtype, SafeTensors};
+    let cfg: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("config.json"))?)?;
+    let mut config = config_from_hf_json(&cfg, max_seq)?;
+    let full_layers = config.num_layers.get();
+    let keep = n_layers.unwrap_or(full_layers).min(full_layers);
+    if keep != full_layers {
+        config.num_layers = NumLayers::new(keep);
+        config.layer_overrides.truncate(keep);
+    }
+    let t0 = std::time::Instant::now();
+    let shards = shard_paths(dir)?;
+    let maps: Vec<memmap2::Mmap> = shards.iter().map(|p| -> Result<memmap2::Mmap, BoxErr> {
+        let f = std::fs::File::open(p)?;
+        Ok(unsafe { memmap2::Mmap::map(&f)? })
+    }).collect::<Result<_, _>>()?;
+    let sts: Vec<SafeTensors> = maps.iter().map(|m| SafeTensors::deserialize(m).map_err(|e| -> BoxErr { format!("safetensors: {e}").into() }))
+        .collect::<Result<_, _>>()?;
+    let find = |name: &str| sts.iter().find_map(|st| st.tensor(name).ok());
+    let as_f32 = |dt: Dtype, b: &[u8]| -> Result<Vec<f32>, BoxErr> {
+        Ok(match dt {
+            Dtype::BF16 => b.chunks_exact(2).map(|c| f32::from_bits((u16::from_le_bytes([c[0], c[1]]) as u32) << 16)).collect(),
+            Dtype::F16 => b.chunks_exact(2).map(|c| half::f16::from_le_bytes([c[0], c[1]]).to_f32()).collect(),
+            Dtype::F32 => b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
+            other => return Err(format!("unsupported dtype {other:?}").into()),
+        })
+    };
+    let mat = |name: &str| -> Result<Vec<u16>, BoxErr> {
+        let t = find(name).ok_or_else(|| format!("missing tensor {name}"))?;
+        Ok(match t.dtype() {
+            Dtype::BF16 => t.data().chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(),
+            dt => as_f32(dt, t.data())?.into_iter().map(f32_to_bf16).collect(),
+        })
+    };
+    let vec32 = |name: &str| -> Result<Vec<f32>, BoxErr> {
+        let t = find(name).ok_or_else(|| format!("missing tensor {name}"))?;
+        as_f32(t.dtype(), t.data())
+    };
+    let embed = mat("model.embed_tokens.weight")?;
+    let final_norm = vec32("model.norm.weight")?;
+    let lm_head = if config.tie_embeddings { None } else { Some(mat("lm_head.weight")?) };
+    let mut layers = Vec::with_capacity(keep);
+    for li in 0..keep {
+        let p = |s: &str| format!("model.layers.{li}.{s}");
+        layers.push(LlamaLayerT {
+            wq: mat(&p("self_attn.q_proj.weight"))?, wk: mat(&p("self_attn.k_proj.weight"))?,
+            wv: mat(&p("self_attn.v_proj.weight"))?, wo: mat(&p("self_attn.o_proj.weight"))?,
+            gate: mat(&p("mlp.gate_proj.weight"))?, up: mat(&p("mlp.up_proj.weight"))?, down: mat(&p("mlp.down_proj.weight"))?,
+            attn_norm: vec32(&p("input_layernorm.weight"))?, mlp_norm: vec32(&p("post_attention_layernorm.weight"))?,
+        });
+    }
+    eprintln!("hf_llama: safetensors → bf16 (streamed) in {:.1}s", t0.elapsed().as_secs_f32());
+    Ok(llama_family_model_from(config, embed, final_norm, lm_head, layers)?)
+}
+
+/// The f32 load then converted (kept to check the streamed loader against).
+pub fn load_hf_llama_family_bf16_via_f32(dir: &Path, max_seq: usize, n_layers: Option<usize>) -> Result<GptModel, BoxErr> {
     Ok(load_hf_llama_family(dir, max_seq, n_layers)?.into_bf16_weights())
 }
 
@@ -160,4 +220,29 @@ pub fn hf_cache_snapshot(repo: &str) -> Option<PathBuf> {
         .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/huggingface"));
     let d = home.join("hub").join(format!("models--{}", repo.replace('/', "--"))).join("snapshots");
     std::fs::read_dir(d).ok()?.filter_map(Result::ok).map(|e| e.path()).find(|p| p.join("config.json").exists())
+}
+
+#[cfg(test)]
+mod bf16_stream_tests {
+    use super::*;
+
+    /// The streamed bf16 loader gives bit-identical weights to the f32 load
+    /// rounded afterwards (first 2 layers of SmolLM2-360M, if cached).
+    #[test]
+    fn streamed_bf16_equals_f32_then_rounded() {
+        let Some(dir) = hf_cache_snapshot("HuggingFaceTB/SmolLM2-360M") else { eprintln!("no snapshot: skipped"); return };
+        let a = load_hf_llama_family_bf16(&dir, 64, Some(2)).unwrap();
+        let b = load_hf_llama_family_bf16_via_f32(&dir, 64, Some(2)).unwrap();
+        assert_eq!(a.embed.bf16, b.embed.bf16);
+        assert_eq!(a.lm_head.bf16, b.lm_head.bf16);
+        assert_eq!(a.final_norm.scale.as_slice(), b.final_norm.scale.as_slice());
+        for (x, y) in a.blocks.iter().zip(&b.blocks) {
+            let (wx, wy) = (&x.attn.weights, &y.attn.weights);
+            for (p, q) in [(&wx.wq.bf16, &wy.wq.bf16), (&wx.wk.bf16, &wy.wk.bf16), (&wx.wv.bf16, &wy.wv.bf16), (&wx.wo.bf16, &wy.wo.bf16)] { assert!(!p.is_empty()); assert_eq!(p, q); }
+            let (mx, my) = (x.swiglu.as_ref().unwrap(), y.swiglu.as_ref().unwrap());
+            for (p, q) in [(&mx.weights.gate.bf16, &my.weights.gate.bf16), (&mx.weights.up.bf16, &my.weights.up.bf16), (&mx.weights.down.bf16, &my.weights.down.bf16)] { assert!(!p.is_empty()); assert_eq!(p, q); }
+            assert_eq!(x.attn_norm_scale, y.attn_norm_scale);
+            assert_eq!(x.mlp_norm_scale, y.mlp_norm_scale);
+        }
+    }
 }
