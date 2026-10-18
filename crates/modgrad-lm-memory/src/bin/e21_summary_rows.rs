@@ -20,6 +20,15 @@
 //! - Prediction: SUMMARY within 5 on 4-way with ~25% of the rows; CONTENT
 //!   loses more than SUMMARY (the values sit in the content tokens too, so
 //!   CONTENT won't collapse); LAST loses the values.
+//!
+//! RESULT (2026-10-18): SUMMARY SUFFICES: NO, decisively. SUMMARY (29% of
+//! rows) is at chance on both sets (4-way 16–41, open 0–6); LAST (11%) the
+//! same; CONTENT (71%, everything SUMMARY drops) equals FULL (4-way 97–100,
+//! open as FULL). In SmolLM2-360M's layer-22 states the memory lives on the
+//! content tokens, not on punctuation or turn ends. Caveats: the read was
+//! trained on full rows, and the summary motif was reported for far larger
+//! models (Qwen3-32B); a read trained on summary rows, or a 3B test, could
+//! differ.
 
 use std::sync::Arc;
 
