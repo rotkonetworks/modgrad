@@ -133,7 +133,18 @@ fn lift(b: &[Vec<f32>], c: &[f32], d: usize) -> Vec<f32> {
 /// Header-row count and per-group row means of `w`'s moments by label.
 struct Groups { head: Vec<Vec<Vec<f32>>>, body: Vec<Vec<Vec<f32>>> }
 
-fn collect(lm: &FrozenLm, ws: &[World], label: &dyn Fn(&World, usize) -> usize, n: usize, d: usize) -> Groups {
+/// The header row holding the day word's last token (T1b), checked against
+/// the header's own tokenization.
+fn day_row(lm: &FrozenLm, day: usize, place: usize) -> usize {
+    let h = lm.encode(&format!("{}\n", header(day, place)));
+    let pre = lm.encode("On");
+    let dt = lm.encode(&format!(" {}", DAYS[day]));
+    assert_eq!(&h[..pre.len() + dt.len()], &[pre.clone(), dt.clone()].concat()[..], "day tokens differ in the header");
+    pre.len() + dt.len() - 1
+}
+fn row_mode() -> bool { std::env::var("T1_ROW").is_ok_and(|v| v == "1") }
+
+fn collect(lm: &FrozenLm, ws: &[World], label: &dyn Fn(&World, usize) -> usize, n: usize, d: usize, day_word: bool) -> Groups {
     let mut g = Groups { head: vec![Vec::new(); n], body: vec![Vec::new(); n] };
     for w in ws {
         for (i, m) in w.moments.iter().enumerate() {
@@ -141,7 +152,7 @@ fn collect(lm: &FrozenLm, ws: &[World], label: &dyn Fn(&World, usize) -> usize, 
             let hn = lm.encode(&format!("{}\n", header(t.day, t.place))).len();
             let rows: Vec<Vec<f32>> = m.rows.chunks(d).map(|r| r.to_vec()).collect();
             let y = label(w, i);
-            g.head[y].push(mean_rows(&rows[..hn], d));
+            g.head[y].push(if day_word { rows[day_row(lm, t.day, t.place)].clone() } else { mean_rows(&rows[..hn], d) });
             g.body[y].push(mean_rows(&rows[hn..], d));
         }
     }
@@ -197,7 +208,8 @@ fn main() {
         ("day", DAYS.len(), (|w: &World, i: usize| w.t.turns[i].day) as fn(&World, usize) -> usize),
         ("place", PLACES.len(), |w: &World, i: usize| w.t.turns[i].place),
     ] {
-        let g = collect(&lm, &train, &label, n, d);
+        let day_word = row_mode() && what == "day";
+        let g = collect(&lm, &train, &label, n, d, day_word);
         let mh: Vec<Vec<f32>> = g.head.iter().map(|r| mean_rows(r, d)).collect();
         let mb: Vec<Vec<f32>> = g.body.iter().map(|r| mean_rows(r, d)).collect();
         let (bh, sh) = pca(&mh, K);
@@ -211,7 +223,7 @@ fn main() {
                 dist(x).total_cmp(&dist(y))
             }).unwrap()
         };
-        let te = collect(&lm, &dev, &label, n, d);
+        let te = collect(&lm, &dev, &label, n, d, day_word);
         let (mut rh, mut rb, mut nn) = (0, 0, 0);
         for y in 0..n {
             for v in &te.head[y] { rh += (classify(&bh, &mh, &ch, v) == y) as usize; nn += 1; }
@@ -265,8 +277,11 @@ fn main() {
                             }
                         };
                         let (sh_, sb_) = (shift(&dh, &bh), shift(&db, &bb));
+                        let dr = day_row(&lm, t.day, t.place);
+                        let zero = vec![0f32; d];
                         for (ri, row) in w.moments[ti].rows.chunks(d).enumerate() {
-                            let s = if ri < hn { &sh_ } else { &sb_ };
+                            // T1b: only the day word's row moves.
+                            let s = if day_word { if ri == dr { &sh_ } else { &zero } } else if ri < hn { &sh_ } else { &sb_ };
                             rows.extend(row.iter().zip(s).map(|(x, y)| x + y));
                         }
                     }
@@ -281,6 +296,10 @@ fn main() {
         let pct = |x: usize| 100.0 * x as f32 / nq.max(1) as f32;
         println!("(c) {what}, {nq} {kind:?} questions: {}", arms.iter().enumerate().map(|(a, nm)| format!("{nm} → target {:.1} / gold {:.1}", pct(to_target[a]), pct(still_gold[a]))).collect::<Vec<_>>().join(" | "));
         if what == "day" { verdict.1 = acc_b >= 50.0; verdict.2 = pct(to_target[1]) >= 50.0 && pct(to_target[3]) <= 15.0; }
+        if day_word {
+            let ok = acc_h >= 90.0 && pct(to_target[1]) >= 50.0 && pct(to_target[3]) <= 15.0;
+            println!("T1b (day-word row): readout {acc_h:.1}, SUBSPACE moves {:.1}%, RANDOM {:.1}% → {}", pct(to_target[1]), pct(to_target[3]), if ok { "THE DAY IS ON A MOVABLE NATIVE AXIS" } else { "no" });
+        }
     }
     println!("TIME IS ON A NATIVE AXIS: {} (circular {}, content readout ≥ 50 {}, subspace moves answers {})",
         if verdict.0 && verdict.1 && verdict.2 { "YES" } else if verdict.0 || verdict.2 { "PARTIAL" } else { "NO" }, verdict.0, verdict.1, verdict.2);

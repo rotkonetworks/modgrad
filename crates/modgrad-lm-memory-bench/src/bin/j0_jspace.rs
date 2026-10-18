@@ -12,6 +12,8 @@
 //!   prompts × 128 tokens sampled from the model itself (temperature 1,
 //!   top-p 0.95; text from its own pretraining-like distribution; the paper
 //!   finds 10 prompts enough). J-lens vectors for the whole vocabulary.
+//!   (Fix after the first launch, before any result: a sample that ends
+//!   before 128 tokens is redrawn with the next seed.)
 //! - Rows: content rows (header rows excluded) of moments from E8 dev
 //!   worlds 0–7; centring mean from training timelines 0–19.
 //! - (1) Peakedness: mean excess kurtosis of the readout over the
@@ -71,11 +73,13 @@ fn main() {
         Ok(b) => bincode::deserialize(&b).expect("decode J"),
         Err(_) => {
             let prompts: Vec<Vec<u32>> = STARTS.iter().enumerate().map(|(i, s)| {
-                let text = lm.generate_sampled(&lm.encode(s), &LmInputs::default(), 160, &[], 1.0, 0.95, 0xA0 + i as u64);
-                let mut t = lm.encode(&format!("{s}{text}"));
-                assert!(t.len() >= 128, "sample too short: {}", t.len());
-                t.truncate(128);
-                t
+                // A sample that ends early (end of text) is redrawn with the next seed.
+                for r in 0..50u64 {
+                    let text = lm.generate_sampled(&lm.encode(s), &LmInputs::default(), 160, &[], 1.0, 0.95, 0xA0 + i as u64 + 1000 * r);
+                    let mut t = lm.encode(&format!("{s}{text}"));
+                    if t.len() >= 128 { t.truncate(128); return t; }
+                }
+                panic!("no 128-token sample from {s:?} in 50 draws")
             }).collect();
             eprintln!("corpus sampled ({:.0}s); first: {:?}", t0.elapsed().as_secs_f32(), lm.tok.decode(&prompts[0]).unwrap_or_default().chars().take(160).collect::<String>());
             let corpus = LensCorpus::new(&lm.model, L, &prompts);
