@@ -38,6 +38,14 @@
 //! NLL 3.85 vs 3.58; filler 3.34), so the vivid tier got 25 of 96 salient
 //! turns. Token surprise picks rows within a turn (E22) but doesn't rank
 //! what mattered.
+//!
+//! PRE-REGISTERED E24 (2026-10-18, before running; E23_JUDGE=1): adds
+//! JUDGE-TIERED — the vivid tier is the top 25% of turns by the 3B model's
+//! judgement, log P(" major") − log P(" minor") after
+//! "<turn>\nFor the people involved, this is a" (worked examples: generic,
+//! none from the benchmark; prompt fixed now, not tuned on any world).
+//! Same budget rule. Bar: E23's, for JUDGE-TIERED. Prediction: passes;
+//! salient turns fill most of the vivid tier (≥ 80 of 96).
 
 use std::sync::Arc;
 
@@ -53,7 +61,12 @@ use modgrad_lm_memory::{FrozenLm, LmInputs};
 const L: usize = 22;
 const BUDGET: f32 = 0.30;
 const VIVID: f32 = 0.25;
-const ARMS: [&str; 4] = ["FULL", "UNIFORM", "SURPRISE-TIERED", "LABEL-TIERED"];
+const ARMS: [&str; 5] = ["FULL", "UNIFORM", "SURPRISE-TIERED", "LABEL-TIERED", "JUDGE-TIERED"];
+
+const JUDGE_SHOTS: &str = "The printer ran out of paper.\nFor the people involved, this is a minor event.\n\n\
+Her father died last night.\nFor the people involved, this is a major event.\n\n\
+He ordered a sandwich for dinner.\nFor the people involved, this is a minor event.\n\n\
+They were offered jobs on another continent and are moving.\nFor the people involved, this is a major event.\n\n";
 
 fn capture(lm: &FrozenLm, turns: &[Turn]) -> Vec<Moment> {
     let n_s = turns.iter().map(|t| t.session).max().unwrap() + 1;
@@ -106,8 +119,16 @@ fn main() {
     let stop = lm.encode("\n");
     let none = LmInputs::default();
     // [arm][salient?] counts: (4-way right, open right, n)
-    let mut acc = [[(0usize, 0usize, 0usize); 2]; 4];
-    let (mut used, mut total_rows) = ([0usize; 4], 0usize);
+    let judge = std::env::var("E23_JUDGE").is_ok_and(|v| v == "1");
+    let big = judge.then(|| {
+        let snap = hf_cache_snapshot("HuggingFaceTB/SmolLM3-3B").expect("3B snapshot");
+        let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
+        FrozenLm { model: load_hf_llama_family_bf16(&snap, 2048, None).unwrap(), tok, name: "HuggingFaceTB/SmolLM3-3B".into() }
+    });
+    let na = if judge { 5 } else { 4 };
+    let mut acc = [[(0usize, 0usize, 0usize); 2]; 5];
+    let (mut used, mut total_rows) = ([0usize; 5], 0usize);
+    let mut vivid_judge_salient = 0usize;
     let (mut vivid_salient, mut salient_turns) = (0usize, 0usize);
     let (mut nll_s, mut nll_r, mut nll_f) = (Vec::new(), Vec::new(), Vec::new());
     for w in 0..16 {
@@ -127,18 +148,31 @@ fn main() {
         for &i in order.iter().take(k) { vivid[i] = true; }
         vivid_salient += (0..n).filter(|&i| vivid[i] && is_salient_turn[i]).count();
         salient_turns += is_salient_turn.iter().filter(|x| **x).count();
-        let keeps: [Vec<Vec<usize>>; 4] = [
+        let mut keeps: Vec<Vec<Vec<usize>>> = vec![
             moments.iter().map(|m| (0..m.row_nll.len()).collect()).collect(),
             moments.iter().map(|m| top_rows(m, (m.row_nll.len() as f32 * BUDGET).round() as usize)).collect(),
             tiered(&moments, &vivid),
             tiered(&moments, &is_salient_turn),
         ];
+        if let Some(b) = &big {
+            let margin: Vec<f32> = sw.turns.iter().map(|t| {
+                let p = b.encode(&format!("{JUDGE_SHOTS}{}\nFor the people involved, this is a", t.text));
+                let s = b.score(&p, &[b.encode(" major"), b.encode(" minor")], &LmInputs::default());
+                s[0] - s[1]
+            }).collect();
+            let mut ord: Vec<usize> = (0..n).collect();
+            ord.sort_by(|&a, &b| margin[b].total_cmp(&margin[a]));
+            let mut vj = vec![false; n];
+            for &i in ord.iter().take(k) { vj[i] = true; }
+            vivid_judge_salient += (0..n).filter(|&i| vj[i] && is_salient_turn[i]).count();
+            keeps.push(tiered(&moments, &vj));
+        }
         total_rows += moments.iter().map(|m| m.row_nll.len()).sum::<usize>();
-        for a in 0..4 { used[a] += keeps[a].iter().map(|k| k.len()).sum::<usize>(); }
+        for a in 0..na { used[a] += keeps[a].iter().map(|k| k.len()).sum::<usize>(); }
         for q in &sw.questions {
             let prior = scores(&lm, &none, &q.text, &q.candidates);
             let prompt = lm.encode(&format!("Q: {}\nA:", q.text));
-            for a in 0..4 {
+            for a in 0..na {
                 let m = &moments[q.turn];
                 let rows: Vec<f32> = keeps[a][q.turn].iter().flat_map(|&r| m.rows[r * d..(r + 1) * d].to_vec()).collect();
                 let inp = LmInputs { kv_prefix: Some(Arc::new(read.prepare(&rows))), ..Default::default() };
@@ -157,7 +191,8 @@ fn main() {
     println!("mean turn NLL: salient {:.2} | routine {:.2} | filler {:.2}; salient event turns in the surprise-vivid tier: {}/{}",
         mean(&nll_s), mean(&nll_r), mean(&nll_f), vivid_salient, salient_turns);
     let pct = |x: usize, n: usize| 100.0 * x as f32 / n.max(1) as f32;
-    for (a, nm) in ARMS.iter().enumerate() {
+    if judge { println!("salient event turns in the judge-vivid tier: {vivid_judge_salient}/{salient_turns}"); }
+    for (a, nm) in ARMS.iter().enumerate().take(na) {
         let (s, r) = (acc[a][1], acc[a][0]);
         println!("  {nm:16} budget {:5.1}% | salient 4-way {:5.1} open {:5.1} | routine 4-way {:5.1} open {:5.1}",
             pct(used[a], total_rows), pct(s.0, s.2), pct(s.1, s.2), pct(r.0, r.2), pct(r.1, r.2));
@@ -166,4 +201,8 @@ fn main() {
     let rou = |a: usize| pct(acc[a][0].0, acc[a][0].2);
     let ok = pct(used[2], total_rows) <= 31.0 && sal(2) >= sal(1) + 10.0 && sal(2) >= sal(0) - 5.0 && rou(2) >= rou(1) - 15.0;
     println!("TIGHTER WHERE IT MATTERED (surprise-tiered): {}", if ok { "YES" } else { "NO" });
+    if judge {
+        let okj = pct(used[4], total_rows) <= 31.0 && sal(4) >= sal(1) + 10.0 && sal(4) >= sal(0) - 5.0 && rou(4) >= rou(1) - 15.0;
+        println!("TIGHTER WHERE IT MATTERED (judge-tiered, E24): {}", if okj { "YES" } else { "NO" });
+    }
 }
