@@ -40,6 +40,20 @@
 //! each model that reaches IN-CONTEXT ≥ 95. Prediction: d 32 gets there
 //! (associative recall needs an induction-like circuit, which forms late),
 //! d 16 perhaps not; where trained, MEMORY within 5 of IN-CONTEXT.
+//!
+//! RESULT M1b (2026-10-18): VOID again, and informative. Both sizes stop
+//! at the same place: IN-CONTEXT 42.5 / 43.1 (d 16), 41.6 / 42.7 (d 32);
+//! NONE 15 / 17; MEMORY 31.0 / 28.2 and 34.5 / 34.3, i.e. the read keeps
+//! ~75% of what the toy knows. The same plateau at 4× the size points at
+//! the training, not capacity.
+//!
+//! PRE-REGISTERED M1c (2026-10-18, before running): diagnose before
+//! retraining. Reported per arm: accuracy by the queried fact's position
+//! (1st–4th fact in the context). d 32, 40000 steps, Adam 1e-3 with 1000
+//! linear warm-up steps, batch 128. Prediction: the plateau is recency —
+//! the last fact near 100%, the others near chance (≈ 25% + 75%/4·chance)
+//! — and longer, warmed-up training breaks it (a late phase change, as
+//! induction heads form). Same bar.
 
 use modgrad_compute::neuron::SimpleRng;
 use modgrad_lm_memory::kv_read::MomentKvRead;
@@ -60,15 +74,16 @@ const WHEN: u32 = 27;
 const VOCAB: usize = 28;
 fn dim() -> usize { std::env::var("M1_D").ok().and_then(|s| s.parse().ok()).unwrap_or(16) }
 
-struct World { facts: Vec<[u32; 5]>, query: [u32; 3], answer: u32 }
+struct World { facts: Vec<[u32; 5]>, query: [u32; 3], answer: u32, pos: usize }
 
 fn world(rng: &mut SimpleRng) -> World {
     let mut names: Vec<u32> = (0..8).collect();
     for i in (1..8).rev() { let j = rng.below(i + 1); names.swap(i, j); }
     let facts: Vec<[u32; 5]> = names[..4].iter().map(|&n| [DAY0 + rng.below(6) as u32, NAME0 + n, IS, VAL0 + rng.below(8) as u32, SEMI]).collect();
-    let f = facts[rng.below(4)];
+    let pos = rng.below(4);
+    let f = facts[pos];
     let when = rng.below(2) == 1;
-    World { facts, query: [Q, f[1], if when { WHEN } else { QM }], answer: if when { f[0] } else { f[3] } }
+    World { facts, query: [Q, f[1], if when { WHEN } else { QM }], answer: if when { f[0] } else { f[3] }, pos }
 }
 
 fn context(w: &World) -> Vec<u32> { std::iter::once(BOS).chain(w.facts.iter().flatten().copied()).collect() }
@@ -146,11 +161,13 @@ fn main() {
         let (loss, g) = model.lm_grads(&toks, &segs, &rows, &targets);
         let t = (step + 1) as i32;
         let (c1, c2) = (1.0 - b1.powi(t), 1.0 - b2.powi(t));
+        let warm = env("M1_WARMUP", 0.0);
+        let lr_t = if warm > 0.0 { lr * ((step + 1) as f32 / warm).min(1.0) } else { lr };
         for (pi, (p, gp)) in model.params_mut().into_iter().zip(g.parts()).enumerate() {
             for i in 0..p.len() {
                 m1[pi][i] = b1 * m1[pi][i] + (1.0 - b1) * gp[i];
                 m2[pi][i] = b2 * m2[pi][i] + (1.0 - b2) * gp[i] * gp[i];
-                p[i] -= lr * (m1[pi][i] / c1) / ((m2[pi][i] / c2).sqrt() + 1e-8);
+                p[i] -= lr_t * (m1[pi][i] / c1) / ((m2[pi][i] / c2).sqrt() + 1e-8);
             }
         }
         model.retie();
@@ -161,6 +178,7 @@ fn main() {
     let mut erng = SimpleRng::new(0x72_0000);
     // [arm][kind: 0 value, 1 day] (right, n)
     let mut acc = [[(0usize, 0usize); 2]; 3];
+    let mut by_pos = [[(0usize, 0usize); 4]; 3];
     for _ in 0..1000 {
         let w = world(&mut erng);
         let kind = (w.query[2] == WHEN) as usize;
@@ -170,11 +188,15 @@ fn main() {
         let prefix = read.prepare(&rows);
         let mem = prefix.iter().find(|(l, _, _)| *l == 1).map(|(_, k, v)| (k.clone(), v.clone(), rows.len() / dd)).expect("block 1 prefix");
         let picks = [argmax(&last_logits(&model, &full, None)), argmax(&last_logits(&model, &q, None)), argmax(&last_logits(&model, &q, Some(&mem)))];
-        for (a, p) in picks.iter().enumerate() { acc[a][kind].0 += (*p as u32 == w.answer) as usize; acc[a][kind].1 += 1; }
+        for (a, p) in picks.iter().enumerate() {
+            acc[a][kind].0 += (*p as u32 == w.answer) as usize; acc[a][kind].1 += 1;
+            by_pos[a][w.pos].0 += (*p as u32 == w.answer) as usize; by_pos[a][w.pos].1 += 1;
+        }
     }
     let pct = |x: (usize, usize)| 100.0 * x.0 as f32 / x.1.max(1) as f32;
     for (a, nm) in ["IN-CONTEXT", "NONE", "MEMORY"].iter().enumerate() {
-        println!("  {nm:10} value {:5.1} | day {:5.1}", pct(acc[a][0]), pct(acc[a][1]));
+        println!("  {nm:10} value {:5.1} | day {:5.1} | by fact position 1–4: {}", pct(acc[a][0]), pct(acc[a][1]),
+            by_pos[a].iter().map(|x| format!("{:5.1}", pct(*x))).collect::<Vec<_>>().join(" "));
     }
     let ok = (0..2).all(|k| pct(acc[0][k]) >= 95.0 && pct(acc[2][k]) >= pct(acc[0][k]) - 5.0);
     println!("MEMORY READS: {}", if ok { "YES" } else { "NO" });
