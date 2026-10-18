@@ -82,6 +82,45 @@ pub fn transport_sampled(model: &GptModel, corpus: &LensCorpus, vs: &[Vec<f32>],
     }).collect()
 }
 
+/// Reverse mode: `Jᵀ u` for final-layer cotangents `us` (`[d]` each), with
+/// the same `J` as [`transport`] (mean over prompts and sources, sum over
+/// targets at and after the source). One backward per (cotangent, prompt):
+/// seeding `u` at every final row gives every source's sum over its targets
+/// at once (causality zeroes targets before the source). Exact, no step.
+pub fn cotransport(model: &GptModel, corpus: &LensCorpus, us: &[Vec<f32>]) -> Vec<Vec<f32>> {
+    use super::seq::BlockSaved;
+    let d = model.config.model_dim.get();
+    let range = corpus.layer + 1..model.blocks.len();
+    // Forward once per prompt, keeping what backward needs.
+    let saved: Vec<Vec<BlockSaved>> = corpus.states.iter().zip(&corpus.lens).map(|(h0, &n)| {
+        let segs = [Segment { start: 0, len: n }];
+        let mut h = h0.clone();
+        range.clone().map(|li| { let mut sv = BlockSaved::default(); model.blocks[li].forward_seq(&mut h, &segs, &model.rope, &model.lambdas, Some(&mut sv)); sv }).collect()
+    }).collect();
+    let n_src: usize = corpus.lens.iter().sum();
+    us.iter().map(|u| {
+        assert_eq!(u.len(), d, "cotangent must be model_dim long");
+        let mut acc = vec![0.0f64; d];
+        for (sv, &n) in saved.iter().zip(&corpus.lens) {
+            let segs = [Segment { start: 0, len: n }];
+            let mut dh: Vec<f32> = (0..n).flat_map(|_| u.iter().copied()).collect();
+            for (k, li) in range.clone().enumerate().rev() {
+                model.blocks[li].backward_seq_input(&mut dh, &sv[k], &segs, &model.rope, &model.lambdas);
+            }
+            for row in dh.chunks(d) { for (a, x) in acc.iter_mut().zip(row) { *a += *x as f64; } }
+        }
+        acc.iter().map(|x| (x / n_src as f64) as f32).collect()
+    }).collect()
+}
+
+/// The final-layer cotangent of token `t`'s logit, up to a positive scale
+/// per row: the unembedding row times the final norm's gain. `uᵀ(J v)` then
+/// ranks tokens as the lens does, without forming `J v`.
+pub fn token_cotangent(model: &GptModel, t: u32) -> Vec<f32> {
+    let g = model.final_norm.scale.as_slice();
+    model.lm_head.row_f32(t as usize).iter().zip(g).map(|(w, s)| w * s).collect()
+}
+
 /// Decode a final-layer vector with the model's own head (final norm, then
 /// unembedding): logits over the vocabulary.
 pub fn unembed(model: &GptModel, v: &[f32]) -> Vec<f32> { model.logits_rows(v, &[0]).0 }
@@ -121,6 +160,20 @@ mod tests {
         assert!(rel(&t[2], &want) < 2e-2, "nonlinear: {}", rel(&t[2], &want));
         let t2 = transport(&model, &corpus, &[u], 3e-3);
         assert!(rel(&t2[0], &t[0]) < 2e-2, "step-sensitive: {}", rel(&t2[0], &t[0]));
+    }
+
+    /// Reverse mode agrees with forward mode: uᵀ(J v) = (Jᵀu)ᵀ v.
+    #[test]
+    fn cotransport_is_the_adjoint_of_transport() {
+        let model = tiny_llama_model(5);
+        let d = model.config.model_dim.get();
+        let corpus = LensCorpus::new(&model, 0, &[vec![3, 17, 42, 8], vec![9, 1, 30]]);
+        let v: Vec<f32> = (0..d).map(|i| ((i * 7 % 11) as f32 - 5.0) * 0.1).collect();
+        let u: Vec<f32> = (0..d).map(|i| ((i * 3 % 13) as f32 - 6.0) * 0.1).collect();
+        let jv = &transport(&model, &corpus, &[v.clone()], 1e-2)[0];
+        let jtu = &cotransport(&model, &corpus, &[u.clone()])[0];
+        let (a, b): (f32, f32) = (u.iter().zip(jv).map(|(x, y)| x * y).sum(), jtu.iter().zip(&v).map(|(x, y)| x * y).sum());
+        assert!((a - b).abs() < 2e-2 * (a.abs() + b.abs() + 1e-3), "uᵀJv {a} vs (Jᵀu)ᵀv {b}");
     }
 
     /// On a model whose upper blocks are the identity (zero output weights),
