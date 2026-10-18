@@ -1,0 +1,10 @@
+F1 weight noise, HuggingFaceTB/SmolLM2-360M bf16, E11 trained K/V read, E8 dev worlds 0–7, oracle turns; mean over the 6 categories (and noise seeds)
+  σ       | 4-way NONE NOTES STALE FRESH | open NONE NOTES STALE FRESH | ‖ΔFRESH‖/‖STALE‖
+  0       |  23.4  99.0  99.5  99.5 |   3.1  91.7  80.7  80.7 | 0.0000
+  0.001   |  23.5  99.0  99.5  99.5 |   2.1  91.8  81.8  81.6 | 0.0055
+  0.0025  |  24.8  99.2  99.7  99.5 |   2.1  91.6  83.4  83.9 | 0.0134
+  0.005   |  25.1  99.2 100.0  99.5 |   2.0  89.1  83.7  84.4 | 0.0264
+  0.01    |  25.4  99.5 100.0  99.7 |   1.0  74.7  75.6  76.0 | 0.0522
+4-way drops from σ = 0 (NOTES / STALE / FRESH): σ 0: 0.0 / 0.0 / 0.0 | σ 0.001: 0.0 / 0.0 / 0.0 | σ 0.0025: -0.3 / -0.3 / 0.0 | σ 0.005: -0.3 / -0.5 / 0.0 | σ 0.01: -0.5 / -0.5 / -0.3
+OWN MACHINERY (FRESH drop within 5 of NOTES drop, σ ≤ 0.005): YES
+WRITER/READER MISMATCH SHOWS (STALE − FRESH drop ≥ 5 at σ 0.005, growing): NO

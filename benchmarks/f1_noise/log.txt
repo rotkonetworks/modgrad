@@ -1,0 +1,19 @@
+hf_llama: safetensors → bf16 (streamed) in 0.5s
+hf_llama: safetensors → bf16 (streamed) in 0.2s
+σ 0 seed 0: 4-way [23.4375, 98.958336, 99.479164, 99.479164] open [3.125, 91.666664, 80.729164, 80.729164] rel 0.0000
+hf_llama: safetensors → bf16 (streamed) in 0.2s
+σ 0.001 seed 0: 4-way [22.395834, 98.958336, 99.479164, 99.479164] open [2.0833333, 91.666664, 81.94445, 81.25] rel 0.0061
+hf_llama: safetensors → bf16 (streamed) in 0.2s
+σ 0.001 seed 1: 4-way [24.652779, 98.958336, 99.479164, 99.479164] open [2.0833333, 92.013885, 81.59722, 81.94444] rel 0.0049
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+σ 0.0025 seed 0: 4-way [23.958334, 99.479164, 100.0, 99.479164] open [2.0833333, 92.013885, 82.291664, 81.25] rel 0.0139
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+σ 0.0025 seed 1: 4-way [25.694445, 98.958336, 99.479164, 99.479164] open [2.0833333, 91.145836, 84.548615, 86.458336] rel 0.0129
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+σ 0.005 seed 0: 4-way [23.611113, 99.479164, 100.0, 99.479164] open [1.7361112, 90.104164, 83.50695, 81.423615] rel 0.0281
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+σ 0.005 seed 1: 4-way [26.5625, 98.958336, 100.0, 99.479164] open [2.2569444, 88.020836, 83.854164, 87.326385] rel 0.0246
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+σ 0.01 seed 0: 4-way [25.0, 99.479164, 100.0, 99.479164] open [1.388889, 83.50695, 79.166664, 75.86805] rel 0.0590
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+σ 0.01 seed 1: 4-way [25.868055, 99.479164, 100.0, 100.0] open [0.5208333, 65.97222, 72.048615, 76.041664] rel 0.0454

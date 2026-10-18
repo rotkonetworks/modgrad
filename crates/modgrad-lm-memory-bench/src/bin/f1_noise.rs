@@ -27,6 +27,16 @@
 //! - Predictions: OWN MACHINERY yes; mismatch shows. At σ = 0.0025 the
 //!   360M model barely moves (its weights' std is ~0.04: ≈ 6% noise), so
 //!   the action is at 0.005–0.01.
+//!
+//! RESULT (2026-10-18): OWN MACHINERY: YES, but trivially — 4-way stayed at
+//! ceiling at every σ (NOTES 99.0–99.5, STALE 99.5–100, FRESH 99.5–99.7),
+//! so the bar cannot discriminate. WRITER/READER MISMATCH: NO (prediction
+//! wrong): moments the clean model wrote read as well as the noisy model's
+//! own (relative change 5.2% at σ 0.01). The informative signal is open
+//! generation: at σ 0.01 NOTES 91.7 → 74.7 (−17.0), STALE 80.7 → 75.6
+//! (−5.1), FRESH 80.7 → 76.0 (−4.7). The moment read degrades about 3×
+//! less than reading the same facts as text. A wider sweep (σ 0.02–0.05,
+//! where 4-way moves) is what the bar needed.
 
 use std::sync::Arc;
 
