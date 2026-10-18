@@ -360,6 +360,9 @@ pub struct BlockSaved {
     pub up: Vec<f32>,
     /// Memory-prefix keys after RoPE `[mem_n × Hkv·hd]` (empty without one).
     pub mem_k: Vec<f32>,
+    /// Attention output before the output projection `[T × Hq·hd]` (for
+    /// weight gradients).
+    pub ctx: Vec<f32>,
     /// Memory-prefix rows (0 without one); probs rows are then `mem_n + len` wide.
     pub mem_n: usize,
 }
@@ -527,7 +530,7 @@ impl TransformerBlock {
         };
         let mut attn_out = vec![0.0f32; t_rows * d];
         gemm_nt_w(&ctx, &w.wo, &mut attn_out, t_rows, qd, d);
-        drop(ctx);
+        let ctx = if save.is_some() { ctx } else { Vec::new() };
         for (hv, a) in h.iter_mut().zip(&attn_out) { *hv += r * a; }
         drop(attn_out);
 
@@ -548,7 +551,7 @@ impl TransformerBlock {
         for (hv, m) in h.iter_mut().zip(&mlp_out) { *hv += r * m; }
 
         if let Some(sv) = save {
-            *sv = BlockSaved { x: x_in, q, k, v, probs, h_mid, gate, up, mem_n: off, mem_k };
+            *sv = BlockSaved { x: x_in, q, k, v, probs, h_mid, gate, up, mem_n: off, mem_k, ctx };
         }
     }
 
@@ -564,7 +567,22 @@ impl TransformerBlock {
         lambdas: &ResidualLambdas,
     ) {
         assert_eq!(saved.mem_n, 0, "saved with a memory prefix: use backward_seq_input_prefix");
-        self.backward_impl(dh, saved, segs, rope, lambdas, None);
+        self.backward_impl(dh, saved, segs, rope, lambdas, None, None);
+    }
+
+    /// [`Self::backward_seq_input`] that also accumulates this block's
+    /// weight gradients into `grads` (no memory prefix).
+    pub fn backward_seq_weights(
+        &self,
+        dh: &mut [f32],
+        saved: &BlockSaved,
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+        grads: &mut BlockGrads,
+    ) {
+        assert_eq!(saved.mem_n, 0, "weight gradients with a memory prefix are not supported");
+        self.backward_impl(dh, saved, segs, rope, lambdas, None, Some(grads));
     }
 
     /// [`Self::backward_seq_input`] for a forward with a memory prefix:
@@ -580,7 +598,7 @@ impl TransformerBlock {
         mem_values: &[f32],
     ) -> (Vec<f32>, Vec<f32>) {
         assert!(saved.mem_n > 0, "saved without a memory prefix");
-        self.backward_impl(dh, saved, segs, rope, lambdas, Some(mem_values)).expect("prefix grads")
+        self.backward_impl(dh, saved, segs, rope, lambdas, Some(mem_values), None).expect("prefix grads")
     }
 
     fn backward_impl(
@@ -591,6 +609,7 @@ impl TransformerBlock {
         rope: &RotaryEmbedding,
         lambdas: &ResidualLambdas,
         mem_values: Option<&[f32]>,
+        mut grads: Option<&mut BlockGrads>,
     ) -> Option<(Vec<f32>, Vec<f32>)> {
         check_llama_block(self, lambdas);
         let off = saved.mem_n;
@@ -612,6 +631,10 @@ impl TransformerBlock {
         let d_out: Vec<f32> = dh.iter().map(|v| r * v).collect();
         let mut d_act = vec![0.0f32; t_rows * f];
         gemm_nn_w(&d_out, &mlp.weights.down, &mut d_act, t_rows, d, f, false);
+        if let Some(g) = grads.as_deref_mut() {
+            let act: Vec<f32> = saved.gate.iter().zip(&saved.up).map(|(&gv, &u)| gv / (1.0 + (-gv).exp()) * u).collect();
+            gemm_tn_acc(&d_out, &act, &mut g.down, t_rows, d, f);
+        }
         drop(d_out);
         let mut d_gate = vec![0.0f32; t_rows * f];
         // d_act becomes d_up in place.
@@ -626,14 +649,24 @@ impl TransformerBlock {
         let mut d_n2 = vec![0.0f32; t_rows * d];
         gemm_nn_w(&d_gate, &mlp.weights.gate, &mut d_n2, t_rows, f, d, false);
         gemm_nn_w(&d_act, &mlp.weights.up, &mut d_n2, t_rows, f, d, true);
+        if let Some(g) = grads.as_deref_mut() {
+            let mut n2 = vec![0.0f32; t_rows * d];
+            n2.par_chunks_mut(d).zip(saved.h_mid.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g2, o, eps));
+            gemm_tn_acc(&d_gate, &n2, &mut g.gate, t_rows, f, d);
+            gemm_tn_acc(&d_act, &n2, &mut g.up, t_rows, f, d);
+        }
         drop(d_gate);
         drop(d_act);
-        rms_backward_add(&d_n2, &saved.h_mid, g2, dh, d, eps);
+        rms_backward_add(&d_n2, &saved.h_mid, g2, dh, d, eps, grads.as_deref_mut().map(|g| &mut g.mlp_norm[..]));
 
         // ── attention backward: h1 = x + r * o_proj(attn(rms(x))) ──
         let d_attn_out: Vec<f32> = dh.iter().map(|v| r * v).collect();
         let mut d_ctx = vec![0.0f32; t_rows * qd];
         gemm_nn_w(&d_attn_out, &w.wo, &mut d_ctx, t_rows, d, qd, false);
+        if let Some(g) = grads.as_deref_mut() {
+            assert_eq!(saved.ctx.len(), t_rows * qd, "weight gradients need a forward that saved ctx");
+            gemm_tn_acc(&d_attn_out, &saved.ctx, &mut g.wo, t_rows, d, qd);
+        }
         drop(d_attn_out);
         let mut dq = vec![0.0f32; t_rows * qd];
         let mut dk = vec![0.0f32; t_rows * kvd];
@@ -684,23 +717,99 @@ impl TransformerBlock {
         }
         let scale = query_scale(hd); // same constant as the forward
         for v in dq.iter_mut() { *v *= scale; }
+        if let Some(g) = grads.as_deref_mut() {
+            let mut n1 = vec![0.0f32; t_rows * d];
+            n1.par_chunks_mut(d).zip(saved.x.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g1, o, eps));
+            gemm_tn_acc(&dq, &n1, &mut g.wq, t_rows, qd, d);
+            gemm_tn_acc(&dk, &n1, &mut g.wk, t_rows, kvd, d);
+            gemm_tn_acc(&dv, &n1, &mut g.wv, t_rows, kvd, d);
+        }
         let mut d_n1 = vec![0.0f32; t_rows * d];
         gemm_nn_w(&dq, &w.wq, &mut d_n1, t_rows, qd, d, false);
         gemm_nn_w(&dk, &w.wk, &mut d_n1, t_rows, kvd, d, true);
         gemm_nn_w(&dv, &w.wv, &mut d_n1, t_rows, kvd, d, true);
-        rms_backward_add(&d_n1, &saved.x, g1, dh, d, eps);
+        rms_backward_add(&d_n1, &saved.x, g1, dh, d, eps, grads.map(|g| &mut g.attn_norm[..]));
         mem_grads
     }
 }
 
-/// `dx += rms_backward(d_n, x; g)` row by row (reuses `train::backward_scaled_rms_norm`).
-fn rms_backward_add(d_n: &[f32], x: &[f32], g: &[f32], dx: &mut [f32], d: usize, eps: f32) {
-    dx.par_chunks_mut(d).zip(d_n.par_chunks(d).zip(x.par_chunks(d))).for_each(|(dxr, (dnr, xr))| {
+/// `dx += rms_backward(d_n, x; g)` row by row (reuses
+/// `train::backward_scaled_rms_norm`); the gain's gradient is added to
+/// `d_gain` when given.
+fn rms_backward_add(d_n: &[f32], x: &[f32], g: &[f32], dx: &mut [f32], d: usize, eps: f32, d_gain: Option<&mut [f32]>) {
+    let dg: Vec<f32> = dx.par_chunks_mut(d).zip(d_n.par_chunks(d).zip(x.par_chunks(d))).map(|(dxr, (dnr, xr))| {
         let mut tmp = vec![0.0f32; d];
-        let mut d_scale_sink = vec![0.0f32; d];
-        backward_scaled_rms_norm(dnr, xr, g, &mut tmp, &mut d_scale_sink, eps);
+        let mut d_scale = vec![0.0f32; d];
+        backward_scaled_rms_norm(dnr, xr, g, &mut tmp, &mut d_scale, eps);
         for (a, b) in dxr.iter_mut().zip(&tmp) { *a += b; }
-    });
+        d_scale
+    }).reduce(|| vec![0.0f32; d], |mut a, b| { for (x, y) in a.iter_mut().zip(&b) { *x += y; } a });
+    if let Some(out) = d_gain { for (o, v) in out.iter_mut().zip(&dg) { *o += v; } }
+}
+
+/// `dw[n × k] += dyᵀ x` for `dy [m × n]`, `x [m × k]` (weight gradient of
+/// `y = x · wᵀ`).
+fn gemm_tn_acc(dy: &[f32], x: &[f32], dw: &mut [f32], m: usize, n: usize, k: usize) {
+    assert!(dy.len() >= m * n && x.len() >= m * k && dw.len() >= n * k);
+    unsafe {
+        matrixmultiply::sgemm(
+            n, m, k, 1.0,
+            dy.as_ptr(), 1, n as isize,
+            x.as_ptr(), k as isize, 1,
+            1.0,
+            dw.as_mut_ptr(), k as isize, 1,
+        );
+    }
+}
+
+/// Weight gradients of one Llama-family block, laid out as its weights.
+#[derive(Debug, Clone, Default)]
+pub struct BlockGrads {
+    pub wq: Vec<f32>, pub wk: Vec<f32>, pub wv: Vec<f32>, pub wo: Vec<f32>,
+    pub gate: Vec<f32>, pub up: Vec<f32>, pub down: Vec<f32>,
+    pub attn_norm: Vec<f32>, pub mlp_norm: Vec<f32>,
+}
+
+impl BlockGrads {
+    pub fn zeros(b: &TransformerBlock) -> Self {
+        let w = &b.attn.weights;
+        let m = &b.swiglu.as_ref().expect("llama block").weights;
+        let z = |n: usize| vec![0.0f32; n];
+        BlockGrads {
+            wq: z(w.wq.rows * w.wq.cols), wk: z(w.wk.rows * w.wk.cols), wv: z(w.wv.rows * w.wv.cols), wo: z(w.wo.rows * w.wo.cols),
+            gate: z(m.gate.rows * m.gate.cols), up: z(m.up.rows * m.up.cols), down: z(m.down.rows * m.down.cols),
+            attn_norm: z(w.wq.cols), mlp_norm: z(w.wq.cols),
+        }
+    }
+    fn parts(&self) -> [&Vec<f32>; 9] { [&self.wq, &self.wk, &self.wv, &self.wo, &self.gate, &self.up, &self.down, &self.attn_norm, &self.mlp_norm] }
+}
+
+/// Gradients of every trainable weight of a Llama-family model. With tied
+/// embeddings the LM head's gradient is folded into `embed`.
+#[derive(Debug, Clone)]
+pub struct ModelGrads { pub embed: Vec<f32>, pub lm_head: Option<Vec<f32>>, pub final_norm: Vec<f32>, pub blocks: Vec<BlockGrads> }
+
+impl ModelGrads {
+    /// Every gradient buffer, in [`GptModel::params_mut`] order.
+    pub fn parts(&self) -> Vec<&Vec<f32>> {
+        let mut v: Vec<&Vec<f32>> = vec![&self.embed];
+        if let Some(h) = &self.lm_head { v.push(h); }
+        v.push(&self.final_norm);
+        for b in &self.blocks { v.extend(b.parts()); }
+        v
+    }
+    fn parts_mut(&mut self) -> Vec<&mut Vec<f32>> {
+        let mut v: Vec<&mut Vec<f32>> = vec![&mut self.embed];
+        if let Some(h) = &mut self.lm_head { v.push(h); }
+        v.push(&mut self.final_norm);
+        for b in &mut self.blocks {
+            v.extend([&mut b.wq, &mut b.wk, &mut b.wv, &mut b.wo, &mut b.gate, &mut b.up, &mut b.down, &mut b.attn_norm, &mut b.mlp_norm]);
+        }
+        v
+    }
+    pub fn add(&mut self, o: &ModelGrads) {
+        for (a, b) in self.parts_mut().into_iter().zip(o.parts()) { for (x, y) in a.iter_mut().zip(b) { *x += y; } }
+    }
 }
 
 /// Causal GQA attention over packed segments. `q` is pre-scaled.
@@ -1279,6 +1388,73 @@ impl GptModel {
                 &mut tmp, &mut sink, eps);
             for (a, b) in dh[r * d..(r + 1) * d].iter_mut().zip(&tmp) { *a += b; }
         }
+    }
+}
+
+impl GptModel {
+    /// Mean cross-entropy of `targets` predicted at `rows` of the packed
+    /// sequence `tokens` (`segs`), and the gradient of every weight
+    /// (f32 weights, no softcap, Llama-family blocks).
+    pub fn lm_grads(&self, tokens: &[u32], segs: &[Segment], rows: &[usize], targets: &[u32]) -> (f32, ModelGrads) {
+        assert!(self.config.logit_cap == 0.0, "softcap backward not implemented");
+        assert_eq!(rows.len(), targets.len());
+        let d = self.config.model_dim.get();
+        let vocab = self.config.vocab_size.get();
+        let mut h = self.embed_seq(tokens);
+        let saved: Vec<BlockSaved> = self.blocks.iter().map(|b| {
+            let mut sv = BlockSaved::default();
+            b.forward_seq(&mut h, segs, &self.rope, &self.lambdas, Some(&mut sv));
+            sv
+        }).collect();
+        let (logits, normed) = self.logits_rows(&h, rows);
+        let (loss, d_logits) = cross_entropy_rows(&logits, targets, vocab);
+        let mut head = vec![0.0f32; vocab * d];
+        gemm_tn_acc(&d_logits, &normed, &mut head, rows.len(), vocab, d);
+        let mut d_normed = vec![0.0f32; rows.len() * d];
+        gemm_nn_w(&d_logits, &self.lm_head, &mut d_normed, rows.len(), vocab, d, false);
+        let g = self.final_norm.scale.as_slice();
+        let eps = self.config.norm_eps;
+        let mut dh = vec![0.0f32; h.len()];
+        let mut final_norm = vec![0.0f32; d];
+        let mut tmp = vec![0.0f32; d];
+        for (i, &r) in rows.iter().enumerate() {
+            backward_scaled_rms_norm(&d_normed[i * d..(i + 1) * d], &h[r * d..(r + 1) * d], g, &mut tmp, &mut final_norm, eps);
+            for (a, b) in dh[r * d..(r + 1) * d].iter_mut().zip(&tmp) { *a += b; }
+        }
+        let mut blocks: Vec<BlockGrads> = self.blocks.iter().map(BlockGrads::zeros).collect();
+        for li in (0..self.blocks.len()).rev() {
+            self.blocks[li].backward_seq_weights(&mut dh, &saved[li], segs, &self.rope, &self.lambdas, &mut blocks[li]);
+        }
+        let tied = self.config.tie_embeddings;
+        let mut embed = if tied { head.clone() } else { vec![0.0f32; vocab * d] };
+        for (t, &id) in tokens.iter().enumerate() {
+            for (a, b) in embed[id as usize * d..(id as usize + 1) * d].iter_mut().zip(&dh[t * d..(t + 1) * d]) { *a += b; }
+        }
+        (loss, ModelGrads { embed, lm_head: if tied { None } else { Some(head) }, final_norm, blocks })
+    }
+
+    /// Every trainable weight buffer, mutably, in [`ModelGrads::parts`]
+    /// order (f32 weights; drops device copies). With tied embeddings the
+    /// LM head is not listed: call [`Self::retie`] after updating `embed`.
+    pub fn params_mut(&mut self) -> Vec<&mut [f32]> {
+        let tied = self.config.tie_embeddings;
+        let mut v: Vec<&mut [f32]> = vec![self.embed.as_mut_slice()];
+        if !tied { v.push(self.lm_head.as_mut_slice()); }
+        v.push(self.final_norm.scale.as_mut_slice());
+        for b in &mut self.blocks {
+            let w = &mut b.attn.weights;
+            v.push(w.wq.as_mut_slice()); v.push(w.wk.as_mut_slice()); v.push(w.wv.as_mut_slice()); v.push(w.wo.as_mut_slice());
+            let m = &mut b.swiglu.as_mut().expect("llama block").weights;
+            v.push(m.gate.as_mut_slice()); v.push(m.up.as_mut_slice()); v.push(m.down.as_mut_slice());
+            v.push(b.attn_norm_scale.as_mut().expect("llama block").as_mut_slice());
+            v.push(b.mlp_norm_scale.as_mut().expect("llama block").as_mut_slice());
+        }
+        v
+    }
+
+    /// Copy `embed` into a tied LM head after an update.
+    pub fn retie(&mut self) {
+        if self.config.tie_embeddings { self.lm_head = self.embed.clone(); }
     }
 }
 
@@ -1925,5 +2101,42 @@ mod incremental_tests {
         let mut y = x[4 * d..5 * d].to_vec();
         blk.forward_incremental(&mut y, &lm.rope, &lm.lambdas, &mut e, None);
         assert_eq!((e.rows, e.next_pos), (3, 5));
+    }
+}
+
+#[cfg(test)]
+mod weight_grad_tests {
+    use super::*;
+
+    /// Every weight's analytic gradient matches central differences on a
+    /// tiny model (GQA, RoPE and a NoPE layer, tied embeddings).
+    #[test]
+    fn lm_grads_match_finite_differences() {
+        let mut model = tiny_llama_model(11);
+        let toks: Vec<u32> = vec![3, 17, 42, 8, 9, 1, 30, 22, 5];
+        let segs = [Segment { start: 0, len: 5 }, Segment { start: 5, len: 4 }];
+        let rows: Vec<usize> = vec![0, 1, 2, 3, 5, 6, 7];
+        let targets: Vec<u32> = vec![17, 42, 8, 9, 1, 30, 22];
+        let (_, g) = model.lm_grads(&toks, &segs, &rows, &targets);
+        let parts: Vec<Vec<f32>> = g.parts().into_iter().cloned().collect();
+        let loss = |m: &GptModel| m.lm_grads(&toks, &segs, &rows, &targets).0 as f64;
+        let n_parts = parts.len();
+        for pi in 0..n_parts {
+            let len = parts[pi].len();
+            for probe in [0usize, len / 3, len - 1] {
+                let eps = 1e-2f32;
+                let orig = { let p = &mut model.params_mut()[pi]; let o = p[probe]; p[probe] = o + eps; o };
+                model.retie();
+                let lp = loss(&model);
+                model.params_mut()[pi][probe] = orig - eps;
+                model.retie();
+                let lm = loss(&model);
+                model.params_mut()[pi][probe] = orig;
+                model.retie();
+                let fd = (lp - lm) / (2.0 * eps as f64);
+                let an = parts[pi][probe] as f64;
+                assert!((fd - an).abs() < 2e-2 * (fd.abs() + an.abs()) + 2e-4, "part {pi} index {probe}: fd {fd} vs analytic {an}");
+            }
+        }
     }
 }
