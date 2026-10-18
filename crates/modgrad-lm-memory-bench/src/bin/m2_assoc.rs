@@ -61,6 +61,13 @@
 //! worlds = 7168 units; matched sampling: 1792 worlds. Bar: E2's MSE <
 //! sampling-1792's. Prediction: E2 wins (failures are single-distractor
 //! events at this σ), by a factor of a few.
+//!
+//! RESULT M2b (2026-10-18): E2 BEATS SAMPLING: YES — MSE 0.021 vs 0.103
+//! (×10⁻⁴) at equal compute, 5× better. The account "the read fails only
+//! when a single stored row out-votes the queried one" predicts the noisy
+//! models' accuracy better than looking at them. (Sampling numbers differ
+//! from the first run's because the extra sampler shares the RNG stream:
+//! sampling-16 5.72, sampling-912 0.165; E0, E1 are deterministic.)
 
 use modgrad_compute::neuron::SimpleRng;
 

@@ -1,0 +1,7 @@
+M2 associative read, 384 parameters (d 8, 8 keys, 8 values, 4 facts): exact accuracy 100.0000%
+  mechanism: min query–key score margin 3.82 | max value leakage into scores 1.73 | min OV diagonal margin 12.16 | max key-to-logit spread 6.68
+  noise-free estimates: E0 100.0000%, E1 100.0000%
+  σ 0.1: 20 noisy models, accuracy 94.9–100.0% (mean 98.1)
+  MSE (×10⁴): E0 4.939 vs sampling-16 5.719 (64 units) | E1 18.587 vs sampling-912 0.165 (3648 units)
+MECHANISTIC ESTIMATE BEATS SAMPLING: NO
+  M2b: E2 0.021 vs sampling-1792 0.103 (7168 units) → E2 BEATS SAMPLING: YES
