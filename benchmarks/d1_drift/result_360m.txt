@@ -1,0 +1,12 @@
+D1 drift on unrelated text, HuggingFaceTB/SmolLM2-360M layer 22, 32 items × 12 calibration sentences (mean NLL, nats)
+  NONE             4.0559  (+0.0000 vs NONE)
+  NEUTRAL          3.1330  (-0.9229 vs NONE)
+  NOTES            3.3324  (-0.7235 vs NONE)
+  UNTRAINED-KV     4.1075  (+0.0517 vs NONE)
+  TRAINED-KV       3.9816  (-0.0743 vs NONE)
+TRAINED-KV − NOTES +0.6492 | − NEUTRAL +0.8486 → DRIFTS
+D2, after neutral context (CTX = NEUTRAL 3.1330):
+  CTX+NOTES        2.8808  (shift -0.2522)
+  CTX+UNTRAINED-KV 3.1623  (shift +0.0293)
+  CTX+TRAINED-KV   3.1701  (shift +0.0371)
+HARMLESS IN CONTEXT: YES

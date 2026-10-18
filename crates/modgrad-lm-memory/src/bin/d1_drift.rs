@@ -31,6 +31,17 @@
 //! neutral text). Shift = arm − CTX. HARMLESS IN CONTEXT if CTX+TRAINED-KV's
 //! shift ≤ max(0, CTX+NOTES' shift) + 0.05 nats. Prediction: passes on
 //! both models; shifts within ±0.1.
+//!
+//! RESULT (2026-10-18). D1: DRIFTS on both, as its confound predicts (any
+//! text prefix is context): 360M NONE 4.06, NEUTRAL 3.13, NOTES 3.33,
+//! UNTRAINED-KV 4.11, TRAINED-KV 3.98; 3B 6.14 / 2.96 / 3.30 / 4.84 / 5.22.
+//! D2 (the fair test): 360M HARMLESS IN CONTEXT: YES — TRAINED-KV shift
+//! +0.037 (UNTRAINED +0.029; NOTES −0.252). 3B: NO — TRAINED-KV +0.136,
+//! UNTRAINED +0.124 (NOTES −0.265). On 3B the injected prefix costs about
+//! 0.13 nats on unrelated text whether trained or not: a property of the
+//! projected-K/V prefix at this scale, not something training introduced.
+//! The read should carry a gate (attend to memory only when the cue asks),
+//! or the prefix should be dropped when recall returns nothing relevant.
 
 use std::sync::Arc;
 
