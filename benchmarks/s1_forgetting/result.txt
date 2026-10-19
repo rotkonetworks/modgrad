@@ -1,0 +1,31 @@
+S1 sequential forgetting, HuggingFaceTB/SmolLM2-360M f32; site: MLP down, blocks 12..20 (960 × 2560); 4 orders × 64 facts; calibration NLL 3.813
+Main (lr 0.1; mean steps per write 5.9; unwritten recall 11.3):
+   n | EARLY | ALL   | DRIFT
+   1 | 100.0 | 100.0 | -0.024
+   2 | 100.0 | 100.0 | -0.030
+   4 |  81.2 |  81.2 | -0.056
+   8 |  78.1 |  78.1 | -0.072
+  16 |  31.2 |  50.0 | -0.105
+  32 |  15.6 |  36.7 | -0.092
+  64 |  31.2 |  27.7 | -0.063
+  PARAPHRASE at n = 64: 14.5 | Main: FAIL
+Lora (lr 0.3; mean steps per write 5.3; unwritten recall 11.3):
+   n | EARLY | ALL   | DRIFT
+   1 | 100.0 | 100.0 | -0.036
+   2 | 100.0 | 100.0 | -0.031
+   4 |  62.5 |  62.5 | +0.049
+   8 |  56.2 |  56.2 | +0.132
+  16 |  18.8 |  32.8 | +0.596
+  32 |   6.2 |  25.8 | +1.613
+  64 |  18.8 |  17.2 | +1.407
+  PARAPHRASE at n = 64: 17.6 | Lora: FAIL
+Null (lr 0.1; mean steps per write 21.2; unwritten recall 11.3):
+   n | EARLY | ALL   | DRIFT
+   1 | 100.0 | 100.0 | -0.024
+   2 | 100.0 | 100.0 | -0.028
+   4 | 100.0 | 100.0 | -0.036
+   8 | 100.0 | 100.0 | -0.040
+  16 | 100.0 | 100.0 | -0.045
+  32 | 100.0 |  98.4 | -0.046
+  64 | 100.0 |  98.4 | -0.046
+  PARAPHRASE at n = 64: 15.6 | Null: PASS

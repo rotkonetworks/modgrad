@@ -39,6 +39,19 @@
 //!   85, DRIFT +0.04 → pass, narrowly on drift. PARAPHRASE well below the
 //!   prompt it was written with (≈ 30): a written fact is a completion, not
 //!   yet a memory that answers questions.
+//!
+//! RESULT (2026-10-19, 4 orders × 64 facts): NULL PASSES; MAIN and LORA
+//! FAIL. At n = 64 (EARLY / ALL / DRIFT): MAIN 31.2 / 27.7 / −0.063 (lr
+//! 0.1, 5.9 steps per write; early facts gone by n = 16: 31.2); LORA 18.8 /
+//! 17.2 / +1.407 (lr 0.3; one shared rank-8 pathway is overwritten fastest
+//! and wrecks general text, +1.6 nats at n = 32); NULL 100 / 98.4 / −0.046
+//! (lr 0.1, 21.2 steps per write: protecting earlier directions makes each
+//! write slower but nothing is lost). Unwritten recall 11.3 (chance 10).
+//! PARAPHRASE at n = 64: 14.5 / 17.6 / 15.6 — a written fact completes the
+//! sentence it was written as and does not answer a question about it, in
+//! every arm. Predictions: MAIN 30 / 50 / +0.15 (early right, all and drift
+//! wrong sign), LORA 35 / 45 / +0.05 (far worse), NULL 85 / 85 / +0.04
+//! (better: no forgetting at all), PARAPHRASE ≈ 30 (worse: ≈ chance).
 
 use std::time::Instant;
 

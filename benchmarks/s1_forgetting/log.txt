@@ -1,0 +1,17 @@
+LlmWeights (safetensors): loaded 290 tensors, 1308 MB host RAM
+hf_llama: safetensors → f32 in 0.6s
+Main: lr 0.1 (182s)
+Main order 0 done (584s)
+Main order 1 done (1009s)
+Main order 2 done (1435s)
+Main order 3 done (1852s)
+Lora: lr 0.3 (2083s)
+Lora order 0 done (2460s)
+Lora order 1 done (2858s)
+Lora order 2 done (3240s)
+Lora order 3 done (3606s)
+Null: lr 0.1 (3796s)
+Null order 0 done (5187s)
+Null order 1 done (6469s)
+Null order 2 done (7821s)
+Null order 3 done (9084s)
