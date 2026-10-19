@@ -395,3 +395,29 @@ Not adopted: MoE, mHC, DSpark and the RL pipeline: they're about scale and servi
 **R4 (2026-10-19): structure at write time, on real conversation.** Three write-time changes, each behind a trait. *Time* (`TimeResolver`, rule-based English): relative expressions are resolved against the session date when a turn is stored and kept beside the words ("yesterday (7 May 2023)"); on LoCoMo's 320 temporal questions the 3B reader's F1 rises from 20.0 to 30.3 on BM25's top 10 and from 26.7 to 42.3 on the evidence turns (wins:losses 130:21), and token F1 understates it (a correct absolute date scores below the relative gold phrasing). *What, not who* (`Topics` + `TopicIndex`): turns indexed by content words with names removed, and the people a question names as an idf weight instead of a filter, cover the evidence of 55.4% of questions in the top 10 (BM25 49.0, R1's person index 43.0; multi-hop 7 → 13); reranking those candidates with 360M MaxSim lowers it (51.5). *Bounded judge* (`with_judge_bound(10)`): 102,560 judge comparisons on LoCoMo instead of 1.7M, and on held-out E8 identical results at k = 10 and k = 1; but picking the top 10 still costs 1.7M cheap similarity evaluations, so candidates should come from the topic index next.
 
 **R2 (2026-10-19): fusion beats keywords.** On LoCoMo, MaxSim keys from SmolLM3-3B's states alone cover the evidence of 48.0% of questions in the top 10 (BM25 49.0, 360M keys 43.3); reciprocal-rank fusion of the two, 54.3; adding each fused hit's next turn (the answer often follows the mention), 57.5 (@25: 66.2), at the cost of multi-hop (10.3 → 6.7). The 3B reader's F1 on that top 10: 26.4 vs BM25's 22.9. R4's topic index (55.4) and this fusion are independent and should stack.
+
+## 15. The learned stage: memory as a change of weights (2026-10-19)
+Tommi's decision. The symbolic route (moments stored and read back into a frozen model, §12–§14) was the first stage of "symbolic structure first, learned stages later". It is done well enough to be the scaffold. Memory proper is meant to be a network whose weights change with experience, so that the changed network *is* the memory. (The J/W/R experiments above cite "§15"; they belong to the §14 log, and their results stand.)
+
+**What stays.** The symbolic index (who, when, which value is current) stays as the reference the learned memory must match. J2's felt test (F1–F4) stays as the acceptance test, with one item added: "when did I learn this", since consolidation into weights tends to turn episodes into facts ("I know X") and lose when and where. W1, R3 and D6 run to completion.
+
+**What has already failed, so it isn't repeated.**
+- §10.5 `ctmlm_toy`: CTM slots rewritten every chunk did not learn variable-delay recall.
+- §13 M1: in-context toys plateaued at ≈ 42%.
+- E9/E10: a one-layer read over stored states carries a salient label, not a specific value.
+- Outside this repo, nanoctm (Qwen2.5-0.5B + CTM): facts were recalled after `compact_memory`, but sequential compacts all wrote to the same 2–3 directions of a rank-65 c_proj. Its plastic A/B pathway was zero-norm (both factors initialised at zero, so neither got a gradient), and writes landed in the main weights.
+
+The common failure is overwrite: in slots, in activations, then in weights.
+
+**S1 first, everything else after.** S1 tests sequential forgetting (pre-registered in `s1_forgetting.rs`). Write facts one after another into a plastic pathway, then measure how well the early facts are still recalled after N later ones, and what the writes cost the model elsewhere (NLL drift). Arms:
+- naive writes to the main weights (the nanoctm failure);
+- a persistent LoRA pathway;
+- a plastic matrix whose writes are projected away from earlier writes' input directions (null-space).
+
+The in-tree gated-delta memory (`modgrad-memory::gated_delta`) is a CTM-substrate module whose state resets per sequence. Wiring and persisting it into the LM is its own step and is not assumed here. Until one arm passes S1, architecture choices are open. After an arm passes, F1–F4 run on it with no replay and no stored moments in context.
+
+**Open decision (Tommi's): continuous or night-only weight change?** §9's invariant ("weights change only at night", `Day: &Weights`, `Night: &mut Weights`) forbids a weight that changes with every experience. My proposal is two tiers, with one writer and one clock per tier.
+- **Fast plastic tier.** Small, keyed, episodic. Day holds `&mut FastWeights` and writes with every experience, with when/where in the write's key. It is bounded (decays or is evicted) and versioned like episodes.
+- **Slow tier.** The LoRA/semantic weights of §9.1, which only Night writes, consolidating from the fast tier and the episode log; the fast tier is then cleared or decayed.
+
+The borrow checker still enforces the core of §9 (one writer per weight set, no overlap between a writer and its consolidator). Its letter, "only at night", becomes "slow weights only at night". This overrides §9 for the fast tier and needs his OK. S1 doesn't depend on the answer: it measures whether any plastic tier survives sequential writes at all.
