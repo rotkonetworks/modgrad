@@ -1,0 +1,11 @@
+hf_llama: safetensors → bf16 (streamed) in 0.4s
+conversation 0: 419 turns, 139 questions, ingest 308s, judge comparisons so far 7630
+conversation 1: 369 turns, 81 questions, ingest 225s, judge comparisons so far 14551
+conversation 2: 663 turns, 144 questions, ingest 645s, judge comparisons so far 26029
+conversation 3: 629 turns, 188 questions, ingest 431s, judge comparisons so far 36854
+conversation 4: 680 turns, 164 questions, ingest 454s, judge comparisons so far 48853
+conversation 5: 675 turns, 116 questions, ingest 411s, judge comparisons so far 60465
+conversation 6: 689 turns, 137 questions, ingest 481s, judge comparisons so far 71686
+conversation 7: 681 turns, 181 questions, ingest 383s, judge comparisons so far 81882
+conversation 8: 509 turns, 143 questions, ingest 406s, judge comparisons so far 90598
+conversation 9: 568 turns, 150 questions, ingest 566s, judge comparisons so far 102560

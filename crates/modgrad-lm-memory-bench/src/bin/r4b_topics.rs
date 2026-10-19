@@ -35,6 +35,25 @@
 //!   First bar NO, second YES. Judge: ≈ 10 per entity per turn, ≈ 1.2 × 10⁵
 //!   comparisons in all (≈ 15× fewer), linear in turns rather than
 //!   quadratic.
+//!
+//! RESULT (2026-10-19, CPU): EVENT INDEX BEATS KEYWORDS: YES; BEATS THE
+//! PERSON INDEX: YES. The reference arms reproduce R1 exactly (BM25 49.0,
+//! LATE 43.3, INDEX→LATE 43.0). Coverage@10 (multi-hop / temporal /
+//! single-hop / all): TOPIC 12.1 / 61.2 / 62.3 / 52.3; TOPIC+ENT 12.8 /
+//! 68.4 / 64.7 / 55.4 (+6.4 over BM25, +12.4 over INDEX→LATE); →LATE 51.5;
+//! ⊕LATE 54.5. @25: TOPIC+ENT 64.4, ⊕LATE 65.5 (BM25 57.2). The
+//! predictions were too pessimistic: content keys alone already beat BM25
+//! (52.3 vs predicted 47), and the entity weight adds 3 more (mostly
+//! temporal, 61 → 68); multi-hop coverage nearly doubles (7 → 13). As
+//! predicted, a LATE rerank inside the topic candidates loses (51.5) and
+//! fusing with LATE doesn't help at @10. Caveat: the stop list (function
+//! words plus chat filler such as "awesome") was written knowing
+//! LoCoMo's register. Judge: 102,560 comparisons with the bound (16.7×
+//! fewer than 1,712,400; ≈ 17 per turn, linear in turns), but picking the
+//! top 10 took 1,693,925 cheap similarity evaluations, so the ranking step
+//! is still quadratic; ingest ran 4–9 minutes per conversation on the
+//! shared CPU. Next: draw the judge's candidates from the topic index (the
+//! same fact shares content keys) instead of ranking every earlier episode.
 
 use std::cell::Cell;
 use std::collections::HashMap;

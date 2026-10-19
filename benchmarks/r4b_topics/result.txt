@@ -1,0 +1,19 @@
+R4b LoCoMo, agent keys SmolLM2-360M, LexicalMentions + ContentWords topics, update judge bounded to top 10 per entity
+update judge comparisons: 102560 bounded (measured), R1's unbounded count 1712400; similarity evaluations to pick the top 10: 1693925
+coverage (all evidence in top-k), multi-hop / temporal / single-hop / all:
+  BM25            @10    7.1  57.8  59.7 |  49.0
+  BM25            @25   12.4  65.0  69.2 |  57.2
+  LATE            @10    6.0  56.9  50.7 |  43.3
+  LATE            @25   10.3  65.3  59.8 |  51.4
+  INDEX→LATE      @10    6.0  58.1  49.6 |  43.0
+  INDEX→LATE      @25   11.0  65.6  57.6 |  50.2
+  TOPIC           @10   12.1  61.2  62.3 |  52.3
+  TOPIC           @25   22.0  69.1  73.7 |  62.6
+  TOPIC+ENT       @10   12.8  68.4  64.7 |  55.4
+  TOPIC+ENT       @25   22.7  73.8  74.8 |  64.4
+  TOPIC+ENT→LATE  @10   10.6  62.8  60.9 |  51.5
+  TOPIC+ENT→LATE  @25   20.2  74.4  73.4 |  63.2
+  TOPIC+ENT⊕LATE  @10   12.1  66.2  64.2 |  54.5
+  TOPIC+ENT⊕LATE  @25   20.2  75.3  76.9 |  65.5
+TOPIC+ENT @10 55.4 vs BM25 49.0 → EVENT INDEX BEATS KEYWORDS: YES
+TOPIC+ENT @10 55.4 vs INDEX→LATE 43.0 → BEATS THE PERSON INDEX: YES
