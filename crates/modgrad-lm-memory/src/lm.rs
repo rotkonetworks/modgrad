@@ -499,7 +499,7 @@ mod overlay_tests {
             assert_ne!(got, base.score(&prompt, &conts, &inp), "the overlay must change the scores");
             assert_eq!(got, mutated.score_packed(&prompt, &conts, &inp));
             let max = got.iter().zip(mutated.score(&prompt, &conts, &inp)).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-            assert!(max < 1e-4, "max |Δscore| {max}");
+            assert!(max < 1e-5, "max |Δscore| {max}");
         }
     }
 
