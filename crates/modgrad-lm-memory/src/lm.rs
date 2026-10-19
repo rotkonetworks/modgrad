@@ -2,6 +2,7 @@
 
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_transformer::model::GptModel;
+use modgrad_transformer::overlay::WeightOverlay;
 use modgrad_transformer::seq::{KvCapture, LayerCache, MemKv, MemPrefix, Segment};
 
 /// A layer without positional encoding: the only kind of layer stored keys
@@ -75,6 +76,9 @@ pub struct LmInputs {
     /// learned gate, `kv_read::KvGate`); layers not listed get none.
     /// Scoring only.
     pub kv_layer_bias: Vec<(usize, f32)>,
+    /// Additive ΔW on block projections (the plastic tier). Seq path only:
+    /// scoring and taps; generation asserts it absent.
+    pub overlay: Option<std::sync::Arc<WeightOverlay>>,
 }
 
 pub struct FrozenLm {
@@ -98,21 +102,22 @@ impl FrozenLm {
     fn run(&self, h: &mut [f32], segs: &[Segment], last: usize, inputs: &LmInputs,
            capture_at: &[NopeLayer], captured: &mut Vec<LayerKv>, tap: &mut dyn FnMut(usize, &mut [f32])) {
         let kvd = self.kv_dim();
+        let ov = inputs.overlay.as_deref();
         for (i, blk) in self.model.blocks.iter().enumerate().take(last + 1) {
             let mem = inputs.kv.iter().find(|m| m.layer == i)
                 .map(|m| { debug_assert_eq!(m.keys.len(), m.rows * kvd); MemKv { keys: &m.keys, values: &m.values, n: m.rows } });
             let prefix = inputs.kv_prefix.as_ref().and_then(|p| p.iter().find(|(l, _, _)| *l == i));
             if let Some((_, k, v)) = prefix.filter(|(_, k, _)| !k.is_empty()) {
                 assert!(mem.is_none() && !capture_at.iter().any(|c| c.index() == i), "kv prefix and NoPE memory/capture on one layer");
-                blk.forward_seq_prefix(h, segs, &self.model.rope, &self.model.lambdas,
+                blk.forward_seq_prefix_overlaid(h, segs, &self.model.rope, &self.model.lambdas,
                     MemPrefix { keys: k, values: v, n: k.len() / kvd,
-                        bias: inputs.kv_bias + inputs.kv_layer_bias.iter().find(|(l, _)| *l == i).map_or(0.0, |x| x.1) }, None);
+                        bias: inputs.kv_bias + inputs.kv_layer_bias.iter().find(|(l, _)| *l == i).map_or(0.0, |x| x.1) }, ov, None);
             } else if capture_at.iter().any(|c| c.index() == i) {
                 let mut cap = KvCapture::default();
-                blk.forward_seq_mem(h, segs, &self.model.rope, &self.model.lambdas, mem, Some(&mut cap), None);
+                blk.forward_seq_mem_overlaid(h, segs, &self.model.rope, &self.model.lambdas, mem, Some(&mut cap), ov, None);
                 captured.push(LayerKv { layer: i, keys: cap.keys, values: cap.values, rows: cap.rows });
             } else {
-                blk.forward_seq_mem(h, segs, &self.model.rope, &self.model.lambdas, mem, None, None);
+                blk.forward_seq_mem_overlaid(h, segs, &self.model.rope, &self.model.lambdas, mem, None, ov, None);
             }
             if let Some(ep) = inputs.episodic.as_ref().filter(|ep| ep.layer == i) { ep.apply(h); }
             if let Some(ad) = inputs.adapter.as_ref().filter(|ad| ad.0.layer == i) {
@@ -191,6 +196,7 @@ impl FrozenLm {
     pub fn generate(&self, prompt: &[u32], inputs: &LmInputs, max_new: usize, stop: &[u32]) -> String {
         assert!(inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none(), "residual reinstatement is not wired into generate yet");
         assert!(inputs.kv_bias == 0.0 && inputs.kv_layer_bias.is_empty(), "kv_bias is not wired into generate yet");
+        assert!(inputs.overlay.is_none(), "overlay is not wired into generate yet");
         let d = self.model.config.model_dim.get();
         let vocab = self.model.config.vocab_size.get();
         let mut caches: Vec<LayerCache> = match &inputs.kv_prefix {
@@ -225,6 +231,7 @@ impl FrozenLm {
     pub fn generate_sampled(&self, prompt: &[u32], inputs: &LmInputs, max_new: usize, stop: &[u32], temp: f32, top_p: f32, seed: u64) -> String {
         assert!(inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none(), "residual reinstatement is not wired into generate yet");
         assert!(inputs.kv_bias == 0.0 && inputs.kv_layer_bias.is_empty(), "kv_bias is not wired into generate yet");
+        assert!(inputs.overlay.is_none(), "overlay is not wired into generate yet");
         let d = self.model.config.model_dim.get();
         let mut rng = modgrad_compute::neuron::SimpleRng::new(seed);
         let mut caches: Vec<LayerCache> = match &inputs.kv_prefix {
@@ -333,7 +340,7 @@ impl FrozenLm {
     /// ([`score_shared`](Self::score_shared)); otherwise all candidates run
     /// in one packed pass, each with its own copy of the prefix.
     pub fn score(&self, prompt: &[u32], continuations: &[Vec<u32>], inputs: &LmInputs) -> Vec<f32> {
-        let plain = inputs.kv.is_empty() && inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none() && inputs.kv_prefix.is_none();
+        let plain = inputs.kv.is_empty() && inputs.steer.is_empty() && inputs.episodic.is_none() && inputs.adapter.is_none() && inputs.kv_prefix.is_none() && inputs.overlay.is_none();
         // Measured (benchmarks/prefix_reuse): reuse is 7% faster on SmolLM3-3B
         // but 13% slower on SmolLM2-360M at E8's ~50-token prefixes, where the
         // packed pass parallelises better than per-candidate continuations.
@@ -423,6 +430,87 @@ pub fn score_shared(model: &GptModel, shared: &[u32], continuations: &[Vec<u32>]
     }).collect()
 }
 
+/// The tiny model with a word-level tokenizer, for tests that feed token
+/// ids directly (the tokenizer only completes the type).
+#[cfg(test)]
+pub(crate) fn tiny_lm(seed: u64) -> FrozenLm {
+    let model = modgrad_transformer::seq::tiny_llama_model(seed);
+    let json = r#"{"version":"1.0","truncation":null,"padding":null,"added_tokens":[],"normalizer":null,
+        "pre_tokenizer":{"type":"Whitespace"},"post_processor":null,"decoder":null,
+        "model":{"type":"WordLevel","vocab":{"[UNK]":0,"a":1,"b":2},"unk_token":"[UNK]"}}"#;
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let path = std::env::temp_dir().join(format!("tiny_lm_tok_{}_{n}.json", std::process::id()));
+    std::fs::write(&path, json).unwrap();
+    let tok = HfTokenizer::from_file(path.to_str().unwrap()).unwrap();
+    FrozenLm { model, tok, name: "tiny".into() }
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+    use modgrad_transformer::dims::{HeadDim, SeqLen};
+    use modgrad_transformer::overlay::Proj;
+    use modgrad_transformer::rope::RotaryEmbedding;
+    use std::sync::Arc;
+
+    /// The tiny model with room for a prefix long enough that `score`
+    /// would take the shared-prefix (incremental) path.
+    fn long_lm() -> FrozenLm {
+        let mut lm = tiny_lm(5);
+        lm.model.config.max_seq_len = SeqLen::new(320);
+        lm.model.rope = RotaryEmbedding::new(HeadDim::new(8), SeqLen::new(320), lm.model.config.rope_base);
+        lm
+    }
+
+    fn random(m: &GptModel) -> WeightOverlay {
+        let mut o = WeightOverlay::zeros(m, &[(0, Proj::Down), (1, Proj::Wq), (1, Proj::Gate), (2, Proj::Wv), (2, Proj::Up)]);
+        let mut s = 9u64;
+        for e in &mut o.entries {
+            for x in &mut e.delta {
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                *x = ((s >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 0.1;
+            }
+        }
+        o
+    }
+
+    /// `score` with an overlay is `score` of the model with ΔW written in
+    /// place, on the packed path, with a K/V prefix, and with a text prefix
+    /// long enough that the overlay-free call would reuse it incrementally.
+    #[test]
+    fn score_with_overlay_equals_weights_mutated_in_place() {
+        let base = long_lm();
+        let ov = Arc::new(random(&base.model));
+        let mut mutated = long_lm();
+        ov.add_into(&mut mutated.model);
+        let prompt = [3u32, 17, 42, 8];
+        let conts = vec![vec![4u32], vec![11, 30], vec![2, 7, 40]];
+        let kvd = base.kv_dim();
+        let kv_prefix = Arc::new(vec![(1, (0..2 * kvd).map(|i| (i as f32 * 0.37).sin()).collect(), (0..2 * kvd).map(|i| (i as f32 * 0.11).cos()).collect())]);
+        let long: Vec<u32> = (0..260).map(|i| (i * 7 % 50) as u32).collect();
+        let arms = [
+            LmInputs::default(),
+            LmInputs { kv_prefix: Some(kv_prefix), kv_bias: 0.5, ..Default::default() },
+            LmInputs { prefix: long, ..Default::default() },
+        ];
+        for inp in arms {
+            let got = base.score(&prompt, &conts, &LmInputs { overlay: Some(ov.clone()), ..inp.clone() });
+            assert_ne!(got, base.score(&prompt, &conts, &inp), "the overlay must change the scores");
+            assert_eq!(got, mutated.score_packed(&prompt, &conts, &inp));
+            let max = got.iter().zip(mutated.score(&prompt, &conts, &inp)).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            assert!(max < 1e-4, "max |Δscore| {max}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "overlay is not wired into generate")]
+    fn generate_refuses_an_overlay() {
+        let lm = tiny_lm(5);
+        let ov = Arc::new(random(&lm.model));
+        lm.generate(&[3, 17, 42], &LmInputs { overlay: Some(ov), ..Default::default() }, 4, &[]);
+    }
+}
 
 #[cfg(test)]
 mod prefix_reuse_tests {

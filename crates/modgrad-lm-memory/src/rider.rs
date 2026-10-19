@@ -120,22 +120,8 @@ impl<'a, M: WorkingMemory> Rider<'a, M> {
 mod tests {
     use super::*;
     use modgrad_ctm::cmm::{CtmCoreConfig, NoMemory};
-    use modgrad_transformer::seq::tiny_llama_model;
 
-    /// The tiny model with a word-level tokenizer; these tests feed token
-    /// ids directly, the tokenizer only completes the type.
-    fn tiny_lm() -> FrozenLm {
-        let model = tiny_llama_model(7);
-        let json = r#"{"version":"1.0","truncation":null,"padding":null,"added_tokens":[],"normalizer":null,
-            "pre_tokenizer":{"type":"Whitespace"},"post_processor":null,"decoder":null,
-            "model":{"type":"WordLevel","vocab":{"[UNK]":0,"a":1,"b":2},"unk_token":"[UNK]"}}"#;
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let path = std::env::temp_dir().join(format!("rider_tok_{}_{n}.json", std::process::id()));
-        std::fs::write(&path, json).unwrap();
-        let tok = modgrad_io::tokenizer::HfTokenizer::from_file(path.to_str().unwrap()).unwrap();
-        FrozenLm { model, tok, name: "tiny".into() }
-    }
+    fn tiny_lm() -> FrozenLm { crate::lm::tiny_lm(7) }
 
     fn cfg(d_lm: usize) -> BrainConfig {
         BrainConfig {
