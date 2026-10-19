@@ -53,9 +53,10 @@ pub struct StaleEncoder { pub expected: EncoderId, pub got: EncoderId }
 pub struct Cue { pub tokens: Vec<u32>, pub layer: usize }
 
 /// A recalled state (`[d]`), for `Reset::Seeded` facets of the CMM bank.
-/// `enc` is the tier's encoder at the cue's layer; `version` the tier's.
+/// `enc` is the tier's encoder at the cue's layer; the state is a function
+/// of both weight sets, so it carries both versions.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Seed { pub enc: EncoderId, pub version: u64, pub v: Vec<f32> }
+pub struct Seed { pub enc: EncoderId, pub tier_version: u64, pub model_version: u64, pub v: Vec<f32> }
 
 /// What Night takes from the tier: the overlay as it stood and the stamps
 /// of the experiences in it. The tier is left empty.
@@ -70,13 +71,14 @@ pub trait PlasticTier {
     /// Day only (through [`Day`]).
     fn write(&mut self, exp: &Experience, ctx: &WriteCtx<'_>) -> Result<Receipt, StaleEncoder>;
     /// A function of the weights only: the overlaid forward on the cue.
-    fn recall(&self, slow: &GptModel, cue: &Cue) -> Seed {
-        let d = slow.config.model_dim.get();
+    fn recall(&self, slow: &SlowWeights, cue: &Cue) -> Seed {
+        let m = &slow.model;
+        let d = m.config.model_dim.get();
         let n = cue.tokens.len();
-        let mut h = slow.embed_seq(&cue.tokens);
-        slow.forward_blocks_seq_overlaid(&mut h, &[Segment { start: 0, len: n }], 0..cue.layer + 1, Some(self.overlay()));
+        let mut h = m.embed_seq(&cue.tokens);
+        m.forward_blocks_seq_overlaid(&mut h, &[Segment { start: 0, len: n }], 0..cue.layer + 1, Some(self.overlay()));
         let enc = EncoderId { layer: cue.layer as u16, ..self.encoder_id().clone() };
-        Seed { enc, version: self.version(), v: h[(n - 1) * d..].to_vec() }
+        Seed { enc, tier_version: self.version(), model_version: slow.version(), v: h[(n - 1) * d..].to_vec() }
     }
     /// Night only (through [`Night`]).
     fn drain_for_night(&mut self) -> Consolidation;
@@ -318,8 +320,14 @@ fn orthonormalise(vs: &mut [Vec<f32>], against: &[&[f32]]) {
 
 // ─── Day and Night ──────────────────────────────────────────
 
-/// The weights only Night writes.
-pub struct SlowWeights { pub model: GptModel }
+/// The weights only Night writes, and how many times Night has written them.
+pub struct SlowWeights { pub model: GptModel, version: u64 }
+
+impl SlowWeights {
+    pub fn new(model: GptModel) -> Self { SlowWeights { model, version: 0 } }
+    /// Bumped by every [`Night::consolidate`].
+    pub fn version(&self) -> u64 { self.version }
+}
 
 /// The day clock: writes the plastic tier, reads the slow weights. While a
 /// `Day` lives, nothing else can write either; a [`Night`] cannot start.
@@ -339,7 +347,7 @@ impl<'a, T: PlasticTier> Day<'a, T> {
     pub fn write(&mut self, exp: &Experience, opts: WriteOpts) -> Result<Receipt, StaleEncoder> {
         self.fast.write(exp, &WriteCtx { slow: &self.slow.model, opts })
     }
-    pub fn recall(&self, cue: &Cue) -> Seed { self.fast.recall(&self.slow.model, cue) }
+    pub fn recall(&self, cue: &Cue) -> Seed { self.fast.recall(self.slow, cue) }
     pub fn fast(&self) -> &T { self.fast }
     pub fn slow(&self) -> &SlowWeights { self.slow }
 }
@@ -354,6 +362,7 @@ impl<'a, T: PlasticTier> Night<'a, T> {
     pub fn consolidate(self) -> Consolidation {
         let c = self.fast.drain_for_night();
         c.overlay.add_into(&mut self.slow.model);
+        self.slow.version += 1;
         c
     }
 }
@@ -400,7 +409,7 @@ mod tests {
     }
 
     fn writes_and_leaves_slow_untouched<T: PlasticTier>(mut t: T) -> T {
-        let slow = SlowWeights { model: tiny_llama_model(4) };
+        let slow = SlowWeights::new(tiny_llama_model(4));
         let before = slow.model.forward_seq_logits(&[3, 17, 42, 8, 9]);
         let r = Day::new(&mut t, &slow).write(&exp(&[3, 17, 42, 8, 9]), opts(1)).unwrap();
         assert!(r.steps > 0 && r.loss < 0.05, "{r:?}");
@@ -422,7 +431,7 @@ mod tests {
 
     #[test]
     fn stale_encoder_is_refused() {
-        let slow = SlowWeights { model: tiny_llama_model(4) };
+        let slow = SlowWeights::new(tiny_llama_model(4));
         let mut t = FullDelta::new(&slow.model, &sites(), enc());
         let mut e = exp(&[3, 17, 42, 8, 9]);
         e.enc.version = 2;
@@ -435,7 +444,7 @@ mod tests {
     /// with ΔW written in, and it moves when a write does.
     #[test]
     fn recall_is_a_function_of_the_weights() {
-        let slow = SlowWeights { model: tiny_llama_model(4) };
+        let slow = SlowWeights::new(tiny_llama_model(4));
         let mut t = FullDelta::new(&slow.model, &sites(), enc());
         let cue = Cue { tokens: vec![3, 17, 42], layer: 2 };
         let s0 = Day::new(&mut t, &slow).recall(&cue);
@@ -446,14 +455,14 @@ mod tests {
         let mut mutated = tiny_llama_model(4);
         t.overlay().add_into(&mut mutated);
         assert_eq!(s2.v, hidden(&mutated, &cue.tokens, 2));
-        assert_eq!((s2.version, s2.enc.layer), (1, 2));
+        assert_eq!((s2.tier_version, s2.model_version, s2.enc.layer), (1, 0, 2));
     }
 
     /// The second write moves ΔW only off the first write's protected input
     /// directions: (ΔW₂ − ΔW₁) Qᵀ ≈ 0 at every site.
     #[test]
     fn null_space_protects_earlier_writes() {
-        let slow = SlowWeights { model: tiny_llama_model(4) };
+        let slow = SlowWeights::new(tiny_llama_model(4));
         let mut t = NullSpace::new(FullDelta::new(&slow.model, &sites(), enc()));
         Day::new(&mut t, &slow).write(&exp(&[3, 17, 42, 8, 9]), opts(1)).unwrap();
         let first = t.overlay().clone();
@@ -476,13 +485,15 @@ mod tests {
     /// the overlaid model before, and the tier is empty.
     #[test]
     fn night_consolidates_and_empties() {
-        let mut slow = SlowWeights { model: tiny_llama_model(4) };
+        let mut slow = SlowWeights::new(tiny_llama_model(4));
         let mut t = LoraWrite::new(&slow.model, &sites(), enc(), 4, 1);
         Day::new(&mut t, &slow).write(&exp(&[3, 17, 42, 8, 9]), opts(1)).unwrap();
         let probe = [5u32, 30, 22, 1];
         let before = logits(&slow.model, &probe, Some(t.overlay()));
         let c = Night::new(&mut t, &mut slow).consolidate();
-        assert_eq!((c.stamps.len(), c.version, t.version()), (1, 2, 2));
+        assert_eq!((c.stamps.len(), c.version, t.version(), slow.version()), (1, 2, 2, 1));
+        let s = Day::new(&mut t, &slow).recall(&Cue { tokens: probe.to_vec(), layer: 2 });
+        assert_eq!((s.tier_version, s.model_version), (2, 1));
         assert!(t.overlay().entries.iter().all(|e| e.delta.iter().all(|&x| x == 0.0)));
         let after = logits(&slow.model, &probe, Some(t.overlay()));
         assert!(before.iter().zip(&after).all(|(a, b)| (a - b).abs() < 1e-5));
