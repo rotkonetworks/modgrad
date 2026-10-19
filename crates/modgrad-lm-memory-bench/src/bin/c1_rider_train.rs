@@ -7,7 +7,7 @@
 //! asked (D6). The gradient reaches the slots through the frozen upper
 //! blocks (`kv_student_row_grads`) and the brain through its tape.
 //!   cargo run --release -p modgrad-lm-memory-bench --bin c1_rider_train
-//!   C1_STEPS (400), C1_SEED (0), C1_POINTER (1), C1_GATE (-2), C1_NOEVAL=1 (timing smoke)
+//!   C1_STEPS (400), C1_SEED (0), C1_POINTER (1), C1_GATE (-2), C1_TEMP (0.1), C1_NOEVAL=1 (timing smoke)
 //!
 //! PRE-REGISTERED (written 2026-10-19, before the first run):
 //! - SmolLM2-360M bf16, block 22, chunk 32, 4 ticks, 8 slots, CTM + CMM
@@ -25,6 +25,10 @@
 //! - Logged from step 0 (the pilot's two failure modes): the mean gate on
 //!   chunks, and the pointer attention entropy (÷ ln c; 1 = uniform).
 //! - SMALL WIN if RIDER − SHUF ≥ 5 points overall.
+//! - AMENDED before any run (2026-10-19, after C0: blends of more than a
+//!   few rows are read poorly): pointer temperature 0.1, so each slot starts
+//!   near one row; entropy then starts low and the log watches it not
+//!   collapse to a fixed row.
 //! - Predictions: RIDER ≈ NONE + 8; SHUF ≈ NONE + 2; gate moves away from
 //!   σ(−2) on fact chunks; entropy falls from ≈ 0.99 to ≈ 0.8.
 
@@ -75,6 +79,7 @@ fn main() {
     let env = |k: &str, v: i64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
     let (steps, seed) = (env("C1_STEPS", 400) as usize, env("C1_SEED", 0) as u64);
     let (pointer, gate) = (env("C1_POINTER", 1) == 1, env("C1_GATE", -2) as f32);
+    let temp = std::env::var("C1_TEMP").ok().and_then(|s| s.parse().ok()).unwrap_or(0.1f32);
     let name = "HuggingFaceTB/SmolLM2-360M";
     let snap = hf_cache_snapshot(name).expect("snapshot");
     let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
@@ -85,7 +90,7 @@ fn main() {
     let read = MomentKvRead::from_model(&lm.model, LAYER);
     let brain = BrainConfig {
         d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: 8, pairs_per_slot: 16, slot_rank: 16,
-        persist: true, gate_bias: gate, pointer, ptr_dim: 32,
+        persist: true, gate_bias: gate, pointer, ptr_dim: 32, ptr_temp: temp,
         core: CtmCoreConfig { d_in: 64, d: 128, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
     };
     let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
@@ -93,7 +98,7 @@ fn main() {
     let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
     let out = format!("benchmarks/c1_rider_train/{}seed{seed}", if pointer { "" } else { "free_" });
     let _ = std::fs::create_dir_all(&out);
-    println!("C1 rider training, {name}; pointer {pointer}, gate bias {gate}, {steps} steps, seed {seed}");
+    println!("C1 rider training, {name}; pointer {pointer} (temperature {temp}), gate bias {gate}, {steps} steps, seed {seed}");
 
     // Percepts of a timeline (frozen side, cached): per chunk the block-22 rows.
     let mut cache: HashMap<usize, Vec<Vec<f32>>> = HashMap::new();

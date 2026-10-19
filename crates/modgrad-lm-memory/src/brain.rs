@@ -61,6 +61,11 @@ pub struct BrainConfig {
     pub pointer: bool,
     #[serde(default)]
     pub ptr_dim: usize,
+    /// Pointer temperature: scores are divided by it. Small (0.1) starts
+    /// each slot near one row, the only blends the LM reads well (C0);
+    /// 0 means 1.
+    #[serde(default)]
+    pub ptr_temp: f32,
     /// The thinking block. `core.d_in` is the perceive output width;
     /// `core.d` must be divisible by `slots`. Its own sync readout
     /// (`n_sync`, `out_dims`) is unused here: keep them minimal.
@@ -237,7 +242,8 @@ impl<M: WorkingMemory> Brain<M> {
             let q = o.reshape(&q, batch * m, dp);
             let kp = o.linear(&tok, &p[kw.0], None);
             let sc = o.bmm(&q, &kp, batch, m, dp, c, true);
-            let sc = o.scalar_mul(&sc, 1.0 / (dp as f32).sqrt());
+            let temp = if self.cfg.ptr_temp > 0.0 { self.cfg.ptr_temp } else { 1.0 };
+            let sc = o.scalar_mul(&sc, 1.0 / ((dp as f32).sqrt() * temp));
             let att = o.softmax_rows(&sc);
             let blend = o.bmm(&att, percept, batch, m, c, self.cfg.d_lm, false);
             ptr_att = Some(att);
@@ -300,7 +306,7 @@ pub(crate) mod tests {
 
     pub(crate) fn small_cfg(d_lm: usize) -> BrainConfig {
         BrainConfig {
-            d_lm, heads: 2, d_head: 3, n_action: 6, slots: 2, pairs_per_slot: 4, slot_rank: 3, persist: false, gate_bias: 0.0, pointer: false, ptr_dim: 0,
+            d_lm, heads: 2, d_head: 3, n_action: 6, slots: 2, pairs_per_slot: 4, slot_rank: 3, persist: false, gate_bias: 0.0, pointer: false, ptr_dim: 0, ptr_temp: 0.0,
             core: CtmCoreConfig { d_in: 5, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 2, out_dims: 1 },
         }
     }

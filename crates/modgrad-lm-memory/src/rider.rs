@@ -140,7 +140,7 @@ mod tests {
     fn cfg(d_lm: usize) -> BrainConfig {
         BrainConfig {
             d_lm, heads: 2, d_head: 4, n_action: 8, slots: 2, pairs_per_slot: 4, slot_rank: 3,
-            persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 4,
+            persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 4, ptr_temp: 0.0,
             core: CtmCoreConfig { d_in: 6, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 2, out_dims: 1 },
         }
     }

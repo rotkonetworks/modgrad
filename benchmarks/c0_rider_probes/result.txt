@@ -1,0 +1,9 @@
+C0 rider probes, HuggingFaceTB/SmolLM2-360M, moments after block 22; E8 dev worlds 0–7, cue-only context, 4-way
+arm       |  Current Previous     When    Where    Alias     Lure | all
+NONE      |     41.7     18.8     22.9     22.9     15.6     18.8 |  24.2
+ROWS      |    100.0    100.0     97.9    100.0     96.9     96.9 |  98.8
+MEAN      |     29.2     45.8     33.3     62.5     50.0     50.0 |  44.5
+SEG8      |     77.1     83.3     35.4     72.9     56.2     90.6 |  68.8
+RETRIEVE  |     37.5     14.6     29.2     33.3     37.5     50.0 |  32.4
+RIDER     |     12.5     27.1     25.0     35.4     31.2     21.9 |  25.4
+BLENDS READABLE: NO (SEG8 68.8 vs ROWS 98.8 − 15)

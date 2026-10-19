@@ -40,7 +40,7 @@ fn main() {
     let cfg = RiderConfig { layer: env("CTM_CHAT_LAYER", 22), chunk: env("CTM_CHAT_CHUNK", 32), ticks: env("CTM_CHAT_TICKS", 4) };
     let brain = BrainConfig {
         d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: 8, pairs_per_slot: 16, slot_rank: 16,
-        persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 32,
+        persist: true, gate_bias: -2.0, pointer: true, ptr_dim: 32, ptr_temp: 0.1,
         core: CtmCoreConfig { d_in: 64, d: 128, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
     };
     let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };

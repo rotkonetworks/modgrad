@@ -21,6 +21,14 @@
 //!   must be sharpened before training (fewer rows per slot, a temperature).
 //! - Predictions: ROWS ≈ 99 (E11), MEAN ≈ 40, SEG8 ≈ 70 (below the bar),
 //!   RETRIEVE ≈ 45 (too many rows of other days), RIDER ≈ NONE ≈ 30.
+//!
+//! RESULT (2026-10-19): BLENDS READABLE: NO. All (4-way): NONE 24.2, ROWS
+//! 98.8, MEAN 44.5, SEG8 68.8, RETRIEVE 32.4, RIDER (untrained) 25.4. A
+//! slot is read well only when it is close to a real state: one mean
+//! carries a little (Where 62.5), 8 segment means more (Lure 90.6, When
+//! 35.4), the answer turn's own rows everything. Every row of the world at
+//! once is near chance (other days' rows outvote). So the pointer must
+//! start sharp (near one row per slot) before training, not near uniform.
 
 use std::sync::Arc;
 
@@ -56,7 +64,7 @@ fn main() {
     };
     let brain = BrainConfig {
         d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: 8, pairs_per_slot: 16, slot_rank: 16,
-        persist: true, gate_bias: -2.0, pointer: true, ptr_dim: 32,
+        persist: true, gate_bias: -2.0, pointer: true, ptr_dim: 32, ptr_temp: 0.0,
         core: CtmCoreConfig { d_in: 64, d: 128, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
     };
     let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
