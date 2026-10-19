@@ -104,12 +104,13 @@ impl<'a, M: WorkingMemory> Rider<'a, M> {
         LmInputs { kv_prefix: Some(Arc::new(self.read.prepare(&self.slots))), ..Default::default() }
     }
 
-    /// One exchange: perceive the prompt, let the LM answer it with the
-    /// brain's slots, then perceive the answer too (it is lived as well).
+    /// One exchange: the LM answers the prompt with the slots as they are
+    /// (what was held before the question, as in training), then the brain
+    /// lives the exchange: it perceives the prompt and the answer.
     pub fn respond(&mut self, prompt: &str, max_new: usize, stop: &str) -> (String, Vec<ChunkTrace>) {
         let p = self.lm.encode(prompt);
-        let mut trace = self.perceive(&p);
         let answer = self.lm.generate(&p, &self.inputs(), max_new, &self.lm.encode(stop));
+        let mut trace = self.perceive(&p);
         let a = self.lm.encode(answer.trim());
         if !a.is_empty() { trace.extend(self.perceive(&a)); }
         (answer, trace)

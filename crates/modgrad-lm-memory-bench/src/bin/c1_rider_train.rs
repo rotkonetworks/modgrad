@@ -7,7 +7,7 @@
 //! asked (D6). The gradient reaches the slots through the frozen upper
 //! blocks (`kv_student_row_grads`) and the brain through its tape.
 //!   cargo run --release -p modgrad-lm-memory-bench --bin c1_rider_train
-//!   C1_STEPS (400), C1_SEED (0), C1_POINTER (1), C1_GATE (-2), C1_TEMP (0.1), C1_SHORT (0), C1_NOEVAL=1 (timing smoke)
+//!   C1_STEPS (400), C1_SEED (0), C1_POINTER (1), C1_GATE (-2), C1_TEMP (0.1), C1_SHORT (0), C1_CHAT (0), C1_NOEVAL=1 (timing smoke)
 //!
 //! PRE-REGISTERED (written 2026-10-19, before the first run):
 //! - SmolLM2-360M bf16, block 22, chunk 32, 4 ticks, 8 slots, CTM + CMM
@@ -64,6 +64,15 @@
 //! A trained CTM measurably moves the frozen LM: over a conversation it
 //! perceived, with nothing but the question in context. Predictions:
 //! untrained ≈ 35 (46.1), trained ≈ 55 (59.4), SHUF ≈ 22 (22.3).
+//!
+//! PRE-REGISTERED C3 (2026-10-19, before running; C1_SHORT=1 C1_CHAT=1):
+//! C2 in the format ctm_chat speaks. Turns are "User: …" lines, the
+//! teacher's cue and the evaluation prompt "User: {q}\nAssistant: …".
+//! In chat, C2's brain steers the LM but garbles the answer ("On the left
+//! side of the horse."). 4-way as C2, plus open generation: is the gold
+//! value in the first 12 generated tokens (greedy)? SMALL WIN (4-way) as
+//! C2; OPEN WIN if open RIDER − SHUF ≥ 10. Predictions: 4-way RIDER ≈ 55,
+//! SHUF ≈ 22; open NONE ≈ 3, RIDER ≈ 20, SHUF ≈ 3: both YES.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -90,13 +99,26 @@ const LATENT: usize = 27;
 const CHUNK: usize = 32;
 const TICKS: usize = 4;
 
+static CHAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn chat() -> bool { CHAT.load(std::sync::atomic::Ordering::Relaxed) }
+/// A question as the LM sees it (with the gold answer for a training cue).
+fn ask(q: &str, gold: Option<&str>) -> String {
+    match (chat(), gold) {
+        (true, Some(g)) => format!("User: {q}\nAssistant: {g}"),
+        (true, None) => format!("User: {q}\nAssistant:"),
+        (false, Some(g)) => cue(q, g),
+        (false, None) => format!("Q: {q}\nA:"),
+    }
+}
+
 /// The sessions of a timeline as lived text, in order.
 fn sessions(t: &Timeline) -> Vec<(usize, String)> {
     let n_s = t.turns.iter().map(|x| x.session).max().unwrap() + 1;
     (0..n_s).map(|s| {
         let idx: Vec<usize> = (0..t.turns.len()).filter(|&i| t.turns[i].session == s).collect();
         let h = header(t.turns[idx[0]].day, t.turns[idx[0]].place);
-        (s, format!("{h}\n{}\n", idx.iter().map(|&i| t.turns[i].text.clone()).collect::<Vec<_>>().join("\n")))
+        let turn = |i: usize| if chat() { format!("User: {}", t.turns[i].text) } else { t.turns[i].text.clone() };
+        (s, format!("{h}\n{}\n", idx.iter().map(|&i| turn(i)).collect::<Vec<_>>().join("\n")))
     }).collect()
 }
 /// The sessions holding `turns`, as lived (the teacher's context).
@@ -115,6 +137,10 @@ fn main() {
     // C2: short episodes — the brain perceives only the sessions holding the
     // question's answer (what the teacher reads), not the whole timeline.
     let short = env("C1_SHORT", 0) == 1;
+    // C3: the chat format ctm_chat speaks — turns as "User: …" lines, cues
+    // and questions as "User: …\nAssistant: …"; evaluated in open generation too.
+    let chat = env("C1_CHAT", 0) == 1;
+    CHAT.store(chat, std::sync::atomic::Ordering::Relaxed);
     let temp = std::env::var("C1_TEMP").ok().and_then(|s| s.parse().ok()).unwrap_or(0.1f32);
     let name = "HuggingFaceTB/SmolLM2-360M";
     let snap = hf_cache_snapshot(name).expect("snapshot");
@@ -132,7 +158,7 @@ fn main() {
     let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
     let rcfg = RiderConfig { layer: LAYER, chunk: CHUNK, ticks: TICKS };
     let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
-    let out = format!("benchmarks/c1_rider_train/{}{}seed{seed}", if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
+    let out = format!("benchmarks/c1_rider_train/{}{}{}seed{seed}", if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
     let _ = std::fs::create_dir_all(&out);
     println!("C1 rider training, {name}; pointer {pointer} (temperature {temp}), gate bias {gate}, {steps} steps, seed {seed}");
 
@@ -186,7 +212,7 @@ fn main() {
         for k in 0..items {
             let (c, tg) = if k + 1 < items {
                 let q = if short { &t.questions[qi] } else { &t.questions[rng.below(t.questions.len())] };
-                let c = lm.encode(&cue(&q.text, &q.candidates[0]));
+                let c = lm.encode(&ask(&q.text, Some(&q.candidates[0])));
                 let tg = teacher(&lm.model, &lm.encode(&lived(t, &q.resolved)), &c, &dcfg.latent);
                 (c, tg)
             } else {
@@ -232,10 +258,11 @@ fn main() {
     let inp = |rows: &[f32]| LmInputs { kv_prefix: Some(Arc::new(read.prepare(rows))), ..Default::default() };
     let nk = KINDS.len();
     let (mut r_rider, mut r_shuf, mut r_none, mut n) = (vec![0usize; nk], vec![0usize; nk], vec![0usize; nk], vec![0usize; nk]);
+    let (mut g_rider, mut g_shuf, mut g_none) = (vec![0usize; nk], vec![0usize; nk], vec![0usize; nk]);
     for (wi, t) in dev.iter().enumerate() {
         for (qi, q) in t.questions.iter().enumerate() {
             let k = KINDS.iter().position(|x| *x == q.kind).unwrap();
-            let prompt = lm.encode(&format!("Q: {}\nA:", q.text));
+            let prompt = lm.encode(&ask(&q.text, None));
             let conts: Vec<Vec<u32>> = q.candidates.iter().map(|c| lm.encode(&format!(" {c}"))).collect();
             let prior = lm.score(&prompt, &conts, &LmInputs::default());
             let ok = |s: &[f32]| (1..s.len()).all(|j| s[0] - prior[0] > s[j] - prior[j]);
@@ -244,6 +271,13 @@ fn main() {
             // Another world's slots (short: the same question index of the next world).
             let wj = (wi + 1) % dev.len();
             r_shuf[k] += ok(&lm.score(&prompt, &conts, &inp(slots_for(wj, qi.min(dev[wj].questions.len() - 1))))) as usize;
+            if chat {
+                let stop = lm.encode("\nUser:");
+                let said = |i: &LmInputs| lm.generate(&prompt, i, 12, &stop).to_lowercase().contains(&q.candidates[0].to_lowercase());
+                g_none[k] += said(&LmInputs::default()) as usize;
+                g_rider[k] += said(&inp(slots_for(wi, qi))) as usize;
+                g_shuf[k] += said(&inp(slots_for(wj, qi.min(dev[wj].questions.len() - 1)))) as usize;
+            }
             n[k] += 1;
         }
     }
@@ -253,6 +287,12 @@ fn main() {
     println!("{:7} | {}", "NONE", row(&r_none));
     println!("{:7} | {}", "RIDER", row(&r_rider));
     println!("{:7} | {}", "SHUF", row(&r_shuf));
+    if chat {
+        println!("open generation (gold in the first 12 tokens):");
+        println!("{:7} | {}", "NONE", row(&g_none));
+        println!("{:7} | {}", "RIDER", row(&g_rider));
+        println!("{:7} | {}", "SHUF", row(&g_shuf));
+    }
     let all = |r: &[usize]| 100.0 * r.iter().sum::<usize>() as f32 / n.iter().sum::<usize>() as f32;
     println!("SMALL WIN: {} (RIDER − SHUF {:+.1})", if all(&r_rider) - all(&r_shuf) >= 5.0 { "YES" } else { "NO" }, all(&r_rider) - all(&r_shuf));
 }
