@@ -1,0 +1,16 @@
+J0c late content, HuggingFaceTB/SmolLM2-360M; J from J0b; readouts uncentred
+(1) values: share of answer turns whose gold value is in the top 25 (best of the last two rows)
+  block 22 (ρ 0.72): J-lens   0.0 | logit lens   0.0  (256 turns)
+  block 24 (ρ 0.78): J-lens   0.0 | logit lens   0.0  (256 turns)
+  block 26 (ρ 0.84): J-lens   0.0 | logit lens   1.2  (256 turns)
+  block 27 (ρ 0.88): J-lens   5.1 | logit lens   5.9  (256 turns)
+  block 28 (ρ 0.91): J-lens   6.6 | logit lens   5.1  (256 turns)
+  block 29 (ρ 0.94): J-lens  11.7 | logit lens   7.4  (256 turns)
+(2) referent at the "She" row: right % (ALONE control) — chance 50
+  block 22: J-lens  51.7 | ALONE  50.0 | logit lens  53.3  (240 turns)
+  block 24: J-lens  53.8 | ALONE  50.0 | logit lens  53.3  (240 turns)
+  block 26: J-lens  51.2 | ALONE  50.0 | logit lens  52.1  (240 turns)
+  block 27: J-lens  52.5 | ALONE  50.0 | logit lens  50.4  (240 turns)
+  block 28: J-lens  54.6 | ALONE  50.0 | logit lens  52.1  (240 turns)
+  block 29: J-lens  56.2 | ALONE  50.0 | logit lens  51.2  (240 turns)
+VALUES SAYABLE IN MOMENTS: NO | REFERENT READABLE: NO

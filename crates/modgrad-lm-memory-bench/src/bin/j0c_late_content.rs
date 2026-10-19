@@ -24,6 +24,19 @@
 //!   and ALONE ≤ 60.
 //! - Predictions: values ≈ 45% at block 27 vs logit ≈ 15% (borderline);
 //!   referent ≈ 60% (no: P1 needed a trained map, 64–77%).
+//!
+//! RESULT (2026-10-19): VALUES SAYABLE IN MOMENTS: NO | REFERENT READABLE:
+//! NO. Gold value in the top 25 after it is said (J / logit): block 22 0.0
+//! / 0.0, 24 0.0 / 0.0, 26 0.0 / 1.2, 27 5.1 / 5.9, 28 6.6 / 5.1, 29 11.7 /
+//! 7.4. Referent at the "She" row: J 51.7–56.2, logit 50.4–53.3, ALONE
+//! 50.0. At the very blocks where J0b's two-hop intermediates are in the
+//! J-lens 50–69% of the time, a value the model has just read is not. The
+//! workspace paper's selectivity (§3.5): reading a statement is automatic;
+//! content enters the J-space when the task asks for it (report, further
+//! use). The value is in the residual — the K/V read retrieves it — but not
+//! in the verbalizable workspace at write time, so a J-space code of a
+//! moment would drop exactly what memory must keep. Predictions both too
+//! optimistic (values predicted ≈ 45%, referent ≈ 60%).
 
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
