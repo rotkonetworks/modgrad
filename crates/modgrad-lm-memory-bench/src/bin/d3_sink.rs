@@ -22,6 +22,13 @@
 //!   D2's +0.136) and less than half of D2's shift in the same run.
 //! - Prediction: yes on 3B (≈ +0.03); on 360M little change (its D2 shift
 //!   was already +0.037).
+//!
+//! RESULT (2026-10-18, 3B): THE SINK EXPLAINS IT: NO. CTX 2.9644, CTX+KV
+//! 3.1007 (+0.136, D2 reproduced), ROW+CTX 2.9620 (the sink row itself
+//! −0.002), ROW+KV+CTX 3.0873 (+0.125), untrained +0.151. Giving the model
+//! its own sink back changes almost nothing: the cost is the memory rows'
+//! content drawing attention, not a lost sink. (360M not run: its D2 shift
+//! already passed.) Next: a gate (D4), and a read trained to stay quiet.
 
 use std::sync::Arc;
 

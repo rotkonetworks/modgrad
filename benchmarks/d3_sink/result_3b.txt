@@ -1,0 +1,8 @@
+D3 attention sink, HuggingFaceTB/SmolLM3-3B layer 25, sink token 128000, 32 items (mean NLL of unrelated text, nats)
+  CTX                2.9644
+  CTX+KV             3.1007
+  ROW+CTX            2.9620
+  ROW+KV+CTX         3.0873
+  ROW+UNTRAINED+CTX  3.1124
+  D2 shift +0.1363 | shift with the sink row +0.1254 (untrained +0.1505) | the sink row itself -0.0024
+THE SINK EXPLAINS IT: NO
