@@ -40,6 +40,11 @@
 //!   question, multi-hop recall +2 → NO; HOP overall coverage@10 falls (≈ 45:
 //!   it gives up BM25's ranks 6–10); RERANK+HOP ≈ RERANK − 2. READING GAINS:
 //!   YES via RERANK.
+//! - Amendment (2026-10-19, before any metric was seen): the first launch
+//!   ran at ~40 s per question (≈ 13 h); it was stopped after 45 questions,
+//!   unread. The judge now runs `JUDGE_SHOTS` once and continues each
+//!   candidate from its K/V cache (`FrozenLm::next_logprobs_cached`; the
+//!   shots and the candidate are tokenized separately). Design unchanged.
 
 use std::io::Write as _;
 
@@ -113,7 +118,9 @@ fn main() {
             let cat = cats.iter().position(|x| *x == q.category).unwrap();
             let r_bm = bm.rank(&q.text);
             let head: Vec<usize> = r_bm[..5.min(n)].to_vec();
+            let tg = std::time::Instant::now();
             let fq = hop.follow_up(&q.text, &notes(c, &head));
+            if std::env::var("R3_TIMING").is_ok() { eprintln!("  follow-up: {:.1}s", tg.elapsed().as_secs_f32()); }
             let second = if fq.trim().is_empty() { Vec::new() } else { bm.rank(&fq) };
             let hop10 = merge_hop(&r_bm, &second, 5, 10);
             let bm10 = &r_bm[..10.min(n)];
@@ -123,7 +130,9 @@ fn main() {
                 "evidence": q.evidence, "bm25": &r_bm[..30.min(n)], "follow_up": fq, "hop": hop10});
             if read_set.contains(&qi) {
                 let top30: Vec<usize> = r_bm[..30.min(n)].to_vec();
+                let tj = std::time::Instant::now();
                 let s = judge.scores(&q.text, &top30.iter().map(|&i| note(c, i)).collect::<Vec<_>>());
+                if qi == read_set[0] || std::env::var("R3_TIMING").is_ok() { eprintln!("  judge 30 candidates: {:.1}s", tj.elapsed().as_secs_f32()); }
                 let rr = order_by(&top30, &s);
                 let rr_head: Vec<usize> = rr[..5.min(rr.len())].to_vec();
                 let fq2 = hop.follow_up(&q.text, &notes(c, &rr_head));

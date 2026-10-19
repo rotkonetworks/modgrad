@@ -4,7 +4,9 @@
 //! query. Both sit behind traits so a learned scorer or rewriter can replace
 //! the prompted ones.
 
-use crate::lm::{FrozenLm, LmInputs};
+use modgrad_transformer::seq::LayerCache;
+
+use crate::lm::{CachePolicy, FrozenLm, LmInputs};
 
 /// Rescore `candidates` for `query`; higher is more relevant.
 pub trait Rerank {
@@ -30,23 +32,25 @@ Turn: On 2 June 2019: Omar: My sister just started a new job at the bank.\nQuest
 
 /// The frozen model as a relevance judge: log P(" yes") − log P(" no")
 /// after `shots` + "Turn: <candidate>\nQuestion: <query>\nDoes the turn
-/// help answer the question? Answer:". One forward pass per candidate.
-pub struct LmJudge<'a> { pub lm: &'a FrozenLm, pub shots: &'a str, yes: u32, no: u32 }
+/// help answer the question? Answer:". `shots` runs once (its K/V cache is
+/// kept); each candidate is one incremental pass over its own tokens.
+pub struct LmJudge<'a> { pub lm: &'a FrozenLm, yes: u32, no: u32, shots: Vec<LayerCache> }
 
 impl<'a> LmJudge<'a> {
     /// Panics if " yes" / " no" are not single tokens for `lm`.
     pub fn new(lm: &'a FrozenLm, shots: &'a str) -> Self {
         let (y, n) = (lm.encode(" yes"), lm.encode(" no"));
         assert!(y.len() == 1 && n.len() == 1, "LmJudge: \" yes\"/\" no\" must be single tokens ({y:?}, {n:?})");
-        LmJudge { lm, shots, yes: y[0], no: n[0] }
+        let shots = if shots.is_empty() { vec![LayerCache::default(); lm.model.blocks.len()] } else { lm.stream(&lm.encode(shots), 1 << 20, CachePolicy::Full) };
+        LmJudge { lm, yes: y[0], no: n[0], shots }
     }
 }
 
 impl Rerank for LmJudge<'_> {
     fn scores(&self, query: &str, candidates: &[String]) -> Vec<f32> {
         candidates.iter().map(|c| {
-            let p = self.lm.encode(&format!("{}Turn: {c}\nQuestion: {query}\nDoes the turn help answer the question? Answer:", self.shots));
-            let s = self.lm.score(&p, &[vec![self.yes], vec![self.no]], &LmInputs::default());
+            let p = self.lm.encode(&format!("Turn: {c}\nQuestion: {query}\nDoes the turn help answer the question? Answer:"));
+            let s = self.lm.next_logprobs_cached(&self.shots, &p, &[self.yes, self.no]);
             s[0] - s[1]
         }).collect()
     }

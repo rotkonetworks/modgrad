@@ -308,6 +308,23 @@ impl FrozenLm {
         }).collect()
     }
 
+    /// Log-probabilities of `targets` as the token after `toks`, continuing
+    /// from streamed `caches` (on a copy; `toks` non-empty). One pass.
+    pub fn next_logprobs_cached(&self, caches: &[LayerCache], toks: &[u32], targets: &[u32]) -> Vec<f32> {
+        assert!(!toks.is_empty(), "next_logprobs_cached: empty toks");
+        let vocab = self.model.config.vocab_size.get();
+        let mut cs = caches.to_vec();
+        let mut h = self.model.embed_seq(toks);
+        for (i, blk) in self.model.blocks.iter().enumerate() {
+            blk.forward_incremental(&mut h, &self.model.rope, &self.model.lambdas, &mut cs[i], None);
+        }
+        let (logits, _) = self.model.logits_rows(&h, &[toks.len() - 1]);
+        let row = &logits[..vocab];
+        let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let lse = m + row.iter().map(|x| (x - m).exp()).sum::<f32>().ln();
+        targets.iter().map(|&t| row[t as usize] - lse).collect()
+    }
+
     /// Mean log-probability of each continuation after `prompt`. With only a
     /// text prefix (or nothing) as input, the shared prefix + prompt runs
     /// once and each candidate continues from its K/V cache
