@@ -159,7 +159,7 @@ fn main() {
     let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 2048, None).unwrap(), tok, name: name.into() };
     let (d, vocab) = (lm.model.config.model_dim.get(), lm.model.config.vocab_size.get());
     let nb = lm.model.blocks.len();
-    let jacs: Vec<Vec<f32>> = bincode::deserialize(&std::fs::read("benchmarks/j0b_band/jac_all_SmolLM2-360M.bin").expect("J0b's J")).expect("decode");
+    let jacs: Vec<Vec<f32>> = bincode::deserialize(&std::fs::read(std::env::var("J2_JAC").unwrap_or_else(|_| "benchmarks/j0b_band/jac_all_SmolLM2-360M.bin".into())).expect("J0b's J")).expect("decode");
     let u: Vec<f32> = (0..vocab).flat_map(|t| token_cotangent(&lm.model, t as u32)).collect();
     let lens = Lens { d, vocab, u, jacs };
     let first = |w: &str| lm.encode(&format!(" {w}"))[0] as usize;

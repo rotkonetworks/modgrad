@@ -48,6 +48,19 @@
 //! the output block — unlike the Claude-scale picture (mid-band) — so J0's
 //! layer 22 was one block too early to see content. Next: J0's content test
 //! at blocks 26–29.
+//!
+//! PRE-REGISTERED J0d (2026-10-19, before running): a cheap J, so 3B is a
+//! GPU-hours job, not a CPU-day. J0B_PROMPTS=8 J0B_LEN=64 (the same first
+//! paragraphs, truncated; sources still skip 16: 384 source positions vs
+//! 1792); the workspace paper (A.7) finds ~10 prompts enough. On 360M it is
+//! TRUSTED if (a) the CKA middle block's edges are within ±1 of J0b's
+//! (9–22), (b) the two-hop J-lens top-10 share at each of blocks 26–30 is
+//! within 10 points of J0b's, and (c) J2's FLEX F1 J-lens shares for KV at
+//! blocks 26–30 (J2_JAC pointing at the cheap J) are within 10 points of
+//! J2's. Only then SmolLM3-3B (36 blocks) with the cheap J on the GPU.
+//! Predictions: 360M (a) yes, (b) yes, (c) yes; 3B: middle block ends at ρ
+//! ≈ 0.60 (open replication's cliff for SmolLM3-3B); two-hop intermediates
+//! in the J-lens late again (ρ 0.85–0.95), ≥ logit lens + 30.
 
 use std::time::Instant;
 
@@ -121,13 +134,16 @@ fn main() {
 
     // J at every layer (cached).
     let t0 = Instant::now();
-    let jpath = format!("{out}/jac_all_{tag}.bin");
+    // J0d: J0B_PROMPTS × J0B_LEN (default J0b's 16 × 128).
+    let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(d);
+    let (np, plen) = (env("J0B_PROMPTS", 16), env("J0B_LEN", 128));
+    let jpath = if (np, plen) == (16, 128) { format!("{out}/jac_all_{tag}.bin") } else { format!("{out}/jac_all_{tag}_{np}x{plen}.bin") };
     let jacs: Vec<Vec<f32>> = match std::fs::read(&jpath) {
         Ok(b) => bincode::deserialize(&b).expect("decode J"),
         Err(_) => {
             let text = std::fs::read_to_string("/home/alice/data/wikitext/paragraphs.txt").expect("WikiText paragraphs");
-            let prompts: Vec<Vec<u32>> = text.lines().map(|l| lm.encode(l)).filter(|t| t.len() >= 128).take(16).map(|mut t| { t.truncate(128); t }).collect();
-            assert_eq!(prompts.len(), 16, "not enough long paragraphs");
+            let prompts: Vec<Vec<u32>> = text.lines().map(|l| lm.encode(l)).filter(|t| t.len() >= plen).take(np).map(|mut t| { t.truncate(plen); t }).collect();
+            assert_eq!(prompts.len(), np, "not enough long paragraphs");
             let j = jacobian_all(&lm.model, &prompts, 16, 8);
             std::fs::write(&jpath, bincode::serialize(&j).unwrap()).expect("save J");
             j
@@ -210,7 +226,7 @@ fn main() {
         l_any += la as usize;
     }
     let k = TWO_HOP.len() as f64;
-    println!("J0b band, {name} ({nb} blocks), J from 16 × 128 WikiText tokens ({:.0}s); dictionary 4096 tokens", t0.elapsed().as_secs_f32());
+    println!("J0b band, {name} ({nb} blocks), J from {np} × {plen} WikiText tokens ({:.0}s); dictionary 4096 tokens", t0.elapsed().as_secs_f32());
     println!("  segmentation (CKA): input block after blocks 0–{} | middle {}–{} (relative depth {:.2}–{:.2}) | output {}–{}", x - 1, x, y - 1, rho(x), rho(y - 1), y, nl - 1);
     println!("  median PR in the middle block {med:.1}; layer 22 is {}", if (x..y).contains(&22) { "INSIDE the middle block" } else { "OUTSIDE the middle block" });
     println!("  layer | ρ    | PR     | CKA to next | intermediate in top 10: J-lens / logit lens (%)");
