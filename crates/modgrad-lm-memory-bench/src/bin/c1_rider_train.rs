@@ -7,7 +7,7 @@
 //! asked (D6). The gradient reaches the slots through the frozen upper
 //! blocks (`kv_student_row_grads`) and the brain through its tape.
 //!   cargo run --release -p modgrad-lm-memory-bench --bin c1_rider_train
-//!   C1_STEPS (400), C1_SEED (0), C1_POINTER (1), C1_GATE (-2)
+//!   C1_STEPS (400), C1_SEED (0), C1_POINTER (1), C1_GATE (-2), C1_NOEVAL=1 (timing smoke)
 //!
 //! PRE-REGISTERED (written 2026-10-19, before the first run):
 //! - SmolLM2-360M bf16, block 22, chunk 32, 4 ticks, 8 slots, CTM + CMM
@@ -164,6 +164,7 @@ fn main() {
     }
     let _ = std::fs::write(format!("{out}/brain.bin"), bincode::serialize(&rider.store.data).unwrap());
 
+    if env("C1_NOEVAL", 0) == 1 { return; }
     // Evaluation on E8 dev worlds 0–7.
     let dev: Vec<Timeline> = (0..8).map(timeline).collect();
     let mut dev_slots = Vec::new();
