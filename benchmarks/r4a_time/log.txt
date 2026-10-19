@@ -1,0 +1,11 @@
+hf_llama: safetensors → bf16 (streamed) in 2.8s
+conversation 0: 419 turns, 37 temporal questions
+conversation 1: 369 turns, 26 temporal questions
+conversation 2: 663 turns, 27 temporal questions
+conversation 3: 629 turns, 40 temporal questions
+conversation 4: 680 turns, 26 temporal questions
+conversation 5: 675 turns, 24 temporal questions
+conversation 6: 689 turns, 34 temporal questions
+conversation 7: 681 turns, 42 temporal questions
+conversation 8: 509 turns, 33 temporal questions
+conversation 9: 568 turns, 31 temporal questions

@@ -44,6 +44,24 @@
 //!   date), and answers given as years or durations ("4 years") not at
 //!   all. Hand check: ≥ 90% of sampled resolutions correct; bare weekdays
 //!   and habitual uses are the expected errors.
+//!
+//! RESULT (2026-10-19, GPU, 3h18 of which most queued): TIME AT WRITE
+//! HELPS: YES. 320 questions (one fewer than the pre-registration's count:
+//! that count was of evidence ids, not of loaded questions); 233
+//! resolvable. Token F1 all / resolvable: ORACLE 26.7 / 23.6 → ORACLE+TIME
+//! 42.3 / 44.9; BM25-10 20.0 / 18.7 → BM25-10+TIME 30.3 / 32.3 (+10.3, bar
+//! +5). Wins / ties / losses: oracle 158 / 132 / 30, BM25 130 / 169 / 21
+//! (≥ 3 : 1, as predicted). The predictions were low on the gains (+15.6
+//! oracle vs ≈ +12, +10.3 BM25 vs ≈ +7). 463 of 5882 turns (7.9%) get a
+//! resolution. Hand check: the sampler drew 29 resolutions, not 60 (1 in
+//! 20 of 463 turns); all 29 are right against the session date (one
+//! arguable: "last weekend" said on a Sunday → the weekend 8 days back).
+//! Most losses are the metric, not the resolution: the reader now answers
+//! the right absolute date ("21 January 2022") where the gold is relative
+//! ("The Friday before 23 January, 2022") and an earlier wrong answer
+//! that copied the session date shared more tokens with it. So F1
+//! understates the gain. Not run: a model-based resolver (the rules leave
+//! little visible error at this sample size).
 
 use std::path::PathBuf;
 

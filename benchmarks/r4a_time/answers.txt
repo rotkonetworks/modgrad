@@ -1,0 +1,1280 @@
+c0 [ORACLE] When did Caroline go to the LGBTQ support group? → "On 8 May 2023" (gold "7 May 2023") F1 0.57
+c0 [ORACLE+TIME] When did Caroline go to the LGBTQ support group? → "On 7 May 2023" (gold "7 May 2023") F1 0.86
+c0 [BM25-10] When did Caroline go to the LGBTQ support group? → "Caroline went to the LGBTQ support group on 8 May 2023." (gold "7 May 2023") F1 0.31
+c0 [BM25-10+TIME] When did Caroline go to the LGBTQ support group? → "Caroline went to the LGBTQ support group on 7 May 2023. The passage states, \"On 8 May" (gold "7 May 2023") F1 0.33
+c0 [ORACLE] When did Melanie paint a sunrise? → "Melanie painted a sunrise on 8 May 2023." (gold "2022") F1 0.00
+c0 [ORACLE+TIME] When did Melanie paint a sunrise? → "Melanie painted a sunrise on 8 May 2023." (gold "2022") F1 0.00
+c0 [BM25-10] When did Melanie paint a sunrise? → "Melanie painted a lake sunrise last year." (gold "2022") F1 0.00
+c0 [BM25-10+TIME] When did Melanie paint a sunrise? → "Melanie painted a lake sunrise last year (2022)! It's special to her." (gold "2022") F1 0.15
+c0 [ORACLE] When did Melanie run a charity race? → "Melanie ran a charity race last Saturday." (gold "The sunday before 25 May 2023") F1 0.00
+c0 [ORACLE+TIME] When did Melanie run a charity race? → "Melanie ran a charity race on 20 May 2023." (gold "The sunday before 25 May 2023") F1 0.31
+c0 [BM25-10] When did Melanie run a charity race? → "Melanie ran a charity race on 25 May 2023." (gold "The sunday before 25 May 2023") F1 0.46
+c0 [BM25-10+TIME] When did Melanie run a charity race? → "Melanie ran a charity race on 20 May 2023." (gold "The sunday before 25 May 2023") F1 0.31
+c0 [ORACLE] When is Melanie planning on going camping? → "Melanie is planning on going camping next month." (gold "June 2023") F1 0.00
+c0 [ORACLE+TIME] When is Melanie planning on going camping? → "Melanie is planning on going camping next month, which is June 2023." (gold "June 2023") F1 0.29
+c0 [BM25-10] When is Melanie planning on going camping? → "Melanie is planning on going camping next month." (gold "June 2023") F1 0.00
+c0 [BM25-10+TIME] When is Melanie planning on going camping? → "Melanie is planning on going camping next month, which is June 2023." (gold "June 2023") F1 0.29
+c0 [ORACLE] When did Caroline give a speech at a school? → "Caroline gave a speech at a school last week." (gold "The week before 9 June 2023") F1 0.17
+c0 [ORACLE+TIME] When did Caroline give a speech at a school? → "Caroline gave a speech at a school the week before 9 June 2023." (gold "The week before 9 June 2023") F1 0.67
+c0 [BM25-10] When did Caroline give a speech at a school? → "The relevant information to answer the above question is: Caroline: Researching adoption agencies — it's been a dream to have" (gold "The week before 9 June 2023") F1 0.00
+c0 [BM25-10+TIME] When did Caroline give a speech at a school? → "The relevant information to answer the above question is: Caroline: Researching adoption agencies — it's been a dream to have" (gold "The week before 9 June 2023") F1 0.00
+c0 [ORACLE] When did Caroline meet up with her friends, family, and mentors? → "On 9 June 2023" (gold "The week before 9 June 2023") F1 0.67
+c0 [ORACLE+TIME] When did Caroline meet up with her friends, family, and mentors? → "On 9 June 2023, Caroline met up with her friends, family, and mentors." (gold "The week before 9 June 2023") F1 0.35
+c0 [BM25-10] When did Caroline meet up with her friends, family, and mentors? → "On 9 June 2023, Caroline met up with her friends, family, and mentors." (gold "The week before 9 June 2023") F1 0.35
+c0 [BM25-10+TIME] When did Caroline meet up with her friends, family, and mentors? → "Caroline met up with her friends, family, and mentors on 9 June 2023." (gold "The week before 9 June 2023") F1 0.35
+c0 [ORACLE] How long has Caroline had her current group of friends for? → "Caroline has had her current group of friends for 4 years." (gold "4 years") F1 0.31
+c0 [ORACLE+TIME] How long has Caroline had her current group of friends for? → "Caroline has had her current group of friends for 4 years." (gold "4 years") F1 0.31
+c0 [BM25-10] How long has Caroline had her current group of friends for? → "Caroline has had her current group of friends for a long time. She mentions that they have a picnic together and that they" (gold "4 years") F1 0.00
+c0 [BM25-10+TIME] How long has Caroline had her current group of friends for? → "Caroline has had her current group of friends for a long time. She mentions that they have a picnic last week (the" (gold "4 years") F1 0.00
+c0 [ORACLE] How long ago was Caroline's 18th birthday? → "Ten years ago." (gold "10 years ago") F1 0.67
+c0 [ORACLE+TIME] How long ago was Caroline's 18th birthday? → "Caroline's 18th birthday was ten years ago." (gold "10 years ago") F1 0.36
+c0 [BM25-10] How long ago was Caroline's 18th birthday? → "Caroline's 18th birthday was ten years ago." (gold "10 years ago") F1 0.36
+c0 [BM25-10+TIME] How long ago was Caroline's 18th birthday? → "Caroline's 18th birthday was ten years ago, in 2013." (gold "10 years ago") F1 0.31
+c0 [ORACLE] When did Melanie sign up for a pottery class? → "On 3 July 2023" (gold "2 July 2023") F1 0.57
+c0 [ORACLE+TIME] When did Melanie sign up for a pottery class? → "On 2 July 2023" (gold "2 July 2023") F1 0.86
+c0 [BM25-10] When did Melanie sign up for a pottery class? → "Melanie signed up for a pottery class on 3 July 2023." (gold "2 July 2023") F1 0.31
+c0 [BM25-10+TIME] When did Melanie sign up for a pottery class? → "Melanie signed up for a pottery class on 2 July 2023." (gold "2 July 2023") F1 0.46
+c0 [ORACLE] When is Caroline going to the transgender conference? → "Caroline is going to the transgender conference this month." (gold "July 2023") F1 0.00
+c0 [ORACLE+TIME] When is Caroline going to the transgender conference? → "Caroline is going to the transgender conference this month, specifically on 3 July 2023." (gold "July 2023") F1 0.27
+c0 [BM25-10] When is Caroline going to the transgender conference? → "Caroline is going to a transgender conference this month. The exact date is not mentioned, but it is mentioned that she is" (gold "July 2023") F1 0.00
+c0 [BM25-10+TIME] When is Caroline going to the transgender conference? → "Caroline is going to a transgender conference this month (July 2023)." (gold "July 2023") F1 0.33
+c0 [ORACLE] When did Melanie go to the museum? → "Melanie went to the museum yesterday." (gold "5 July 2023") F1 0.00
+c0 [ORACLE+TIME] When did Melanie go to the museum? → "Melanie went to the museum yesterday, which was 5 July 2023." (gold "5 July 2023") F1 0.46
+c0 [BM25-10] When did Melanie go to the museum? → "Melanie went to the museum yesterday." (gold "5 July 2023") F1 0.00
+c0 [BM25-10+TIME] When did Melanie go to the museum? → "Melanie went to the museum yesterday (5 July 2023)." (gold "5 July 2023") F1 0.55
+c0 [ORACLE] When did Caroline have a picnic? → "Caroline had a picnic last week." (gold "The week before 6 July 2023") F1 0.20
+c0 [ORACLE+TIME] When did Caroline have a picnic? → "Caroline had a picnic last week, the week before 6 July 2023." (gold "The week before 6 July 2023") F1 0.67
+c0 [BM25-10] When did Caroline have a picnic? → "Caroline had a picnic last week." (gold "The week before 6 July 2023") F1 0.20
+c0 [BM25-10+TIME] When did Caroline have a picnic? → "Caroline had a picnic last week, the week before 6 July 2023." (gold "The week before 6 July 2023") F1 0.67
+c0 [ORACLE] When did Caroline go to the LGBTQ conference? → "Caroline went to the LGBTQ conference two days ago." (gold "10 July 2023") F1 0.00
+c0 [ORACLE+TIME] When did Caroline go to the LGBTQ conference? → "Caroline went to the LGBTQ conference on 10 July 2023." (gold "10 July 2023") F1 0.50
+c0 [BM25-10] When did Caroline go to the LGBTQ conference? → "Caroline went to an LGBTQ conference two days ago." (gold "10 July 2023") F1 0.00
+c0 [BM25-10+TIME] When did Caroline go to the LGBTQ conference? → "Caroline went to an LGBTQ conference two days ago (10 July 2023)." (gold "10 July 2023") F1 0.43
+c0 [ORACLE] When did Melanie read the book "nothing is impossible"? → "Melanie read the book \"nothing is impossible\" last year." (gold "2022") F1 0.00
+c0 [ORACLE+TIME] When did Melanie read the book "nothing is impossible"? → "Melanie read the book \"nothing is impossible\" last year, which is 2022." (gold "2022") F1 0.17
+c0 [BM25-10] When did Melanie read the book "nothing is impossible"? → "Melanie read the book \"nothing is impossible\" last year." (gold "2022") F1 0.00
+c0 [BM25-10+TIME] When did Melanie read the book "nothing is impossible"? → "Melanie read the book \"nothing is impossible\" last year (2022)." (gold "2022") F1 0.20
+c0 [ORACLE] When did Caroline go to the adoption meeting? → "Caroline went to the adoption meeting last Friday." (gold "The friday before 15 July 2023") F1 0.17
+c0 [ORACLE+TIME] When did Caroline go to the adoption meeting? → "Caroline went to the adoption meeting on 14 July 2023." (gold "The friday before 15 July 2023") F1 0.29
+c0 [BM25-10] When did Caroline go to the adoption meeting? → "Caroline went to the adoption meeting last Friday. The relevant sentence in the conversation is: \"Last Friday I went to a" (gold "The friday before 15 July 2023") F1 0.09
+c0 [BM25-10+TIME] When did Caroline go to the adoption meeting? → "Caroline went to the adoption meeting on 14 July 2023." (gold "The friday before 15 July 2023") F1 0.29
+c0 [ORACLE] When did Melanie go to the pottery workshop? → "Melanie went to the pottery workshop on Friday." (gold "The Friday before 15 July 2023") F1 0.17
+c0 [ORACLE+TIME] When did Melanie go to the pottery workshop? → "Melanie went to the pottery workshop on Friday." (gold "The Friday before 15 July 2023") F1 0.17
+c0 [BM25-10] When did Melanie go to the pottery workshop? → "Melanie went to the pottery workshop on Friday, the day before Caroline mentioned she was going hiking. The exact date is not" (gold "The Friday before 15 July 2023") F1 0.17
+c0 [BM25-10+TIME] When did Melanie go to the pottery workshop? → "Melanie went to the pottery workshop on Friday, 19 October 2023." (gold "The Friday before 15 July 2023") F1 0.27
+c0 [ORACLE] When did Melanie go camping in June? → "Melanie went camping in June on 27 June 2023." (gold "The week before 27 June 2023") F1 0.43
+c0 [ORACLE+TIME] When did Melanie go camping in June? → "Melanie went camping in June on 27 June 2023." (gold "The week before 27 June 2023") F1 0.43
+c0 [BM25-10] When did Melanie go camping in June? → "Melanie went camping in June last week." (gold "The week before 27 June 2023") F1 0.33
+c0 [BM25-10+TIME] When did Melanie go camping in June? → "Melanie went camping in June 2023, specifically on 27 June 2023." (gold "The week before 27 June 2023") F1 0.38
+c0 [ORACLE] When did Caroline go to a pride parade during the summer? → "She went to an LGBTQ+ pride parade last week." (gold "The week before 3 July 2023") F1 0.15
+c0 [ORACLE+TIME] When did Caroline go to a pride parade during the summer? → "She went to an LGBTQ+ pride parade last week, the week before 3 July 2023." (gold "The week before 3 July 2023") F1 0.56
+c0 [BM25-10] When did Caroline go to a pride parade during the summer? → "Caroline went to a pride parade last Friday during the summer. The text mentions \"last Friday\" and \"during the summer" (gold "The week before 3 July 2023") F1 0.00
+c0 [BM25-10+TIME] When did Caroline go to a pride parade during the summer? → "Caroline went to a pride parade last Friday (11 August 2023).<|im_end|>" (gold "The week before 3 July 2023") F1 0.12
+c0 [ORACLE] When did Melanie go camping in July? → "Melanie went camping two weekends ago." (gold "two weekends before 17 July 2023") F1 0.33
+c0 [ORACLE+TIME] When did Melanie go camping in July? → "Melanie went camping two weekends ago." (gold "two weekends before 17 July 2023") F1 0.33
+c0 [BM25-10] When did Melanie go camping in July? → "Melanie went camping in July last week." (gold "two weekends before 17 July 2023") F1 0.15
+c0 [BM25-10+TIME] When did Melanie go camping in July? → "Melanie went camping in July 2023, specifically on 27 June 2023, which is in the month of" (gold "two weekends before 17 July 2023") F1 0.18
+c0 [ORACLE] When did Caroline join a mentorship program? → "Last weekend" (gold "The weekend before 17 July 2023") F1 0.29
+c0 [ORACLE+TIME] When did Caroline join a mentorship program? → "Caroline joined a mentorship program last weekend, which was the weekend of 15 July 2023." (gold "The weekend before 17 July 2023") F1 0.33
+c0 [BM25-10] When did Caroline join a mentorship program? → "Last weekend" (gold "The weekend before 17 July 2023") F1 0.29
+c0 [BM25-10+TIME] When did Caroline join a mentorship program? → "Last weekend (the weekend of 15 July 2023) she joined a mentorship program for LGBTQ youth." (gold "The weekend before 17 July 2023") F1 0.32
+c0 [ORACLE] When did Caroline join a new activist group? → "Last Tuesday." (gold "The Tuesday before 20 July 2023") F1 0.29
+c0 [ORACLE+TIME] When did Caroline join a new activist group? → "Last Tuesday." (gold "The Tuesday before 20 July 2023") F1 0.29
+c0 [BM25-10] When did Caroline join a new activist group? → "On Tuesday, 2 weeks ago" (gold "The Tuesday before 20 July 2023") F1 0.20
+c0 [BM25-10+TIME] When did Caroline join a new activist group? → "On Tuesday, 23 August 2023" (gold "The Tuesday before 20 July 2023") F1 0.40
+c0 [ORACLE] When is Melanie's daughter's birthday? → "Melanie's daughter's birthday is on 14 August 2023." (gold "13 August") F1 0.17
+c0 [ORACLE+TIME] When is Melanie's daughter's birthday? → "Melanie's daughter's birthday is on 13 August 2023." (gold "13 August") F1 0.33
+c0 [BM25-10] When is Melanie's daughter's birthday? → "Melanie's daughter's birthday was celebrated last night, so it was on 14 August 2023." (gold "13 August") F1 0.11
+c0 [BM25-10+TIME] When is Melanie's daughter's birthday? → "Melanie's daughter's birthday was celebrated last night, on 13 August 2023. The text states: \"Last" (gold "13 August") F1 0.22
+c0 [ORACLE] When did Caroline attend a pride parade in August? → "Caroline attended a pride parade last Friday." (gold "The Friday before 14 August 2023") F1 0.18
+c0 [ORACLE+TIME] When did Caroline attend a pride parade in August? → "Caroline attended a pride parade on 11 August 2023." (gold "The Friday before 14 August 2023") F1 0.31
+c0 [BM25-10] When did Caroline attend a pride parade in August? → "Caroline attended a pride parade last Friday in August." (gold "The Friday before 14 August 2023") F1 0.31
+c0 [BM25-10+TIME] When did Caroline attend a pride parade in August? → "Caroline attended a pride parade on 11 August 2023." (gold "The Friday before 14 August 2023") F1 0.31
+c0 [ORACLE] When did Caroline and Melanie go to a pride fesetival together? → "They went to the Pride festival last year on 17 August 2023." (gold "2022") F1 0.00
+c0 [ORACLE+TIME] When did Caroline and Melanie go to a pride fesetival together? → "They went to the Pride festival in 2022." (gold "2022") F1 0.25
+c0 [BM25-10] When did Caroline and Melanie go to a pride fesetival together? → "They went to a pride festival together on 17 July 2023." (gold "2022") F1 0.00
+c0 [BM25-10+TIME] When did Caroline and Melanie go to a pride fesetival together? → "They went to a pride festival together on 17 July 2023." (gold "2022") F1 0.00
+c0 [ORACLE] When did Caroline apply to adoption agencies? → "Caroline applied to adoption agencies this week." (gold "The week of 23 August 2023") F1 0.17
+c0 [ORACLE+TIME] When did Caroline apply to adoption agencies? → "Caroline applied to adoption agencies this week, specifically on 23 August 2023." (gold "The week of 23 August 2023") F1 0.47
+c0 [BM25-10] When did Caroline apply to adoption agencies? → "Caroline applied to adoption agencies this week." (gold "The week of 23 August 2023") F1 0.17
+c0 [BM25-10+TIME] When did Caroline apply to adoption agencies? → "Caroline applied to adoption agencies the week of 23 August 2023." (gold "The week of 23 August 2023") F1 0.67
+c0 [ORACLE] When did Caroline draw a self-portrait? → "Last week" (gold "The week before 23 August 2023") F1 0.29
+c0 [ORACLE+TIME] When did Caroline draw a self-portrait? → "Last week, the week before 23 August 2023." (gold "The week before 23 August 2023") F1 0.83
+c0 [BM25-10] When did Caroline draw a self-portrait? → "Last week" (gold "The week before 23 August 2023") F1 0.29
+c0 [BM25-10+TIME] When did Caroline draw a self-portrait? → "Last week, which was the week before 23 August 2023." (gold "The week before 23 August 2023") F1 0.71
+c0 [ORACLE] When did Caroline encounter people on a hike and have a negative experience? → "On 25 August 2023, Caroline encountered people on a hike and had a negative experience." (gold "The week before 25 August 2023") F1 0.35
+c0 [ORACLE+TIME] When did Caroline encounter people on a hike and have a negative experience? → "On 25 August 2023, Caroline encountered people on a hike and had a negative experience the week before." (gold "The week before 25 August 2023") F1 0.53
+c0 [BM25-10] When did Caroline encounter people on a hike and have a negative experience? → "On 17 August 2023, Caroline encountered people on a hike and had a negative experience when she ran into a" (gold "The week before 25 August 2023") F1 0.19
+c0 [BM25-10+TIME] When did Caroline encounter people on a hike and have a negative experience? → "On 17 August 2023, Caroline encountered people on a hike and had a negative experience when she ran into a" (gold "The week before 25 August 2023") F1 0.19
+c0 [ORACLE] When did Melanie make a plate in pottery class? → "Yesterday." (gold "24 August 2023") F1 0.00
+c0 [ORACLE+TIME] When did Melanie make a plate in pottery class? → "Melanie made a plate in pottery class on 24 August 2023." (gold "24 August 2023") F1 0.46
+c0 [BM25-10] When did Melanie make a plate in pottery class? → "Melanie made a plate in pottery class yesterday." (gold "24 August 2023") F1 0.00
+c0 [BM25-10+TIME] When did Melanie make a plate in pottery class? → "Melanie made a plate in pottery class on 24 August 2023." (gold "24 August 2023") F1 0.46
+c0 [ORACLE] When did Melanie go to the park? → "Melanie went to the park yesterday." (gold "27 August 2023") F1 0.00
+c0 [ORACLE+TIME] When did Melanie go to the park? → "Melanie went to the park on 27 August 2023." (gold "27 August 2023") F1 0.55
+c0 [BM25-10] When did Melanie go to the park? → "Melanie went to the park yesterday." (gold "27 August 2023") F1 0.00
+c0 [BM25-10+TIME] When did Melanie go to the park? → "Melanie went to the park on 19 October 2023." (gold "27 August 2023") F1 0.18
+c0 [ORACLE] When is Caroline's youth center putting on a talent show? → "Next month" (gold "September 2023") F1 0.00
+c0 [ORACLE+TIME] When is Caroline's youth center putting on a talent show? → "Next month (September 2023)" (gold "September 2023") F1 0.67
+c0 [BM25-10] When is Caroline's youth center putting on a talent show? → "Caroline's youth center is putting on a talent show next month. The exact date is not mentioned, but it is mentioned" (gold "September 2023") F1 0.00
+c0 [BM25-10+TIME] When is Caroline's youth center putting on a talent show? → "Caroline's youth center is putting on a talent show next month, which is September 2023." (gold "September 2023") F1 0.24
+c0 [ORACLE] When did Caroline go biking with friends? → "On the weekend before the 13th of September 2023." (gold "The weekend before 13 September 2023") F1 0.67
+c0 [ORACLE+TIME] When did Caroline go biking with friends? → "On the weekend of 9 September 2023." (gold "The weekend before 13 September 2023") F1 0.55
+c0 [BM25-10] When did Caroline go biking with friends? → "Caroline went biking with friends last weekend." (gold "The weekend before 13 September 2023") F1 0.17
+c0 [BM25-10+TIME] When did Caroline go biking with friends? → "Caroline went biking with friends on the weekend of 9 September 2023. The text states: \"Caroline:" (gold "The weekend before 13 September 2023") F1 0.32
+c0 [ORACLE] How long has Melanie been practicing art? → "Melanie has been practicing art for seven years." (gold "Since 2016") F1 0.00
+c0 [ORACLE+TIME] How long has Melanie been practicing art? → "Melanie has been practicing art for seven years." (gold "Since 2016") F1 0.00
+c0 [BM25-10] How long has Melanie been practicing art? → "Melanie has been practicing art since she started running farther to de-stress, which was not specified in the text. However" (gold "Since 2016") F1 0.09
+c0 [BM25-10+TIME] How long has Melanie been practicing art? → "Melanie has been practicing art since she started running farther to de-stress, which was not specified in the text. However" (gold "Since 2016") F1 0.09
+c0 [ORACLE] When did Melanie's friend adopt a child? → "Melanie's friend adopted a child on 13 October 2023." (gold "2022") F1 0.00
+c0 [ORACLE+TIME] When did Melanie's friend adopt a child? → "Melanie's friend adopted a child on 13 October 2023." (gold "2022") F1 0.00
+c0 [BM25-10] When did Melanie's friend adopt a child? → "Melanie's friend adopted a child on 25 August 2023, when Caroline shared the news on the group chat." (gold "2022") F1 0.00
+c0 [BM25-10+TIME] When did Melanie's friend adopt a child? → "Melanie's friend adopted a child in the week of 23 August 2023." (gold "2022") F1 0.00
+c0 [ORACLE] When did Melanie get hurt? → "Melanie got hurt last month." (gold "September 2023") F1 0.00
+c0 [ORACLE+TIME] When did Melanie get hurt? → "Melanie got hurt last month, which is September 2023." (gold "September 2023") F1 0.36
+c0 [BM25-10] When did Melanie get hurt? → "Last month" (gold "September 2023") F1 0.00
+c0 [BM25-10+TIME] When did Melanie get hurt? → "Melanie got hurt last month, which is September 2023." (gold "September 2023") F1 0.36
+c0 [ORACLE] When did Melanie's family go on a roadtrip? → "They went on a roadtrip this past weekend." (gold "The weekend before 20 October 2023") F1 0.17
+c0 [ORACLE+TIME] When did Melanie's family go on a roadtrip? → "They went on a roadtrip the weekend of 14 October 2023." (gold "The weekend before 20 October 2023") F1 0.43
+c0 [BM25-10] When did Melanie's family go on a roadtrip? → "Melanie's family went on a roadtrip this past weekend." (gold "The weekend before 20 October 2023") F1 0.14
+c0 [BM25-10+TIME] When did Melanie's family go on a roadtrip? → "Melanie's family went on a roadtrip this past weekend (the weekend of 14 October 2023)." (gold "The weekend before 20 October 2023") F1 0.32
+c0 [ORACLE] When did Caroline pass the adoption interview? → "On 22 October 2023" (gold "The Friday before 22 October 2023") F1 0.67
+c0 [ORACLE+TIME] When did Caroline pass the adoption interview? → "On 20 October 2023." (gold "The Friday before 22 October 2023") F1 0.44
+c0 [BM25-10] When did Caroline pass the adoption interview? → "Last Friday." (gold "The Friday before 22 October 2023") F1 0.29
+c0 [BM25-10+TIME] When did Caroline pass the adoption interview? → "Caroline passed the adoption interview last Friday, which was on 20 October 2023." (gold "The Friday before 22 October 2023") F1 0.35
+c0 [ORACLE] When did Melanie buy the figurines? → "Melanie bought the figurines yesterday." (gold "21 October 2023") F1 0.00
+c0 [ORACLE+TIME] When did Melanie buy the figurines? → "Melanie bought the figurines on 21 October 2023." (gold "21 October 2023") F1 0.60
+c0 [BM25-10] When did Melanie buy the figurines? → "Melanie bought the figurines yesterday." (gold "21 October 2023") F1 0.00
+c0 [BM25-10+TIME] When did Melanie buy the figurines? → "Melanie bought the figurines yesterday, which was 21 October 2023." (gold "21 October 2023") F1 0.50
+c1 [ORACLE] When Jon has lost his job as a banker? → "On 20 January 2023" (gold "19 January, 2023") F1 0.57
+c1 [ORACLE+TIME] When Jon has lost his job as a banker? → "On 19 January 2023." (gold "19 January, 2023") F1 0.86
+c1 [BM25-10] When Jon has lost his job as a banker? → "Jon lost his job as a banker on 20 January 2023." (gold "19 January, 2023") F1 0.31
+c1 [BM25-10+TIME] When Jon has lost his job as a banker? → "Jon lost his job as a banker on 19 January 2023." (gold "19 January, 2023") F1 0.46
+c1 [ORACLE] When Gina has lost her job at Door Dash? → "Gina has lost her job at Door Dash this month." (gold "January, 2023") F1 0.00
+c1 [ORACLE+TIME] When Gina has lost her job at Door Dash? → "Gina has lost her job at Door Dash this month (January 2023)." (gold "January, 2023") F1 0.29
+c1 [BM25-10] When Gina has lost her job at Door Dash? → "Gina has lost her job at Door Dash this month." (gold "January, 2023") F1 0.00
+c1 [BM25-10+TIME] When Gina has lost her job at Door Dash? → "Gina has lost her job at Door Dash this month (January 2023)." (gold "January, 2023") F1 0.29
+c1 [ORACLE] When is Jon's group performing at a festival? → "Next month" (gold "February, 2023") F1 0.00
+c1 [ORACLE+TIME] When is Jon's group performing at a festival? → "Next month (February 2023)" (gold "February, 2023") F1 0.67
+c1 [BM25-10] When is Jon's group performing at a festival? → "They are performing at the festival next month." (gold "February, 2023") F1 0.00
+c1 [BM25-10+TIME] When is Jon's group performing at a festival? → "They are performing at the festival next month (February 2023)." (gold "February, 2023") F1 0.36
+c1 [ORACLE] When did Gina launch an ad campaign for her store? → "Gina launched an ad campaign for her store on 29 January 2023." (gold "29 January, 2023") F1 0.43
+c1 [ORACLE+TIME] When did Gina launch an ad campaign for her store? → "Gina launched an ad campaign for her store on 29 January 2023." (gold "29 January, 2023") F1 0.43
+c1 [BM25-10] When did Gina launch an ad campaign for her store? → "She launched an ad campaign for her store not so long ago." (gold "29 January, 2023") F1 0.00
+c1 [BM25-10+TIME] When did Gina launch an ad campaign for her store? → "She launched an ad campaign for her store not so long ago." (gold "29 January, 2023") F1 0.00
+c1 [ORACLE] When was Jon in Paris? → "Jon was in Paris yesterday." (gold "28 January 2023") F1 0.00
+c1 [ORACLE+TIME] When was Jon in Paris? → "Jon was in Paris on 28 January 2023." (gold "28 January 2023") F1 0.55
+c1 [BM25-10] When was Jon in Paris? → "Jon was in Paris yesterday." (gold "28 January 2023") F1 0.00
+c1 [BM25-10+TIME] When was Jon in Paris? → "Jon was in Paris on 28 January 2023." (gold "28 January 2023") F1 0.55
+c1 [ORACLE] When did Gina team up with a local artist for some cool designs? → "On 8 February 2023" (gold "February, 2023") F1 0.67
+c1 [ORACLE+TIME] When did Gina team up with a local artist for some cool designs? → "On 8 February 2023" (gold "February, 2023") F1 0.67
+c1 [BM25-10] When did Gina team up with a local artist for some cool designs? → "On 8 February 2023" (gold "February, 2023") F1 0.67
+c1 [BM25-10+TIME] When did Gina team up with a local artist for some cool designs? → "On 8 February 2023" (gold "February, 2023") F1 0.67
+c1 [ORACLE] When did Gina get her tattoo? → "Gina got her tattoo a few years ago." (gold "A few years ago") F1 0.60
+c1 [ORACLE+TIME] When did Gina get her tattoo? → "Gina got her tattoo a few years ago." (gold "A few years ago") F1 0.60
+c1 [BM25-10] When did Gina get her tattoo? → "Gina got her tattoo a few years ago." (gold "A few years ago") F1 0.60
+c1 [BM25-10+TIME] When did Gina get her tattoo? → "Gina got her tattoo a few years ago." (gold "A few years ago") F1 0.60
+c1 [ORACLE] When did Jon start to go to the gym? → "Last week." (gold "March, 2023") F1 0.00
+c1 [ORACLE+TIME] When did Jon start to go to the gym? → "Last week, the week before 16 March 2023." (gold "March, 2023") F1 0.44
+c1 [BM25-10] When did Jon start to go to the gym? → "Jon started hitting the gym last week." (gold "March, 2023") F1 0.00
+c1 [BM25-10+TIME] When did Jon start to go to the gym? → "Jon started hitting the gym last week, the week before 16 March 2023." (gold "March, 2023") F1 0.31
+c1 [ORACLE] When did Gina open her online clothing store? → "Gina opened her online clothing store on 16 March 2023." (gold "16 March, 2023") F1 0.46
+c1 [ORACLE+TIME] When did Gina open her online clothing store? → "Gina opened her online clothing store on 16 March 2023." (gold "16 March, 2023") F1 0.46
+c1 [BM25-10] When did Gina open her online clothing store? → "Gina opened her online clothing store not so long ago." (gold "16 March, 2023") F1 0.00
+c1 [BM25-10+TIME] When did Gina open her online clothing store? → "Gina opened her online clothing store not so long ago." (gold "16 March, 2023") F1 0.00
+c1 [ORACLE] When did Jon start expanding his studio's social media presence? → "On 3 April 2023" (gold "April, 2023") F1 0.67
+c1 [ORACLE+TIME] When did Jon start expanding his studio's social media presence? → "On 3 April 2023" (gold "April, 2023") F1 0.67
+c1 [BM25-10] When did Jon start expanding his studio's social media presence? → "On 16 June 2023" (gold "April, 2023") F1 0.33
+c1 [BM25-10+TIME] When did Jon start expanding his studio's social media presence? → "On 16 June 2023" (gold "April, 2023") F1 0.33
+c1 [ORACLE] When did Jon host a dance competition? → "Next month" (gold "May, 2023") F1 0.00
+c1 [ORACLE+TIME] When did Jon host a dance competition? → "Jon hosted a dance competition next month (May 2023)." (gold "May, 2023") F1 0.40
+c1 [BM25-10] When did Jon host a dance competition? → "Jon hosted a dance competition next month." (gold "May, 2023") F1 0.00
+c1 [BM25-10+TIME] When did Jon host a dance competition? → "Jon hosted a dance competition next month (May 2023)." (gold "May, 2023") F1 0.40
+c1 [ORACLE] When did Jon go to a fair to get more exposure for his dance studio? → "Jon went to a fair on 25 April 2023." (gold "24 April, 2023") F1 0.36
+c1 [ORACLE+TIME] When did Jon go to a fair to get more exposure for his dance studio? → "On 24 April 2023" (gold "24 April, 2023") F1 0.86
+c1 [BM25-10] When did Jon go to a fair to get more exposure for his dance studio? → "The information provided does not mention Jon going to a fair to get more exposure for his dance studio." (gold "24 April, 2023") F1 0.00
+c1 [BM25-10+TIME] When did Jon go to a fair to get more exposure for his dance studio? → "The information provided does not mention Jon going to a fair to get more exposure for his dance studio." (gold "24 April, 2023") F1 0.00
+c1 [ORACLE] When did Gina interview for a design internship? → "Gina interviewed for a design internship on 11 May 2023." (gold "10 May, 2023") F1 0.33
+c1 [ORACLE+TIME] When did Gina interview for a design internship? → "Gina interviewed for a design internship on 10 May 2023." (gold "10 May, 2023") F1 0.50
+c1 [BM25-10] When did Gina interview for a design internship? → "Gina interviewed for a design internship yesterday." (gold "10 May, 2023") F1 0.00
+c1 [BM25-10+TIME] When did Gina interview for a design internship? → "Gina interviewed for a design internship on 10 May 2023." (gold "10 May, 2023") F1 0.50
+c1 [ORACLE] When did Gina get accepted for the design internship? → "On 27 May 2023" (gold "27 May, 2023") F1 0.86
+c1 [ORACLE+TIME] When did Gina get accepted for the design internship? → "On 27 May 2023" (gold "27 May, 2023") F1 0.86
+c1 [BM25-10] When did Gina get accepted for the design internship? → "Gina got accepted for a fashion internship, not a design internship. The relevant sentence is: \"Oh, btw, I" (gold "27 May, 2023") F1 0.00
+c1 [BM25-10+TIME] When did Gina get accepted for the design internship? → "Gina got accepted for a fashion internship on 10 May 2023." (gold "27 May, 2023") F1 0.31
+c1 [ORACLE] When did Jon start reading "The Lean Startup"? → "Jon started reading \"The Lean Startup\" on 27 May 2023." (gold "May, 2023") F1 0.36
+c1 [ORACLE+TIME] When did Jon start reading "The Lean Startup"? → "Jon started reading \"The Lean Startup\" on 27 May 2023." (gold "May, 2023") F1 0.36
+c1 [BM25-10] When did Jon start reading "The Lean Startup"? → "On 27 May 2023" (gold "May, 2023") F1 0.67
+c1 [BM25-10+TIME] When did Jon start reading "The Lean Startup"? → "On 27 May 2023" (gold "May, 2023") F1 0.67
+c1 [ORACLE] When did Gina develop a video presentation to teach how to style her fashion pieces?  → "Gina developed a video presentation to teach how to style her fashion pieces on 13 June 2023." (gold "June, 2023") F1 0.22
+c1 [ORACLE+TIME] When did Gina develop a video presentation to teach how to style her fashion pieces?  → "Gina developed a video presentation to teach how to style her fashion pieces on 13 June 2023." (gold "June, 2023") F1 0.22
+c1 [BM25-10] When did Gina develop a video presentation to teach how to style her fashion pieces?  → "Gina developed a video presentation to teach how to style her fashion pieces on 13 June 2023." (gold "June, 2023") F1 0.22
+c1 [BM25-10+TIME] When did Gina develop a video presentation to teach how to style her fashion pieces?  → "Gina developed a video presentation to teach how to style her fashion pieces on 13 June 2023." (gold "June, 2023") F1 0.22
+c1 [ORACLE] When did Jon receive mentorship to promote his venture? → "Jon received mentorship yesterday." (gold "15 June, 2023") F1 0.00
+c1 [ORACLE+TIME] When did Jon receive mentorship to promote his venture? → "Jon received mentorship on 15 June 2023." (gold "15 June, 2023") F1 0.60
+c1 [BM25-10] When did Jon receive mentorship to promote his venture? → "Jon received mentorship from Gina on 20 January 2023." (gold "15 June, 2023") F1 0.17
+c1 [BM25-10+TIME] When did Jon receive mentorship to promote his venture? → "Jon received mentorship to promote his venture on 20 January 2023 when Gina asked him \"Wow! What did" (gold "15 June, 2023") F1 0.10
+c1 [ORACLE] When was Jon in Rome? → "Jon was in Rome last week." (gold "June 2023") F1 0.00
+c1 [ORACLE+TIME] When was Jon in Rome? → "Jon was in Rome the week before 19 June 2023." (gold "June 2023") F1 0.36
+c1 [BM25-10] When was Jon in Rome? → "Jon was in Rome last week." (gold "June 2023") F1 0.00
+c1 [BM25-10+TIME] When was Jon in Rome? → "Jon was in Rome the week before 19 June 2023." (gold "June 2023") F1 0.36
+c1 [ORACLE] When Jon is planning to open his dance studio? → "On 19 June 2023" (gold "20 June, 2023") F1 0.57
+c1 [ORACLE+TIME] When Jon is planning to open his dance studio? → "On 20 June 2023" (gold "20 June, 2023") F1 0.86
+c1 [BM25-10] When Jon is planning to open his dance studio? → "The official opening night is tomorrow." (gold "20 June, 2023") F1 0.00
+c1 [BM25-10+TIME] When Jon is planning to open his dance studio? → "The official opening night is tomorrow (20 June 2023)." (gold "20 June, 2023") F1 0.55
+c1 [ORACLE] When did Gina design a limited collection of hoodies? → "Gina designed a limited collection of hoodies last week." (gold "June 2023") F1 0.00
+c1 [ORACLE+TIME] When did Gina design a limited collection of hoodies? → "Gina designed a limited collection of hoodies last week, the week before 21 June 2023." (gold "June 2023") F1 0.27
+c1 [BM25-10] When did Gina design a limited collection of hoodies? → "Gina designed a limited collection of hoodies last week." (gold "June 2023") F1 0.00
+c1 [BM25-10+TIME] When did Gina design a limited collection of hoodies? → "Gina designed a limited collection of hoodies the week before 21 June 2023." (gold "June 2023") F1 0.31
+c1 [ORACLE] When did Jon visit networking events for his store? → "Jon visited networking events on 21 June 2023." (gold "20 June, 2023") F1 0.36
+c1 [ORACLE+TIME] When did Jon visit networking events for his store? → "Jon visited networking events on 20 June 2023." (gold "20 June, 2023") F1 0.55
+c1 [BM25-10] When did Jon visit networking events for his store? → "On 21 June 2023" (gold "20 June, 2023") F1 0.57
+c1 [BM25-10+TIME] When did Jon visit networking events for his store? → "On 21 June 2023" (gold "20 June, 2023") F1 0.57
+c1 [ORACLE] When did Gina start being recognized by fashion editors? → "Gina started being recognized by fashion editors last week." (gold "July 2023") F1 0.00
+c1 [ORACLE+TIME] When did Gina start being recognized by fashion editors? → "Gina started being recognized by fashion editors last week, the week before 9 July 2023." (gold "July 2023") F1 0.25
+c1 [BM25-10] When did Gina start being recognized by fashion editors? → "On 9 July 2023, Gina started being recognized by fashion editors after she got noticed by them last week." (gold "July 2023") F1 0.19
+c1 [BM25-10+TIME] When did Gina start being recognized by fashion editors? → "On 9 July 2023, Gina started being recognized by fashion editors. She shared that last week (the week" (gold "July 2023") F1 0.21
+c1 [ORACLE] When did Jon start learning marketing and analytics tools? → "Jon started learning marketing and analytics tools after losing his job on 9 July 2023. He found the experience motivating" (gold "July, 2023") F1 0.20
+c1 [ORACLE+TIME] When did Jon start learning marketing and analytics tools? → "Jon started learning marketing and analytics tools on 9 July 2023. He lost his job on 9 July" (gold "July, 2023") F1 0.21
+c1 [BM25-10] When did Jon start learning marketing and analytics tools? → "On 9 July 2023, Jon started learning marketing and analytics tools." (gold "July, 2023") F1 0.33
+c1 [BM25-10+TIME] When did Jon start learning marketing and analytics tools? → "On 9 July 2023" (gold "July, 2023") F1 0.67
+c1 [ORACLE] When did Jon and Gina decide to collaborate to create dance content? → "On 21 July 2023" (gold "21 July 2023") F1 0.86
+c1 [ORACLE+TIME] When did Jon and Gina decide to collaborate to create dance content? → "On 21 July 2023" (gold "21 July 2023") F1 0.86
+c1 [BM25-10] When did Jon and Gina decide to collaborate to create dance content? → "They decided to collaborate on 21 July 2023. They discussed creating content and managing social media accounts to help Jon" (gold "21 July 2023") F1 0.27
+c1 [BM25-10+TIME] When did Jon and Gina decide to collaborate to create dance content? → "They decided to collaborate on 21 July 2023. They discussed creating content and managing social media accounts to help Jon" (gold "21 July 2023") F1 0.27
+c1 [ORACLE] When did Gina mention Shia Labeouf? → "On 23 July 2023" (gold " 23 July, 2023") F1 0.86
+c1 [ORACLE+TIME] When did Gina mention Shia Labeouf? → "On 23 July 2023" (gold " 23 July, 2023") F1 0.86
+c1 [BM25-10] When did Gina mention Shia Labeouf? → "Gina mentioned Shia Labeouf on 23 July 2023." (gold " 23 July, 2023") F1 0.55
+c1 [BM25-10+TIME] When did Gina mention Shia Labeouf? → "Gina mentioned Shia Labeouf on 23 July 2023." (gold " 23 July, 2023") F1 0.55
+c1 [ORACLE] When did Gina go to a dance class with a group of friends? → "On Friday, July 23, 2023." (gold "21 July 2023") F1 0.50
+c1 [ORACLE+TIME] When did Gina go to a dance class with a group of friends? → "Gina went to a dance class with a group of friends on 21 July 2023." (gold "21 July 2023") F1 0.38
+c1 [BM25-10] When did Gina go to a dance class with a group of friends? → "Gina went to a dance class with a group of friends on Friday, specifically on the day before Jon's dance studio opening" (gold "21 July 2023") F1 0.00
+c1 [BM25-10+TIME] When did Gina go to a dance class with a group of friends? → "Gina went to a dance class with a group of friends on Friday, 21 July 2023." (gold "21 July 2023") F1 0.35
+c2 [ORACLE] Who did Maria have dinner with on May 3, 2023? → "Maria had dinner with her mom on May 3, 2023." (gold "her mother") F1 0.17
+c2 [ORACLE+TIME] Who did Maria have dinner with on May 3, 2023? → "Maria had dinner with her mom on May 3, 2023." (gold "her mother") F1 0.17
+c2 [BM25-10] Who did Maria have dinner with on May 3, 2023? → "Maria had dinner with her mom on May 3, 2023." (gold "her mother") F1 0.17
+c2 [BM25-10+TIME] Who did Maria have dinner with on May 3, 2023? → "Maria had dinner with her mom on May 3, 2023." (gold "her mother") F1 0.17
+c2 [ORACLE] When did Maria donate her car? → "Maria donated her car yesterday." (gold "21 December 2022") F1 0.00
+c2 [ORACLE+TIME] When did Maria donate her car? → "Maria donated her car on 21 December 2022." (gold "21 December 2022") F1 0.55
+c2 [BM25-10] When did Maria donate her car? → "Maria donated her car when she found out her cousin had a tough time recently and was looking for a new place to live" (gold "21 December 2022") F1 0.00
+c2 [BM25-10+TIME] When did Maria donate her car? → "Maria donated her car when she found out her cousin had a tough time recently and was looking for a new place to live" (gold "21 December 2022") F1 0.00
+c2 [ORACLE] When did John join the online support group? → "John joined the online support group last week." (gold "The week before 1 January 2023") F1 0.17
+c2 [ORACLE+TIME] When did John join the online support group? → "John joined the online support group the week before 1 January 2023." (gold "The week before 1 January 2023") F1 0.67
+c2 [BM25-10] When did John join the online support group? → "On 3 August 2023, John joined the online support group and asked family and friends to join as advocates for" (gold "The week before 1 January 2023") F1 0.09
+c2 [BM25-10+TIME] When did John join the online support group? → "On 3 August 2023, John joined the online support group and asked family and friends to join as advocates for" (gold "The week before 1 January 2023") F1 0.09
+c2 [ORACLE] When did Maria go to the beach? → "Maria went to the beach on 1 January 2023." (gold "December 2022") F1 0.00
+c2 [ORACLE+TIME] When did Maria go to the beach? → "Maria went to the beach on 1 January 2023." (gold "December 2022") F1 0.00
+c2 [BM25-10] When did Maria go to the beach? → "Maria went to the beach last month." (gold "December 2022") F1 0.00
+c2 [BM25-10+TIME] When did Maria go to the beach? → "Maria went to the beach last month (December 2022)." (gold "December 2022") F1 0.40
+c2 [ORACLE] When did Maria meet Jean? → "Maria took a creative writing class recently, which means she met Jean recently." (gold "February 24, 2023") F1 0.00
+c2 [ORACLE+TIME] When did Maria meet Jean? → "Maria took a creative writing class recently, which means she met Jean recently." (gold "February 24, 2023") F1 0.00
+c2 [BM25-10] When did Maria meet Jean? → "The information provided does not mention when Maria met Jean. The conversation between Maria and John does not include any reference to Jean" (gold "February 24, 2023") F1 0.00
+c2 [BM25-10+TIME] When did Maria meet Jean? → "The information provided does not mention when Maria met Jean. The conversation between Maria and John does not include any reference to Jean" (gold "February 24, 2023") F1 0.00
+c2 [ORACLE] When did Maria's grandmother pass away? → "Last week" (gold "The week before 6 March 2023") F1 0.29
+c2 [ORACLE+TIME] When did Maria's grandmother pass away? → "Maria's grandmother passed away last week, which was the week before 6 March 2023." (gold "The week before 6 March 2023") F1 0.53
+c2 [BM25-10] When did Maria's grandmother pass away? → "Maria's grandmother passed away on 12 June 2023." (gold "The week before 6 March 2023") F1 0.14
+c2 [BM25-10+TIME] When did Maria's grandmother pass away? → "Maria's grandmother passed away on 12 June 2023." (gold "The week before 6 March 2023") F1 0.14
+c2 [ORACLE] When did John get his degree? → "John got his degree on 2 April 2023." (gold "The week before 2 April 2023") F1 0.46
+c2 [ORACLE+TIME] When did John get his degree? → "John got his degree on 2 April 2023." (gold "The week before 2 April 2023") F1 0.46
+c2 [BM25-10] When did John get his degree? → "On 2 April 2023" (gold "The week before 2 April 2023") F1 0.67
+c2 [BM25-10+TIME] When did John get his degree? → "On 2 April 2023" (gold "The week before 2 April 2023") F1 0.67
+c2 [ORACLE] When did John take a road trip to the Pacific Northwest? → "Last year" (gold "2022") F1 0.00
+c2 [ORACLE+TIME] When did John take a road trip to the Pacific Northwest? → "Last year (2022)." (gold "2022") F1 0.50
+c2 [BM25-10] When did John take a road trip to the Pacific Northwest? → "John took a road trip to the Pacific Northwest last year." (gold "2022") F1 0.00
+c2 [BM25-10+TIME] When did John take a road trip to the Pacific Northwest? → "John took a road trip to the Pacific Northwest last year (2022)." (gold "2022") F1 0.18
+c2 [ORACLE] When did John go to a convention with colleagues? → "Last month." (gold "March 2023") F1 0.00
+c2 [ORACLE+TIME] When did John go to a convention with colleagues? → "Last month (March 2023)." (gold "March 2023") F1 0.67
+c2 [BM25-10] When did John go to a convention with colleagues? → "Last month. They went to a convention together last month. They're all passionate about using tech for good in their community" (gold "March 2023") F1 0.00
+c2 [BM25-10+TIME] When did John go to a convention with colleagues? → "Last month (March 2023) when they went to a convention together. They're all passionate about using tech for" (gold "March 2023") F1 0.20
+c2 [ORACLE] When did John start boot camp with his family? → "John started boot camp with his family last month." (gold "April.2023") F1 0.00
+c2 [ORACLE+TIME] When did John start boot camp with his family? → "John started boot camp with his family last month, which is April 2023." (gold "April.2023") F1 0.27
+c2 [BM25-10] When did John start boot camp with his family? → "On 4 May 2023" (gold "April.2023") F1 0.33
+c2 [BM25-10+TIME] When did John start boot camp with his family? → "John started going to boot camps with his family last month (April 2023)." (gold "April.2023") F1 0.27
+c2 [ORACLE] When did John have a party with veterans? → "John had a party with veterans on 20 May 2023." (gold "The Friday before 20 May 2023") F1 0.43
+c2 [ORACLE+TIME] When did John have a party with veterans? → "John had a party with veterans on 19 May 2023, as indicated by the photo caption from that date." (gold "The Friday before 20 May 2023") F1 0.18
+c2 [BM25-10] When did John have a party with veterans? → "On 20 May 2023, John had a party with veterans. He invited some veterans to share their stories and" (gold "The Friday before 20 May 2023") F1 0.27
+c2 [BM25-10+TIME] When did John have a party with veterans? → "On 20 May 2023, John had a party with veterans. He shared that he invited some veterans to share" (gold "The Friday before 20 May 2023") F1 0.26
+c2 [ORACLE] When did John get his dog Max? → "John got his dog Max 10 years ago." (gold "In 2013") F1 0.00
+c2 [ORACLE+TIME] When did John get his dog Max? → "John got his dog Max 10 years ago." (gold "In 2013") F1 0.00
+c2 [BM25-10] When did John get his dog Max? → "John got his dog Max last summer." (gold "In 2013") F1 0.00
+c2 [BM25-10+TIME] When did John get his dog Max? → "John got his dog Max last summer." (gold "In 2013") F1 0.00
+c2 [ORACLE] When did Maria join a gym? → "Maria joined a gym last week." (gold "The week before 16 June 2023") F1 0.20
+c2 [ORACLE+TIME] When did Maria join a gym? → "Maria joined a gym last week." (gold "The week before 16 June 2023") F1 0.20
+c2 [BM25-10] When did Maria join a gym? → "Maria joined a gym on 22 July 2023." (gold "The week before 16 June 2023") F1 0.17
+c2 [BM25-10+TIME] When did Maria join a gym? → "Maria joined a gym on 22 July 2023." (gold "The week before 16 June 2023") F1 0.17
+c2 [ORACLE] When did Maria get in a car accident? → "Maria got in a car accident yesterday." (gold "July 2, 2023") F1 0.00
+c2 [ORACLE+TIME] When did Maria get in a car accident? → "Maria got in a car accident on 2 July 2023." (gold "July 2, 2023") F1 0.50
+c2 [BM25-10] When did Maria get in a car accident? → "On 3 July 2023" (gold "July 2, 2023") F1 0.57
+c2 [BM25-10+TIME] When did Maria get in a car accident? → "On 3 July 2023" (gold "July 2, 2023") F1 0.57
+c2 [ORACLE] When was John's old area hit with a flood? → "Last week." (gold "The week before 7 July 2023") F1 0.29
+c2 [ORACLE+TIME] When was John's old area hit with a flood? → "Last week, the week before 7 July 2023." (gold "The week before 7 July 2023") F1 0.83
+c2 [BM25-10] When was John's old area hit with a flood? → "Last week" (gold "The week before 7 July 2023") F1 0.29
+c2 [BM25-10+TIME] When was John's old area hit with a flood? → "Last week (the week before 7 July 2023)" (gold "The week before 7 July 2023") F1 0.83
+c2 [ORACLE] When did Maria go hiking with her church friends? → "Maria went hiking with her church friends last weekend." (gold "The weekend before 22 July 2023") F1 0.14
+c2 [ORACLE+TIME] When did Maria go hiking with her church friends? → "Maria went hiking with her church friends on the weekend of 15 July 2023." (gold "The weekend before 22 July 2023") F1 0.33
+c2 [BM25-10] When did Maria go hiking with her church friends? → "Last weekend" (gold "The weekend before 22 July 2023") F1 0.29
+c2 [BM25-10+TIME] When did Maria go hiking with her church friends? → "Last weekend (the weekend of 15 July 2023)" (gold "The weekend before 22 July 2023") F1 0.50
+c2 [ORACLE] When did John have his first firefighter call-out? → "On last Sunday, John had his first firefighter call-out." (gold "The sunday before 3` July 2023") F1 0.13
+c2 [ORACLE+TIME] When did John have his first firefighter call-out? → "John had his first firefighter call-out on 30 July 2023." (gold "The sunday before 3` July 2023") F1 0.25
+c2 [BM25-10] When did John have his first firefighter call-out? → "On Last Sunday we had our first call-out, and it was intense. We responded to a situation and our team worked" (gold "The sunday before 3` July 2023") F1 0.08
+c2 [BM25-10+TIME] When did John have his first firefighter call-out? → "On 30 July 2023" (gold "The sunday before 3` July 2023") F1 0.44
+c2 [ORACLE] When did Maria start volunteering at the homeless shelter? → "Maria started volunteering at the homeless shelter about a year ago." (gold "Around August 2022") F1 0.00
+c2 [ORACLE+TIME] When did Maria start volunteering at the homeless shelter? → "Maria started volunteering at the homeless shelter about a year ago, which is in 2022." (gold "Around August 2022") F1 0.13
+c2 [BM25-10] When did Maria start volunteering at the homeless shelter? → "Maria started volunteering at the homeless shelter on 17 December 2022, as mentioned in the conversation snippet where she says" (gold "Around August 2022") F1 0.10
+c2 [BM25-10+TIME] When did Maria start volunteering at the homeless shelter? → "Maria started volunteering at the homeless shelter on 17 December 2022, as mentioned in the conversation on that date." (gold "Around August 2022") F1 0.10
+c2 [ORACLE] When did John help renovate his hometown community center? → "Last year" (gold "2022") F1 0.00
+c2 [ORACLE+TIME] When did John help renovate his hometown community center? → "Last year (2022), John helped renovate a rundown community center back home." (gold "2022") F1 0.17
+c2 [BM25-10] When did John help renovate his hometown community center? → "Last year" (gold "2022") F1 0.00
+c2 [BM25-10+TIME] When did John help renovate his hometown community center? → "Last year (2022), John helped renovate a rundown community center back home." (gold "2022") F1 0.17
+c2 [ORACLE] When did Maria take up community work with her church friends? → "Maria took up community work with her church friends yesterday." (gold "August 4, 2023") F1 0.00
+c2 [ORACLE+TIME] When did Maria take up community work with her church friends? → "Maria took up community work with her church friends on 4 August 2023." (gold "August 4, 2023") F1 0.38
+c2 [BM25-10] When did Maria take up community work with her church friends? → "Yesterday" (gold "August 4, 2023") F1 0.00
+c2 [BM25-10+TIME] When did Maria take up community work with her church friends? → "Maria took up community work with her church friends yesterday, which was 4 August 2023." (gold "August 4, 2023") F1 0.33
+c2 [ORACLE] When did Maria receive a medal from the homeless shelter? → "Maria received a medal from the homeless shelter last week." (gold "The week before 9 August 2023") F1 0.15
+c2 [ORACLE+TIME] When did Maria receive a medal from the homeless shelter? → "Maria received a medal from the homeless shelter last week, which was the week before 9 August 2023." (gold "The week before 9 August 2023") F1 0.50
+c2 [BM25-10] When did Maria receive a medal from the homeless shelter? → "Maria received a medal from the homeless shelter last week." (gold "The week before 9 August 2023") F1 0.15
+c2 [BM25-10+TIME] When did Maria receive a medal from the homeless shelter? → "Maria received a medal from the homeless shelter last week, which was the week before 9 August 2023." (gold "The week before 9 August 2023") F1 0.50
+c2 [ORACLE] When did John participate in a 5K charity run? → "John participated in a 5K charity run last weekend." (gold "first weekend of August 2023") F1 0.15
+c2 [ORACLE+TIME] When did John participate in a 5K charity run? → "John participated in a 5K charity run on the weekend of 5 August 2023." (gold "first weekend of August 2023") F1 0.47
+c2 [BM25-10] When did John participate in a 5K charity run? → "John participated in a 5K charity run last weekend." (gold "first weekend of August 2023") F1 0.15
+c2 [BM25-10+TIME] When did John participate in a 5K charity run? → "On the weekend of 1 April 2023" (gold "first weekend of August 2023") F1 0.55
+c2 [ORACLE] When did Maria get Coco? → "Maria got Coco two weeks ago." (gold "Two weeks before 11 August 2023") F1 0.33
+c2 [ORACLE+TIME] When did Maria get Coco? → "Maria got Coco two weeks ago, on 28 July 2023." (gold "Two weeks before 11 August 2023") F1 0.38
+c2 [BM25-10] When did Maria get Coco? → "Maria got Coco two weeks ago." (gold "Two weeks before 11 August 2023") F1 0.33
+c2 [BM25-10+TIME] When did Maria get Coco? → "Maria got Coco two weeks ago, the week of 28 July 2023." (gold "Two weeks before 11 August 2023") F1 0.35
+c2 [ORACLE] When did John go on a camping trip with Max? → "John went on a camping trip with Max last summer." (gold "The summer of 2022") F1 0.17
+c2 [ORACLE+TIME] When did John go on a camping trip with Max? → "John went on a camping trip with Max last summer." (gold "The summer of 2022") F1 0.17
+c2 [BM25-10] When did John go on a camping trip with Max? → "Last summer" (gold "The summer of 2022") F1 0.40
+c2 [BM25-10+TIME] When did John go on a camping trip with Max? → "Last summer" (gold "The summer of 2022") F1 0.40
+c2 [ORACLE] When did Maria adopt Shadow? → "Maria adopted Shadow last week." (gold "The week before 13 August 2023") F1 0.20
+c2 [ORACLE+TIME] When did Maria adopt Shadow? → "Maria adopted Shadow the week before 13 August 2023." (gold "The week before 13 August 2023") F1 0.77
+c2 [BM25-10] When did Maria adopt Shadow? → "Maria adopted Shadow on 13 August 2023." (gold "The week before 13 August 2023") F1 0.50
+c2 [BM25-10+TIME] When did Maria adopt Shadow? → "Maria adopted Shadow on 13 August 2023." (gold "The week before 13 August 2023") F1 0.50
+c2 [ORACLE] How many weeks passed between Maria adopting Coco and Shadow? → "Maria adopted Coco two weeks ago and Shadow was mentioned in the previous message from John, which was on 11 August" (gold "two weeks") F1 0.19
+c2 [ORACLE+TIME] How many weeks passed between Maria adopting Coco and Shadow? → "Maria adopted Coco two weeks ago (the week of 28 July 2023) and Shadow was adopted the week before" (gold "two weeks") F1 0.22
+c2 [BM25-10] How many weeks passed between Maria adopting Coco and Shadow? → "2 weeks" (gold "two weeks") F1 0.50
+c2 [BM25-10+TIME] How many weeks passed between Maria adopting Coco and Shadow? → "2 weeks" (gold "two weeks") F1 0.50
+c2 [ORACLE] What did John attend with his colleagues in March 2023? → "John attended a convention with his colleagues in March 2023." (gold "a tech-for-good convention") F1 0.15
+c2 [ORACLE+TIME] What did John attend with his colleagues in March 2023? → "John attended a convention with his colleagues in March 2023." (gold "a tech-for-good convention") F1 0.15
+c2 [BM25-10] What did John attend with his colleagues in March 2023? → "They attended a convention together last month. They're all passionate about using tech for good in their community. It was great" (gold "a tech-for-good convention") F1 0.32
+c2 [BM25-10+TIME] What did John attend with his colleagues in March 2023? → "They attended a convention together last month (March 2023). They're all passionate about using tech for good in their" (gold "a tech-for-good convention") F1 0.35
+c3 [ORACLE] When did Joanna first watch "Eternal Sunshine of the Spotless Mind? → "On 21 January 2022" (gold "2019") F1 0.00
+c3 [ORACLE+TIME] When did Joanna first watch "Eternal Sunshine of the Spotless Mind? → "On 21 January 2022" (gold "2019") F1 0.00
+c3 [BM25-10] When did Joanna first watch "Eternal Sunshine of the Spotless Mind? → "On 25 February 2022" (gold "2019") F1 0.00
+c3 [BM25-10+TIME] When did Joanna first watch "Eternal Sunshine of the Spotless Mind? → "On 25 February 2022" (gold "2019") F1 0.00
+c3 [ORACLE] When did Nate win his first video game tournament? → "Last week" (gold "the week before 21Janury, 2022") F1 0.33
+c3 [ORACLE+TIME] When did Nate win his first video game tournament? → "Last week, the week before 21 January 2022." (gold "the week before 21Janury, 2022") F1 0.55
+c3 [BM25-10] When did Nate win his first video game tournament? → "Nate won his first video game tournament last week." (gold "the week before 21Janury, 2022") F1 0.15
+c3 [BM25-10+TIME] When did Nate win his first video game tournament? → "Nate won his first video game tournament the week before 21 January 2022." (gold "the week before 21Janury, 2022") F1 0.38
+c3 [ORACLE] How long has Nate had his first two turtles? → "For 3 years" (gold "three years") F1 0.40
+c3 [ORACLE+TIME] How long has Nate had his first two turtles? → "For 3 years" (gold "three years") F1 0.40
+c3 [BM25-10] How long has Nate had his first two turtles? → "Nate has had his first two turtles for a while." (gold "three years") F1 0.00
+c3 [BM25-10+TIME] How long has Nate had his first two turtles? → "Nate has had his first two turtles for a while." (gold "three years") F1 0.00
+c3 [ORACLE] When did Joanna finish her first screenplay? → "Joanna finished her first screenplay on 23 January 2022." (gold "The Friday before 23January, 2022") F1 0.15
+c3 [ORACLE+TIME] When did Joanna finish her first screenplay? → "Joanna finished her first screenplay on 21 January 2022." (gold "The Friday before 23January, 2022") F1 0.15
+c3 [BM25-10] When did Joanna finish her first screenplay? → "Joanna finished her first screenplay on Friday, January 28, 2022." (gold "The Friday before 23January, 2022") F1 0.29
+c3 [BM25-10+TIME] When did Joanna finish her first screenplay? → "Joanna finished her first screenplay on 21 January 2022." (gold "The Friday before 23January, 2022") F1 0.15
+c3 [ORACLE] When did Nate get his first two turtles? → "On 23 January 2022" (gold "2019") F1 0.00
+c3 [ORACLE+TIME] When did Nate get his first two turtles? → "On 23 January 2022" (gold "2019") F1 0.00
+c3 [BM25-10] When did Nate get his first two turtles? → "On 25 October 2022" (gold "2019") F1 0.00
+c3 [BM25-10+TIME] When did Nate get his first two turtles? → "On 25 February 2022, Nate said, \"I wish I wasn't allergic! I would get two turtles" (gold "2019") F1 0.00
+c3 [ORACLE] What major achievement did Joanna accomplish in January 2022? → "Joanna accomplished the major achievement of finishing her first full screenplay and printing it." (gold "finished her screenplay and printed it") F1 0.35
+c3 [ORACLE+TIME] What major achievement did Joanna accomplish in January 2022? → "Joanna accomplished the major achievement of finishing her first full screenplay and printing it on 21 January 2022." (gold "finished her screenplay and printed it") F1 0.29
+c3 [BM25-10] What major achievement did Joanna accomplish in January 2022? → "Joanna finished her screenplay and got a rejection letter from a major company." (gold "finished her screenplay and printed it") F1 0.40
+c3 [BM25-10+TIME] What major achievement did Joanna accomplish in January 2022? → "Joanna finished her screenplay and got a rejection letter from a major company. She was bummed out by the rejection letter." (gold "finished her screenplay and printed it") F1 0.27
+c3 [ORACLE] When did Joanna have an audition for a writing gig? → "Joanna had an audition for a writing gig on 24 March 2022." (gold "23 March, 2022.") F1 0.31
+c3 [ORACLE+TIME] When did Joanna have an audition for a writing gig? → "Joanna had an audition for a writing gig on 23 March 2022." (gold "23 March, 2022.") F1 0.46
+c3 [BM25-10] When did Joanna have an audition for a writing gig? → "On 24 March 2022" (gold "23 March, 2022.") F1 0.57
+c3 [BM25-10+TIME] When did Joanna have an audition for a writing gig? → "On 23 March 2022" (gold "23 March, 2022.") F1 0.86
+c3 [ORACLE] When did Nate get purple hair? → "Last week" (gold "The week before 15April, 2022.") F1 0.33
+c3 [ORACLE+TIME] When did Nate get purple hair? → "Last week, the week before 15 April 2022." (gold "The week before 15April, 2022.") F1 0.55
+c3 [BM25-10] When did Nate get purple hair? → "On 15 April 2022" (gold "The week before 15April, 2022.") F1 0.25
+c3 [BM25-10+TIME] When did Nate get purple hair? → "On 24 March 2022" (gold "The week before 15April, 2022.") F1 0.25
+c3 [ORACLE] What physical transformation did Nate undergo in April 2022? → "Nate dyed his hair purple." (gold "dyed his hair purple") F1 0.89
+c3 [ORACLE+TIME] What physical transformation did Nate undergo in April 2022? → "Nate dyed his hair purple." (gold "dyed his hair purple") F1 0.89
+c3 [BM25-10] What physical transformation did Nate undergo in April 2022? → "In April 2022, Nate dyed his hair. He posted about it on 15 April 2022," (gold "dyed his hair purple") F1 0.32
+c3 [BM25-10+TIME] What physical transformation did Nate undergo in April 2022? → "Nate dyed his hair last week (the week before 15 April 2022) - come see!" (gold "dyed his hair purple") F1 0.35
+c3 [ORACLE] What movie did Joanna watch on 1 May, 2022? → "The Lord of the Rings Trilogy" (gold "Lord of the Rings") F1 0.86
+c3 [ORACLE+TIME] What movie did Joanna watch on 1 May, 2022? → "The Lord of the Rings Trilogy" (gold "Lord of the Rings") F1 0.86
+c3 [BM25-10] What movie did Joanna watch on 1 May, 2022? → "She watched a movie with a person holding a notebook with a handwritten page." (gold "Lord of the Rings") F1 0.00
+c3 [BM25-10+TIME] What movie did Joanna watch on 1 May, 2022? → "She watched a movie with a person holding a notebook with a handwritten page." (gold "Lord of the Rings") F1 0.00
+c3 [ORACLE] Which outdoor spot did Joanna visit in May? → "Joanna visited Whispering Falls." (gold "Whispering Falls waterfall") F1 0.57
+c3 [ORACLE+TIME] Which outdoor spot did Joanna visit in May? → "Joanna visited Whispering Falls." (gold "Whispering Falls waterfall") F1 0.57
+c3 [BM25-10] Which outdoor spot did Joanna visit in May? → "A waterfall" (gold "Whispering Falls waterfall") F1 0.50
+c3 [BM25-10+TIME] Which outdoor spot did Joanna visit in May? → "A waterfall" (gold "Whispering Falls waterfall") F1 0.50
+c3 [ORACLE] When did Nate adopt Max? → "On 20 May 2022" (gold "May 2022") F1 0.67
+c3 [ORACLE+TIME] When did Nate adopt Max? → "On 20 May 2022" (gold "May 2022") F1 0.67
+c3 [BM25-10] When did Nate adopt Max? → "On 20 May 2022" (gold "May 2022") F1 0.67
+c3 [BM25-10+TIME] When did Nate adopt Max? → "On 20 May 2022" (gold "May 2022") F1 0.67
+c3 [ORACLE] Who was the new addition to Nate's family in May 2022? → "Max" (gold "Max") F1 1.00
+c3 [ORACLE+TIME] Who was the new addition to Nate's family in May 2022? → "Max" (gold "Max") F1 1.00
+c3 [BM25-10] Who was the new addition to Nate's family in May 2022? → "Max" (gold "Max") F1 1.00
+c3 [BM25-10+TIME] Who was the new addition to Nate's family in May 2022? → "Max" (gold "Max") F1 1.00
+c3 [ORACLE] When did Joanna start writing her third screenplay? → "Joanna started writing her third screenplay on 20 May 2022." (gold "May 2022") F1 0.33
+c3 [ORACLE+TIME] When did Joanna start writing her third screenplay? → "Joanna started writing her third screenplay on 20 May 2022." (gold "May 2022") F1 0.33
+c3 [BM25-10] When did Joanna start writing her third screenplay? → "On 21 October 2022" (gold "May 2022") F1 0.33
+c3 [BM25-10+TIME] When did Joanna start writing her third screenplay? → "On 21 October 2022" (gold "May 2022") F1 0.33
+c3 [ORACLE] When is Nate hosting a gaming party? → "Nate is hosting a gaming party two weekends later." (gold "The weekend after 3June, 2022.") F1 0.00
+c3 [ORACLE+TIME] When is Nate hosting a gaming party? → "Nate is hosting a gaming party two weekends later." (gold "The weekend after 3June, 2022.") F1 0.00
+c3 [BM25-10] When is Nate hosting a gaming party? → "Nate is hosting a gaming party two weekends later." (gold "The weekend after 3June, 2022.") F1 0.00
+c3 [BM25-10+TIME] When is Nate hosting a gaming party? → "Nate is hosting a gaming party two weekends later." (gold "The weekend after 3June, 2022.") F1 0.00
+c3 [ORACLE] When did Joanna hike with her buddies? → "On 3 June 2022." (gold "The weekend after 3June, 2022.") F1 0.25
+c3 [ORACLE+TIME] When did Joanna hike with her buddies? → "On the weekend of 4 June 2022." (gold "The weekend after 3June, 2022.") F1 0.40
+c3 [BM25-10] When did Joanna hike with her buddies? → "Joanna hiked with her buddies this weekend. She is checking out a new trail with a waterfall." (gold "The weekend after 3June, 2022.") F1 0.11
+c3 [BM25-10+TIME] When did Joanna hike with her buddies? → "Joanna hiked with her buddies this weekend (the weekend of 4 June 2022). The date mentioned is" (gold "The weekend after 3June, 2022.") F1 0.21
+c3 [ORACLE] When did Nate win his third tourney? → "Nate won his third tournament on 3 June 2022." (gold "The week before 3June, 2022") F1 0.15
+c3 [ORACLE+TIME] When did Nate win his third tourney? → "Nate won his third tournament on 3 June 2022." (gold "The week before 3June, 2022") F1 0.15
+c3 [BM25-10] When did Nate win his third tourney? → "Nate won his third tournament on 9 November 2022." (gold "The week before 3June, 2022") F1 0.15
+c3 [BM25-10+TIME] When did Nate win his third tourney? → "Nate won his third tournament on 9 November 2022." (gold "The week before 3June, 2022") F1 0.15
+c3 [ORACLE] When did Nate make vegan icecream and share it with a vegan diet group? → "On Friday, June 24, 2022" (gold "The Friday before 24June, 2022.") F1 0.44
+c3 [ORACLE+TIME] When did Nate make vegan icecream and share it with a vegan diet group? → "On 17 June 2022" (gold "The Friday before 24June, 2022.") F1 0.25
+c3 [BM25-10] When did Nate make vegan icecream and share it with a vegan diet group? → "On 24 June 2022" (gold "The Friday before 24June, 2022.") F1 0.25
+c3 [BM25-10+TIME] When did Nate make vegan icecream and share it with a vegan diet group? → "On 17 June 2022" (gold "The Friday before 24June, 2022.") F1 0.25
+c3 [ORACLE] When is Joanna going to make Nate's ice cream for her family? → "On 24 June 2022" (gold "The weekend of 24June, 2022.") F1 0.25
+c3 [ORACLE+TIME] When is Joanna going to make Nate's ice cream for her family? → "On the weekend of 25 June 2022." (gold "The weekend of 24June, 2022.") F1 0.60
+c3 [BM25-10] When is Joanna going to make Nate's ice cream for her family? → "Joanna is going to make Nate's ice cream for her family this weekend." (gold "The weekend of 24June, 2022.") F1 0.11
+c3 [BM25-10+TIME] When is Joanna going to make Nate's ice cream for her family? → "Joanna is going to make Nate's ice cream for her family this weekend, which is the weekend of 25 June" (gold "The weekend of 24June, 2022.") F1 0.17
+c3 [ORACLE] When did Nate win his fourth video game tournament? → "On Friday, July 10, 2022" (gold "The Friday before 10July, 2022.") F1 0.44
+c3 [ORACLE+TIME] When did Nate win his fourth video game tournament? → "On 8 July 2022" (gold "The Friday before 10July, 2022.") F1 0.25
+c3 [BM25-10] When did Nate win his fourth video game tournament? → "On 10 July 2022" (gold "The Friday before 10July, 2022.") F1 0.25
+c3 [BM25-10+TIME] When did Nate win his fourth video game tournament? → "On 8 July 2022" (gold "The Friday before 10July, 2022.") F1 0.25
+c3 [ORACLE] Where did Joanna travel to in July 2022? → "Joanna traveled to Woodhaven, a small town in the Midwest." (gold "Woodhaven") F1 0.22
+c3 [ORACLE+TIME] Where did Joanna travel to in July 2022? → "Joanna traveled to Woodhaven, a small town in the Midwest." (gold "Woodhaven") F1 0.22
+c3 [BM25-10] Where did Joanna travel to in July 2022? → "Joanna traveled to a road trip in July 2022. The exact destination is not mentioned in the conversation." (gold "Woodhaven") F1 0.00
+c3 [BM25-10+TIME] Where did Joanna travel to in July 2022? → "Joanna traveled to a road trip in July 2022. The exact destination is not mentioned in the conversation." (gold "Woodhaven") F1 0.00
+c3 [ORACLE] When did someone write Joanna a touching letter? → "They wrote her a touching letter last week." (gold "The week before 14August, 2022.") F1 0.18
+c3 [ORACLE+TIME] When did someone write Joanna a touching letter? → "Last week (the week before 14 August 2022)" (gold "The week before 14August, 2022.") F1 0.55
+c3 [BM25-10] When did someone write Joanna a touching letter? → "On 14 August 2022" (gold "The week before 14August, 2022.") F1 0.25
+c3 [BM25-10+TIME] When did someone write Joanna a touching letter? → "On 14 August 2022" (gold "The week before 14August, 2022.") F1 0.25
+c3 [ORACLE] When did Nate take time off to chill with his pets? → "On 22 August 2022" (gold "The weekend of 22August, 2022.") F1 0.25
+c3 [ORACLE+TIME] When did Nate take time off to chill with his pets? → "On the weekend of 27 August 2022." (gold "The weekend of 22August, 2022.") F1 0.60
+c3 [BM25-10] When did Nate take time off to chill with his pets? → "Nate took time off this weekend to chill with his pets." (gold "The weekend of 22August, 2022.") F1 0.13
+c3 [BM25-10+TIME] When did Nate take time off to chill with his pets? → "Nate took time off this weekend (the weekend of 27 August 2022) to chill with his pets." (gold "The weekend of 22August, 2022.") F1 0.30
+c3 [ORACLE] When did Joanna share her book with her writers group? → "Joanna shared her book with her writers group on 22 August 2022." (gold "The week before 22August, 2022.") F1 0.12
+c3 [ORACLE+TIME] When did Joanna share her book with her writers group? → "Joanna shared her book with her writers group the week before 22 August 2022." (gold "The week before 22August, 2022.") F1 0.35
+c3 [BM25-10] When did Joanna share her book with her writers group? → "Joanna shared her book with her writers group last week." (gold "The week before 22August, 2022.") F1 0.14
+c3 [BM25-10+TIME] When did Joanna share her book with her writers group? → "Joanna shared her book with her writers group the week before 22 August 2022." (gold "The week before 22August, 2022.") F1 0.35
+c3 [ORACLE] When did Nate win an international tournament? → "Yesterday, on 22 August 2022." (gold "21 August, 2022") F1 0.50
+c3 [ORACLE+TIME] When did Nate win an international tournament? → "Yesterday, on 21 August 2022." (gold "21 August, 2022") F1 0.75
+c3 [BM25-10] When did Nate win an international tournament? → "Yesterday" (gold "21 August, 2022") F1 0.00
+c3 [BM25-10+TIME] When did Nate win an international tournament? → "Nate won an international tournament yesterday (21 August 2022)." (gold "21 August, 2022") F1 0.55
+c3 [ORACLE] When did Joanna make a desert with almond milk? → "Last Friday" (gold "The Friday before 14September, 2022") F1 0.33
+c3 [ORACLE+TIME] When did Joanna make a desert with almond milk? → "Last Friday (9 September 2022), she made a deeeelish dessert with almond milk." (gold "The Friday before 14September, 2022") F1 0.25
+c3 [BM25-10] When did Joanna make a desert with almond milk? → "Joanna made a dessert with almond milk last Friday." (gold "The Friday before 14September, 2022") F1 0.17
+c3 [BM25-10+TIME] When did Joanna make a desert with almond milk? → "On 9 September 2022, Joanna made a delicious dessert with almond milk." (gold "The Friday before 14September, 2022") F1 0.13
+c3 [ORACLE] When did Nate attend a cooking show? → "Last Monday" (gold "The Monday before 14September, 2022") F1 0.33
+c3 [ORACLE+TIME] When did Nate attend a cooking show? → "Last Monday (12 September 2022)" (gold "The Monday before 14September, 2022") F1 0.44
+c3 [BM25-10] When did Nate attend a cooking show? → "Last Monday" (gold "The Monday before 14September, 2022") F1 0.33
+c3 [BM25-10+TIME] When did Nate attend a cooking show? → "Last Monday (12 September 2022)" (gold "The Monday before 14September, 2022") F1 0.44
+c3 [ORACLE] When did Joanna's laptop crash? → "On 14 September 2022" (gold "The week before 14September, 2022") F1 0.25
+c3 [ORACLE+TIME] When did Joanna's laptop crash? → "On 14 September 2022, Joanna's laptop crashed the week before that date." (gold "The week before 14September, 2022") F1 0.38
+c3 [BM25-10] When did Joanna's laptop crash? → "Last week" (gold "The week before 14September, 2022") F1 0.33
+c3 [BM25-10+TIME] When did Joanna's laptop crash? → "On 14 September 2022" (gold "The week before 14September, 2022") F1 0.25
+c3 [ORACLE] When did Joanna make a chocolate tart with raspberries? → "Joanna made a chocolate tart with raspberries yesterday." (gold "5 October, 2022") F1 0.00
+c3 [ORACLE+TIME] When did Joanna make a chocolate tart with raspberries? → "Joanna made a chocolate tart with raspberries on 5 October 2022." (gold "5 October, 2022") F1 0.46
+c3 [BM25-10] When did Joanna make a chocolate tart with raspberries? → "On 14 September 2022" (gold "5 October, 2022") F1 0.29
+c3 [BM25-10+TIME] When did Joanna make a chocolate tart with raspberries? → "On 14 September 2022" (gold "5 October, 2022") F1 0.29
+c3 [ORACLE] How long did it take for Joanna to finish writing her book? → "Joanna finished writing her book last week." (gold "four months") F1 0.00
+c3 [ORACLE+TIME] How long did it take for Joanna to finish writing her book? → "Joanna finished writing her book last week, the week before 6 October 2022." (gold "four months") F1 0.00
+c3 [BM25-10] How long did it take for Joanna to finish writing her book? → "The relevant information to answer the above question is: I stumbled upon this super cool book from the 1900s with" (gold "four months") F1 0.00
+c3 [BM25-10+TIME] How long did it take for Joanna to finish writing her book? → "The relevant information to answer the above question is: I stumbled upon this super cool book from the 1900s with" (gold "four months") F1 0.00
+c3 [ORACLE] When did Nate win a lot of money in a video game tournament? → "Last week" (gold "September 2022") F1 0.00
+c3 [ORACLE+TIME] When did Nate win a lot of money in a video game tournament? → "Last week, the week before 6 October 2022." (gold "September 2022") F1 0.22
+c3 [BM25-10] When did Nate win a lot of money in a video game tournament? → "Nate won a lot of money in a video game tournament last week. On 10 July 2022, Nate says" (gold "September 2022") F1 0.11
+c3 [BM25-10+TIME] When did Nate win a lot of money in a video game tournament? → "Nate won a lot of money in a video game tournament last week (the week before 6 October 2022)." (gold "September 2022") F1 0.11
+c3 [ORACLE] When did Joanna finish up the writing for her book? → "Joanna finished up the writing for her book last week." (gold "The week before 6October, 2022") F1 0.15
+c3 [ORACLE+TIME] When did Joanna finish up the writing for her book? → "Joanna finished up the writing for her book the week before 6 October 2022." (gold "The week before 6October, 2022") F1 0.38
+c3 [BM25-10] When did Joanna finish up the writing for her book? → "Joanna finished up the writing for her book on 10 July 2022." (gold "The week before 6October, 2022") F1 0.13
+c3 [BM25-10+TIME] When did Joanna finish up the writing for her book? → "Joanna finished up the writing for her book on 10 July 2022." (gold "The week before 6October, 2022") F1 0.13
+c3 [ORACLE] When did Nate go to a convention and meet new people? → "Nate went to a convention on 9 October 2022." (gold "The Friday before 9October, 2022.") F1 0.17
+c3 [ORACLE+TIME] When did Nate go to a convention and meet new people? → "Nate went to a convention on 7 October 2022." (gold "The Friday before 9October, 2022.") F1 0.17
+c3 [BM25-10] When did Nate go to a convention and meet new people? → "Nate went to a convention and met new people on 9 October 2022." (gold "The Friday before 9October, 2022.") F1 0.13
+c3 [BM25-10+TIME] When did Nate go to a convention and meet new people? → "Nate went to a convention and met new people on 7 October 2022." (gold "The Friday before 9October, 2022.") F1 0.13
+c3 [ORACLE] When was Joanna's second movie script shown on the big screens? → "On 25 October 2022" (gold "The Sunday before 25October, 2022.") F1 0.25
+c3 [ORACLE+TIME] When was Joanna's second movie script shown on the big screens? → "On 25 October 2022" (gold "The Sunday before 25October, 2022.") F1 0.25
+c3 [BM25-10] When was Joanna's second movie script shown on the big screens? → "Joanna's second movie script was shown on the big screens on 5 June 2022." (gold "The Sunday before 25October, 2022.") F1 0.11
+c3 [BM25-10+TIME] When was Joanna's second movie script shown on the big screens? → "Joanna's second movie script was shown on the big screens on 4 June 2022." (gold "The Sunday before 25October, 2022.") F1 0.11
+c3 [ORACLE] When did Joanna plan to go over to Nate's and share recipes? → "Tomorrow" (gold "5 November, 2022.") F1 0.00
+c3 [ORACLE+TIME] When did Joanna plan to go over to Nate's and share recipes? → "Joanna planned to go over to Nate's on 5 November 2022." (gold "5 November, 2022.") F1 0.40
+c3 [BM25-10] When did Joanna plan to go over to Nate's and share recipes? → "On 9 November 2022, Joanna planned to go over to Nate's and share recipes. She said, \"" (gold "5 November, 2022.") F1 0.21
+c3 [BM25-10+TIME] When did Joanna plan to go over to Nate's and share recipes? → "On 9 November 2022, Joanna planned to go over to Nate's and share recipes. She said, \"" (gold "5 November, 2022.") F1 0.21
+c3 [ORACLE] When did Nate win a big Valorant tourney? → "Last Saturday" (gold "The Saturday before 7November, 2022") F1 0.33
+c3 [ORACLE+TIME] When did Nate win a big Valorant tourney? → "On 5 November 2022" (gold "The Saturday before 7November, 2022") F1 0.25
+c3 [BM25-10] When did Nate win a big Valorant tourney? → "Nate won a big Valorant tournament last Saturday." (gold "The Saturday before 7November, 2022") F1 0.18
+c3 [BM25-10+TIME] When did Nate win a big Valorant tourney? → "Nate won a big Valorant tournament on 5 November 2022." (gold "The Saturday before 7November, 2022") F1 0.15
+c3 [ORACLE] Which torunament did Nate win in the beginning of November 2022? → "The final of a big Valorant tournament" (gold "Valorant") F1 0.33
+c3 [ORACLE+TIME] Which torunament did Nate win in the beginning of November 2022? → "The final of a big Valorant tournament" (gold "Valorant") F1 0.33
+c3 [BM25-10] Which torunament did Nate win in the beginning of November 2022? → "Nate did not win any tournament in the beginning of November 2022. The passage mentions that Nate said \"Your completely" (gold "Valorant") F1 0.00
+c3 [BM25-10+TIME] Which torunament did Nate win in the beginning of November 2022? → "Nate did not win any tournament in the beginning of November 2022. The passage mentions that Nate said \"Your completely" (gold "Valorant") F1 0.00
+c3 [ORACLE] When did Joanna plan on going to Nate's to watch him play with his turtles? → "On 9 November 2022" (gold "10 November, 2022") F1 0.57
+c3 [ORACLE+TIME] When did Joanna plan on going to Nate's to watch him play with his turtles? → "On 9 November 2022" (gold "10 November, 2022") F1 0.57
+c3 [BM25-10] When did Joanna plan on going to Nate's to watch him play with his turtles? → "On 9 November 2022" (gold "10 November, 2022") F1 0.57
+c3 [BM25-10+TIME] When did Joanna plan on going to Nate's to watch him play with his turtles? → "On 9 November 2022" (gold "10 November, 2022") F1 0.57
+c3 [ORACLE] When did Nate win his second tournament? → "On 2 May 2022" (gold "The week before 2 May, 2022.") F1 0.67
+c3 [ORACLE+TIME] When did Nate win his second tournament? → "On 2 May 2022" (gold "The week before 2 May, 2022.") F1 0.67
+c3 [BM25-10] When did Nate win his second tournament? → "On 2 May 2022" (gold "The week before 2 May, 2022.") F1 0.67
+c3 [BM25-10+TIME] When did Nate win his second tournament? → "On 2 May 2022" (gold "The week before 2 May, 2022.") F1 0.67
+c3 [ORACLE] When did Nate take his turtles to the beach? → "Yesterday" (gold "10 November, 2022") F1 0.00
+c3 [ORACLE+TIME] When did Nate take his turtles to the beach? → "On 10 November 2022" (gold "10 November, 2022") F1 0.86
+c3 [BM25-10] When did Nate take his turtles to the beach? → "Yesterday" (gold "10 November, 2022") F1 0.00
+c3 [BM25-10+TIME] When did Nate take his turtles to the beach? → "Yesterday, on 10 November 2022." (gold "10 November, 2022") F1 0.75
+c4 [ORACLE] In which month's game did John achieve a career-high score in points? → "July" (gold "June 2023") F1 0.00
+c4 [ORACLE+TIME] In which month's game did John achieve a career-high score in points? → "June 2023" (gold "June 2023") F1 1.00
+c4 [BM25-10] In which month's game did John achieve a career-high score in points? → "On 16 July 2023, John achieved a career-high score in points, scoring 40 points in a game" (gold "June 2023") F1 0.11
+c4 [BM25-10+TIME] In which month's game did John achieve a career-high score in points? → "On 9 August 2023, John achieved a career-high score in points, scoring 40 points in a game" (gold "June 2023") F1 0.11
+c4 [ORACLE] When was John in Seattle for a game? → "John was in Seattle for a game on 16 July 2023." (gold "early August, 2023") F1 0.15
+c4 [ORACLE+TIME] When was John in Seattle for a game? → "John was in Seattle for a game on 16 July 2023, but the actual game mentioned was on 9" (gold "early August, 2023") F1 0.10
+c4 [BM25-10] When was John in Seattle for a game? → "John was in Seattle for a game on 16 July 2023." (gold "early August, 2023") F1 0.15
+c4 [BM25-10+TIME] When was John in Seattle for a game? → "John was in Seattle for a game on 9 August 2023." (gold "early August, 2023") F1 0.31
+c4 [ORACLE] What year did John start surfing? → "Five years ago" (gold "2018") F1 0.00
+c4 [ORACLE+TIME] What year did John start surfing? → "2018" (gold "2018") F1 1.00
+c4 [BM25-10] What year did John start surfing? → "John started surfing five years ago." (gold "2018") F1 0.00
+c4 [BM25-10+TIME] What year did John start surfing? → "John started surfing five years ago (2018)." (gold "2018") F1 0.25
+c4 [ORACLE] After how many weeks did Tim reconnect with the fellow Harry Potter fan from California? → "Tim reconnected with the fellow Harry Potter fan from California after 3 weeks." (gold "three weeks") F1 0.14
+c4 [ORACLE+TIME] After how many weeks did Tim reconnect with the fellow Harry Potter fan from California? → "Tim reconnected with the fellow Harry Potter fan from California after 1 week." (gold "three weeks") F1 0.00
+c4 [BM25-10] After how many weeks did Tim reconnect with the fellow Harry Potter fan from California? → "Tim reconnected with the fellow Harry Potter fan from California last week." (gold "three weeks") F1 0.00
+c4 [BM25-10+TIME] After how many weeks did Tim reconnect with the fellow Harry Potter fan from California? → "Tim reconnected with the fellow Harry Potter fan from California last week (the week before 16 July 2023)." (gold "three weeks") F1 0.00
+c4 [ORACLE] Which city was John in before traveling to Chicago? → "Chicago" (gold "Seattle") F1 0.00
+c4 [ORACLE+TIME] Which city was John in before traveling to Chicago? → "Chicago" (gold "Seattle") F1 0.00
+c4 [BM25-10] Which city was John in before traveling to Chicago? → "John was in London before traveling to Chicago. This can be inferred from the following statements: \"I went to a place" (gold "Seattle") F1 0.00
+c4 [BM25-10+TIME] Which city was John in before traveling to Chicago? → "John was in London before traveling to Chicago." (gold "Seattle") F1 0.00
+c4 [ORACLE] When did John meet with his teammates after returning from Chicago? → "On 15 August 2023" (gold "August 15, 2023") F1 0.86
+c4 [ORACLE+TIME] When did John meet with his teammates after returning from Chicago? → "On 15 August 2023" (gold "August 15, 2023") F1 0.86
+c4 [BM25-10] When did John meet with his teammates after returning from Chicago? → "On 15th of the month following his trip to Chicago, which was not specified in the text, but based on" (gold "August 15, 2023") F1 0.00
+c4 [BM25-10+TIME] When did John meet with his teammates after returning from Chicago? → "On 15th of the month following his trip to Chicago, which was not specified in the text, but based on" (gold "August 15, 2023") F1 0.00
+c4 [ORACLE] When is Tim attending a book conference? → "Tim is attending a book conference next month." (gold "September 2023") F1 0.00
+c4 [ORACLE+TIME] When is Tim attending a book conference? → "Tim is attending a book conference next month, which is September 2023." (gold "September 2023") F1 0.31
+c4 [BM25-10] When is Tim attending a book conference? → "Tim is attending a book conference next month." (gold "September 2023") F1 0.00
+c4 [BM25-10+TIME] When is Tim attending a book conference? → "Tim is attending a book conference next month (September 2023)." (gold "September 2023") F1 0.36
+c4 [ORACLE] Where was John between August 11 and August 15 2023? → "John was in Chicago between August 11 and August 15 2023." (gold "Chicago") F1 0.18
+c4 [ORACLE+TIME] Where was John between August 11 and August 15 2023? → "John was in Chicago between August 11 and August 15 2023." (gold "Chicago") F1 0.18
+c4 [BM25-10] Where was John between August 11 and August 15 2023? → "John was in a charity event with Harry Potter trivia between August 11 and August 15 2023." (gold "Chicago") F1 0.00
+c4 [BM25-10+TIME] Where was John between August 11 and August 15 2023? → "John was at a charity event with Harry Potter trivia between August 11 and August 15 2023." (gold "Chicago") F1 0.00
+c4 [ORACLE] What month did Tim plan on going to Universal Studios? → "August" (gold "September, 2023") F1 0.00
+c4 [ORACLE+TIME] What month did Tim plan on going to Universal Studios? → "September 2023" (gold "September, 2023") F1 1.00
+c4 [BM25-10] What month did Tim plan on going to Universal Studios? → "Tim planned on going to Universal Studios next month." (gold "September, 2023") F1 0.00
+c4 [BM25-10+TIME] What month did Tim plan on going to Universal Studios? → "Tim planned on going to Universal Studios next month (September 2023)." (gold "September, 2023") F1 0.31
+c4 [ORACLE] When does John plan on traveling with his team on a team trip? → "Next month" (gold "October, 2023") F1 0.00
+c4 [ORACLE+TIME] When does John plan on traveling with his team on a team trip? → "Next month (October 2023)" (gold "October, 2023") F1 0.67
+c4 [BM25-10] When does John plan on traveling with his team on a team trip? → "John plans on taking a team trip next month to explore a new city and have some fun." (gold "October, 2023") F1 0.00
+c4 [BM25-10+TIME] When does John plan on traveling with his team on a team trip? → "John plans on traveling with his team on a team trip next month (October 2023)." (gold "October, 2023") F1 0.25
+c4 [ORACLE] Which week did Tim visit the UK for the Harry Potter Conference? → "Last week" (gold "The week before October 13th, 2023.") F1 0.29
+c4 [ORACLE+TIME] Which week did Tim visit the UK for the Harry Potter Conference? → "The week before 13 October 2023." (gold "The week before October 13th, 2023.") F1 0.80
+c4 [BM25-10] Which week did Tim visit the UK for the Harry Potter Conference? → "On 13 October 2023: Tim: Hey John! It's been ages since we last talked. Guess what" (gold "The week before October 13th, 2023.") F1 0.18
+c4 [BM25-10+TIME] Which week did Tim visit the UK for the Harry Potter Conference? → "The week before 13 October 2023" (gold "The week before October 13th, 2023.") F1 0.80
+c4 [ORACLE] What year did Tim go to the Smoky Mountains? → "Tim went to the Smoky Mountains last year." (gold "2022") F1 0.00
+c4 [ORACLE+TIME] What year did Tim go to the Smoky Mountains? → "Tim went to the Smoky Mountains in 2022." (gold "2022") F1 0.25
+c4 [BM25-10] What year did Tim go to the Smoky Mountains? → "Tim went to the Smoky Mountains last year." (gold "2022") F1 0.00
+c4 [BM25-10+TIME] What year did Tim go to the Smoky Mountains? → "Tim went to the Smoky Mountains last year (2022)." (gold "2022") F1 0.22
+c4 [ORACLE] Has Tim been to North Carolina and/or Tennesee states in the US? → "Yes, Tim has been to North Carolina and Tennessee states in the US." (gold "Yes") F1 0.17
+c4 [ORACLE+TIME] Has Tim been to North Carolina and/or Tennesee states in the US? → "Yes, Tim has been to North Carolina and Tennessee states in the US." (gold "Yes") F1 0.17
+c4 [BM25-10] Has Tim been to North Carolina and/or Tennesee states in the US? → "Yes, Tim has been to North Carolina and Tennessee states in the US. He mentioned visiting North Carolina and Tennessee in his" (gold "Yes") F1 0.10
+c4 [BM25-10+TIME] Has Tim been to North Carolina and/or Tennesee states in the US? → "Yes, Tim has been to North Carolina and Tennessee states in the US. He mentioned visiting North Carolina and Tennessee in his" (gold "Yes") F1 0.10
+c4 [ORACLE] When did John and his wife go on a European vacation? → "They went on a European vacation on 6 November 2023." (gold "November, 2023.") F1 0.36
+c4 [ORACLE+TIME] When did John and his wife go on a European vacation? → "They went on a European vacation on 6 November 2023." (gold "November, 2023.") F1 0.36
+c4 [BM25-10] When did John and his wife go on a European vacation? → "On 11 November 2023" (gold "November, 2023.") F1 0.67
+c4 [BM25-10+TIME] When did John and his wife go on a European vacation? → "On 11 November 2023" (gold "November, 2023.") F1 0.67
+c4 [ORACLE] Which country was Tim visiting in the second week of November? → "The UK" (gold "UK") F1 1.00
+c4 [ORACLE+TIME] Which country was Tim visiting in the second week of November? → "The UK" (gold "UK") F1 1.00
+c4 [BM25-10] Which country was Tim visiting in the second week of November? → "London" (gold "UK") F1 0.00
+c4 [BM25-10+TIME] Which country was Tim visiting in the second week of November? → "London" (gold "UK") F1 0.00
+c4 [ORACLE] Where was Tim in the week before 16 November 2023? → "Tim was in the UK." (gold "UK") F1 0.40
+c4 [ORACLE+TIME] Where was Tim in the week before 16 November 2023? → "Tim was in the UK during the week before 16 November 2023." (gold "UK") F1 0.18
+c4 [BM25-10] Where was Tim in the week before 16 November 2023? → "Tim was in the mountains, camping with John. They were enjoying the refreshing air and stunning views." (gold "UK") F1 0.00
+c4 [BM25-10+TIME] Where was Tim in the week before 16 November 2023? → "Tim was in California having a nice chat with a Harry Potter fan." (gold "UK") F1 0.00
+c4 [ORACLE] When did John get married at a greenhouse? → "John got married at a greenhouse last week." (gold "last week of September 2023") F1 0.33
+c4 [ORACLE+TIME] When did John get married at a greenhouse? → "John got married at a greenhouse last week, the week before 2 October 2023." (gold "last week of September 2023") F1 0.35
+c4 [BM25-10] When did John get married at a greenhouse? → "John got married at a greenhouse last week." (gold "last week of September 2023") F1 0.33
+c4 [BM25-10+TIME] When did John get married at a greenhouse? → "John got married at a greenhouse last week, the week before 2 October 2023." (gold "last week of September 2023") F1 0.35
+c4 [ORACLE] When did John take a trip to the Rocky Mountains? → "John took a trip to the Rocky Mountains last year." (gold "2022") F1 0.00
+c4 [ORACLE+TIME] When did John take a trip to the Rocky Mountains? → "John took a trip to the Rocky Mountains last year, which was in 2022." (gold "2022") F1 0.15
+c4 [BM25-10] When did John take a trip to the Rocky Mountains? → "John took a trip to the Rocky Mountains last year." (gold "2022") F1 0.00
+c4 [BM25-10+TIME] When did John take a trip to the Rocky Mountains? → "John took a trip to the Rocky Mountains last year (2022)." (gold "2022") F1 0.20
+c4 [ORACLE] When did John start playing professionally? → "John started playing professionally just under a year ago, which is approximately 364 days before 6 December 2023." (gold "May, 2023") F1 0.11
+c4 [ORACLE+TIME] When did John start playing professionally? → "John started playing professionally just under a year ago, which is approximately 364 days before 6 December 2023." (gold "May, 2023") F1 0.11
+c4 [BM25-10] When did John start playing professionally? → "John started playing professionally just under a year ago. He was drafted by a team after college. The answer is: just" (gold "May, 2023") F1 0.00
+c4 [BM25-10+TIME] When did John start playing professionally? → "John started playing professionally just under a year ago. He was drafted by a team after college. The answer is: just" (gold "May, 2023") F1 0.00
+c4 [ORACLE] When did Tim start playing the violin? → "Tim started playing the violin about four months ago." (gold "August 2023") F1 0.00
+c4 [ORACLE+TIME] When did Tim start playing the violin? → "Tim started playing the violin about four months ago." (gold "August 2023") F1 0.00
+c4 [BM25-10] When did Tim start playing the violin? → "Tim started playing the violin when he was learning how to play the violin now." (gold "August 2023") F1 0.00
+c4 [BM25-10+TIME] When did Tim start playing the violin? → "Tim started playing the violin when he was learning how to play the violin now." (gold "August 2023") F1 0.00
+c4 [ORACLE] When did John attend the Harry Potter trivia? → "John attended the Harry Potter trivia on 2 August 2023." (gold "August 2023.") F1 0.36
+c4 [ORACLE+TIME] When did John attend the Harry Potter trivia? → "John attended the Harry Potter trivia on 2 August 2023." (gold "August 2023.") F1 0.36
+c4 [BM25-10] When did John attend the Harry Potter trivia? → "John attended the Harry Potter trivia on August 21, 2023." (gold "August 2023.") F1 0.36
+c4 [BM25-10+TIME] When did John attend the Harry Potter trivia? → "John attended the Harry Potter trivia on August 21, 2023." (gold "August 2023.") F1 0.36
+c4 [ORACLE] When did John achieve a career-high assist performance? → "John achieved a career-high assist performance on 11 December 2023." (gold "December 11, 2023") F1 0.46
+c4 [ORACLE+TIME] When did John achieve a career-high assist performance? → "John achieved a career-high assist performance on 11 December 2023." (gold "December 11, 2023") F1 0.46
+c4 [BM25-10] When did John achieve a career-high assist performance? → "On 11 December 2023, John achieved a career-high in assists last Friday in their big game against their rival" (gold "December 11, 2023") F1 0.27
+c4 [BM25-10+TIME] When did John achieve a career-high assist performance? → "On 8 December 2023, John achieved a career-high in assists during a game against his rival team." (gold "December 11, 2023") F1 0.21
+c4 [ORACLE] When did John organize a basketball camp for kids? → "Last summer." (gold "summer 2023") F1 0.50
+c4 [ORACLE+TIME] When did John organize a basketball camp for kids? → "Last summer." (gold "summer 2023") F1 0.50
+c4 [BM25-10] When did John organize a basketball camp for kids? → "Last summer" (gold "summer 2023") F1 0.50
+c4 [BM25-10+TIME] When did John organize a basketball camp for kids? → "Last summer" (gold "summer 2023") F1 0.50
+c4 [ORACLE] Which month was John in Italy? → "Last month" (gold "December, 2023") F1 0.00
+c4 [ORACLE+TIME] Which month was John in Italy? → "December 2023" (gold "December, 2023") F1 1.00
+c4 [BM25-10] Which month was John in Italy? → "Last month" (gold "December, 2023") F1 0.00
+c4 [BM25-10+TIME] Which month was John in Italy? → "John was in Italy last month (December 2023)." (gold "December, 2023") F1 0.40
+c4 [ORACLE] What day did Tim get into his study abroad program? → "On Friday, Tim got into his study abroad program." (gold "Januarty 5, 2024") F1 0.00
+c4 [ORACLE+TIME] What day did Tim get into his study abroad program? → "On Friday, 5 January 2024." (gold "Januarty 5, 2024") F1 0.50
+c4 [BM25-10] What day did Tim get into his study abroad program? → "Tim got into his study abroad program on Friday." (gold "Januarty 5, 2024") F1 0.00
+c4 [BM25-10+TIME] What day did Tim get into his study abroad program? → "On Friday (5 January 2024), Tim got into his study abroad program." (gold "Januarty 5, 2024") F1 0.27
+c4 [ORACLE] When will Tim leave for Ireland? → "Tim will leave for Ireland next month." (gold "February, 2024") F1 0.00
+c4 [ORACLE+TIME] When will Tim leave for Ireland? → "Tim will leave for Ireland next month (February 2024)." (gold "February, 2024") F1 0.36
+c4 [BM25-10] When will Tim leave for Ireland? → "Tim will leave for Ireland next month." (gold "February, 2024") F1 0.00
+c4 [BM25-10+TIME] When will Tim leave for Ireland? → "Tim will leave for Ireland next month (February 2024)." (gold "February, 2024") F1 0.36
+c5 [ORACLE] Which year did Audrey adopt the first three of her dogs? → "2023" (gold "2020") F1 0.00
+c5 [ORACLE+TIME] Which year did Audrey adopt the first three of her dogs? → "2023" (gold "2020") F1 0.00
+c5 [BM25-10] Which year did Audrey adopt the first three of her dogs? → "On 2 April 2023" (gold "2020") F1 0.00
+c5 [BM25-10+TIME] Which year did Audrey adopt the first three of her dogs? → "2023" (gold "2020") F1 0.00
+c5 [ORACLE] When did Andrew start his new job as a financial analyst? → "Last week." (gold "The week before March 27, 2023") F1 0.29
+c5 [ORACLE+TIME] When did Andrew start his new job as a financial analyst? → "Andrew started his new job as a financial analyst the week before 27 March 2023." (gold "The week before March 27, 2023") F1 0.56
+c5 [BM25-10] When did Andrew start his new job as a financial analyst? → "Andrew started his new job as a financial analyst last week." (gold "The week before March 27, 2023") F1 0.13
+c5 [BM25-10+TIME] When did Andrew start his new job as a financial analyst? → "Andrew started his new job as a financial analyst the week before 27 March 2023." (gold "The week before March 27, 2023") F1 0.56
+c5 [ORACLE] When did Audrey make muffins for herself? → "Audrey made muffins for herself last week." (gold "The week of April 3rd to 9th") F1 0.15
+c5 [ORACLE+TIME] When did Audrey make muffins for herself? → "Audrey made muffins for herself last week, the week before 16 April 2023." (gold "The week of April 3rd to 9th") F1 0.22
+c5 [BM25-10] When did Audrey make muffins for herself? → "On 16 April 2023" (gold "The week of April 3rd to 9th") F1 0.20
+c5 [BM25-10+TIME] When did Audrey make muffins for herself? → "On 16 April 2023" (gold "The week of April 3rd to 9th") F1 0.20
+c5 [ORACLE] When did Audrey see a hummingbird? → "Audrey saw a hummingbird last week." (gold "first week of May 2023") F1 0.20
+c5 [ORACLE+TIME] When did Audrey see a hummingbird? → "Audrey saw a hummingbird last week, the week before 3 May 2023." (gold "first week of May 2023") F1 0.40
+c5 [BM25-10] When did Audrey see a hummingbird? → "On 3 May 2023" (gold "first week of May 2023") F1 0.44
+c5 [BM25-10+TIME] When did Audrey see a hummingbird? → "Audrey saw a hummingbird last week, the week before 3 May 2023." (gold "first week of May 2023") F1 0.40
+c5 [ORACLE] When did Audrey adopt Pixie? → "Audrey adopted Pixie on 2 April 2023." (gold "around April 2, 2023") F1 0.55
+c5 [ORACLE+TIME] When did Audrey adopt Pixie? → "Audrey adopted Pixie on 2 April 2023." (gold "around April 2, 2023") F1 0.55
+c5 [BM25-10] When did Audrey adopt Pixie? → "On 2 April 2023, Audrey mentioned that Pixie is so cute and that she's been keeping them busy" (gold "around April 2, 2023") F1 0.27
+c5 [BM25-10+TIME] When did Audrey adopt Pixie? → "On 2 April 2023, Audrey mentioned that Pixie is so cute and that she's been keeping them busy" (gold "around April 2, 2023") F1 0.27
+c5 [ORACLE] How many years passed between Audrey adopting Pixie and her other three dogs? → "3 years - because Audrey adopted Pixie three years after she adopted her other three dogs, Pepper, Precious," (gold "three years") F1 0.21
+c5 [ORACLE+TIME] How many years passed between Audrey adopting Pixie and her other three dogs? → "3 years - because Audrey adopted Pixie three years after she adopted her other three dogs, Pepper, Precious," (gold "three years") F1 0.21
+c5 [BM25-10] How many years passed between Audrey adopting Pixie and her other three dogs? → "Audrey adopted Pixie in 2021 and she adopted her other three dogs in 2023, so 2 years" (gold "three years") F1 0.22
+c5 [BM25-10+TIME] How many years passed between Audrey adopting Pixie and her other three dogs? → "Audrey adopted Pixie in 2021 and she adopted the other three dogs in 2023, so 2 years" (gold "three years") F1 0.24
+c5 [ORACLE] Did Andrew have a pet dog during March 2023? → "Yes, he did. He got a dog in February 2023 and they are still together." (gold "No") F1 0.00
+c5 [ORACLE+TIME] Did Andrew have a pet dog during March 2023? → "Yes, he did. He got a dog in February 2023 and they are still together." (gold "No") F1 0.00
+c5 [BM25-10] Did Andrew have a pet dog during March 2023? → "Yes, Andrew had a pet dog named Precious during March 2023." (gold "No") F1 0.00
+c5 [BM25-10+TIME] Did Andrew have a pet dog during March 2023? → "Yes, Andrew had a pet dog named Precious during March 2023." (gold "No") F1 0.00
+c5 [ORACLE] When did Audrey's positive reinforcement training course for dogs take place? → "The course took place next month." (gold "June, 2023") F1 0.00
+c5 [ORACLE+TIME] When did Audrey's positive reinforcement training course for dogs take place? → "The course took place in June 2023." (gold "June, 2023") F1 0.50
+c5 [BM25-10] When did Audrey's positive reinforcement training course for dogs take place? → "Audrey's positive reinforcement training course for dogs took place between April and May 2023, as evidenced by the following statements" (gold "June, 2023") F1 0.10
+c5 [BM25-10+TIME] When did Audrey's positive reinforcement training course for dogs take place? → "Audrey's positive reinforcement training course for dogs took place between April and May 2023, as evidenced by the following statements" (gold "June, 2023") F1 0.10
+c5 [ORACLE] When did Andrew go rock climbing? → "Andrew went rock climbing last Sunday." (gold "June 11, 2023") F1 0.00
+c5 [ORACLE+TIME] When did Andrew go rock climbing? → "On 11 June 2023" (gold "June 11, 2023") F1 0.86
+c5 [BM25-10] When did Andrew go rock climbing? → "On 13 June 2023" (gold "June 11, 2023") F1 0.57
+c5 [BM25-10+TIME] When did Andrew go rock climbing? → "On 11 June 2023" (gold "June 11, 2023") F1 0.86
+c5 [ORACLE] When did Audrey move to a new place? → "Audrey moved to a new place on 26 June 2023." (gold "June 2023") F1 0.36
+c5 [ORACLE+TIME] When did Audrey move to a new place? → "Audrey moved to a new place on 26 June 2023." (gold "June 2023") F1 0.36
+c5 [BM25-10] When did Audrey move to a new place? → "Audrey moved to a new place on 26 June 2023." (gold "June 2023") F1 0.36
+c5 [BM25-10+TIME] When did Audrey move to a new place? → "Audrey moved to a new place on 26 June 2023." (gold "June 2023") F1 0.36
+c5 [ORACLE] When is Andrew going to go hiking with Audrey? → "Andrew is going to go hiking with Audrey next month when the weather is more pleasant." (gold "August") F1 0.00
+c5 [ORACLE+TIME] When is Andrew going to go hiking with Audrey? → "Andrew is going to go hiking with Audrey next month, which is August 2023, when the weather is more pleasant" (gold "August") F1 0.10
+c5 [BM25-10] When is Andrew going to go hiking with Audrey? → "Andrew is going to go hiking with Audrey soon. He mentions wanting to go hiking with them and planning a trip together." (gold "August") F1 0.00
+c5 [BM25-10+TIME] When is Andrew going to go hiking with Audrey? → "Andrew is going to go hiking with Audrey soon. He mentions wanting to go hiking with them and planning a trip together." (gold "August") F1 0.00
+c5 [ORACLE] Where did Andrew go during the first weekend of August 2023? → "Andrew went camping with his girlfriend, Toby, during the first weekend of August 2023." (gold "camping with girlfriend") F1 0.38
+c5 [ORACLE+TIME] Where did Andrew go during the first weekend of August 2023? → "Andrew went camping with his girlfriend, Toby, during the first weekend of August 2023." (gold "camping with girlfriend") F1 0.38
+c5 [BM25-10] Where did Andrew go during the first weekend of August 2023? → "Andrew went on a hike during the first weekend of August 2023." (gold "camping with girlfriend") F1 0.00
+c5 [BM25-10+TIME] Where did Andrew go during the first weekend of August 2023? → "Andrew went on a hike during the first weekend of August 2023." (gold "camping with girlfriend") F1 0.00
+c5 [ORACLE] When did Andrew and his girlfriend go fishing? → "They went fishing last weekend." (gold "weekend before August 24, 2023") F1 0.20
+c5 [ORACLE+TIME] When did Andrew and his girlfriend go fishing? → "They went fishing on the weekend of 19 August 2023." (gold "weekend before August 24, 2023") F1 0.43
+c5 [BM25-10] When did Andrew and his girlfriend go fishing? → "Last weekend" (gold "weekend before August 24, 2023") F1 0.29
+c5 [BM25-10+TIME] When did Andrew and his girlfriend go fishing? → "Last weekend (the weekend of 19 August 2023)" (gold "weekend before August 24, 2023") F1 0.50
+c5 [ORACLE] When is Andrew planning to go to the beach with his girlfriend? → "Next month" (gold "November 2023") F1 0.00
+c5 [ORACLE+TIME] When is Andrew planning to go to the beach with his girlfriend? → "Next month, which is November 2023." (gold "November 2023") F1 0.50
+c5 [BM25-10] When is Andrew planning to go to the beach with his girlfriend? → "On 19 October 2023, Audrey asks Andrew about his girlfriend's name, but there is no mention of a" (gold "November 2023") F1 0.10
+c5 [BM25-10+TIME] When is Andrew planning to go to the beach with his girlfriend? → "On 19 October 2023, Audrey asks Andrew about his girlfriend's name, but there is no mention of a" (gold "November 2023") F1 0.10
+c5 [ORACLE] How many months passed between Andrew adopting Toby and Buddy? → "3 months" (gold "three months") F1 0.50
+c5 [ORACLE+TIME] How many months passed between Andrew adopting Toby and Buddy? → "3 months" (gold "three months") F1 0.50
+c5 [BM25-10] How many months passed between Andrew adopting Toby and Buddy? → "Between Andrew adopting Toby and Buddy, 7 months passed." (gold "three months") F1 0.20
+c5 [BM25-10+TIME] How many months passed between Andrew adopting Toby and Buddy? → "Between Andrew adopting Toby and Buddy, 7 months passed." (gold "three months") F1 0.20
+c5 [ORACLE] When did Audrey get into an accident in the park? → "Audrey got into an accident in the park last week." (gold "between October 19 and 24, 2023") F1 0.00
+c5 [ORACLE+TIME] When did Audrey get into an accident in the park? → "Audrey got into an accident in the park last week, the week before 24 October 2023." (gold "between October 19 and 24, 2023") F1 0.33
+c5 [BM25-10] When did Audrey get into an accident in the park? → "Audrey got into an accident while playing with her pups at the park last week." (gold "between October 19 and 24, 2023") F1 0.00
+c5 [BM25-10+TIME] When did Audrey get into an accident in the park? → "Audrey got into an accident while playing with her pups at the park the week before 24 October 2023." (gold "between October 19 and 24, 2023") F1 0.29
+c5 [ORACLE] When did Andrew and his girlfriend go on a wine tasting trip? → "Last weekend." (gold "the weekend before October 24, 2023") F1 0.29
+c5 [ORACLE+TIME] When did Andrew and his girlfriend go on a wine tasting trip? → "They went on a wine tasting trip the weekend of 21 October 2023." (gold "the weekend before October 24, 2023") F1 0.38
+c5 [BM25-10] When did Andrew and his girlfriend go on a wine tasting trip? → "They went on a wine tasting trip last weekend." (gold "the weekend before October 24, 2023") F1 0.15
+c5 [BM25-10+TIME] When did Andrew and his girlfriend go on a wine tasting trip? → "They went on a wine tasting trip the weekend of 21 October 2023." (gold "the weekend before October 24, 2023") F1 0.38
+c5 [ORACLE] How many pets will Andrew have, as of December 2023? → "Let's see... Andrew adopted Toby on 11 July 2023. Then he adopted another dog on 19 October" (gold "three") F1 0.00
+c5 [ORACLE+TIME] How many pets will Andrew have, as of December 2023? → "Let's see... Andrew adopted Toby on 11 July 2023. Then he adopted another dog on 19 October" (gold "three") F1 0.00
+c5 [BM25-10] How many pets will Andrew have, as of December 2023? → "3" (gold "three") F1 0.00
+c5 [BM25-10+TIME] How many pets will Andrew have, as of December 2023? → "3" (gold "three") F1 0.00
+c5 [ORACLE] How many pets did Andrew have, as of September 2023? → "2" (gold "one") F1 0.00
+c5 [ORACLE+TIME] How many pets did Andrew have, as of September 2023? → "2" (gold "one") F1 0.00
+c5 [BM25-10] How many pets did Andrew have, as of September 2023? → "2" (gold "one") F1 0.00
+c5 [BM25-10+TIME] How many pets did Andrew have, as of September 2023? → "Andrew had two pets, a dog named Toby and two dogs named Scout and another dog (not named)." (gold "one") F1 0.00
+c5 [ORACLE] How many months passed between Andrew adopting Buddy and Scout → "3" (gold "one month") F1 0.00
+c5 [ORACLE+TIME] How many months passed between Andrew adopting Buddy and Scout → "3" (gold "one month") F1 0.00
+c5 [BM25-10] How many months passed between Andrew adopting Buddy and Scout → "7 months" (gold "one month") F1 0.00
+c5 [BM25-10+TIME] How many months passed between Andrew adopting Buddy and Scout → "7 months" (gold "one month") F1 0.00
+c5 [ORACLE] When did Andrew make his dogs a fun indoor area? → "On 22 November 2023" (gold "few days before November 22, 2023") F1 0.60
+c5 [ORACLE+TIME] When did Andrew make his dogs a fun indoor area? → "On 22 November 2023" (gold "few days before November 22, 2023") F1 0.60
+c5 [BM25-10] When did Andrew make his dogs a fun indoor area? → "On 26 June 2023, Andrew made his dogs a fun indoor area." (gold "few days before November 22, 2023") F1 0.12
+c5 [BM25-10+TIME] When did Andrew make his dogs a fun indoor area? → "On 26 June 2023, Andrew made his dogs a fun indoor area." (gold "few days before November 22, 2023") F1 0.12
+c5 [ORACLE] When did Andrew adopt Scout? → "[Andrew] No, we haven't got the chance to take them to the groomer yet. But will do that" (gold "few days before November 2023") F1 0.00
+c5 [ORACLE+TIME] When did Andrew adopt Scout? → "[Andrew] No, we haven't got the chance to take them to the groomer yet. But will do that" (gold "few days before November 2023") F1 0.00
+c5 [BM25-10] When did Andrew adopt Scout? → "On 22 November 2023" (gold "few days before November 2023") F1 0.44
+c5 [BM25-10+TIME] When did Andrew adopt Scout? → "On 22 November 2023" (gold "few days before November 2023") F1 0.44
+c5 [ORACLE] What did Audrey eat for dinner on October 24, 2023? → "Audrey ate sushi for dinner on October 24, 2023." (gold "sushi") F1 0.20
+c5 [ORACLE+TIME] What did Audrey eat for dinner on October 24, 2023? → "Audrey ate sushi for dinner on October 24, 2023." (gold "sushi") F1 0.20
+c5 [BM25-10] What did Audrey eat for dinner on October 24, 2023? → "She ate sushi." (gold "sushi") F1 0.50
+c5 [BM25-10+TIME] What did Audrey eat for dinner on October 24, 2023? → "She ate sushi." (gold "sushi") F1 0.50
+c5 [ORACLE] How long has it been since Andrew adopted his first pet, as of November 2023? → "Andrew adopted his first pet, Toby, on 11 July 2023. As of November 2023, that" (gold "4 months") F1 0.00
+c5 [ORACLE+TIME] How long has it been since Andrew adopted his first pet, as of November 2023? → "Andrew adopted his first pet, Toby, on 11 July 2023. As of November 2023, that" (gold "4 months") F1 0.00
+c5 [BM25-10] How long has it been since Andrew adopted his first pet, as of November 2023? → "Andrew adopted his first pet, Toby, on 11 July 2023. As of November 2023, it" (gold "4 months") F1 0.00
+c5 [BM25-10+TIME] How long has it been since Andrew adopted his first pet, as of November 2023? → "Andrew adopted his first pet, Toby, on 11 July 2023. As of November 2023, it" (gold "4 months") F1 0.00
+c6 [ORACLE] Which recreational activity was James pursuing on March 16, 2022? → "Bowling" (gold "bowling") F1 1.00
+c6 [ORACLE+TIME] Which recreational activity was James pursuing on March 16, 2022? → "Bowling" (gold "bowling") F1 1.00
+c6 [BM25-10] Which recreational activity was James pursuing on March 16, 2022? → "James was pursuing football on March 16, 2022." (gold "bowling") F1 0.00
+c6 [BM25-10+TIME] Which recreational activity was James pursuing on March 16, 2022? → "James was pursuing football on March 16, 2022." (gold "bowling") F1 0.00
+c6 [ORACLE] When did John resume playing drums in his adulthood? → "On 27 March 2022." (gold "February 2022") F1 0.33
+c6 [ORACLE+TIME] When did John resume playing drums in his adulthood? → "On 27 March 2022." (gold "February 2022") F1 0.33
+c6 [BM25-10] When did John resume playing drums in his adulthood? → "[I] not enough information [II] when he was younger [III] on 21 October 2022 [" (gold "February 2022") F1 0.12
+c6 [BM25-10+TIME] When did John resume playing drums in his adulthood? → "[I] not enough information [II] when he was younger [III] on 21 October 2022 [" (gold "February 2022") F1 0.12
+c6 [ORACLE] When did James adopt Ned? → "James adopted Ned last week." (gold "first week of April 2022") F1 0.20
+c6 [ORACLE+TIME] When did James adopt Ned? → "He adopted Ned the week before 12 April 2022." (gold "first week of April 2022") F1 0.46
+c6 [BM25-10] When did James adopt Ned? → "On 19 June 2022" (gold "first week of April 2022") F1 0.22
+c6 [BM25-10+TIME] When did James adopt Ned? → "On 19 June 2022" (gold "first week of April 2022") F1 0.22
+c6 [ORACLE] How was John feeling on April 10, 2022? → "John was feeling inspired by the real-life experiences of others, as evidenced by his comment about how virtual world experiences can be" (gold "seeking solitude") F1 0.00
+c6 [ORACLE+TIME] How was John feeling on April 10, 2022? → "John was feeling inspired by the real-life experiences of others, as evidenced by his comment on April 20, 202" (gold "seeking solitude") F1 0.00
+c6 [BM25-10] How was John feeling on April 10, 2022? → "John was feeling accomplished." (gold "seeking solitude") F1 0.00
+c6 [BM25-10+TIME] How was John feeling on April 10, 2022? → "John was feeling accomplished." (gold "seeking solitude") F1 0.00
+c6 [ORACLE] When did James visit Italy? → "Last year." (gold "In 2021") F1 0.00
+c6 [ORACLE+TIME] When did James visit Italy? → "Last year (2021)." (gold "In 2021") F1 0.40
+c6 [BM25-10] When did James visit Italy? → "Last year" (gold "In 2021") F1 0.00
+c6 [BM25-10+TIME] When did James visit Italy? → "Last year (2021)" (gold "In 2021") F1 0.40
+c6 [ORACLE] When did James buy himself a new adventure book? → "[verb] on [date] 29 April 2022" (gold "April 26, 2022") F1 0.44
+c6 [ORACLE+TIME] When did James buy himself a new adventure book? → "On 26 April 2022" (gold "April 26, 2022") F1 0.86
+c6 [BM25-10] When did James buy himself a new adventure book? → "On 26 August 2022" (gold "April 26, 2022") F1 0.57
+c6 [BM25-10+TIME] When did James buy himself a new adventure book? → "On 26 April 2022" (gold "April 26, 2022") F1 0.86
+c6 [ORACLE] When did James start playing Civilization VI? → "On 29 April 2022" (gold "March 2022") F1 0.33
+c6 [ORACLE+TIME] When did James start playing Civilization VI? → "On 29 April 2022" (gold "March 2022") F1 0.33
+c6 [BM25-10] When did James start playing Civilization VI? → "On 13 June 2022: James: Wow, John! Congrats on getting your dream job. I'm" (gold "March 2022") F1 0.12
+c6 [BM25-10+TIME] When did James start playing Civilization VI? → "On 13 June 2022: James: Wow, John! Congrats on getting your dream job. I'm" (gold "March 2022") F1 0.12
+c6 [ORACLE] When did John first organize a charity tournament with his friends? → "On 8 May 2022" (gold "May 7, 2022") F1 0.57
+c6 [ORACLE+TIME] When did John first organize a charity tournament with his friends? → "On 7 May 2022" (gold "May 7, 2022") F1 0.86
+c6 [BM25-10] When did John first organize a charity tournament with his friends? → "John first organized a charity tournament with his friends on 8 May 2022." (gold "May 7, 2022") F1 0.27
+c6 [BM25-10+TIME] When did John first organize a charity tournament with his friends? → "John first organized a charity tournament with his friends on 8 May 2022." (gold "May 7, 2022") F1 0.27
+c6 [ORACLE] When will John start his new job? → "He will start next month." (gold "In July, 2022") F1 0.00
+c6 [ORACLE+TIME] When will John start his new job? → "John will start his new job next month (July 2022)." (gold "In July, 2022") F1 0.31
+c6 [BM25-10] When will John start his new job? → "He will start his new job soon after he got the offer. The exact date is not mentioned in the conversation, but" (gold "In July, 2022") F1 0.09
+c6 [BM25-10+TIME] When will John start his new job? → "He will start his new job soon after he got the offer. The exact date is not mentioned in the conversation, but" (gold "In July, 2022") F1 0.09
+c6 [ORACLE] When did James volunteer at an organization? → "James volunteered at an organization last month." (gold "May 2022") F1 0.00
+c6 [ORACLE+TIME] When did James volunteer at an organization? → "James volunteered at an organization in May 2022." (gold "May 2022") F1 0.44
+c6 [BM25-10] When did James volunteer at an organization? → "On 16 June 2022" (gold "May 2022") F1 0.33
+c6 [BM25-10+TIME] When did James volunteer at an organization? → "On 16 June 2022" (gold "May 2022") F1 0.33
+c6 [ORACLE] When did James depart for his trip to Canada? → "The day after tomorrow evening." (gold "July 11, 2022") F1 0.00
+c6 [ORACLE+TIME] When did James depart for his trip to Canada? → "The day after tomorrow (11 July 2022) evening." (gold "July 11, 2022") F1 0.60
+c6 [BM25-10] When did James depart for his trip to Canada? → "[I] On 5 November 2022" (gold "July 11, 2022") F1 0.25
+c6 [BM25-10+TIME] When did James depart for his trip to Canada? → "[I] On 5 November 2022" (gold "July 11, 2022") F1 0.25
+c6 [ORACLE] How many days did James plan to spend on his trip in Canada? → "13 days" (gold "19 days") F1 0.50
+c6 [ORACLE+TIME] How many days did James plan to spend on his trip in Canada? → "13 days" (gold "19 days") F1 0.50
+c6 [BM25-10] How many days did James plan to spend on his trip in Canada? → "James planned to spend 7 days on his trip in Canada." (gold "19 days") F1 0.15
+c6 [BM25-10+TIME] How many days did James plan to spend on his trip in Canada? → "James planned to spend 7 days on his trip in Canada." (gold "19 days") F1 0.15
+c6 [ORACLE] Where was James at on July 12, 2022? → "James was in Toronto." (gold "Toronto, Canada") F1 0.33
+c6 [ORACLE+TIME] Where was James at on July 12, 2022? → "James was in Toronto." (gold "Toronto, Canada") F1 0.33
+c6 [BM25-10] Where was James at on July 12, 2022? → "James was at the amusement park with his friends on July 12, 2022." (gold "Toronto, Canada") F1 0.00
+c6 [BM25-10+TIME] Where was James at on July 12, 2022? → "James was at the amusement park with his friends on July 12, 2022." (gold "Toronto, Canada") F1 0.00
+c6 [ORACLE] When did John spend time with his sister and dogs? → "On 22 July 2022." (gold "July 21, 2022") F1 0.57
+c6 [ORACLE+TIME] When did John spend time with his sister and dogs? → "On 21 July 2022." (gold "July 21, 2022") F1 0.86
+c6 [BM25-10] When did John spend time with his sister and dogs? → "On 5 November 2022, John spent time with his sister and dogs. They went on a road trip and" (gold "July 21, 2022") F1 0.11
+c6 [BM25-10+TIME] When did John spend time with his sister and dogs? → "On 22 July 2022" (gold "July 21, 2022") F1 0.57
+c6 [ORACLE] When did John start his job in IT? → "John started his job in IT 3 years ago." (gold "2019") F1 0.00
+c6 [ORACLE+TIME] When did John start his job in IT? → "John started his job in IT 3 years ago." (gold "2019") F1 0.00
+c6 [BM25-10] When did John start his job in IT? → "John left his IT job after 3 years." (gold "2019") F1 0.00
+c6 [BM25-10+TIME] When did John start his job in IT? → "John left his IT job after 3 years." (gold "2019") F1 0.00
+c6 [ORACLE] When did James meet Samantha? → "On 10 August 2022, James met Samantha at the beach." (gold "August 9, 2022") F1 0.33
+c6 [ORACLE+TIME] When did James meet Samantha? → "On 10 August 2022, James met Samantha at the beach." (gold "August 9, 2022") F1 0.33
+c6 [BM25-10] When did James meet Samantha? → "On 4 September 2022" (gold "August 9, 2022") F1 0.29
+c6 [BM25-10+TIME] When did James meet Samantha? → "On 10 August 2022" (gold "August 9, 2022") F1 0.57
+c6 [ORACLE] When did James take his 3 dogs to the beach? → "On 10 August 2022" (gold "August 9, 2022") F1 0.57
+c6 [ORACLE+TIME] When did James take his 3 dogs to the beach? → "On 10 August 2022, James took his 3 dogs to the beach." (gold "August 9, 2022") F1 0.29
+c6 [BM25-10] When did James take his 3 dogs to the beach? → "On 10 August 2022" (gold "August 9, 2022") F1 0.57
+c6 [BM25-10+TIME] When did James take his 3 dogs to the beach? → "On 9 August 2022" (gold "August 9, 2022") F1 0.86
+c6 [ORACLE] When did John plan his next meeting with his siblings? → "Next month" (gold "In September, 2022") F1 0.00
+c6 [ORACLE+TIME] When did John plan his next meeting with his siblings? → "He planned it for September 2022." (gold "In September, 2022") F1 0.44
+c6 [BM25-10] When did John plan his next meeting with his siblings? → "John planned his next meeting with his siblings next month. They are stoked! Can't wait!" (gold "In September, 2022") F1 0.00
+c6 [BM25-10+TIME] When did John plan his next meeting with his siblings? → "John planned his next meeting with his siblings for September 2022." (gold "In September, 2022") F1 0.29
+c6 [ORACLE] When did John and James meet at McGee's bar? → "On 26 August 2022" (gold "August 27, 2022") F1 0.57
+c6 [ORACLE+TIME] When did John and James meet at McGee's bar? → "On 26 August 2022, John agreed to meet James at McGee's bar on 27 August 202" (gold "August 27, 2022") F1 0.30
+c6 [BM25-10] When did John and James meet at McGee's bar? → "On 26 August 2022" (gold "August 27, 2022") F1 0.57
+c6 [BM25-10+TIME] When did John and James meet at McGee's bar? → "On 27 August 2022" (gold "August 27, 2022") F1 0.86
+c6 [ORACLE] When did James ask Samantha to be his girlfriend? → "On 4 September 2022, when they were at the theater." (gold "September 3, 2022") F1 0.33
+c6 [ORACLE+TIME] When did James ask Samantha to be his girlfriend? → "On 3 September 2022, when they were at the theater." (gold "September 3, 2022") F1 0.50
+c6 [BM25-10] When did James ask Samantha to be his girlfriend? → "Yesterday, when we were at the theater" (gold "September 3, 2022") F1 0.00
+c6 [BM25-10+TIME] When did James ask Samantha to be his girlfriend? → "Yesterday (3 September 2022), when we were at the theater, Samantha loves theater, I asked her to become" (gold "September 3, 2022") F1 0.30
+c6 [ORACLE] When did James, Samantha and John go to the baseball game together? → "They went to the baseball game together on 4 September 2022." (gold "September 11, 2022") F1 0.31
+c6 [ORACLE+TIME] When did James, Samantha and John go to the baseball game together? → "They went to the baseball game together on 11 September 2022." (gold "September 11, 2022") F1 0.46
+c6 [BM25-10] When did James, Samantha and John go to the baseball game together? → "On 4 September 2022" (gold "September 11, 2022") F1 0.57
+c6 [BM25-10+TIME] When did James, Samantha and John go to the baseball game together? → "On 4 September 2022, James said: \"She and I are going to a baseball game next Sunday (" (gold "September 11, 2022") F1 0.22
+c6 [ORACLE] When did James start taking cooking classes? → "Two days ago." (gold "September 2, 2022") F1 0.00
+c6 [ORACLE+TIME] When did James start taking cooking classes? → "On 2 September 2022." (gold "September 2, 2022") F1 0.86
+c6 [BM25-10] When did James start taking cooking classes? → "On 4 September 2022" (gold "September 2, 2022") F1 0.57
+c6 [BM25-10+TIME] When did James start taking cooking classes? → "On 4 September 2022" (gold "September 2, 2022") F1 0.57
+c6 [ORACLE] When did John start working on his 2D Adventure mobile game? → "John started working on his 2D Adventure mobile game a few months ago. He shared a screenshot of the game with" (gold "approximately summer of 2022") F1 0.09
+c6 [ORACLE+TIME] When did John start working on his 2D Adventure mobile game? → "John started working on his 2D Adventure mobile game a few months ago. He shared a screenshot of the game with" (gold "approximately summer of 2022") F1 0.09
+c6 [BM25-10] When did John start working on his 2D Adventure mobile game? → "John started working on his 2D Adventure mobile game a few months ago. He mentioned that he kept it a secret" (gold "approximately summer of 2022") F1 0.00
+c6 [BM25-10+TIME] When did John start working on his 2D Adventure mobile game? → "John started working on his 2D Adventure mobile game a few months ago. He mentioned that he kept it a secret" (gold "approximately summer of 2022") F1 0.00
+c6 [ORACLE] How long did it take for James to complete his Witcher-inspired game? → "It took James about 3 months to complete his Witcher-inspired game." (gold "six months") F1 0.14
+c6 [ORACLE+TIME] How long did it take for James to complete his Witcher-inspired game? → "It took James about 3 months to complete his Witcher-inspired game." (gold "six months") F1 0.14
+c6 [BM25-10] How long did it take for James to complete his Witcher-inspired game? → "It is not possible to determine the exact time it took James to complete his Witcher-inspired game from the given information." (gold "six months") F1 0.00
+c6 [BM25-10+TIME] How long did it take for James to complete his Witcher-inspired game? → "It is not possible to determine the exact time it took James to complete his Witcher-inspired game from the given information." (gold "six months") F1 0.00
+c6 [ORACLE] When did John and his programming friends host an online programming competition? → "Last week" (gold "Last week before 13 October 2022.") F1 0.50
+c6 [ORACLE+TIME] When did John and his programming friends host an online programming competition? → "Last week (the week before 13 October 2022)" (gold "Last week before 13 October 2022.") F1 0.92
+c6 [BM25-10] When did John and his programming friends host an online programming competition? → "Last week" (gold "Last week before 13 October 2022.") F1 0.50
+c6 [BM25-10+TIME] When did John and his programming friends host an online programming competition? → "Last week (the week before 13 October 2022)" (gold "Last week before 13 October 2022.") F1 0.92
+c6 [ORACLE] When did James' mother and her friend visit him? → "They visited him two days ago." (gold "October 19, 2022") F1 0.00
+c6 [ORACLE+TIME] When did James' mother and her friend visit him? → "They visited him on 19 October 2022." (gold "October 19, 2022") F1 0.60
+c6 [BM25-10] When did James' mother and her friend visit him? → "Two days ago" (gold "October 19, 2022") F1 0.00
+c6 [BM25-10+TIME] When did James' mother and her friend visit him? → "They visited him two days ago." (gold "October 19, 2022") F1 0.00
+c6 [ORACLE] When did James try Cyberpunk 2077 game? → "On 21 October 2022" (gold "October 20, 2022") F1 0.57
+c6 [ORACLE+TIME] When did James try Cyberpunk 2077 game? → "On 20 October 2022" (gold "October 20, 2022") F1 0.86
+c6 [BM25-10] When did James try Cyberpunk 2077 game? → "James tried Cyberpunk 2077 game on 21 October 2022." (gold "October 20, 2022") F1 0.33
+c6 [BM25-10+TIME] When did James try Cyberpunk 2077 game? → "Yesterday (20 October 2022)" (gold "October 20, 2022") F1 0.86
+c6 [ORACLE] When did John and his gaming friends organize the charity tournament? → "Last night" (gold "On the night of October 30 to 31, 2022") F1 0.20
+c6 [ORACLE+TIME] When did John and his gaming friends organize the charity tournament? → "On 30 October 2022." (gold "On the night of October 30 to 31, 2022") F1 0.67
+c6 [BM25-10] When did John and his gaming friends organize the charity tournament? → "On 8 May 2022" (gold "On the night of October 30 to 31, 2022") F1 0.33
+c6 [BM25-10+TIME] When did John and his gaming friends organize the charity tournament? → "They organized the charity tournament on 8 May 2022." (gold "On the night of October 30 to 31, 2022") F1 0.25
+c6 [ORACLE] What was James' big moment with Samantha in October 2023? → "On 31 October 2022, James: I actually have something new, Samantha and I have decided to move in" (gold "They decided to live together and rented an apartment not far from McGee's bar.") F1 0.13
+c6 [ORACLE+TIME] What was James' big moment with Samantha in October 2023? → "On 31 October 2022, James: I actually have something new, Samantha and I have decided to move in" (gold "They decided to live together and rented an apartment not far from McGee's bar.") F1 0.13
+c6 [BM25-10] What was James' big moment with Samantha in October 2023? → "They decided to move in together." (gold "They decided to live together and rented an apartment not far from McGee's bar.") F1 0.42
+c6 [BM25-10+TIME] What was James' big moment with Samantha in October 2023? → "They decided to move in together." (gold "They decided to live together and rented an apartment not far from McGee's bar.") F1 0.42
+c6 [ORACLE] How long did James and Samantha date for before deciding to move in together? → "They dated for 2 months before deciding to move in together." (gold "nearly three months") F1 0.14
+c6 [ORACLE+TIME] How long did James and Samantha date for before deciding to move in together? → "They dated for 2 months before deciding to move in together." (gold "nearly three months") F1 0.14
+c6 [BM25-10] How long did James and Samantha date for before deciding to move in together? → "Three months" (gold "nearly three months") F1 0.80
+c6 [BM25-10+TIME] How long did James and Samantha date for before deciding to move in together? → "Three months" (gold "nearly three months") F1 0.80
+c6 [ORACLE] When did James, his family and his dogs start on a road trip together? → "On 5 November 2022" (gold "November 4, 2022") F1 0.57
+c6 [ORACLE+TIME] When did James, his family and his dogs start on a road trip together? → "On 5 November 2022, James and his family started on a road trip together." (gold "November 4, 2022") F1 0.27
+c6 [BM25-10] When did James, his family and his dogs start on a road trip together? → "Yesterday" (gold "November 4, 2022") F1 0.00
+c6 [BM25-10+TIME] When did James, his family and his dogs start on a road trip together? → "Yesterday (4 November 2022), we started on a road trip." (gold "November 4, 2022") F1 0.50
+c6 [ORACLE] How long did John practice chess for before winning the chess tournament? → "John practiced chess for 2 weeks before winning the chess tournament." (gold "nearly four months") F1 0.00
+c6 [ORACLE+TIME] How long did John practice chess for before winning the chess tournament? → "John practiced chess for 5 days before winning the chess tournament." (gold "nearly four months") F1 0.00
+c6 [BM25-10] How long did John practice chess for before winning the chess tournament? → "John won the regional chess tournament. He practiced chess by joining a chess club and practicing with others. He also studied opening" (gold "nearly four months") F1 0.00
+c6 [BM25-10+TIME] How long did John practice chess for before winning the chess tournament? → "John won the regional chess tournament. He practiced chess by joining a chess club and practicing with others. He also studied opening" (gold "nearly four months") F1 0.00
+c6 [ORACLE] When did James and his family visit Mark and Josh? → "They visited them on 7 November 2022." (gold "November 7, 2022") F1 0.60
+c6 [ORACLE+TIME] When did James and his family visit Mark and Josh? → "They visited them on 7 November 2022." (gold "November 7, 2022") F1 0.60
+c6 [BM25-10] When did James and his family visit Mark and Josh? → "On 7 November 2022" (gold "November 7, 2022") F1 0.86
+c6 [BM25-10+TIME] When did James and his family visit Mark and Josh? → "On 7 November 2022" (gold "November 7, 2022") F1 0.86
+c6 [ORACLE] When did John work with a game developer on a project? → "On a weekend, specifically on 7 November 2022." (gold "November 5-6, 2022") F1 0.36
+c6 [ORACLE+TIME] When did John work with a game developer on a project? → "On a weekend, specifically on 7 November 2022." (gold "November 5-6, 2022") F1 0.36
+c6 [BM25-10] When did John work with a game developer on a project? → "On 7 November 2022" (gold "November 5-6, 2022") F1 0.50
+c6 [BM25-10+TIME] When did John work with a game developer on a project? → "On 7 November 2022" (gold "November 5-6, 2022") F1 0.50
+c7 [ORACLE] What kind of project was Jolene working on in the beginning of January 2023? → "Jolene was working on an electrical engineering project in the beginning of January 2023." (gold "electricity engineering project") F1 0.27
+c7 [ORACLE+TIME] What kind of project was Jolene working on in the beginning of January 2023? → "Jolene was working on an electrical engineering project in the beginning of January 2023." (gold "electricity engineering project") F1 0.27
+c7 [BM25-10] What kind of project was Jolene working on in the beginning of January 2023? → "Jolene was working on a project to provide clean water to a community. She mentioned that it was challenging but interesting" (gold "electricity engineering project") F1 0.09
+c7 [BM25-10+TIME] What kind of project was Jolene working on in the beginning of January 2023? → "Jolene was working on a project to provide clean water to a community. She shared that it was challenging but interesting" (gold "electricity engineering project") F1 0.09
+c7 [ORACLE] When did Deborah`s mother pass away? → "Deborah's mother passed away a few years ago." (gold "a few years before 2023") F1 0.33
+c7 [ORACLE+TIME] When did Deborah`s mother pass away? → "Deborah's mother passed away a few years ago." (gold "a few years before 2023") F1 0.33
+c7 [BM25-10] When did Deborah`s mother pass away? → "Deborah's mother passed away on 23 January 2023." (gold "a few years before 2023") F1 0.15
+c7 [BM25-10+TIME] When did Deborah`s mother pass away? → "Deborah's mother passed away last year (2022)." (gold "a few years before 2023") F1 0.00
+c7 [ORACLE] When did Jolene`s mother pass away? → "Last year" (gold "in 2022") F1 0.00
+c7 [ORACLE+TIME] When did Jolene`s mother pass away? → "Last year (2022)." (gold "in 2022") F1 0.40
+c7 [BM25-10] When did Jolene`s mother pass away? → "Last year" (gold "in 2022") F1 0.00
+c7 [BM25-10+TIME] When did Jolene`s mother pass away? → "Last year (2022)" (gold "in 2022") F1 0.40
+c7 [ORACLE] When did Jolene's mom gift her a pendant? → "In 2010 in Paris." (gold "in 2010") F1 0.67
+c7 [ORACLE+TIME] When did Jolene's mom gift her a pendant? → "In 2010 in Paris." (gold "in 2010") F1 0.67
+c7 [BM25-10] When did Jolene's mom gift her a pendant? → "In 2010 in Paris." (gold "in 2010") F1 0.67
+c7 [BM25-10+TIME] When did Jolene's mom gift her a pendant? → "In 2010 in Paris." (gold "in 2010") F1 0.67
+c7 [ORACLE] Which country were Jolene and her mother visiting in 2010? → "Paris" (gold "France") F1 0.00
+c7 [ORACLE+TIME] Which country were Jolene and her mother visiting in 2010? → "Paris" (gold "France") F1 0.00
+c7 [BM25-10] Which country were Jolene and her mother visiting in 2010? → "Paris" (gold "France") F1 0.00
+c7 [BM25-10+TIME] Which country were Jolene and her mother visiting in 2010? → "Paris" (gold "France") F1 0.00
+c7 [ORACLE] When did Deborah's father pass away? → "He passed away two days ago." (gold "January 25, 2023") F1 0.00
+c7 [ORACLE+TIME] When did Deborah's father pass away? → "He passed away two days ago, on 25 January 2023." (gold "January 25, 2023") F1 0.46
+c7 [BM25-10] When did Deborah's father pass away? → "Deborah's father passed away on 1 February 2023." (gold "January 25, 2023") F1 0.17
+c7 [BM25-10+TIME] When did Deborah's father pass away? → "Deborah's father passed away on 1 February 2023." (gold "January 25, 2023") F1 0.17
+c7 [ORACLE] When was Deborah's parents' wedding? → "In 1993" (gold "in 1993") F1 1.00
+c7 [ORACLE+TIME] When was Deborah's parents' wedding? → "In 1993" (gold "in 1993") F1 1.00
+c7 [BM25-10] When was Deborah's parents' wedding? → "On 27 January 1993" (gold "in 1993") F1 0.33
+c7 [BM25-10+TIME] When was Deborah's parents' wedding? → "On 27 January 1993" (gold "in 1993") F1 0.33
+c7 [ORACLE] When did Deborah receive an appreciation letter from her community? → "On 27 January 2023" (gold "January 26, 2023") F1 0.57
+c7 [ORACLE+TIME] When did Deborah receive an appreciation letter from her community? → "On 26 January 2023" (gold "January 26, 2023") F1 0.86
+c7 [BM25-10] When did Deborah receive an appreciation letter from her community? → "On 27 January 2023" (gold "January 26, 2023") F1 0.57
+c7 [BM25-10+TIME] When did Deborah receive an appreciation letter from her community? → "On 27 January 2023" (gold "January 26, 2023") F1 0.57
+c7 [ORACLE] When did Jolene buy her pet Seraphim? → "She bought it a year ago in Paris." (gold "in 2022") F1 0.22
+c7 [ORACLE+TIME] When did Jolene buy her pet Seraphim? → "She bought it a year ago (2022) in Paris." (gold "in 2022") F1 0.40
+c7 [BM25-10] When did Jolene buy her pet Seraphim? → "Jolene adopted Seraphim two years ago when she was feeling lonely and wanted some company." (gold "in 2022") F1 0.00
+c7 [BM25-10+TIME] When did Jolene buy her pet Seraphim? → "Jolene adopted Seraphim two years ago (2021) when she was feeling lonely and wanted some company." (gold "in 2022") F1 0.00
+c7 [ORACLE] When do Jolene and her partner plan to complete the game "Walking Dead"? → "Next Saturday" (gold "Saturday after 27 January, 2023") F1 0.29
+c7 [ORACLE+TIME] When do Jolene and her partner plan to complete the game "Walking Dead"? → "Next Saturday (28 January 2023)." (gold "Saturday after 27 January, 2023") F1 0.60
+c7 [BM25-10] When do Jolene and her partner plan to complete the game "Walking Dead"? → "They plan to play it next Saturday." (gold "Saturday after 27 January, 2023") F1 0.17
+c7 [BM25-10+TIME] When do Jolene and her partner plan to complete the game "Walking Dead"? → "They plan to play \"Walking Dead\" next Saturday (28 January 2023)." (gold "Saturday after 27 January, 2023") F1 0.38
+c7 [ORACLE] When did Deborah meet Anna? → "Deborah met Anna yesterday." (gold "31 January, 2023") F1 0.00
+c7 [ORACLE+TIME] When did Deborah meet Anna? → "Deborah met Anna on 31 January 2023." (gold "31 January, 2023") F1 0.60
+c7 [BM25-10] When did Deborah meet Anna? → "Deborah met Anna on 1 February 2023." (gold "31 January, 2023") F1 0.20
+c7 [BM25-10+TIME] When did Deborah meet Anna? → "Deborah met Anna on 1 February 2023." (gold "31 January, 2023") F1 0.20
+c7 [ORACLE] Which book did Jolene read in January 2023? → "Avalanche" (gold "Avalanche by Neal Stephenson") F1 0.40
+c7 [ORACLE+TIME] Which book did Jolene read in January 2023? → "Avalanche" (gold "Avalanche by Neal Stephenson") F1 0.40
+c7 [BM25-10] Which book did Jolene read in January 2023? → "Avalanche by Neal Stephenson" (gold "Avalanche by Neal Stephenson") F1 1.00
+c7 [BM25-10+TIME] Which book did Jolene read in January 2023? → "Avalanche by Neal Stephenson" (gold "Avalanche by Neal Stephenson") F1 1.00
+c7 [ORACLE] When was Jolene in Bogota? → "Jolene was in Bogota last summer." (gold "in summer 2022") F1 0.44
+c7 [ORACLE+TIME] When was Jolene in Bogota? → "Jolene was in Bogota last summer." (gold "in summer 2022") F1 0.44
+c7 [BM25-10] When was Jolene in Bogota? → "On 4 February 2023" (gold "in summer 2022") F1 0.00
+c7 [BM25-10+TIME] When was Jolene in Bogota? → "Last summer" (gold "in summer 2022") F1 0.40
+c7 [ORACLE] When did Jolene have a mini-retreat to reflect on her career? → "She had a mini-retreat last Wednesday." (gold "Wednesday before 9 February, 2023") F1 0.18
+c7 [ORACLE+TIME] When did Jolene have a mini-retreat to reflect on her career? → "Jolene had a mini-retreat on 8 February 2023." (gold "Wednesday before 9 February, 2023") F1 0.31
+c7 [BM25-10] When did Jolene have a mini-retreat to reflect on her career? → "Last Wednesday" (gold "Wednesday before 9 February, 2023") F1 0.29
+c7 [BM25-10+TIME] When did Jolene have a mini-retreat to reflect on her career? → "Last Wednesday (8 February 2023) she did a mini retreat to assess where she's at in life." (gold "Wednesday before 9 February, 2023") F1 0.27
+c7 [ORACLE] When did Jolene have a dinner and drinks with her friends? → "On 22 February 2023, Jolene had a dinner and drinks with her friends." (gold "21 February, 2023") F1 0.29
+c7 [ORACLE+TIME] When did Jolene have a dinner and drinks with her friends? → "On 21 February 2023" (gold "21 February, 2023") F1 0.86
+c7 [BM25-10] When did Jolene have a dinner and drinks with her friends? → "On 22 February 2023" (gold "21 February, 2023") F1 0.57
+c7 [BM25-10+TIME] When did Jolene have a dinner and drinks with her friends? → "On 22 February 2023" (gold "21 February, 2023") F1 0.57
+c7 [ORACLE] When was the last photo of Deborah and Karlie taken? → "Last summer" (gold "in summer 2022") F1 0.40
+c7 [ORACLE+TIME] When was the last photo of Deborah and Karlie taken? → "Last summer" (gold "in summer 2022") F1 0.40
+c7 [BM25-10] When was the last photo of Deborah and Karlie taken? → "On 22 February 2023" (gold "in summer 2022") F1 0.00
+c7 [BM25-10+TIME] When was the last photo of Deborah and Karlie taken? → "On 22 February 2023" (gold "in summer 2022") F1 0.00
+c7 [ORACLE] When was Deborah in Bali? → "Deborah was in Bali last year." (gold "in 2022") F1 0.25
+c7 [ORACLE+TIME] When was Deborah in Bali? → "Deborah was in Bali last year, which is 2022." (gold "in 2022") F1 0.36
+c7 [BM25-10] When was Deborah in Bali? → "Last year" (gold "in 2022") F1 0.00
+c7 [BM25-10+TIME] When was Deborah in Bali? → "Last year (2022)" (gold "in 2022") F1 0.40
+c7 [ORACLE] Which year did Jolene and her partner start dating? → "Three years ago" (gold "2020") F1 0.00
+c7 [ORACLE+TIME] Which year did Jolene and her partner start dating? → "Three years ago" (gold "2020") F1 0.00
+c7 [BM25-10] Which year did Jolene and her partner start dating? → "They started dating in 2019. This can be inferred from the statement \"We planned to play the console with my" (gold "2020") F1 0.00
+c7 [BM25-10+TIME] Which year did Jolene and her partner start dating? → "They started dating in 2022. This can be inferred from the following sentences: \"I got her last year (" (gold "2020") F1 0.00
+c7 [ORACLE] When did Deborah go for her first morning jog in a nearby park? → "On 25 February 2023, Deborah went for her first morning jog in a nearby park." (gold "24 February, 2023") F1 0.24
+c7 [ORACLE+TIME] When did Deborah go for her first morning jog in a nearby park? → "On 24 February 2023." (gold "24 February, 2023") F1 0.86
+c7 [BM25-10] When did Deborah go for her first morning jog in a nearby park? → "On 25 February 2023, Deborah went for her first morning jog in a nearby park." (gold "24 February, 2023") F1 0.24
+c7 [BM25-10+TIME] When did Deborah go for her first morning jog in a nearby park? → "Yesterday (24 February 2023)" (gold "24 February, 2023") F1 0.86
+c7 [ORACLE] When did Jolene take Seraphim to the park? → "Last Sunday" (gold "Sunday before 2 March, 2023") F1 0.29
+c7 [ORACLE+TIME] When did Jolene take Seraphim to the park? → "Jolene took Seraphim to the park last Sunday, which was on 26 February 2023." (gold "Sunday before 2 March, 2023") F1 0.22
+c7 [BM25-10] When did Jolene take Seraphim to the park? → "Last Sunday" (gold "Sunday before 2 March, 2023") F1 0.29
+c7 [BM25-10+TIME] When did Jolene take Seraphim to the park? → "Last Sunday (26 February 2023). The relevant information is: On 2 March 2023: Jol" (gold "Sunday before 2 March, 2023") F1 0.44
+c7 [ORACLE] When did Deborah start the yoga class in the neighborhood? → "Deborah started the yoga class in the neighborhood on Friday, 13 March 2023." (gold "Friday before 13 March, 2023") F1 0.50
+c7 [ORACLE+TIME] When did Deborah start the yoga class in the neighborhood? → "On 10 March 2023" (gold "Friday before 13 March, 2023") F1 0.44
+c7 [BM25-10] When did Deborah start the yoga class in the neighborhood? → "On 13 March 2023" (gold "Friday before 13 March, 2023") F1 0.67
+c7 [BM25-10+TIME] When did Deborah start the yoga class in the neighborhood? → "On 13 March 2023" (gold "Friday before 13 March, 2023") F1 0.67
+c7 [ORACLE] When did Deborah go for a bicycle ride with Anna? → "On 9 April 2023, Deborah went for a bicycle ride with Anna." (gold "first week of April, 2023") F1 0.25
+c7 [ORACLE+TIME] When did Deborah go for a bicycle ride with Anna? → "On 9 April 2023, Deborah went for a bicycle ride with Anna." (gold "first week of April, 2023") F1 0.25
+c7 [BM25-10] When did Deborah go for a bicycle ride with Anna? → "On 9 July 2023, Deborah went for a bicycle ride with Anna." (gold "first week of April, 2023") F1 0.12
+c7 [BM25-10+TIME] When did Deborah go for a bicycle ride with Anna? → "On 9 July 2023, Deborah went for a bicycle ride with Anna." (gold "first week of April, 2023") F1 0.12
+c7 [ORACLE] When did Deborah go to an art show with Anna? → "On 9 April 2023, Deborah went to an art show with Anna." (gold "on 9 April, 2023") F1 0.53
+c7 [ORACLE+TIME] When did Deborah go to an art show with Anna? → "On 9 April 2023" (gold "on 9 April, 2023") F1 1.00
+c7 [BM25-10] When did Deborah go to an art show with Anna? → "On 9 April 2023" (gold "on 9 April, 2023") F1 1.00
+c7 [BM25-10+TIME] When did Deborah go to an art show with Anna? → "On 9 April 2023" (gold "on 9 April, 2023") F1 1.00
+c7 [ORACLE] When did Jolene finish her robotics project? → "Last month" (gold "May 2023") F1 0.00
+c7 [ORACLE+TIME] When did Jolene finish her robotics project? → "Last month, May 2023" (gold "May 2023") F1 0.67
+c7 [BM25-10] When did Jolene finish her robotics project? → "Jolene finished her robotics project on 1 February 2023. The conversation shows that she received the project on" (gold "May 2023") F1 0.11
+c7 [BM25-10+TIME] When did Jolene finish her robotics project? → "Jolene finished her robotics project on 1 February 2023. The conversation shows that she received the project on" (gold "May 2023") F1 0.11
+c7 [ORACLE] How long did Jolene work on the robotics project given to her by her Professor? → "Jolene worked on the robotics project for about 3 months. She mentioned that she had wrapped it up last month" (gold "four months") F1 0.10
+c7 [ORACLE+TIME] How long did Jolene work on the robotics project given to her by her Professor? → "May 2023" (gold "four months") F1 0.00
+c7 [BM25-10] How long did Jolene work on the robotics project given to her by her Professor? → "Jolene worked on the robotics project for a long time. She mentions that it's been tough but fun, and" (gold "four months") F1 0.00
+c7 [BM25-10+TIME] How long did Jolene work on the robotics project given to her by her Professor? → "Jolene worked on the robotics project for several months. She mentions having a breakthrough on Friday (24 March 202" (gold "four months") F1 0.11
+c7 [ORACLE] When did Jolene do yoga at Talkeetna? → "Jolene did yoga at Talkeetna on 6 June 2023." (gold "on 5 June, 2023") F1 0.46
+c7 [ORACLE+TIME] When did Jolene do yoga at Talkeetna? → "Jolene did yoga at Talkeetna on 5 June 2023 morning." (gold "on 5 June, 2023") F1 0.57
+c7 [BM25-10] When did Jolene do yoga at Talkeetna? → "On 6 June 2023" (gold "on 5 June, 2023") F1 0.75
+c7 [BM25-10+TIME] When did Jolene do yoga at Talkeetna? → "On 5 June 2023" (gold "on 5 June, 2023") F1 1.00
+c7 [ORACLE] Which year did Jolene start practicing yoga? → "About 3 years ago" (gold "2020") F1 0.00
+c7 [ORACLE+TIME] Which year did Jolene start practicing yoga? → "About 3 years ago" (gold "2020") F1 0.00
+c7 [BM25-10] Which year did Jolene start practicing yoga? → "Jolene started practicing yoga a year ago in Paris. She bought the yoga mat there." (gold "2020") F1 0.00
+c7 [BM25-10+TIME] Which year did Jolene start practicing yoga? → "Jolene started practicing yoga a year ago, in 2022. This is mentioned in the note on 27" (gold "2020") F1 0.00
+c7 [ORACLE] When did Jolene buy a new aquarium for Seraphim? → "The day before yesterday" (gold "24 June, 2023") F1 0.00
+c7 [ORACLE+TIME] When did Jolene buy a new aquarium for Seraphim? → "Jolene bought a new aquarium for Seraphim the day before yesterday, which was 24 June 2023" (gold "24 June, 2023") F1 0.35
+c7 [BM25-10] When did Jolene buy a new aquarium for Seraphim? → "The day before yesterday" (gold "24 June, 2023") F1 0.00
+c7 [BM25-10+TIME] When did Jolene buy a new aquarium for Seraphim? → "The day before yesterday (24 June 2023)." (gold "24 June, 2023") F1 0.67
+c7 [ORACLE] When did Jolene lose a lot of progress in her work? → "Last week" (gold "last week of July 2023") F1 0.57
+c7 [ORACLE+TIME] When did Jolene lose a lot of progress in her work? → "Last week (the week before 1 August 2023), Jolene had a huge setback with her project and" (gold "last week of July 2023") F1 0.32
+c7 [BM25-10] When did Jolene lose a lot of progress in her work? → "Jolene lost a lot of progress in her work last week. She finished an electrical engineering project last week, which" (gold "last week of July 2023") F1 0.26
+c7 [BM25-10+TIME] When did Jolene lose a lot of progress in her work? → "Jolene lost a lot of progress in her work on 23 January 2023. The sentence \"On" (gold "last week of July 2023") F1 0.21
+c7 [ORACLE] When did Jolene adopt her snake Susie? → "On 1 August 2023" (gold "in 2021") F1 0.00
+c7 [ORACLE+TIME] When did Jolene adopt her snake Susie? → "Jolene adopted her snake Susie two years ago, on 1 August 2023." (gold "in 2021") F1 0.00
+c7 [BM25-10] When did Jolene adopt her snake Susie? → "Jolene adopted Susie two years ago." (gold "in 2021") F1 0.00
+c7 [BM25-10+TIME] When did Jolene adopt her snake Susie? → "Jolene adopted Susie two years ago (2021)." (gold "in 2021") F1 0.22
+c7 [ORACLE] Which pet did Jolene adopt first - Susie or Seraphim? → "Seraphim" (gold "Susie") F1 0.00
+c7 [ORACLE+TIME] Which pet did Jolene adopt first - Susie or Seraphim? → "Seraphim" (gold "Susie") F1 0.00
+c7 [BM25-10] Which pet did Jolene adopt first - Susie or Seraphim? → "Susie" (gold "Susie") F1 1.00
+c7 [BM25-10+TIME] Which pet did Jolene adopt first - Susie or Seraphim? → "Susie" (gold "Susie") F1 1.00
+c7 [ORACLE] Which pet did Jolene adopt more recently - Susie or Seraphim? → "Seraphim" (gold "Seraphim") F1 1.00
+c7 [ORACLE+TIME] Which pet did Jolene adopt more recently - Susie or Seraphim? → "Seraphim" (gold "Seraphim") F1 1.00
+c7 [BM25-10] Which pet did Jolene adopt more recently - Susie or Seraphim? → "Jolene adopted Susie more recently. She has had her for two years now. Seraphim is her second" (gold "Seraphim") F1 0.11
+c7 [BM25-10+TIME] Which pet did Jolene adopt more recently - Susie or Seraphim? → "Jolene adopted Susie more recently. She has had her for two years now. Seraphim is her second" (gold "Seraphim") F1 0.11
+c7 [ORACLE] When did Deborah lead a meditation session during the sunset? → "Deborah led a meditation session during sunset last week." (gold "week before 16 August, 2023") F1 0.15
+c7 [ORACLE+TIME] When did Deborah lead a meditation session during the sunset? → "Deborah led a meditation session during sunset the week before 16 August 2023." (gold "week before 16 August, 2023") F1 0.62
+c7 [BM25-10] When did Deborah lead a meditation session during the sunset? → "Last week during sunset." (gold "week before 16 August, 2023") F1 0.22
+c7 [BM25-10+TIME] When did Deborah lead a meditation session during the sunset? → "Last week (the week before 16 August 2023) during sunset." (gold "week before 16 August, 2023") F1 0.71
+c7 [ORACLE] When did Jolene gift her partner a new console? → "On 17 August 2023" (gold "17 August, 2023") F1 0.86
+c7 [ORACLE+TIME] When did Jolene gift her partner a new console? → "On 17 August 2023" (gold "17 August, 2023") F1 0.86
+c7 [BM25-10] When did Jolene gift her partner a new console? → "On 17 August 2023" (gold "17 August, 2023") F1 0.86
+c7 [BM25-10+TIME] When did Jolene gift her partner a new console? → "On 17 August 2023" (gold "17 August, 2023") F1 0.86
+c7 [ORACLE] When did Deborah go to a yoga retreat near her mom's place? → "Last week" (gold "a week before 24 August,2023") F1 0.29
+c7 [ORACLE+TIME] When did Deborah go to a yoga retreat near her mom's place? → "Last week, the week before 24 August 2023." (gold "a week before 24 August,2023") F1 0.83
+c7 [BM25-10] When did Deborah go to a yoga retreat near her mom's place? → "On 19 August 2023" (gold "a week before 24 August,2023") F1 0.44
+c7 [BM25-10+TIME] When did Deborah go to a yoga retreat near her mom's place? → "On 19 August 2023" (gold "a week before 24 August,2023") F1 0.44
+c7 [ORACLE] Which country was Jolene located in during the last week of August 2023? → "Brazil" (gold "Brazil") F1 1.00
+c7 [ORACLE+TIME] Which country was Jolene located in during the last week of August 2023? → "Brazil" (gold "Brazil") F1 1.00
+c7 [BM25-10] Which country was Jolene located in during the last week of August 2023? → "The country Jolene was located in during the last week of August 2023 was France." (gold "Brazil") F1 0.00
+c7 [BM25-10+TIME] Which country was Jolene located in during the last week of August 2023? → "Jolene was located in the United States during the last week of August 2023." (gold "Brazil") F1 0.00
+c7 [ORACLE] When did Jolene and her partner return home from Rio de Janeiro? → "They returned home on 31 August 2023." (gold "29 August, 2023") F1 0.40
+c7 [ORACLE+TIME] When did Jolene and her partner return home from Rio de Janeiro? → "On 29 August 2023" (gold "29 August, 2023") F1 0.86
+c7 [BM25-10] When did Jolene and her partner return home from Rio de Janeiro? → "On 30 August 2023" (gold "29 August, 2023") F1 0.57
+c7 [BM25-10+TIME] When did Jolene and her partner return home from Rio de Janeiro? → "On 29 August 2023" (gold "29 August, 2023") F1 0.86
+c7 [ORACLE] When did Deborah visit Brazil? → "Deborah visited Brazil three years ago." (gold "2020") F1 0.00
+c7 [ORACLE+TIME] When did Deborah visit Brazil? → "Deborah visited Brazil in 2020." (gold "2020") F1 0.33
+c7 [BM25-10] When did Deborah visit Brazil? → "I don't have enough information to determine when Deborah visited Brazil. The provided messages do not mention any travel to Brazil." (gold "2020") F1 0.00
+c7 [BM25-10+TIME] When did Deborah visit Brazil? → "I don't have enough information to determine when Deborah visited Brazil. The provided messages do not mention any travel to Brazil." (gold "2020") F1 0.00
+c7 [ORACLE] When did Deborah go to a community meetup? → "Deborah went to a community meetup last week." (gold "last week of August 2023") F1 0.33
+c7 [ORACLE+TIME] When did Deborah go to a community meetup? → "Deborah went to a community meetup the week before 3 September 2023." (gold "last week of August 2023") F1 0.27
+c7 [BM25-10] When did Deborah go to a community meetup? → "Last Friday" (gold "last week of August 2023") F1 0.29
+c7 [BM25-10+TIME] When did Deborah go to a community meetup? → "Last Friday (1 September 2023)." (gold "last week of August 2023") F1 0.40
+c7 [ORACLE] When did Jolene and her partner try scuba diving lessons? → "Last Friday" (gold "Friday before 17 September, 2023") F1 0.29
+c7 [ORACLE+TIME] When did Jolene and her partner try scuba diving lessons? → "They tried scuba diving lessons last Friday, which was on 15 September 2023." (gold "Friday before 17 September, 2023") F1 0.33
+c7 [BM25-10] When did Jolene and her partner try scuba diving lessons? → "Last Friday" (gold "Friday before 17 September, 2023") F1 0.29
+c7 [BM25-10+TIME] When did Jolene and her partner try scuba diving lessons? → "Last Friday (15 September 2023)" (gold "Friday before 17 September, 2023") F1 0.60
+c7 [ORACLE] Where did Jolene and her partner spend most of September 2023? → "They spent most of September 2023 with Jolene's family." (gold "Phuket") F1 0.00
+c7 [ORACLE+TIME] Where did Jolene and her partner spend most of September 2023? → "They spent most of September 2023 with Jolene's family." (gold "Phuket") F1 0.00
+c7 [BM25-10] Where did Jolene and her partner spend most of September 2023? → "They spent most of September 2023 on a camping trip to connect with nature and practice yoga." (gold "Phuket") F1 0.00
+c7 [BM25-10+TIME] Where did Jolene and her partner spend most of September 2023? → "They spent most of September 2023 on a camping trip to connect with nature and practice yoga." (gold "Phuket") F1 0.00
+c7 [ORACLE] When did the Deboran and Jolene agree to go surfing? → "On 17 September 2023" (gold "in October 2023") F1 0.29
+c7 [ORACLE+TIME] When did the Deboran and Jolene agree to go surfing? → "On 17 September 2023" (gold "in October 2023") F1 0.29
+c7 [BM25-10] When did the Deboran and Jolene agree to go surfing? → "On 22 March 2023, Jolene said, \"Definitely! I've been gathering information, watching" (gold "in October 2023") F1 0.13
+c7 [BM25-10+TIME] When did the Deboran and Jolene agree to go surfing? → "On 22 March 2023, Jolene said, \"Definitely! I've been gathering information, watching" (gold "in October 2023") F1 0.13
+c8 [ORACLE] Which hobby did Sam take up in May 2023? → "Sam took up painting in May 2023." (gold "painting") F1 0.25
+c8 [ORACLE+TIME] Which hobby did Sam take up in May 2023? → "Sam took up painting in May 2023." (gold "painting") F1 0.25
+c8 [BM25-10] Which hobby did Sam take up in May 2023? → "Sam took up cooking as a hobby in May 2023." (gold "painting") F1 0.00
+c8 [BM25-10+TIME] Which hobby did Sam take up in May 2023? → "Sam took up cooking as a hobby in May 2023." (gold "painting") F1 0.00
+c8 [ORACLE] When did Evan go to Jasper with his family? → "Evan went to Jasper with his family last weekend." (gold "weekend before May 24, 2023") F1 0.14
+c8 [ORACLE+TIME] When did Evan go to Jasper with his family? → "Evan went to Jasper with his family last weekend, which was the weekend of 20 May 2023." (gold "weekend before May 24, 2023") F1 0.29
+c8 [BM25-10] When did Evan go to Jasper with his family? → "Evan went to Jasper with his family last weekend." (gold "weekend before May 24, 2023") F1 0.14
+c8 [BM25-10+TIME] When did Evan go to Jasper with his family? → "Evan went to Jasper with his family last weekend (the weekend of 20 May 2023)." (gold "weekend before May 24, 2023") F1 0.32
+c8 [ORACLE] When did Sam first go to the doctor and find out he had a weight problem? → "On 24 May 2023" (gold "A few days before May 24, 2023.") F1 0.60
+c8 [ORACLE+TIME] When did Sam first go to the doctor and find out he had a weight problem? → "On 24 May 2023" (gold "A few days before May 24, 2023.") F1 0.60
+c8 [BM25-10] When did Sam first go to the doctor and find out he had a weight problem? → "On 24 May 2023" (gold "A few days before May 24, 2023.") F1 0.60
+c8 [BM25-10+TIME] When did Sam first go to the doctor and find out he had a weight problem? → "On 24 May 2023" (gold "A few days before May 24, 2023.") F1 0.60
+c8 [ORACLE] When did Evan have his sudden heart palpitation incident that really shocked him up? → "Last week" (gold "first week of June 2023") F1 0.29
+c8 [ORACLE+TIME] When did Evan have his sudden heart palpitation incident that really shocked him up? → "Last week, the week before 6 June 2023." (gold "first week of June 2023") F1 0.50
+c8 [BM25-10] When did Evan have his sudden heart palpitation incident that really shocked him up? → "On 6 June 2023" (gold "first week of June 2023") F1 0.44
+c8 [BM25-10+TIME] When did Evan have his sudden heart palpitation incident that really shocked him up? → "On 6 June 2023" (gold "first week of June 2023") F1 0.44
+c8 [ORACLE] When did Sam's friends mock him for being overweight? → "On Friday, 27 July 2023" (gold "Friday before 27 July 2023") F1 0.80
+c8 [ORACLE+TIME] When did Sam's friends mock him for being overweight? → "On 21 July 2023" (gold "Friday before 27 July 2023") F1 0.44
+c8 [BM25-10] When did Sam's friends mock him for being overweight? → "The information provided does not mention any instance of Sam's friends mocking him for being overweight. The text focuses on Sam's" (gold "Friday before 27 July 2023") F1 0.00
+c8 [BM25-10+TIME] When did Sam's friends mock him for being overweight? → "The information provided does not mention any instance of Sam's friends mocking him for being overweight. The text focuses on Sam's" (gold "Friday before 27 July 2023") F1 0.00
+c8 [ORACLE] When Evan did meet his future wife? → "He met her in Canada." (gold "week before August 7, 2023.") F1 0.00
+c8 [ORACLE+TIME] When Evan did meet his future wife? → "On a trip to Canada." (gold "week before August 7, 2023.") F1 0.00
+c8 [BM25-10] When Evan did meet his future wife? → "When Evan did meet his future wife, it was not specified in the conversation. The conversation does not mention when Evan met" (gold "week before August 7, 2023.") F1 0.00
+c8 [BM25-10+TIME] When Evan did meet his future wife? → "When Evan did meet his future wife, it was not specified in the conversation. The conversation does not mention when Evan met" (gold "week before August 7, 2023.") F1 0.00
+c8 [ORACLE] When did Sam start working out at the gym? → "Sam started working out at the gym tomorrow." (gold "July 28, 2023") F1 0.00
+c8 [ORACLE+TIME] When did Sam start working out at the gym? → "Sam started working out at the gym tomorrow, which is 28 July 2023." (gold "July 28, 2023") F1 0.40
+c8 [BM25-10] When did Sam start working out at the gym? → "Sam started working out at the gym on 27 July 2023. The relevant sentence in the conversation is: \"" (gold "July 28, 2023") F1 0.22
+c8 [BM25-10+TIME] When did Sam start working out at the gym? → "Sam started working out at the gym on 28 July 2023. The relevant information is: Starting tomorrow (28" (gold "July 28, 2023") F1 0.32
+c8 [ORACLE] What significant event happened in Sam's life towards the end of summer 2023? → "Sam went on a trip to Canada and met an incredible Canadian woman who made him feel alive." (gold "He fell in love with a Canadian woman") F1 0.18
+c8 [ORACLE+TIME] What significant event happened in Sam's life towards the end of summer 2023? → "Sam went on a trip to Canada and met an incredible Canadian woman, making him feel alive." (gold "He fell in love with a Canadian woman") F1 0.19
+c8 [BM25-10] What significant event happened in Sam's life towards the end of summer 2023? → "Sam's job was terminated, as Evan mentioned on 21 November 2023. Sam responded by saying, \"Sounds" (gold "He fell in love with a Canadian woman") F1 0.00
+c8 [BM25-10+TIME] What significant event happened in Sam's life towards the end of summer 2023? → "Sam's job was terminated, as Evan mentioned on 21 November 2023. Sam responded by saying, \"Sounds" (gold "He fell in love with a Canadian woman") F1 0.00
+c8 [ORACLE] Which year did Evan start taking care of his health seriously? → "Two years ago" (gold "2021") F1 0.00
+c8 [ORACLE+TIME] Which year did Evan start taking care of his health seriously? → "Two years ago" (gold "2021") F1 0.00
+c8 [BM25-10] Which year did Evan start taking care of his health seriously? → "On 17 October 2023, Sam mentioned that she had a health scare last weekend and it was a wake-up" (gold "2021") F1 0.00
+c8 [BM25-10+TIME] Which year did Evan start taking care of his health seriously? → "On 17 October 2023, Sam mentioned that she had a health scare last weekend (the weekend of 14" (gold "2021") F1 0.00
+c8 [ORACLE] When Evan get back from a vacation with his SO? → "On 13 August 2023" (gold "August 13, 2023") F1 0.86
+c8 [ORACLE+TIME] When Evan get back from a vacation with his SO? → "On 13 August 2023" (gold "August 13, 2023") F1 0.86
+c8 [BM25-10] When Evan get back from a vacation with his SO? → "Evan got back from a vacation with his SO on 13 August 2023." (gold "August 13, 2023") F1 0.40
+c8 [BM25-10+TIME] When Evan get back from a vacation with his SO? → "Evan got back from a vacation with his SO in Canada." (gold "August 13, 2023") F1 0.00
+c8 [ORACLE] When was Evan's son injured at soccer? → "Last Saturday" (gold "Saturday before August 15, 2023.") F1 0.29
+c8 [ORACLE+TIME] When was Evan's son injured at soccer? → "On 12 August 2023" (gold "Saturday before August 15, 2023.") F1 0.44
+c8 [BM25-10] When was Evan's son injured at soccer? → "Last Saturday" (gold "Saturday before August 15, 2023.") F1 0.29
+c8 [BM25-10+TIME] When was Evan's son injured at soccer? → "On 12 August 2023" (gold "Saturday before August 15, 2023.") F1 0.44
+c8 [ORACLE] How many months lapsed between Sam's first and second doctor's appointment? → "Sam's first doctor's appointment was on 24 May 2023, and her second one was on 15 August" (gold "three months") F1 0.00
+c8 [ORACLE+TIME] How many months lapsed between Sam's first and second doctor's appointment? → "Sam's first doctor's appointment was on 24 May 2023, and her second one was on 15 August" (gold "three months") F1 0.00
+c8 [BM25-10] How many months lapsed between Sam's first and second doctor's appointment? → "Sam's first doctor's appointment was on 6 October 2023, and her second doctor's appointment was on" (gold "three months") F1 0.00
+c8 [BM25-10+TIME] How many months lapsed between Sam's first and second doctor's appointment? → "Sam's first doctor's appointment was on 6 October 2023, and her second doctor's appointment was on" (gold "three months") F1 0.00
+c8 [ORACLE] When did Evan start taking painting classes? → "Evan started taking painting classes few days ago." (gold "Few days before 19 August, 2023.") F1 0.29
+c8 [ORACLE+TIME] When did Evan start taking painting classes? → "Evan started taking painting classes few days ago." (gold "Few days before 19 August, 2023.") F1 0.29
+c8 [BM25-10] When did Evan start taking painting classes? → "Evan started taking painting classes a few days ago." (gold "Few days before 19 August, 2023.") F1 0.29
+c8 [BM25-10+TIME] When did Evan start taking painting classes? → "Evan started taking painting classes few days ago." (gold "Few days before 19 August, 2023.") F1 0.29
+c8 [ORACLE] Which classes did Evan join in mid-August 2023? → "Painting classes" (gold "painting classes") F1 1.00
+c8 [ORACLE+TIME] Which classes did Evan join in mid-August 2023? → "Painting classes" (gold "painting classes") F1 1.00
+c8 [BM25-10] Which classes did Evan join in mid-August 2023? → "Evan joined painting classes in mid-August 2023." (gold "painting classes") F1 0.40
+c8 [BM25-10+TIME] Which classes did Evan join in mid-August 2023? → "Evan joined painting classes in mid-August 2023." (gold "painting classes") F1 0.40
+c8 [ORACLE] Which places in Canada was Evan visiting in July 2023? → "Evan visited the Rocky Mountains in Canada in July 2023." (gold "Banff, Rocky Mountains") F1 0.33
+c8 [ORACLE+TIME] Which places in Canada was Evan visiting in July 2023? → "Evan visited the Rocky Mountains in Canada in July 2023." (gold "Banff, Rocky Mountains") F1 0.33
+c8 [BM25-10] Which places in Canada was Evan visiting in July 2023? → "Evan was visiting places in Canada like hiking, biking, and exploring the outdoors together with his new SO. The photo shared" (gold "Banff, Rocky Mountains") F1 0.00
+c8 [BM25-10+TIME] Which places in Canada was Evan visiting in July 2023? → "Evan was visiting places in Canada like hiking, biking, and exploring the outdoors together with his new SO. The photo shared" (gold "Banff, Rocky Mountains") F1 0.00
+c8 [ORACLE] When did Evan go skiing in Banff? → "Evan went skiing in Banff last month." (gold "July 2023") F1 0.00
+c8 [ORACLE+TIME] When did Evan go skiing in Banff? → "Evan went skiing in Banff last month, which was July 2023." (gold "July 2023") F1 0.31
+c8 [BM25-10] When did Evan go skiing in Banff? → "On 19 August 2023, Evan mentioned that he went skiing in Banff and had a lot of fun." (gold "July 2023") F1 0.11
+c8 [BM25-10+TIME] When did Evan go skiing in Banff? → "Evan went skiing in Banff during their trip in May 2023." (gold "July 2023") F1 0.15
+c8 [ORACLE] Which activity do Evan and Sam plan on doing together during September 2023? → "Painting" (gold "painting") F1 1.00
+c8 [ORACLE+TIME] Which activity do Evan and Sam plan on doing together during September 2023? → "They plan on doing a painting session together during September 2023." (gold "painting") F1 0.18
+c8 [BM25-10] Which activity do Evan and Sam plan on doing together during September 2023? → "Kayaking" (gold "painting") F1 0.00
+c8 [BM25-10+TIME] Which activity do Evan and Sam plan on doing together during September 2023? → "They plan on doing painting together on 16 September 2023. The relevant sentence is: \"On 14 October" (gold "painting") F1 0.12
+c8 [ORACLE] When did Evan and Sam decide to paint together? → "They decided to paint together on 11 September 2023." (gold "Saturday after 11 September, 2023.") F1 0.43
+c8 [ORACLE+TIME] When did Evan and Sam decide to paint together? → "They decided to paint together on 11 September 2023, when Sam suggested planning a painting session and Evan agreed to" (gold "Saturday after 11 September, 2023.") F1 0.26
+c8 [BM25-10] When did Evan and Sam decide to paint together? → "On 11 September 2023" (gold "Saturday after 11 September, 2023.") F1 0.67
+c8 [BM25-10+TIME] When did Evan and Sam decide to paint together? → "They decided to paint together on 11 September 2023." (gold "Saturday after 11 September, 2023.") F1 0.43
+c8 [ORACLE] When did Evan start lifting weights? → "One year ago" (gold "October 2022") F1 0.00
+c8 [ORACLE+TIME] When did Evan start lifting weights? → "Evan started lifting weights one year ago, which would be in 2022." (gold "October 2022") F1 0.14
+c8 [BM25-10] When did Evan start lifting weights? → "Evan started lifting weights one year ago." (gold "October 2022") F1 0.00
+c8 [BM25-10+TIME] When did Evan start lifting weights? → "Evan started lifting weights one year ago (2022)." (gold "October 2022") F1 0.20
+c8 [ORACLE] When did Sam and his friend decide to try kayaking? → "On 14 October 2023" (gold "October 14, 2023") F1 0.86
+c8 [ORACLE+TIME] When did Sam and his friend decide to try kayaking? → "On 14 October 2023" (gold "October 14, 2023") F1 0.86
+c8 [BM25-10] When did Sam and his friend decide to try kayaking? → "On 14 October 2023" (gold "October 14, 2023") F1 0.86
+c8 [BM25-10+TIME] When did Sam and his friend decide to try kayaking? → "On 14 October 2023" (gold "October 14, 2023") F1 0.86
+c8 [ORACLE] Which new activity does Sam take up in October 2023? → "Kayaking" (gold "kayaking") F1 1.00
+c8 [ORACLE+TIME] Which new activity does Sam take up in October 2023? → "Kayaking" (gold "kayaking") F1 1.00
+c8 [BM25-10] Which new activity does Sam take up in October 2023? → "Sam takes up painting in October 2023." (gold "kayaking") F1 0.00
+c8 [BM25-10+TIME] Which new activity does Sam take up in October 2023? → "Sam takes up painting in October 2023." (gold "kayaking") F1 0.00
+c8 [ORACLE] What kind of stress was Sam dealing with in October 2023? → "Work stress" (gold "work-related stress") F1 0.80
+c8 [ORACLE+TIME] What kind of stress was Sam dealing with in October 2023? → "Work stress" (gold "work-related stress") F1 0.80
+c8 [BM25-10] What kind of stress was Sam dealing with in October 2023? → "Sam was dealing with work stress and trying to stay motivated. She also had a health scare last weekend, which was a" (gold "work-related stress") F1 0.18
+c8 [BM25-10+TIME] What kind of stress was Sam dealing with in October 2023? → "Sam was dealing with work stress and trying to stay motivated. She also had a health scare last weekend (the weekend of" (gold "work-related stress") F1 0.18
+c8 [ORACLE] When was Sam in the ER? → "Sam was in the ER last weekend." (gold "weekend before 17 October, 2023.") F1 0.18
+c8 [ORACLE+TIME] When was Sam in the ER? → "Sam was in the ER on the weekend of 14 October 2023." (gold "weekend before 17 October, 2023.") F1 0.40
+c8 [BM25-10] When was Sam in the ER? → "Sam was in the ER last weekend." (gold "weekend before 17 October, 2023.") F1 0.18
+c8 [BM25-10+TIME] When was Sam in the ER? → "Sam was in the ER on the weekend of 14 October 2023." (gold "weekend before 17 October, 2023.") F1 0.40
+c8 [ORACLE] When did Evan lose his job? → "Evan lost his job last month." (gold "end of October 2023") F1 0.00
+c8 [ORACLE+TIME] When did Evan lose his job? → "Evan lost his job in October 2023." (gold "end of October 2023") F1 0.36
+c8 [BM25-10] When did Evan lose his job? → "On 9 November 2023" (gold "end of October 2023") F1 0.25
+c8 [BM25-10+TIME] When did Evan lose his job? → "On 9 November 2023" (gold "end of October 2023") F1 0.25
+c8 [ORACLE] When did Evan and Sam planned a trip to the beach together? → "They planned it for next month." (gold "December, 2023") F1 0.00
+c8 [ORACLE+TIME] When did Evan and Sam planned a trip to the beach together? → "They planned it for next month (December 2023)." (gold "December, 2023") F1 0.40
+c8 [BM25-10] When did Evan and Sam planned a trip to the beach together? → "They planned a trip to the beach together on 21 November 2023." (gold "December, 2023") F1 0.17
+c8 [BM25-10+TIME] When did Evan and Sam planned a trip to the beach together? → "They planned a trip to the beach together on 21 November 2023." (gold "December, 2023") F1 0.17
+c8 [ORACLE] What was Sam doing on December 4, 2023? → "On December 4, 2023, Sam was attending a Weight Watchers meeting and learning new tips for weight management" (gold "Attending a Weight Watchers meeting") F1 0.40
+c8 [ORACLE+TIME] What was Sam doing on December 4, 2023? → "Sam was attending a Weight Watchers meeting." (gold "Attending a Weight Watchers meeting") F1 0.80
+c8 [BM25-10] What was Sam doing on December 4, 2023? → "The doc doesn't mention anything about Sam's activities on December 4, 2023. The doc only mentions Sam" (gold "Attending a Weight Watchers meeting") F1 0.00
+c8 [BM25-10+TIME] What was Sam doing on December 4, 2023? → "The doc doesn't mention anything about Sam's activities on December 4, 2023. The doc only mentions Sam" (gold "Attending a Weight Watchers meeting") F1 0.00
+c8 [ORACLE] How long did Evan and his partner date before getting married? → "Evan and his partner dated for 3 years before getting married." (gold "four months") F1 0.00
+c8 [ORACLE+TIME] How long did Evan and his partner date before getting married? → "Evan and his partner dated for 3 years before getting married." (gold "four months") F1 0.00
+c8 [BM25-10] How long did Evan and his partner date before getting married? → "They dated for a long time before getting married. Evan says he was in love with her at first sight and they got" (gold "four months") F1 0.00
+c8 [BM25-10+TIME] How long did Evan and his partner date before getting married? → "They dated for a long time before getting married. They were in love at first sight and Evan was in love with her" (gold "four months") F1 0.00
+c8 [ORACLE] When is Evan planning a big family reunion? → "Next summer" (gold "Summer 2024") F1 0.50
+c8 [ORACLE+TIME] When is Evan planning a big family reunion? → "Next summer" (gold "Summer 2024") F1 0.50
+c8 [BM25-10] When is Evan planning a big family reunion? → "Evan is planning a big family reunion next summer." (gold "Summer 2024") F1 0.20
+c8 [BM25-10+TIME] When is Evan planning a big family reunion? → "Evan is planning a big family reunion next summer." (gold "Summer 2024") F1 0.20
+c8 [ORACLE] When did Evan's son fall off his bike? → "Last Tuesday" (gold "Thursday before December 17, 2023.") F1 0.00
+c8 [ORACLE+TIME] When did Evan's son fall off his bike? → "Last Tuesday, 12 December 2023." (gold "Thursday before December 17, 2023.") F1 0.40
+c8 [BM25-10] When did Evan's son fall off his bike? → "Last Tuesday" (gold "Thursday before December 17, 2023.") F1 0.00
+c8 [BM25-10+TIME] When did Evan's son fall off his bike? → "Last Tuesday (12 December 2023)" (gold "Thursday before December 17, 2023.") F1 0.40
+c8 [ORACLE] When did Evan announce his marriage to his extended family? → "On 6 January 2024" (gold "January 5, 2024") F1 0.57
+c8 [ORACLE+TIME] When did Evan announce his marriage to his extended family? → "On 5 January 2024" (gold "January 5, 2024") F1 0.86
+c8 [BM25-10] When did Evan announce his marriage to his extended family? → "On 6 January 2024" (gold "January 5, 2024") F1 0.57
+c8 [BM25-10+TIME] When did Evan announce his marriage to his extended family? → "On 5 January 2024" (gold "January 5, 2024") F1 0.86
+c8 [ORACLE] When did Evan finish the painting that's hanging in the exhibit? → "Evan finished the painting a few days ago." (gold "few days before 17 December, 2023.") F1 0.33
+c8 [ORACLE+TIME] When did Evan finish the painting that's hanging in the exhibit? → "Evan finished the painting a few days ago." (gold "few days before 17 December, 2023.") F1 0.33
+c8 [BM25-10] When did Evan finish the painting that's hanging in the exhibit? → "On 26 December 2023" (gold "few days before 17 December, 2023.") F1 0.40
+c8 [BM25-10+TIME] When did Evan finish the painting that's hanging in the exhibit? → "On 26 December 2023" (gold "few days before 17 December, 2023.") F1 0.40
+c8 [ORACLE] When will Evan and his partner have their honeymoon in Canada? → "They will have their honeymoon in Canada next month." (gold "February 2024") F1 0.00
+c8 [ORACLE+TIME] When will Evan and his partner have their honeymoon in Canada? → "They will have their honeymoon in Canada next month, which is February 2024." (gold "February 2024") F1 0.27
+c8 [BM25-10] When will Evan and his partner have their honeymoon in Canada? → "They will have their honeymoon in Canada next month." (gold "February 2024") F1 0.00
+c8 [BM25-10+TIME] When will Evan and his partner have their honeymoon in Canada? → "They will have their honeymoon in Canada next month (February 2024)." (gold "February 2024") F1 0.31
+c8 [ORACLE] When did Evan have a drunken night with his friends? → "On 10 January 2024" (gold "January 9, 2023") F1 0.29
+c8 [ORACLE+TIME] When did Evan have a drunken night with his friends? → "On 9 January 2024." (gold "January 9, 2023") F1 0.57
+c8 [BM25-10] When did Evan have a drunken night with his friends? → "Yesterday, on January 10, 2024." (gold "January 9, 2023") F1 0.25
+c8 [BM25-10+TIME] When did Evan have a drunken night with his friends? → "Yesterday (9 January 2024)" (gold "January 9, 2023") F1 0.57
+c9 [ORACLE] When did Calvin first travel to Tokyo? → "On 20 April 2023" (gold "between 26 March and 20 April 2023") F1 0.60
+c9 [ORACLE+TIME] When did Calvin first travel to Tokyo? → "On 20 April 2023" (gold "between 26 March and 20 April 2023") F1 0.60
+c9 [BM25-10] When did Calvin first travel to Tokyo? → "On 31 May 2023" (gold "between 26 March and 20 April 2023") F1 0.20
+c9 [BM25-10+TIME] When did Calvin first travel to Tokyo? → "On 31 May 2023" (gold "between 26 March and 20 April 2023") F1 0.20
+c9 [ORACLE] When did Dave see Aerosmith perform live? → "Dave saw Aerosmith perform live on 26 March 2023." (gold "on the weekend before March 26, 2023") F1 0.53
+c9 [ORACLE+TIME] When did Dave see Aerosmith perform live? → "Dave saw Aerosmith perform live on 26 March 2023." (gold "on the weekend before March 26, 2023") F1 0.53
+c9 [BM25-10] When did Dave see Aerosmith perform live? → "Dave saw Aerosmith perform live on 26 March 2023." (gold "on the weekend before March 26, 2023") F1 0.53
+c9 [BM25-10+TIME] When did Dave see Aerosmith perform live? → "Dave saw Aerosmith perform live on 26 March 2023." (gold "on the weekend before March 26, 2023") F1 0.53
+c9 [ORACLE] When did Dave start his car maintenance shop? → "Dave started his car maintenance shop on 1 May 2023." (gold "May 1, 2023") F1 0.46
+c9 [ORACLE+TIME] When did Dave start his car maintenance shop? → "Dave started his car maintenance shop on 1 May 2023." (gold "May 1, 2023") F1 0.46
+c9 [BM25-10] When did Dave start his car maintenance shop? → "On 1 May 2023" (gold "May 1, 2023") F1 0.86
+c9 [BM25-10+TIME] When did Dave start his car maintenance shop? → "On 1 May 2023" (gold "May 1, 2023") F1 0.86
+c9 [ORACLE] When did a mishap occur with Calvin's musical gear and favorite mic? → "Last week" (gold "On a week before 16 May, 2023") F1 0.25
+c9 [ORACLE+TIME] When did a mishap occur with Calvin's musical gear and favorite mic? → "Last week, which was the week before 16 May 2023." (gold "On a week before 16 May, 2023") F1 0.67
+c9 [BM25-10] When did a mishap occur with Calvin's musical gear and favorite mic? → "On 16 May 2023, Calvin had an incident where his place got flooded, but he managed to save his" (gold "On a week before 16 May, 2023") F1 0.33
+c9 [BM25-10+TIME] When did a mishap occur with Calvin's musical gear and favorite mic? → "On 26 March 2023, Calvin's place got flooded, causing a mishap with his musical gear and favorite" (gold "On a week before 16 May, 2023") F1 0.18
+c9 [ORACLE] When did Calvin's place get flooded in Tokyo? → "Last week." (gold "On a week before 16 May, 2023") F1 0.25
+c9 [ORACLE+TIME] When did Calvin's place get flooded in Tokyo? → "Last week, which was the week before 16 May 2023." (gold "On a week before 16 May, 2023") F1 0.67
+c9 [BM25-10] When did Calvin's place get flooded in Tokyo? → "Last week" (gold "On a week before 16 May, 2023") F1 0.25
+c9 [BM25-10+TIME] When did Calvin's place get flooded in Tokyo? → "Last week (the week before 16 May 2023)" (gold "On a week before 16 May, 2023") F1 0.77
+c9 [ORACLE] When was Calvin's concert in Tokyo? → "Calvin's concert in Tokyo was on 31 May 2023." (gold "last week of May 2023") F1 0.27
+c9 [ORACLE+TIME] When was Calvin's concert in Tokyo? → "Calvin's concert in Tokyo was on 31 May 2023." (gold "last week of May 2023") F1 0.27
+c9 [BM25-10] When was Calvin's concert in Tokyo? → "Calvin's concert in Tokyo was on 31 May 2023." (gold "last week of May 2023") F1 0.27
+c9 [BM25-10+TIME] When was Calvin's concert in Tokyo? → "Calvin's concert in Tokyo was on 15 May 2023." (gold "last week of May 2023") F1 0.27
+c9 [ORACLE] When did Calvin meet with the creative team for his new album? → "On 9 June 2023" (gold "8 June, 2023") F1 0.57
+c9 [ORACLE+TIME] When did Calvin meet with the creative team for his new album? → "On 8 June 2023." (gold "8 June, 2023") F1 0.86
+c9 [BM25-10] When did Calvin meet with the creative team for his new album? → "On 9 June 2023" (gold "8 June, 2023") F1 0.57
+c9 [BM25-10+TIME] When did Calvin meet with the creative team for his new album? → "On 8 June 2023" (gold "8 June, 2023") F1 0.86
+c9 [ORACLE] When did Dave take a trip to mountainous regions? → "Dave took a trip to mountainous regions next month." (gold "July 2023") F1 0.00
+c9 [ORACLE+TIME] When did Dave take a trip to mountainous regions? → "Dave took a trip to mountainous regions next month, which is July 2023." (gold "July 2023") F1 0.29
+c9 [BM25-10] When did Dave take a trip to mountainous regions? → "Dave took a trip to mountainous regions on 9 June 2023." (gold "July 2023") F1 0.17
+c9 [BM25-10+TIME] When did Dave take a trip to mountainous regions? → "Dave took a trip to mountainous regions in July 2023." (gold "July 2023") F1 0.36
+c9 [ORACLE] When did Calvin have a car incident? → "Calvin had a car incident last Friday." (gold "on the Friday before 21 June, 2023") F1 0.17
+c9 [ORACLE+TIME] When did Calvin have a car incident? → "Calvin had a car incident on 16 June 2023." (gold "on the Friday before 21 June, 2023") F1 0.43
+c9 [BM25-10] When did Calvin have a car incident? → "Calvin had a car incident when he was working on a classic car with his dad as a kid. They spent one summer" (gold "on the Friday before 21 June, 2023") F1 0.08
+c9 [BM25-10+TIME] When did Calvin have a car incident? → "Calvin had a car incident when he was working on a classic car with his dad as a kid. They spent one summer" (gold "on the Friday before 21 June, 2023") F1 0.08
+c9 [ORACLE] When did Dave host a card-playing night with his friends? → "On 22 August 2023" (gold "on the Friday before 22 August, 2023") F1 0.80
+c9 [ORACLE+TIME] When did Dave host a card-playing night with his friends? → "On 18 August 2023" (gold "on the Friday before 22 August, 2023") F1 0.60
+c9 [BM25-10] When did Dave host a card-playing night with his friends? → "Last Friday" (gold "on the Friday before 22 August, 2023") F1 0.25
+c9 [BM25-10+TIME] When did Dave host a card-playing night with his friends? → "Last Friday (18 August 2023) I had a card-night with my friends, it was so much fun." (gold "on the Friday before 22 August, 2023") F1 0.26
+c9 [ORACLE] When did Calvin record a podcast with his friends? → "On 22 August 2023" (gold "21 August, 2023") F1 0.57
+c9 [ORACLE+TIME] When did Calvin record a podcast with his friends? → "On 21 August 2023" (gold "21 August, 2023") F1 0.86
+c9 [BM25-10] When did Calvin record a podcast with his friends? → "Calvin recorded a podcast with his friends on 22 August 2023. The podcast was about the rapidly evolving rap industry" (gold "21 August, 2023") F1 0.20
+c9 [BM25-10+TIME] When did Calvin record a podcast with his friends? → "Calvin recorded a podcast with his friends on 21 August 2023." (gold "21 August, 2023") F1 0.46
+c9 [ORACLE] Which city was Calvin visiting in August 2023? → "[The answer is] Los Angeles." (gold "Miami") F1 0.00
+c9 [ORACLE+TIME] Which city was Calvin visiting in August 2023? → "[The answer is] Los Angeles." (gold "Miami") F1 0.00
+c9 [BM25-10] Which city was Calvin visiting in August 2023? → "Tokyo" (gold "Miami") F1 0.00
+c9 [BM25-10+TIME] Which city was Calvin visiting in August 2023? → "Tokyo" (gold "Miami") F1 0.00
+c9 [ORACLE] Where was Dave in the last two weeks of August 2023? → "Dave was in San Francisco, California, where he attended a car workshop." (gold "San Francisco") F1 0.31
+c9 [ORACLE+TIME] Where was Dave in the last two weeks of August 2023? → "Dave was in San Francisco during the last two weeks of August 2023." (gold "San Francisco") F1 0.29
+c9 [BM25-10] Where was Dave in the last two weeks of August 2023? → "Dave was in Tokyo last night." (gold "San Francisco") F1 0.00
+c9 [BM25-10+TIME] Where was Dave in the last two weeks of August 2023? → "Dave was in Tokyo last night (15 May 2023)." (gold "San Francisco") F1 0.00
+c9 [ORACLE] When did Dave return from San Francisco? → "Yesterday" (gold "September 1, 2023") F1 0.00
+c9 [ORACLE+TIME] When did Dave return from San Francisco? → "Dave returned from San Francisco on 1 September 2023." (gold "September 1, 2023") F1 0.50
+c9 [BM25-10] When did Dave return from San Francisco? → "On 14 August 2023" (gold "September 1, 2023") F1 0.29
+c9 [BM25-10+TIME] When did Dave return from San Francisco? → "On 1 September 2023" (gold "September 1, 2023") F1 0.86
+c9 [ORACLE] When did Calvin book flight tickets to Boston? → "Calvin booked flight tickets to Boston last week." (gold "last week of August 2023") F1 0.31
+c9 [ORACLE+TIME] When did Calvin book flight tickets to Boston? → "Calvin booked flight tickets to Boston last week, the week before 2 September 2023." (gold "last week of August 2023") F1 0.33
+c9 [BM25-10] When did Calvin book flight tickets to Boston? → "Calvin booked a flight ticket to Boston last week." (gold "last week of August 2023") F1 0.31
+c9 [BM25-10+TIME] When did Calvin book flight tickets to Boston? → "Calvin booked flight tickets to Boston last week (the week before 2 September 2023)." (gold "last week of August 2023") F1 0.33
+c9 [ORACLE] When was Calvin's album released? → "On the 11th." (gold "September 11, 2023") F1 0.00
+c9 [ORACLE+TIME] When was Calvin's album released? → "On the 11th." (gold "September 11, 2023") F1 0.00
+c9 [BM25-10] When was Calvin's album released? → "Calvin's album was released on the 11th." (gold "September 11, 2023") F1 0.00
+c9 [BM25-10+TIME] When was Calvin's album released? → "Calvin's album was released on the 11th." (gold "September 11, 2023") F1 0.00
+c9 [ORACLE] When did Dave have a great jam session with his band? → "Last night, on 15 September 2023." (gold "September 14, 2023") F1 0.44
+c9 [ORACLE+TIME] When did Dave have a great jam session with his band? → "On 14 September 2023." (gold "September 14, 2023") F1 0.86
+c9 [BM25-10] When did Dave have a great jam session with his band? → "On 22 September 2023, Dave had a great jam session with his band." (gold "September 14, 2023") F1 0.27
+c9 [BM25-10+TIME] When did Dave have a great jam session with his band? → "On 22 September 2023, Dave had a great jam session with his band." (gold "September 14, 2023") F1 0.27
+c9 [ORACLE] Which city was Calvin at on October 3, 2023? → "Boston" (gold "Boston") F1 1.00
+c9 [ORACLE+TIME] Which city was Calvin at on October 3, 2023? → "Boston" (gold "Boston") F1 1.00
+c9 [BM25-10] Which city was Calvin at on October 3, 2023? → "There is no information provided about Calvin being at a specific city on October 3, 2023. The conversation between" (gold "Boston") F1 0.00
+c9 [BM25-10+TIME] Which city was Calvin at on October 3, 2023? → "There is no information provided about Calvin being at a specific city on October 3, 2023. The conversation between" (gold "Boston") F1 0.00
+c9 [ORACLE] When did Calvin met with local artists in Boston? → "On 4 October 2023" (gold "October 3, 2023") F1 0.57
+c9 [ORACLE+TIME] When did Calvin met with local artists in Boston? → "On 4 October 2023, Calvin mentioned meeting with local artists in Boston on 3 October 2023." (gold "October 3, 2023") F1 0.32
+c9 [BM25-10] When did Calvin met with local artists in Boston? → "Calvin met with local artists in Boston on 4 October 2023. The relevant sentence is: \"Yesterday I met" (gold "October 3, 2023") F1 0.20
+c9 [BM25-10+TIME] When did Calvin met with local artists in Boston? → "Calvin met with local artists in Boston on 3 October 2023. The relevant sentence in the conversation is: \"" (gold "October 3, 2023") F1 0.32
+c9 [ORACLE] What was Dave doing in the first weekend of October 2023? → "Dave was attending a car show and interacting with car mods." (gold "attending a car show") F1 0.50
+c9 [ORACLE+TIME] What was Dave doing in the first weekend of October 2023? → "Dave was at a car show where he saw some awesome cars and got to mess with car mods." (gold "attending a car show") F1 0.20
+c9 [BM25-10] What was Dave doing in the first weekend of October 2023? → "Dave was attending a rock concert in Boston. He shared a photo of the concert atmosphere, which was described as having an" (gold "attending a car show") F1 0.10
+c9 [BM25-10+TIME] What was Dave doing in the first weekend of October 2023? → "Dave was attending a rock concert in Boston. He shared a photo of the concert atmosphere, which was described as having an" (gold "attending a car show") F1 0.10
+c9 [ORACLE] When did Calvin buy his second Ferrari? → "[The relevant information is: On 15 October 2023: Calvin: C'mon, remember how great you" (gold "first week of October 2023") F1 0.21
+c9 [ORACLE+TIME] When did Calvin buy his second Ferrari? → "[The relevant information is: On 15 October 2023: Calvin: C'mon, remember how great you" (gold "first week of October 2023") F1 0.21
+c9 [BM25-10] When did Calvin buy his second Ferrari? → "The information provided does not mention when Calvin bought his second Ferrari. The text only discusses Calvin's experiences with his first Ferrari" (gold "first week of October 2023") F1 0.08
+c9 [BM25-10+TIME] When did Calvin buy his second Ferrari? → "The information provided does not mention when Calvin bought his second Ferrari. The text only discusses Calvin's experiences with his first Ferrari" (gold "first week of October 2023") F1 0.08
+c9 [ORACLE] When did Calvin and Frank Ocean start collaborating? → "They started collaborating in August 2022." (gold "August 2022") F1 0.50
+c9 [ORACLE+TIME] When did Calvin and Frank Ocean start collaborating? → "They started collaborating in August 2022." (gold "August 2022") F1 0.50
+c9 [BM25-10] When did Calvin and Frank Ocean start collaborating? → "They started collaborating after Calvin met Frank Ocean at a music festival in Tokyo and arranged a meeting and recorded a song in the" (gold "August 2022") F1 0.00
+c9 [BM25-10+TIME] When did Calvin and Frank Ocean start collaborating? → "They started collaborating after Calvin met Frank Ocean at a music festival in Tokyo and arranged a meeting and recorded a song in the" (gold "August 2022") F1 0.00
+c9 [ORACLE] When did Calvin plan on travelling to Tokyo the second time? → "[Based on the context] Calvin planned on travelling to Tokyo the second time after the tour ends." (gold "November 2023") F1 0.00
+c9 [ORACLE+TIME] When did Calvin plan on travelling to Tokyo the second time? → "On 19 October 2023" (gold "November 2023") F1 0.33
+c9 [BM25-10] When did Calvin plan on travelling to Tokyo the second time? → "On 20 April 2023, Calvin mentioned going to an awesome music thingy in Tokyo." (gold "November 2023") F1 0.13
+c9 [BM25-10+TIME] When did Calvin plan on travelling to Tokyo the second time? → "Calvin did not plan on travelling to Tokyo the second time. The last mention of Tokyo was on 14 August 202" (gold "November 2023") F1 0.00
+c9 [ORACLE] When did Calvin visit some of the sights in Boston with a former high school friend? → "On 25 October 2023" (gold "October 24, 2023") F1 0.57
+c9 [ORACLE+TIME] When did Calvin visit some of the sights in Boston with a former high school friend? → "On 24 October 2023." (gold "October 24, 2023") F1 0.86
+c9 [BM25-10] When did Calvin visit some of the sights in Boston with a former high school friend? → "Calvin visited some of the sights in Boston with a former high school friend on 25 October 2023." (gold "October 24, 2023") F1 0.21
+c9 [BM25-10+TIME] When did Calvin visit some of the sights in Boston with a former high school friend? → "Calvin visited some of the sights in Boston with a former high school friend on 24 October 2023." (gold "October 24, 2023") F1 0.32
+c9 [ORACLE] Which hobby did Dave pick up in October 2023? → "Dave picked up photography in October 2023." (gold "photography") F1 0.25
+c9 [ORACLE+TIME] Which hobby did Dave pick up in October 2023? → "Dave picked up photography in October 2023." (gold "photography") F1 0.25
+c9 [BM25-10] Which hobby did Dave pick up in October 2023? → "Dave picked up photography in October 2023." (gold "photography") F1 0.25
+c9 [BM25-10+TIME] Which hobby did Dave pick up in October 2023? → "Dave picked up photography in October 2023." (gold "photography") F1 0.25
+c9 [ORACLE] How long did Dave's work on the Ford Mustang take? → "The problem statement does not provide any information about how long Dave's work on the Ford Mustang took. The text only mentions" (gold "nearly two months") F1 0.00
+c9 [ORACLE+TIME] How long did Dave's work on the Ford Mustang take? → "The problem statement does not provide any information about how long Dave's work on the Ford Mustang took. The text only mentions" (gold "nearly two months") F1 0.00
+c9 [BM25-10] How long did Dave's work on the Ford Mustang take? → "Dave worked on the Ford Mustang for a long time. He found it in a junkyard and spent a lot of time" (gold "nearly two months") F1 0.00
+c9 [BM25-10+TIME] How long did Dave's work on the Ford Mustang take? → "Dave worked on the Ford Mustang for a long time. He found it in a junkyard and spent a lot of time" (gold "nearly two months") F1 0.00
+c9 [ORACLE] How long was the car modification workshop in San Francisco? → "The car modification workshop in San Francisco lasted for two days." (gold "two weeks") F1 0.17
+c9 [ORACLE+TIME] How long was the car modification workshop in San Francisco? → "The car modification workshop in San Francisco lasted from 14 August 2023 to 1 September 2023, which" (gold "two weeks") F1 0.00
+c9 [BM25-10] How long was the car modification workshop in San Francisco? → "The car modification workshop in San Francisco lasted for a day, as Dave mentioned he came back from San Francisco with some great" (gold "two weeks") F1 0.00
+c9 [BM25-10+TIME] How long was the car modification workshop in San Francisco? → "The car modification workshop in San Francisco lasted for one day, as Dave mentioned that he came back from San Francisco with some" (gold "two weeks") F1 0.00
+c9 [ORACLE] When did Dave take a photo of a Boston clock tower? → "Dave took a photo of a Boston clock tower last month." (gold "September 2023") F1 0.00
+c9 [ORACLE+TIME] When did Dave take a photo of a Boston clock tower? → "Dave took a photo of a Boston clock tower last month, which was in September 2023." (gold "September 2023") F1 0.25
+c9 [BM25-10] When did Dave take a photo of a Boston clock tower? → "Dave took a photo of a Boston clock tower last month, on 29 October 2023." (gold "September 2023") F1 0.13
+c9 [BM25-10+TIME] When did Dave take a photo of a Boston clock tower? → "Dave took a photo of a Boston clock tower last month (September 2023)." (gold "September 2023") F1 0.31
+c9 [ORACLE] Where was Calvin located in the last week of October 2023? → "Calvin was located in a Japanese house." (gold "Tokyo") F1 0.00
+c9 [ORACLE+TIME] Where was Calvin located in the last week of October 2023? → "Calvin was located in his Japanese house." (gold "Tokyo") F1 0.00
+c9 [BM25-10] Where was Calvin located in the last week of October 2023? → "Calvin was located in Tokyo, Japan, as he mentioned that he was touring with Frank Ocean last week." (gold "Tokyo") F1 0.11
+c9 [BM25-10+TIME] Where was Calvin located in the last week of October 2023? → "Calvin was located in Tokyo, Japan, as he mentioned taking a picture of the Tokyo skyline last night (15 May" (gold "Tokyo") F1 0.11
+c9 [ORACLE] When did Dave find the car he repaired and started sharing in his blog? → "On 2 November 2023" (gold "last week of October 2023") F1 0.22
+c9 [ORACLE+TIME] When did Dave find the car he repaired and started sharing in his blog? → "On 2 November 2023" (gold "last week of October 2023") F1 0.22
+c9 [BM25-10] When did Dave find the car he repaired and started sharing in his blog? → "Dave found the car he repaired and started sharing in his blog on 2 November 2023." (gold "last week of October 2023") F1 0.11
+c9 [BM25-10+TIME] When did Dave find the car he repaired and started sharing in his blog? → "Dave found the car he repaired and started sharing in his blog on 2 November 2023." (gold "last week of October 2023") F1 0.11
+c9 [ORACLE] When did Calvin attend a gala in Boston? → "Calvin attended a gala in Boston on 17 November 2023." (gold "November 16, 2023") F1 0.33
+c9 [ORACLE+TIME] When did Calvin attend a gala in Boston? → "Calvin attended a gala in Boston on 17 November 2023." (gold "November 16, 2023") F1 0.33
+c9 [BM25-10] When did Calvin attend a gala in Boston? → "Calvin attended a gala in Boston yesterday." (gold "November 16, 2023") F1 0.00
+c9 [BM25-10+TIME] When did Calvin attend a gala in Boston? → "Calvin attended a gala in Boston on 16 November 2023." (gold "November 16, 2023") F1 0.50
