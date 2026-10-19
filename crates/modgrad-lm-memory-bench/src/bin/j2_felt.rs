@@ -63,6 +63,25 @@
 //!   60, KV 55 → KV FLEXIBLE yes. F4: KV ≈ NONE, NOTES lower (it reads
 //!   "Notes") → no. FELT: NO at 360M; the paper (§9.1) leaves workspace at
 //!   small scale open, so a 3B run follows the write-site calibration.
+//!
+//! RESULT (2026-10-19): FELT (KV): NO — F1 NO | F2 NO | F3 YES | F4 NO
+//! (same for KV-UNTRAINED; NOTES F1 NO, F2 NO, F3 YES). §0: motor onset
+//! block 30; at 360M the J-lens and logit lens agree on the next token at
+//! every block 20–30 (within 1.3 points) and the readout kurtosis is ≤ 1.2.
+//! F1 (FLEX, the unsaid city/make at the question's last row, J / logit):
+//! KV 34/28 at 27, 55/55 at 29; NOTES 16/37, 24/54; KV-UNTRAINED 23/36,
+//! 44/50; NONE 0. The value does surface late, with moments more than with
+//! notes in the J-lens (55 vs 24 at block 29), but the logit lens sees it as
+//! well, so it is not a J-space-specific (workspace) code at this scale. F2
+//! (FLEX items answered right): J-swap flips KV 17.2% (×4 20.7), NOTES 7.8
+//! (12.9), KV-UNTRAINED 12.0 (27.4); random pair ≤ 1.7; logit-lens swap
+//! 3.4–7.8 — a small causal effect, J > logit-lens > random, twice as large
+//! through moments as through notes, far from 50. F3: country 4-way NONE
+//! 25.0, NOTES 82.0, KV 75.0, KV-UNTRAINED 77.3: a remembered city is used
+//! as an argument. F4: OWN − PAGE z ≈ +0.34 in every condition (KV − NONE
+//! +0.007): no provenance signal. Predictions: motor ≈ 29 (30); F1 NOTES 55
+//! / KV 45 (24 / 55 J at 29, but no J > logit gap); F2 40% (17); F3 35 / 60
+//! / 55 (25 / 82 / 75); F4 no (no); FELT no (no).
 
 use std::sync::Arc;
 
