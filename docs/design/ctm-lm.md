@@ -425,3 +425,12 @@ The in-tree gated-delta memory (`modgrad-memory::gated_delta`) is a CTM-substrat
 The borrow checker still enforces the core of §9 (one writer per weight set, no overlap between a writer and its consolidator). Its letter, "only at night", becomes "slow weights only at night". This overrides §9 for the fast tier and needs his OK. S1 doesn't depend on the answer: it measures whether any plastic tier survives sequential writes at all.
 
 **Decided (2026-10-19, Tommi): two tiers.** Day writes a fast plastic tier with every experience, with when/where in the key. Only Night writes the slow weights, consolidating the fast tier and then decaying or clearing it. This overrides §9.1's "weights change only at night" for the fast tier only: `Day` holds `&mut PlasticWeights` and `&Weights`, `Night` holds `&mut` both, and they never overlap. The tier sits between Episodic and Weights in [memory-tiers.md](memory-tiers.md). Its link to the CTM is the existing one: at episode start, recall from it (and `EpisodeStore`) seeds the CMM bank (`Reset::Seeded`). F1–F4 are eventually measured on that CTM path too, not only on the frozen LM. Which pathway the tier uses is S1's answer.
+
+**The plastic tier's test plan (2026-10-19, Tommi): three gates, in order.**
+1. **S1:** the tier survives later writes, as pre-registered.
+2. **His properties of 2026-10-09** ([AFFECT_AND_EPISODIC.md](../AFFECT_AND_EPISODIC.md) §7 #1–7), applied to the plastic tier: single-facet recall, temporal contiguity, emotional enhancement, pattern separation, encoding specificity, reconsolidation, payoff.
+   - His rules hold: memory on vs off, held-out material, across restarts, pre-registered effect size, ≥ k seeds (init, not only order), material hash-disjoint from everything stored, a fixed logical clock.
+   - Reconsolidation (#6) here means that recall is itself a small Day write to the plastic tier: it strengthens the trace and binds the current context, while keeping the original trace and its when/where. It is checked S1-style: recall fact 1 twenty times, then test fact 1, its original "when learned", and facts 2–64.
+3. **F1–F4,** the felt test (J2), on the tier with no replay and no stored moments in context.
+
+Tommi knows this route may not work and prefers it anyway: a well-measured negative is an acceptable outcome.
