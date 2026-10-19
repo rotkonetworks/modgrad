@@ -61,6 +61,16 @@
 //! Predictions: 360M (a) yes, (b) yes, (c) yes; 3B: middle block ends at ρ
 //! ≈ 0.60 (open replication's cliff for SmolLM3-3B); two-hop intermediates
 //! in the J-lens late again (ρ 0.85–0.95), ≥ logit lens + 30.
+//!
+//! RESULT J0d (2026-10-19, 360M, 2458 s vs 9554 s): NOT TRUSTED — (a) yes,
+//! (b) no, (c) yes. (a) Middle block 8–22 vs 9–22 (median PR 76.0 vs
+//! 87.0). (b) Two-hop J-lens top 10 at blocks 26–30: 50.0 / 46.9 / 53.1 /
+//! 53.1 / 37.5 vs J0b's 50.0 / 59.4 / 59.4 / 68.8 / 43.8 — off by 12.5 at 27
+//! and 15.7 at 29 (4–5 of 32 prompts), always lower; logit lens identical.
+//! (c) J2 FLEX J-lens for KV at 26–30: 12 / 32 / 20 / 49 / 59 vs 12 / 34 /
+//! 23 / 55 / 62 (≤ 6 points); J2's verdicts unchanged. The cheap J finds
+//! the same band and the same late content but reads it weaker; a quarter
+//! of the tokens is too few for the two-hop numbers to transfer.
 
 use std::time::Instant;
 

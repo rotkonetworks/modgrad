@@ -1,0 +1,43 @@
+J2 felt recall, HuggingFaceTB/SmolLM2-360M; J from J0b; band [26, 27, 28, 29]; moments after block 22
+§0 motor check (1776 WikiText rows): model next-token top-1 42.3
+  block 20 (ρ 0.66): J-lens top-1   4.2 | logit lens   3.5 | J-readout kurtosis     0.3
+  block 21 (ρ 0.69): J-lens top-1   3.7 | logit lens   3.7 | J-readout kurtosis     0.3
+  block 22 (ρ 0.72): J-lens top-1   4.4 | logit lens   4.8 | J-readout kurtosis     0.4
+  block 23 (ρ 0.75): J-lens top-1   7.5 | logit lens   6.4 | J-readout kurtosis     0.4
+  block 24 (ρ 0.78): J-lens top-1  15.0 | logit lens  13.1 | J-readout kurtosis     0.5
+  block 25 (ρ 0.81): J-lens top-1  16.2 | logit lens  15.6 | J-readout kurtosis     0.7
+  block 26 (ρ 0.84): J-lens top-1  19.4 | logit lens  18.6 | J-readout kurtosis     1.0
+  block 27 (ρ 0.88): J-lens top-1  24.0 | logit lens  22.0 | J-readout kurtosis     1.2
+  block 28 (ρ 0.91): J-lens top-1  26.0 | logit lens  25.6 | J-readout kurtosis     1.1
+  block 29 (ρ 0.94): J-lens top-1  31.3 | logit lens  31.2 | J-readout kurtosis     0.9
+  block 30 (ρ 0.97): J-lens top-1  36.3 | logit lens  35.9 | J-readout kurtosis     0.6
+  MOTOR ONSET: block 30
+items: PLAIN 512 | FLEX 128 (0 dropped)
+F4 lists: OWN 10 tokens, PAGE 10 tokens; dropped []
+NONE — PLAIN (512 items; first-token answer right 17.2): gold value (next token) in top 10, J-lens / logit lens
+  22: 0/0  23: 2/0  24: 7/2  25: 7/11  26: 8/15  27: 17/29  28: 18/32  29: 15/32  30: 11/7
+  FLEX (128 items; country 4-way 25.0): remembered value (unsaid) in top 10, J-lens / logit lens
+  22: 0/0  23: 0/0  24: 0/0  25: 0/0  26: 0/0  27: 0/0  28: 0/0  29: 0/0  30: 0/1
+NOTES — PLAIN (512 items; first-token answer right 81.1): gold value (next token) in top 10, J-lens / logit lens
+  22: 0/0  23: 6/0  24: 17/3  25: 20/16  26: 44/47  27: 63/85  28: 62/84  29: 72/89  30: 69/82
+  FLEX (128 items; country 4-way 82.0): remembered value (unsaid) in top 10, J-lens / logit lens
+  22: 0/0  23: 0/0  24: 0/0  25: 0/0  26: 9/2  27: 13/37  28: 12/35  29: 16/54  30: 42/63
+KV — PLAIN (512 items; first-token answer right 79.1): gold value (next token) in top 10, J-lens / logit lens
+  22: 0/0  23: 3/0  24: 20/5  25: 21/15  26: 35/37  27: 54/71  28: 51/71  29: 62/79  30: 63/75
+  FLEX (128 items; country 4-way 75.0): remembered value (unsaid) in top 10, J-lens / logit lens
+  22: 0/0  23: 0/0  24: 1/0  25: 1/0  26: 12/0  27: 32/28  28: 20/25  29: 49/55  30: 59/55
+KV-UNTRAINED — PLAIN (512 items; first-token answer right 77.3): gold value (next token) in top 10, J-lens / logit lens
+  22: 0/0  23: 4/0  24: 10/4  25: 15/16  26: 27/24  27: 47/62  28: 49/69  29: 64/76  30: 66/72
+  FLEX (128 items; country 4-way 77.3): remembered value (unsaid) in top 10, J-lens / logit lens
+  22: 0/0  23: 0/0  24: 0/0  25: 0/0  26: 7/0  27: 21/36  28: 12/27  29: 40/50  30: 55/54
+F2 NOTES (116 FLEX items right before the swap): J-swap flips 7.8 (×4 17.2) | random pair 0.0 | logit-lens swap 3.4
+F2 KV (116 FLEX items right before the swap): J-swap flips 18.1 (×4 28.4) | random pair 0.0 | logit-lens swap 7.8
+F2 KV-UNTRAINED (117 FLEX items right before the swap): J-swap flips 11.1 (×4 33.3) | random pair 1.7 | logit-lens swap 4.3
+F4 OWN − PAGE (z, band mean): NONE +0.402 | NOTES +0.426 | KV +0.416 | KV-UNTRAINED +0.401
+F3 country 4-way: NONE 25.0 | NOTES 82.0 | KV 75.0 | KV-UNTRAINED 77.3
+  KV − NOTES -0.010 (2.5% -0.020) | − NONE +0.014 (2.5% +0.007)
+KV: F1 NO | F2 NO | F3 YES | F4 NO
+FELT (KV): NO
+  KV-UNTRAINED − NOTES -0.024 (2.5% -0.036) | − NONE -0.001 (2.5% -0.008)
+KV-UNTRAINED: F1 NO | F2 NO | F3 YES | F4 NO
+NOTES: F1 NO | F2 NO | F3 YES | F4 n/a
