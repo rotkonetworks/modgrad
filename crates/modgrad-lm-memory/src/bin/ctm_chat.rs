@@ -6,16 +6,17 @@
 //!   cargo run --release -p modgrad-lm-memory --bin ctm_chat
 //!   CTM_CHAT_MODEL (SmolLM2-360M), CTM_CHAT_LAYER (22), CTM_CHAT_CHUNK (32),
 //!   CTM_CHAT_TICKS (4), CTM_CHAT_SCRIPT=file (one prompt per line, no stdin),
-//!   CTM_CHAT_BRAIN=file + CTM_CHAT_SEED + CTM_CHAT_SLOTS (the trained brain, its build seed, its slots)
+//!   CTM_CHAT_BRAIN=file (a trained brain; rider.json beside it rebuilds it,
+//!   else CTM_CHAT_SEED + CTM_CHAT_SLOTS must match its training)
 //! Commands: :on / :off (brain read), :reset (fresh brain), :trace (show
 //! which tokens each slot points at), :quit.
 
 use std::io::{BufRead, Write};
 
-use modgrad_ctm::cmm::{CmmConfig, CmmMemory};
+use modgrad_ctm::cmm::CmmMemory;
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
-use modgrad_lm_memory::rider::{chat_brain, ChunkTrace, Rider, RiderConfig};
+use modgrad_lm_memory::rider::{ChunkTrace, Rider, RiderSpec};
 use modgrad_lm_memory::FrozenLm;
 
 fn env(k: &str, d: usize) -> usize { std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(d) }
@@ -32,19 +33,27 @@ fn show(lm: &FrozenLm, t: &[ChunkTrace]) {
 }
 
 fn main() {
-    let name = std::env::var("CTM_CHAT_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM2-360M".into());
+    // A trained brain's rider.json says how to rebuild it; otherwise the
+    // env (and C1's build seed convention: 0xC1 + seed).
+    let brain_file = std::env::var("CTM_CHAT_BRAIN").ok();
+    let spec = brain_file.as_ref().and_then(|p| std::fs::read_to_string(std::path::Path::new(p).with_file_name("rider.json")).ok())
+        .and_then(|j| serde_json::from_str::<RiderSpec>(&j).ok())
+        .unwrap_or_else(|| {
+            let slots = env("CTM_CHAT_SLOTS", 8);
+            RiderSpec {
+                model: std::env::var("CTM_CHAT_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM2-360M".into()),
+                layer: env("CTM_CHAT_LAYER", 22), chunk: env("CTM_CHAT_CHUNK", 32), ticks: env("CTM_CHAT_TICKS", 4),
+                slots, core: (8 * slots).max(128), bank: 8, seed: env("CTM_CHAT_SEED", 0xC7) as u64,
+            }
+        });
+    let name = spec.model.clone();
     let snap = hf_cache_snapshot(&name).expect("snapshot");
     let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
     let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 2048, None).unwrap(), tok, name: name.clone() };
     let d = lm.model.config.model_dim.get();
-    let cfg = RiderConfig { layer: env("CTM_CHAT_LAYER", 22), chunk: env("CTM_CHAT_CHUNK", 32), ticks: env("CTM_CHAT_TICKS", 4) };
-    let brain = chat_brain(d, env("CTM_CHAT_SLOTS", 8));
-    let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
-    // The seed fixes the brain's sync pairings (not in the parameter store):
-    // load a trained brain with the seed it was built with (C1: 0xC1 + seed).
-    let seed = env("CTM_CHAT_SEED", 0xC7) as u64;
-    let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, cfg, seed);
-    if let Ok(path) = std::env::var("CTM_CHAT_BRAIN") {
+    let cfg = spec.rider();
+    let mut rider: Rider<CmmMemory> = Rider::new(&lm, spec.brain(d), &spec.memory(), cfg, spec.seed);
+    if let Some(path) = brain_file {
         // The parameter values (bincode Vec<f32>) of a brain with this config.
         let data: Vec<f32> = bincode::deserialize(&std::fs::read(&path).expect("brain file")).expect("decode brain");
         assert_eq!(data.len(), rider.store.data.len(), "brain file is for another config");

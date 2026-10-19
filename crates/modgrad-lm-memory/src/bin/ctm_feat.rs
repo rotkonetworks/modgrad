@@ -6,21 +6,20 @@
 //! Lines `:on` / `:off` (brain read), `:reset` (fresh brain), `:quit`.
 //! The brain is `brain.bin` next to the executable's directory (the feat dir:
 //! `<feat>/bin/ctm`, `<feat>/brain.bin`) unless CTM_FEAT_BRAIN names one;
-//! CTM_FEAT_SLOTS (32) and CTM_FEAT_SEED (193, C4's build seed) must match it.
+//! `rider.json` beside it (a [`RiderSpec`]) says how to rebuild it (C4's
+//! when absent).
 //! Without the `prompt` capability (sync host, extra tier) it answers the
 //! first line and ends. Brain state lives only as long as the session.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use modgrad_ctm::cmm::{CmmConfig, CmmMemory};
+use modgrad_ctm::cmm::CmmMemory;
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
-use modgrad_lm_memory::rider::{chat_brain, Rider, RiderConfig};
+use modgrad_lm_memory::rider::{Rider, RiderSpec};
 use modgrad_lm_memory::FrozenLm;
 use serde_json::{json, Value};
-
-fn env(k: &str, d: usize) -> usize { std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(d) }
 
 fn send(f: Value) {
     let mut out = std::io::stdout().lock();
@@ -50,19 +49,18 @@ fn main() {
     };
     let can_prompt = caps.iter().any(|c| c == "prompt");
 
-    let name = std::env::var("CTM_FEAT_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM2-360M".into());
+    let path = brain_path();
+    let spec_path = path.with_file_name("rider.json");
+    let spec: RiderSpec = std::fs::read_to_string(&spec_path).ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_else(RiderSpec::c4);
+    let name = spec.model.clone();
     let Some(snap) = hf_cache_snapshot(&name) else { say(&format!("ctm: {name} is not in the HF cache")); send(json!({"t": "done"})); std::process::exit(1) };
     let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
     let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 2048, None).unwrap(), tok, name: name.clone() };
     let d = lm.model.config.model_dim.get();
-    let slots = env("CTM_FEAT_SLOTS", 32);
-    let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
-    let cfg = RiderConfig { layer: 22, chunk: 32, ticks: 4 };
-    let mut rider: Rider<CmmMemory> = Rider::new(&lm, chat_brain(d, slots), &mem, cfg, env("CTM_FEAT_SEED", 193) as u64);
-    let path = brain_path();
+    let mut rider: Rider<CmmMemory> = Rider::new(&lm, spec.brain(d), &spec.memory(), spec.rider(), spec.seed);
     match std::fs::read(&path).ok().and_then(|b| bincode::deserialize::<Vec<f32>>(&b).ok()) {
         Some(data) if data.len() == rider.store.data.len() => rider.store.data = data,
-        Some(_) => { say(&format!("ctm: {} is for another brain config (slots {slots})", path.display())); send(json!({"t": "done"})); std::process::exit(1) }
+        Some(_) => { say(&format!("ctm: {} does not match {}", path.display(), spec_path.display())); send(json!({"t": "done"})); std::process::exit(1) }
         None => say(&format!("ctm: no trained brain at {}, running untrained", path.display())),
     }
 

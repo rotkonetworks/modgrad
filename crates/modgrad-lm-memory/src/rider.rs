@@ -42,6 +42,39 @@ pub fn chat_brain(d_lm: usize, slots: usize) -> BrainConfig {
     }
 }
 
+/// Everything that rebuilds a trained rider around its saved parameter
+/// store (`rider.json` beside `brain.bin`): the store holds values only,
+/// and the build seed fixes the sync pairings, which are not parameters.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RiderSpec {
+    pub model: String,
+    pub layer: usize,
+    pub chunk: usize,
+    pub ticks: usize,
+    pub slots: usize,
+    /// CTM core width.
+    pub core: usize,
+    /// CMM bank rows (`m_l`).
+    pub bank: usize,
+    pub seed: u64,
+}
+
+impl RiderSpec {
+    /// C4's brain (bench `c1_rider_train`, 32 slots, seed 0).
+    pub fn c4() -> Self {
+        RiderSpec { model: "HuggingFaceTB/SmolLM2-360M".into(), layer: 22, chunk: 32, ticks: 4, slots: 32, core: 256, bank: 8, seed: 0xC1 }
+    }
+    pub fn brain(&self, d_lm: usize) -> BrainConfig {
+        let mut b = chat_brain(d_lm, self.slots);
+        b.core.d = self.core;
+        b
+    }
+    pub fn memory(&self) -> modgrad_ctm::cmm::CmmConfig {
+        modgrad_ctm::cmm::CmmConfig { m_l: self.bank, blocks: 1, heads: 4, ..Default::default() }
+    }
+    pub fn rider(&self) -> RiderConfig { RiderConfig { layer: self.layer, chunk: self.chunk, ticks: self.ticks } }
+}
+
 /// What one perceived chunk did: its tokens and, per slot, the pointer
 /// attention over the chunk's rows (empty without the pointer write).
 #[derive(Debug, Clone)]

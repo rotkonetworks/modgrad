@@ -163,7 +163,7 @@ use modgrad_lm_memory::brain::BrainConfig;
 use modgrad_lm_memory::distill::{student_input, teacher, DistillConfig};
 use modgrad_lm_memory::keys::LayerStats;
 use modgrad_lm_memory::kv_read::{kv_student_row_grads, MomentKvRead};
-use modgrad_lm_memory::rider::{Rider, RiderConfig};
+use modgrad_lm_memory::rider::{Rider, RiderConfig, RiderSpec};
 use modgrad_lm_memory::{FrozenLm, LmInputs};
 use modgrad_lm_memory_bench::bench::{CALIBRATION, TRAIN_FILLER};
 use modgrad_lm_memory_bench::moment_read::{cue, header};
@@ -363,6 +363,8 @@ fn main() {
         }
     }
     let _ = std::fs::write(format!("{out}/brain.bin"), bincode::serialize(&rider.store.data).unwrap());
+    let spec = RiderSpec { model: name.into(), layer, chunk: CHUNK, ticks, slots: n_slots, core: core_d, bank, seed: 0xC1 + seed };
+    let _ = std::fs::write(format!("{out}/rider.json"), serde_json::to_string_pretty(&spec).unwrap());
 
     if env("C1_NOEVAL", 0) == 1 { return; }
     // Evaluation on E8 dev worlds 0–7.
