@@ -149,6 +149,47 @@ pub fn jacobian(model: &GptModel, corpus: &LensCorpus, batch: usize) -> Vec<f32>
     out.iter().map(|x| (x / n_src as f64) as f32).collect()
 }
 
+/// [`jacobian`] for every source layer at once: `out[l]` is J for the
+/// state after block `l` (`l` in `0..n_blocks - 1`), `[d × d]` rows `Jᵀ e_i`,
+/// from one reverse sweep per batch (the gradient is read at each block
+/// boundary on the way down). Sources are positions `skip_first..` of each
+/// prompt (early positions carry start-of-text artifacts); targets are all
+/// positions at and after the source. Prompts start from the embeddings.
+pub fn jacobian_all(model: &GptModel, prompts: &[Vec<u32>], skip_first: usize, batch: usize) -> Vec<Vec<f32>> {
+    use super::seq::BlockSaved;
+    let d = model.config.model_dim.get();
+    let nb = model.blocks.len();
+    let mut out = vec![vec![0.0f64; d * d]; nb - 1];
+    let n_src: usize = prompts.iter().map(|p| p.len().saturating_sub(skip_first)).sum();
+    assert!(n_src > 0, "no source positions");
+    for i0 in (0..d).step_by(batch.max(1)) {
+        let b = batch.max(1).min(d - i0);
+        for p in prompts {
+            let n = p.len();
+            let segs: Vec<Segment> = (0..b).map(|c| Segment { start: c * n, len: n }).collect();
+            let toks: Vec<u32> = (0..b).flat_map(|_| p.iter().copied()).collect();
+            let mut h = model.embed_seq(&toks);
+            let saved: Vec<BlockSaved> = model.blocks.iter().map(|blk| {
+                let mut sv = BlockSaved::default();
+                blk.forward_seq(&mut h, &segs, &model.rope, &model.lambdas, Some(&mut sv));
+                sv
+            }).collect();
+            let mut dh = vec![0.0f32; b * n * d];
+            for c in 0..b { for t in 0..n { dh[(c * n + t) * d + i0 + c] = 1.0; } }
+            for li in (1..nb).rev() {
+                model.blocks[li].backward_seq_input(&mut dh, &saved[li], &segs, &model.rope, &model.lambdas);
+                // dh is now ∂/∂(state after block li − 1).
+                let acc = &mut out[li - 1];
+                for c in 0..b {
+                    let row = &mut acc[(i0 + c) * d..(i0 + c + 1) * d];
+                    for t in skip_first..n { for (a, x) in row.iter_mut().zip(&dh[(c * n + t) * d..(c * n + t + 1) * d]) { *a += *x as f64; } }
+                }
+            }
+        }
+    }
+    out.into_iter().map(|j| j.iter().map(|x| (x / n_src as f64) as f32).collect()).collect()
+}
+
 /// Every token's J-lens vector at the layer `jac` was fitted for: `v_t =
 /// Jᵀ u_t` with `u_t` the token's final-layer cotangent, so `v_t · h` ranks
 /// tokens as the lens does. `[vocab × d]` flat.
@@ -308,6 +349,45 @@ mod tests {
         let t = 5u32;
         let want = &cotransport(&model, &corpus, &[token_cotangent(&model, t)])[0];
         for (a, b) in lv[t as usize * d..(t as usize + 1) * d].iter().zip(want) { assert!((a - b).abs() < 1e-3 * (1.0 + b.abs()), "{a} vs {b}"); }
+    }
+
+    /// The all-layers sweep applies each layer's J exactly as forward-mode
+    /// differences do (sources from position 1).
+    #[test]
+    fn jacobian_all_matches_per_layer() {
+        let model = tiny_llama_model(8);
+        let d = model.config.model_dim.get();
+        let prompts = vec![vec![3u32, 17, 42, 8, 9], vec![9, 1, 30, 4]];
+        let all = jacobian_all(&model, &prompts, 1, 5);
+        for l in 0..model.blocks.len() - 1 {
+            // Against central differences on a probe vector, sources from position 1.
+            let v: Vec<f32> = (0..d).map(|i| ((i * 3 % 7) as f32 - 3.0) * 0.2).collect();
+            let jv: Vec<f32> = (0..d).map(|i| all[l][i * d..(i + 1) * d].iter().zip(&v).map(|(a, b)| a * b).sum()).collect();
+            // FD with sources from position 1: perturb each source row in turn.
+            let mut fd = vec![0.0f64; d];
+            let eps = 1e-2f32;
+            let mut n_src = 0usize;
+            for p in &prompts {
+                let segs = [Segment { start: 0, len: p.len() }];
+                let run = |delta: f32, src: usize| -> Vec<f32> {
+                    let mut h = model.embed_seq(p);
+                    for (li, blk) in model.blocks.iter().enumerate() {
+                        blk.forward_seq(&mut h, &segs, &model.rope, &model.lambdas, None);
+                        if li == l { for (x, vv) in h[src * d..(src + 1) * d].iter_mut().zip(&v) { *x += delta * vv; } }
+                    }
+                    h
+                };
+                for src in 1..p.len() {
+                    let (hp, hm) = (run(eps, src), run(-eps, src));
+                    for t in src..p.len() { for i in 0..d { fd[i] += ((hp[t * d + i] - hm[t * d + i]) / (2.0 * eps)) as f64; } }
+                    n_src += 1;
+                }
+            }
+            for i in 0..d {
+                let f = fd[i] / n_src as f64;
+                assert!((jv[i] as f64 - f).abs() < 2e-2 * (1.0 + f.abs()), "layer {l} row {i}: {} vs {f}", jv[i]);
+            }
+        }
     }
 
     /// A planted sparse non-negative combination is recovered.
