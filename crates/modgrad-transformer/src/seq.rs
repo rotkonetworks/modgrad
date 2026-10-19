@@ -603,6 +603,22 @@ impl TransformerBlock {
         mem_values: &[f32],
     ) -> (Vec<f32>, Vec<f32>) {
         assert!(saved.mem_n > 0, "saved without a memory prefix");
+        let (dk, dv, _) = self.backward_impl(dh, saved, segs, rope, lambdas, Some(mem_values), None).expect("prefix grads");
+        (dk, dv)
+    }
+
+    /// [`Self::backward_seq_input_prefix`] that also returns the gradient
+    /// w.r.t. the forward's memory logit bias (`MemPrefix::bias`).
+    pub fn backward_seq_input_prefix_bias(
+        &self,
+        dh: &mut [f32],
+        saved: &BlockSaved,
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+        mem_values: &[f32],
+    ) -> (Vec<f32>, Vec<f32>, f32) {
+        assert!(saved.mem_n > 0, "saved without a memory prefix");
         self.backward_impl(dh, saved, segs, rope, lambdas, Some(mem_values), None).expect("prefix grads")
     }
 
@@ -615,7 +631,7 @@ impl TransformerBlock {
         lambdas: &ResidualLambdas,
         mem_values: Option<&[f32]>,
         mut grads: Option<&mut BlockGrads>,
-    ) -> Option<(Vec<f32>, Vec<f32>)> {
+    ) -> Option<(Vec<f32>, Vec<f32>, f32)> {
         check_llama_block(self, lambdas);
         let off = saved.mem_n;
         let li = self.layer_idx.get();
@@ -681,7 +697,7 @@ impl TransformerBlock {
             None => attn_backward(&saved.q, &saved.k, &saved.v, &saved.probs, &d_ctx,
                 &mut dq, &mut dk, &mut dv, segs, nh, nkv, hd),
             Some(mv) => {
-                let (mut dmk, dmv) = attn_backward_prefix(&saved.q, &saved.k, &saved.v, &saved.mem_k, mv, off,
+                let (mut dmk, dmv, dbias) = attn_backward_prefix(&saved.q, &saved.k, &saved.v, &saved.mem_k, mv, off,
                     &saved.probs, &d_ctx, &mut dq, &mut dk, &mut dv, segs, nh, nkv, hd);
                 if self.attn.use_rope {
                     let half = hd / 2;
@@ -695,7 +711,7 @@ impl TransformerBlock {
                         }
                     }
                 }
-                mem_grads = Some((dmk, dmv));
+                mem_grads = Some((dmk, dmv, dbias));
             }
         }
         drop(d_ctx);
@@ -1120,12 +1136,12 @@ fn attn_backward_prefix(
     q: &[f32], k: &[f32], v: &[f32], mk: &[f32], mv: &[f32], nm: usize, probs: &[Vec<f32>], d_ctx: &[f32],
     dq: &mut [f32], dk: &mut [f32], dv: &mut [f32], segs: &[Segment],
     nh: usize, nkv: usize, hd: usize,
-) -> (Vec<f32>, Vec<f32>) {
+) -> (Vec<f32>, Vec<f32>, f32) {
     let qd = nh * hd;
     let kvd = nkv * hd;
     let rep = nh / nkv;
     let jobs: Vec<(usize, usize)> = (0..segs.len()).flat_map(|si| (0..nkv).map(move |g| (si, g))).collect();
-    let results: Vec<[Vec<f32>; 5]> = jobs.par_iter().map(|&(si, g)| {
+    let results: Vec<([Vec<f32>; 5], f32)> = jobs.par_iter().map(|&(si, g)| {
         let s = segs[si];
         let (n, w) = (s.len, nm + s.len);
         let mut dq_l = vec![0.0f32; n * rep * hd];
@@ -1134,6 +1150,8 @@ fn attn_backward_prefix(
         let mut dmk_l = vec![0.0f32; nm * hd];
         let mut dmv_l = vec![0.0f32; nm * hd];
         let mut ds = vec![0.0f32; w];
+        // d loss / d bias: the bias is added to every memory column's logit.
+        let mut dbias = 0.0f32;
         for hr in 0..rep {
             let h = g * rep + hr;
             let p = &probs[si * nh + h];
@@ -1154,6 +1172,7 @@ fn attn_backward_prefix(
                 let dqr = &mut dq_l[(t * rep + hr) * hd..(t * rep + hr + 1) * hd];
                 for j in 0..nm + t + 1 {
                     let dsj = prow[j] * (ds[j] - dot_pdp);
+                    if j < nm { dbias += dsj; }
                     let (kr, dkr) = if j < nm { (&mk[j * kvd + g * hd..][..hd], &mut dmk_l[j * hd..(j + 1) * hd]) }
                         else { let u = j - nm; (&k[(s.start + u) * kvd + g * hd..][..hd], &mut dk_l[u * hd..(u + 1) * hd]) };
                     for i in 0..hd { dqr[i] += dsj * kr[i]; }
@@ -1161,11 +1180,13 @@ fn attn_backward_prefix(
                 }
             }
         }
-        [dq_l, dk_l, dv_l, dmk_l, dmv_l]
+        ([dq_l, dk_l, dv_l, dmk_l, dmv_l], dbias)
     }).collect();
     let mut dmk = vec![0.0f32; nm * kvd];
     let mut dmv = vec![0.0f32; nm * kvd];
-    for (&(si, g), [dq_l, dk_l, dv_l, dmk_l, dmv_l]) in jobs.iter().zip(results) {
+    let mut dbias = 0.0f32;
+    for (&(si, g), ([dq_l, dk_l, dv_l, dmk_l, dmv_l], db)) in jobs.iter().zip(results) {
+        dbias += db;
         let s = segs[si];
         for t in 0..s.len {
             let row = s.start + t;
@@ -1183,7 +1204,7 @@ fn attn_backward_prefix(
             }
         }
     }
-    (dmk, dmv)
+    (dmk, dmv, dbias)
 }
 
 /// Backward of [`attn_forward`] w.r.t. the (scaled, RoPE'd) q, k and v.

@@ -33,6 +33,24 @@ pub struct MomentKvRead {
 #[derive(Debug, Clone)]
 pub struct KvReadGrads { pub wk: Vec<Vec<f32>>, pub wv: Vec<Vec<f32>> }
 
+/// A learned gate on the read (D6, ctm-lm.md §15): per read layer, a logit
+/// bias on every memory row, for every query. Kept beside the read (older
+/// reads have none); `bias[i]` belongs to `read.layers[i]`. Negative turns
+/// the memory down; the read's projections can learn to overcome it where
+/// the cue asks for memory.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KvGate { pub bias: Vec<f32> }
+
+impl KvGate {
+    /// The same bias at every read layer.
+    pub fn uniform(read: &MomentKvRead, b: f32) -> Self { KvGate { bias: vec![b; read.layers.len()] } }
+    /// `(layer, bias)` for `LmInputs::kv_layer_bias`.
+    pub fn layer_bias(&self, read: &MomentKvRead) -> Vec<(usize, f32)> {
+        assert_eq!(self.bias.len(), read.layers.len(), "gate for another read");
+        read.layers.iter().copied().zip(self.bias.iter().copied()).collect()
+    }
+}
+
 impl KvReadGrads {
     pub fn add(&mut self, o: &KvReadGrads) {
         for (a, b) in self.wk.iter_mut().zip(&o.wk).chain(self.wv.iter_mut().zip(&o.wv)) {
@@ -99,12 +117,13 @@ impl MomentKvRead {
 struct Pass { parts: LossParts, h: Vec<f32>, saved: Vec<BlockSaved>, mem: Vec<(Vec<f32>, Vec<f32>, Vec<f32>)>,
               dlogits: Vec<f32>, dz: Vec<f32>, rows: Vec<usize>, segs: [Segment; 1] }
 
-fn pass(model: &GptModel, read: &MomentKvRead, rows: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> Pass {
+fn pass(model: &GptModel, read: &MomentKvRead, gate: Option<&KvGate>, rows: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> Pass {
     let d = model.config.model_dim.get();
     let nb = model.blocks.len();
     assert_eq!(inp.layer, read.from, "input computed for another read layer");
     assert!(read.from < cfg.latent.layer && cfg.latent.layer < nb, "latent layer must be above the read");
     assert_eq!(inp.len - inp.start, target.cue_len, "cue doesn't match its target");
+    if let Some(g) = gate { assert_eq!(g.bias.len(), read.layers.len(), "gate for another read"); }
     let n_mem = rows.len() / d;
     let segs = [Segment { start: 0, len: inp.len }];
     let mut h = inp.h.clone();
@@ -116,7 +135,7 @@ fn pass(model: &GptModel, read: &MomentKvRead, rows: &[f32], inp: &StudentInput,
             Some(i) if n_mem > 0 => {
                 let (n1, k, v) = read.kv(i, rows);
                 model.blocks[li].forward_seq_prefix(&mut h, &segs, &model.rope, &model.lambdas,
-                    MemPrefix { keys: &k, values: &v, n: n_mem, bias: 0.0 }, Some(&mut saved[li]));
+                    MemPrefix { keys: &k, values: &v, n: n_mem, bias: gate.map_or(0.0, |g| g.bias[i]) }, Some(&mut saved[li]));
                 mem.push((n1, k, v));
             }
             _ => {
@@ -133,12 +152,28 @@ fn pass(model: &GptModel, read: &MomentKvRead, rows: &[f32], inp: &StudentInput,
 /// The student's loss with the moment K/V read over `rows` (raw states after
 /// block `read.from`, `[n × d]`).
 pub fn kv_student_loss(model: &GptModel, read: &MomentKvRead, rows: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> LossParts {
-    pass(model, read, rows, inp, target, cfg).parts
+    pass(model, read, None, rows, inp, target, cfg).parts
+}
+
+/// [`kv_student_loss`] through a gated read.
+pub fn kv_gated_loss(model: &GptModel, read: &MomentKvRead, gate: &KvGate, rows: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> LossParts {
+    pass(model, read, Some(gate), rows, inp, target, cfg).parts
 }
 
 /// Loss and the gradients of the read's projections.
 pub fn kv_student_grads(model: &GptModel, read: &MomentKvRead, rows: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> (LossParts, KvReadGrads) {
-    let p = pass(model, read, rows, inp, target, cfg);
+    let (parts, g, _) = grads_impl(model, read, None, rows, inp, target, cfg);
+    (parts, g)
+}
+
+/// [`kv_student_grads`] through a gated read; also the gate's gradient.
+pub fn kv_gated_grads(model: &GptModel, read: &MomentKvRead, gate: &KvGate, rows: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> (LossParts, KvReadGrads, Vec<f32>) {
+    grads_impl(model, read, Some(gate), rows, inp, target, cfg)
+}
+
+fn grads_impl(model: &GptModel, read: &MomentKvRead, gate: Option<&KvGate>, rows: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> (LossParts, KvReadGrads, Vec<f32>) {
+    let p = pass(model, read, gate, rows, inp, target, cfg);
+    let mut dgate = vec![0.0f32; read.layers.len()];
     let d = model.config.model_dim.get();
     let n_mem = rows.len() / d;
     let mut g = read.zero_grads();
@@ -153,7 +188,8 @@ pub fn kv_student_grads(model: &GptModel, read: &MomentKvRead, rows: &[f32], inp
         match read.layers.iter().position(|&l| l == li) {
             Some(i) if n_mem > 0 => {
                 let (n1, _, v) = &p.mem[slot];
-                let (dk, dv) = model.blocks[li].backward_seq_input_prefix(&mut dh, &p.saved[li], &p.segs, &model.rope, &model.lambdas, v);
+                let (dk, dv, db) = model.blocks[li].backward_seq_input_prefix_bias(&mut dh, &p.saved[li], &p.segs, &model.rope, &model.lambdas, v);
+                dgate[i] += db;
                 // dW[o, c] = Σ_rows d(K|V)[row, o] · n1[row, c]
                 for (dw, dm) in [(&mut g.wk[i], &dk), (&mut g.wv[i], &dv)] {
                     for r in 0..n_mem {
@@ -168,7 +204,7 @@ pub fn kv_student_grads(model: &GptModel, read: &MomentKvRead, rows: &[f32], inp
             _ => model.blocks[li].backward_seq_input(&mut dh, &p.saved[li], &p.segs, &model.rope, &model.lambdas),
         }
     }
-    (p.parts, g)
+    (p.parts, g, dgate)
 }
 
 /// Adam over the read's projections.
@@ -190,6 +226,24 @@ impl KvReadAdam {
                 v[i] = b2 * v[i] + (1.0 - b2) * gr[i] * gr[i];
                 p[i] -= self.lr * (m[i] / c1) / ((v[i] / c2).sqrt() + 1e-8);
             }
+        }
+    }
+}
+
+/// Adam over a gate's biases.
+pub struct GateAdam { m: Vec<f32>, v: Vec<f32>, t: i32, pub lr: f32 }
+
+impl GateAdam {
+    pub fn new(gate: &KvGate, lr: f32) -> Self { GateAdam { m: vec![0.0; gate.bias.len()], v: vec![0.0; gate.bias.len()], t: 0, lr } }
+    pub fn step(&mut self, gate: &mut KvGate, g: &[f32]) {
+        assert_eq!(g.len(), gate.bias.len());
+        self.t += 1;
+        let (b1, b2) = (0.9f32, 0.999f32);
+        let (c1, c2) = (1.0 - b1.powi(self.t), 1.0 - b2.powi(self.t));
+        for i in 0..g.len() {
+            self.m[i] = b1 * self.m[i] + (1.0 - b1) * g[i];
+            self.v[i] = b2 * self.v[i] + (1.0 - b2) * g[i] * g[i];
+            gate.bias[i] -= self.lr * (self.m[i] / c1) / ((self.v[i] / c2).sqrt() + 1e-8);
         }
     }
 }
@@ -237,6 +291,44 @@ mod tests {
                 assert!((fd - analytic).abs() < 2e-2 * (fd.abs() + 1e-3) + 2e-4, "layer {i} {}: fd {fd} vs analytic {analytic}", ["wk", "wv"][which]);
             }
         }
+    }
+
+    /// The gate's gradient, per layer, against finite differences (gate
+    /// away from zero, so the bias path is exercised), and the projections'
+    /// gradients through the gated read.
+    #[test]
+    fn gate_gradients_match_fd() {
+        let (model, cfg, target, inp, rows) = setup();
+        let read = MomentKvRead::from_model(&model, 0);
+        let gate = KvGate { bias: (0..read.layers.len()).map(|i| -0.7 + 0.3 * i as f32).collect() };
+        let (_, g, dgate) = kv_gated_grads(&model, &read, &gate, &rows, &inp, &target, &cfg);
+        let eps = 3e-3f32;
+        for i in 0..read.layers.len() {
+            let shift = |s: f32| { let mut x = gate.clone(); x.bias[i] += s; x };
+            let fd = (kv_gated_loss(&model, &read, &shift(eps), &rows, &inp, &target, &cfg).total()
+                - kv_gated_loss(&model, &read, &shift(-eps), &rows, &inp, &target, &cfg).total()) as f64 / (2.0 * eps as f64);
+            assert!(fd.abs() > 1e-5, "layer {i}: gate has no effect");
+            assert!((fd - dgate[i] as f64).abs() < 2e-2 * (fd.abs() + 1e-3) + 2e-4, "layer {i}: fd {fd} vs analytic {}", dgate[i]);
+        }
+        let mut rng = SimpleRng::new(10);
+        let dir: Vec<f32> = (0..g.wv[0].len()).map(|_| rng.next_normal()).collect();
+        let analytic: f64 = dir.iter().zip(&g.wv[0]).map(|(a, b)| (a * b) as f64).sum();
+        let shift = |s: f32| { let mut r = read.clone(); for (x, d) in r.wv[0].iter_mut().zip(&dir) { *x += s * d; } r };
+        let fd = (kv_gated_loss(&model, &shift(eps), &gate, &rows, &inp, &target, &cfg).total()
+            - kv_gated_loss(&model, &shift(-eps), &gate, &rows, &inp, &target, &cfg).total()) as f64 / (2.0 * eps as f64);
+        assert!((fd - analytic).abs() < 2e-2 * (fd.abs() + 1e-3) + 2e-4, "gated wv: fd {fd} vs analytic {analytic}");
+    }
+
+    /// A zero gate is the ungated read; a shut gate is the plain model.
+    #[test]
+    fn zero_gate_is_ungated_and_shut_gate_is_plain() {
+        let (model, cfg, target, inp, rows) = setup();
+        let read = MomentKvRead::from_model(&model, 0);
+        let open = kv_gated_loss(&model, &read, &KvGate::uniform(&read, 0.0), &rows, &inp, &target, &cfg);
+        assert_eq!(open, kv_student_loss(&model, &read, &rows, &inp, &target, &cfg));
+        let shut = kv_gated_loss(&model, &read, &KvGate::uniform(&read, -1e4), &rows, &inp, &target, &cfg);
+        let plain = kv_student_loss(&model, &read, &[], &inp, &target, &cfg);
+        assert!((shut.total() - plain.total()).abs() < 1e-4, "{shut:?} vs {plain:?}");
     }
 
     /// No memory rows: the read is the plain upper blocks.
