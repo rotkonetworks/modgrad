@@ -7,7 +7,7 @@
 //! asked (D6). The gradient reaches the slots through the frozen upper
 //! blocks (`kv_student_row_grads`) and the brain through its tape.
 //!   cargo run --release -p modgrad-lm-memory-bench --bin c1_rider_train
-//!   C1_STEPS (400), C1_SEED (0), C1_POINTER (1), C1_GATE (-2), C1_TEMP (0.1), C1_NOEVAL=1 (timing smoke)
+//!   C1_STEPS (400), C1_SEED (0), C1_POINTER (1), C1_GATE (-2), C1_TEMP (0.1), C1_SHORT (0), C1_NOEVAL=1 (timing smoke)
 //!
 //! PRE-REGISTERED (written 2026-10-19, before the first run):
 //! - SmolLM2-360M bf16, block 22, chunk 32, 4 ticks, 8 slots, CTM + CMM
@@ -42,6 +42,18 @@
 //! chunks; the loss gain is not memory of the timeline. Predictions:
 //! RIDER ≈ NONE + 8 (no), SHUF ≈ NONE + 2 (−3.5), gate moves (no),
 //! entropy ≈ 0.8 (0.04: the temperature amendment changed the start).
+//!
+//! PRE-REGISTERED C2 (2026-10-19, before running; C1_SHORT=1): can a
+//! trained CTM carry ONE conversation into the frozen LM? Per question the
+//! brain perceives only the sessions holding its answer (the teacher's
+//! context, 2–4 chunks), from a fresh state; training as C1 with one
+//! question and one filler per step. Evaluation per question (fresh brain,
+//! its lived sessions); SHUF = the same question index's slots from the
+//! next dev world (a different conversation). C0's ROWS (98.8) is the
+//! ceiling, NONE 24.2 the floor. SMALL WIN if RIDER − SHUF ≥ 5 and RIDER ≥
+//! NONE + 10. Also run untrained (C1_STEPS=0) as the start point.
+//! Predictions: untrained RIDER ≈ 35 (sharp pointers on the fact rows),
+//! trained ≈ 55, SHUF ≈ 22: YES.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -90,6 +102,9 @@ fn main() {
     let env = |k: &str, v: i64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
     let (steps, seed) = (env("C1_STEPS", 400) as usize, env("C1_SEED", 0) as u64);
     let (pointer, gate) = (env("C1_POINTER", 1) == 1, env("C1_GATE", -2) as f32);
+    // C2: short episodes — the brain perceives only the sessions holding the
+    // question's answer (what the teacher reads), not the whole timeline.
+    let short = env("C1_SHORT", 0) == 1;
     let temp = std::env::var("C1_TEMP").ok().and_then(|s| s.parse().ok()).unwrap_or(0.1f32);
     let name = "HuggingFaceTB/SmolLM2-360M";
     let snap = hf_cache_snapshot(name).expect("snapshot");
@@ -107,14 +122,20 @@ fn main() {
     let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
     let rcfg = RiderConfig { layer: LAYER, chunk: CHUNK, ticks: TICKS };
     let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
-    let out = format!("benchmarks/c1_rider_train/{}seed{seed}", if pointer { "" } else { "free_" });
+    let out = format!("benchmarks/c1_rider_train/{}{}seed{seed}", if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
     let _ = std::fs::create_dir_all(&out);
     println!("C1 rider training, {name}; pointer {pointer} (temperature {temp}), gate bias {gate}, {steps} steps, seed {seed}");
 
     // Percepts of a timeline (frozen side, cached): per chunk the block-22 rows.
-    let mut cache: HashMap<usize, Vec<Vec<f32>>> = HashMap::new();
-    let percepts = |t: &Timeline| -> Vec<Vec<f32>> {
-        sessions(t).iter().flat_map(|(_, s)| lm.encode(s).chunks(CHUNK).map(|c| lm.token_hidden(c, LAYER)).collect::<Vec<_>>()).collect()
+    let mut cache: HashMap<(usize, usize), Vec<Vec<f32>>> = HashMap::new();
+    let chunked = |texts: &[String]| -> Vec<Vec<f32>> {
+        texts.iter().flat_map(|s| lm.encode(s).chunks(CHUNK).map(|c| lm.token_hidden(c, LAYER)).collect::<Vec<_>>()).collect()
+    };
+    let percepts = |t: &Timeline, qi: Option<usize>| -> Vec<Vec<f32>> {
+        match qi {
+            None => chunked(&sessions(t).into_iter().map(|x| x.1).collect::<Vec<_>>()),
+            Some(qi) => chunked(&[lived(t, &t.questions[qi].resolved)]),
+        }
     };
     let train: Vec<Timeline> = (0..160).map(training_timeline).collect();
     let n_p = rider.store.data.len();
@@ -125,7 +146,9 @@ fn main() {
     for step in 0..steps {
         let wi = rng.below(train.len());
         let t = &train[wi];
-        let ps = cache.entry(wi).or_insert_with(|| percepts(t)).clone();
+        let qi = rng.below(t.questions.len());
+        let key = (wi, if short { qi } else { usize::MAX });
+        let ps = cache.entry(key).or_insert_with(|| percepts(t, short.then_some(qi))).clone();
         // The brain perceives the whole timeline on a tape.
         let mut tape = Tape::new();
         let leaves = rider.store.lift_tape(&mut tape);
@@ -149,9 +172,10 @@ fn main() {
         // Loss at the slots: 2 questions + 1 off-cue filler.
         let mut seed_g = vec![0.0f32; sv.len()];
         let mut loss = 0.0;
-        for k in 0..3 {
-            let (c, tg) = if k < 2 {
-                let q = &t.questions[rng.below(t.questions.len())];
+        let items = if short { 2 } else { 3 };
+        for k in 0..items {
+            let (c, tg) = if k + 1 < items {
+                let q = if short { &t.questions[qi] } else { &t.questions[rng.below(t.questions.len())] };
                 let c = lm.encode(&cue(&q.text, &q.candidates[0]));
                 let tg = teacher(&lm.model, &lm.encode(&lived(t, &q.resolved)), &c, &dcfg.latent);
                 (c, tg)
@@ -163,9 +187,9 @@ fn main() {
             let inp = student_input(&lm.model, LAYER, &[], &c);
             let (parts, dr) = kv_student_row_grads(&lm.model, &read, &sv, &inp, &tg, &dcfg);
             loss += parts.total();
-            for (a, b) in seed_g.iter_mut().zip(&dr) { *a += b / 3.0; }
+            for (a, b) in seed_g.iter_mut().zip(&dr) { *a += b / items as f32; }
         }
-        lsum += loss / 3.0;
+        lsum += loss / items as f32;
         let grads = tape.backward_seeded(slots, &seed_g);
         let g = rider.store.collect_grads(&grads, &leaves);
         let (bc1, bc2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
@@ -183,25 +207,33 @@ fn main() {
     if env("C1_NOEVAL", 0) == 1 { return; }
     // Evaluation on E8 dev worlds 0–7.
     let dev: Vec<Timeline> = (0..8).map(timeline).collect();
-    let mut dev_slots = Vec::new();
-    for t in &dev {
+    // Slots per dev world (whole timeline) or per question (short episodes).
+    let mut perceive = |texts: Vec<String>| -> Vec<f32> {
         rider.reset();
-        for (_, s) in sessions(t) { rider.perceive(&lm.encode(&s)); }
-        dev_slots.push(rider.slots().to_vec());
-    }
+        for s in texts { rider.perceive(&lm.encode(&s)); }
+        rider.slots().to_vec()
+    };
+    let dev_slots: Vec<Vec<Vec<f32>>> = dev.iter().map(|t| if short {
+        t.questions.iter().map(|q| perceive(vec![lived(t, &q.resolved)])).collect()
+    } else {
+        vec![perceive(sessions(t).into_iter().map(|x| x.1).collect())]
+    }).collect();
+    let slots_for = |wi: usize, qi: usize| -> &Vec<f32> { if short { &dev_slots[wi][qi] } else { &dev_slots[wi][0] } };
     let inp = |rows: &[f32]| LmInputs { kv_prefix: Some(Arc::new(read.prepare(rows))), ..Default::default() };
     let nk = KINDS.len();
     let (mut r_rider, mut r_shuf, mut r_none, mut n) = (vec![0usize; nk], vec![0usize; nk], vec![0usize; nk], vec![0usize; nk]);
     for (wi, t) in dev.iter().enumerate() {
-        for q in &t.questions {
+        for (qi, q) in t.questions.iter().enumerate() {
             let k = KINDS.iter().position(|x| *x == q.kind).unwrap();
             let prompt = lm.encode(&format!("Q: {}\nA:", q.text));
             let conts: Vec<Vec<u32>> = q.candidates.iter().map(|c| lm.encode(&format!(" {c}"))).collect();
             let prior = lm.score(&prompt, &conts, &LmInputs::default());
             let ok = |s: &[f32]| (1..s.len()).all(|j| s[0] - prior[0] > s[j] - prior[j]);
             r_none[k] += (1..prior.len()).all(|j| prior[0] > prior[j]) as usize;
-            r_rider[k] += ok(&lm.score(&prompt, &conts, &inp(&dev_slots[wi]))) as usize;
-            r_shuf[k] += ok(&lm.score(&prompt, &conts, &inp(&dev_slots[(wi + 1) % dev.len()]))) as usize;
+            r_rider[k] += ok(&lm.score(&prompt, &conts, &inp(slots_for(wi, qi)))) as usize;
+            // Another world's slots (short: the same question index of the next world).
+            let wj = (wi + 1) % dev.len();
+            r_shuf[k] += ok(&lm.score(&prompt, &conts, &inp(slots_for(wj, qi.min(dev[wj].questions.len() - 1))))) as usize;
             n[k] += 1;
         }
     }
