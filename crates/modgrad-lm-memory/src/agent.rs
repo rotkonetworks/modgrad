@@ -593,37 +593,37 @@ mod tests {
         let lm = Toy::new();
         let mut a = agent(&lm, "time").with_time(Box::new(crate::time::RuleTimeResolver));
         // 8 May 2023.
-        let x = a.observe_at("Caroline: I went to a support group yesterday.", Stamp { time: 19485, place: String::new() });
-        let y = a.observe_at("Melanie: That's lovely.", Stamp { time: 19485, place: String::new() });
+        let x = a.observe_at("Mara: I went to a choir rehearsal yesterday.", Stamp { time: 19485, place: String::new() });
+        let y = a.observe_at("Theo: That's lovely.", Stamp { time: 19485, place: String::new() });
         let z = a.observe("No stamp, so yesterday stays as said.");
-        assert_eq!(a.text(x), Some("Caroline: I went to a support group yesterday."));
-        assert_eq!(a.note(x), Some("Caroline: I went to a support group yesterday (7 May 2023)."));
+        assert_eq!(a.text(x), Some("Mara: I went to a choir rehearsal yesterday."));
+        assert_eq!(a.note(x), Some("Mara: I went to a choir rehearsal yesterday (7 May 2023)."));
         assert_eq!(a.note(y), a.text(y));
         assert_eq!(a.note(z), a.text(z));
         a.save().unwrap();
         let dir = a.dir.clone();
         drop(a);
         let b = Agent::open(&dir, &lm, cfg()).unwrap();
-        assert_eq!(b.note(x), Some("Caroline: I went to a support group yesterday (7 May 2023)."));
+        assert_eq!(b.note(x), Some("Mara: I went to a choir rehearsal yesterday (7 May 2023)."));
     }
 
     #[test]
     fn topics_rank_what_happened_and_names_only_weigh() {
         let lm = Toy::new();
         let mut a = agent(&lm, "topic").with_mentions(Box::new(LexicalMentions)).with_topics(Box::new(crate::topics::ContentWords));
-        let texts = ["Caroline: I went to a support group today.", "Melanie: I painted a sunrise.", "Caroline: My painting class was fun.",
-            "Melanie: The kids loved the museum.", "Caroline: Lovely.", "Melanie: Caroline, see you soon."];
+        let texts = ["Mara: I went to a choir rehearsal today.", "Theo: I sketched a lighthouse.", "Mara: My sketching class was fun.",
+            "Theo: The kids loved the aquarium.", "Mara: Lovely.", "Theo: Mara, see you soon."];
         let ids: Vec<EpisodeId> = texts.iter().map(|t| a.observe(t)).collect();
         // The speaker's name is not a key: only what happened is.
-        assert_eq!(a.topic_index.keys(ids[0]).unwrap(), ["went", "support", "group", "today"]);
-        let topic = a.recall_topic_scored("When did Melanie paint a sunrise?", 0.0);
+        assert_eq!(a.topic_index.keys(ids[0]).unwrap(), ["went", "choir", "rehearsal", "today"]);
+        let topic = a.recall_topic_scored("When did Theo sketch a lighthouse?", 0.0);
         assert_eq!(topic[0].0, ids[1]);
         assert!(topic.iter().all(|(e, _)| *e == ids[1] || *e == ids[2]), "{topic:?}");
-        // With the entity weight Melanie's other turns join, below the topic
-        // match; Caroline's painting turn stays (a filter would drop it).
-        let weighted = a.recall_topic_scored("When did Melanie paint a sunrise?", 1.0);
+        // With the entity weight Theo's other turns join, below the topic
+        // match; Mara's sketching turn stays (a filter would drop it).
+        let weighted = a.recall_topic_scored("When did Theo sketch a lighthouse?", 1.0);
         assert_eq!(weighted[0].0, ids[1]);
         assert!(weighted.iter().any(|(e, _)| *e == ids[2]) && weighted.iter().any(|(e, _)| *e == ids[3]), "{weighted:?}");
-        assert!(agent(&lm, "topic-none").recall_topic_scored("sunrise", 1.0).is_empty());
+        assert!(agent(&lm, "topic-none").recall_topic_scored("lighthouse", 1.0).is_empty());
     }
 }

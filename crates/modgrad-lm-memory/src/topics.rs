@@ -1,8 +1,8 @@
 //! Topic keys for English (v1), for [`Topics`]: the content words of what
 //! is said (lower-cased, function words dropped, crude suffix stemming so
-//! "painted" / "painting" / "paints" meet). Names are not removed here; the
+//! "sketched" / "sketching" / "sketches" meet). Names are not removed here; the
 //! agent removes the mentions this extractor calls names (capitalised
-//! ones; a role such as "my painting" keeps its words), so who a turn is
+//! ones; a role such as "my sketching" keeps its words), so who a turn is
 //! about lives in the entity index and what happened lives here.
 
 use modgrad_memory::entity::Mention;
@@ -51,9 +51,9 @@ mod tests {
 
     #[test]
     fn content_words_meet_across_forms() {
-        let k = ContentWords.keys("Melanie: I painted a sunrise yesterday, and my kids love painting!");
-        assert_eq!(k, ["melanie", "paint", "sunrise", "yesterday", "kid", "love", "paint"]);
-        assert_eq!(ContentWords.keys("When did Melanie paint a sunrise?"), ["melanie", "paint", "sunrise"]);
+        let k = ContentWords.keys("Theo: I sketched a lighthouse yesterday, and my kids love sketching!");
+        assert_eq!(k, ["theo", "sketch", "lighthouse", "yesterday", "kid", "love", "sketch"]);
+        assert_eq!(ContentWords.keys("When did Theo sketch a lighthouse?"), ["theo", "sketch", "lighthouse"]);
         assert_eq!(stem("classes"), "class");
         assert_eq!(stem("hobbies"), "hobby");
         assert_eq!(stem("bus"), "bus");

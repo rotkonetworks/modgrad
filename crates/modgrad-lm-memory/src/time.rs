@@ -219,11 +219,11 @@ mod tests {
 
     #[test]
     fn days_weeks_months_years() {
-        assert_eq!(res("I went to a support group yesterday and it was powerful.", MON), ["7 May 2023"]);
+        assert_eq!(res("I went to a choir rehearsal yesterday and it was lovely.", MON), ["7 May 2023"]);
         assert_eq!(res("The day before yesterday, and tomorrow, and tonight.", MON), ["6 May 2023", "9 May 2023", "8 May 2023"]);
-        assert_eq!(res("We're thinking about going camping next month.", MON), ["June 2023"]);
+        assert_eq!(res("We're thinking about going sailing next month.", MON), ["June 2023"]);
         assert_eq!(res("A friend made it ten years ago. Two days ago I left; 3 years ago too.", MON), ["2013", "6 May 2023", "2020"]);
-        assert_eq!(res("my school event last week", MON), ["the week before 8 May 2023"]);
+        assert_eq!(res("my chess club last week", MON), ["the week before 8 May 2023"]);
         assert_eq!(res("two weeks ago, a couple of days ago, last month, last year", MON), ["the week of 24 April 2023", "6 May 2023", "April 2023", "2022"]);
         assert_eq!(res("a few days ago, recently, the other day", MON), Vec::<String>::new());
         assert_eq!(res("last month", days_from_civil(2023, 1, 15) as u64), ["December 2022"]);
@@ -233,7 +233,7 @@ mod tests {
     fn weekdays() {
         // Thursday 25 May 2023.
         let thu = days_from_civil(2023, 5, 25) as u64;
-        assert_eq!(res("I ran a charity race last Saturday.", thu), ["20 May 2023"]);
+        assert_eq!(res("I flew a kite last Saturday.", thu), ["20 May 2023"]);
         assert_eq!(res("last Thursday", thu), ["18 May 2023"]);
         assert_eq!(res("next Thursday", thu), ["1 June 2023"]);
         assert_eq!(res("this past Friday", thu), ["19 May 2023"]);
@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn annotated_text_keeps_the_words() {
-        let t = "Yesterday I took the kids to the museum!";
-        assert_eq!(annotate(t, &RuleTimeResolver.resolve(t, days_from_civil(2023, 7, 6) as u64)), "Yesterday (5 July 2023) I took the kids to the museum!");
+        let t = "Yesterday I took the kids to the aquarium!";
+        assert_eq!(annotate(t, &RuleTimeResolver.resolve(t, days_from_civil(2023, 7, 6) as u64)), "Yesterday (5 July 2023) I took the kids to the aquarium!");
     }
 }

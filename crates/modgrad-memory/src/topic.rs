@@ -1,7 +1,7 @@
 //! Topics: what episodes are about, as opposed to who (`entity`).
 //!
 //! An episode's topic keys are the content words of what happened ("went",
-//! "support", "group"), found by a [`Topics`] extractor (language-specific,
+//! "choir", "rehearsal"), found by a [`Topics`] extractor (language-specific,
 //! behind the trait); names are left to the entity index. The
 //! [`TopicIndex`] is an inverted index over those keys, scored BM25-style,
 //! so a key shared by half the episodes (a speaker's name, were it a key)
@@ -129,10 +129,10 @@ mod tests {
     #[test]
     fn rare_keys_decide_and_common_ones_barely_count() {
         let mut ix = TopicIndex::new();
-        ix.insert(ep(0), k("talk support group"));
-        ix.insert(ep(1), k("talk paint sunrise"));
-        ix.insert(ep(2), k("talk race charity"));
-        let s = ix.score(&k("talk support"));
+        ix.insert(ep(0), k("talk choir rehearsal"));
+        ix.insert(ep(1), k("talk sketch lighthouse"));
+        ix.insert(ep(2), k("talk kite beach"));
+        let s = ix.score(&k("talk choir"));
         assert_eq!(s[0].0, ep(0));
         assert_eq!(s.len(), 3, "every episode shares 'talk'");
         assert!(s[0].1 > 3.0 * s[1].1, "{s:?}");

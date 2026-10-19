@@ -62,7 +62,7 @@ pub trait TimeResolver {
 }
 
 /// `text` with each resolved expression followed by its resolution in
-/// parentheses: "a support group yesterday (7 May 2023)". The original
+/// parentheses: "a choir rehearsal yesterday (7 May 2023)". The original
 /// words are kept.
 pub fn annotate(text: &str, refs: &[TimeRef]) -> String {
     let mut out = String::with_capacity(text.len() + 16 * refs.len());
