@@ -88,9 +88,11 @@ impl FrozenLm {
     }
 
     /// Run the blocks `0..=last` over `segs` of `h`, injecting `inputs.kv` at
-    /// its layers and capturing K/V at `capture_at` layers.
+    /// its layers and capturing K/V at `capture_at` layers; `tap` sees (and may
+    /// edit) `h` after each block, memory applied.
+    #[allow(clippy::too_many_arguments)]
     fn run(&self, h: &mut [f32], segs: &[Segment], last: usize, inputs: &LmInputs,
-           capture_at: &[NopeLayer], captured: &mut Vec<LayerKv>) {
+           capture_at: &[NopeLayer], captured: &mut Vec<LayerKv>, tap: &mut dyn FnMut(usize, &mut [f32])) {
         let kvd = self.kv_dim();
         for (i, blk) in self.model.blocks.iter().enumerate().take(last + 1) {
             let mem = inputs.kv.iter().find(|m| m.layer == i)
@@ -119,7 +121,19 @@ impl FrozenLm {
                     }
                 }
             }
+            tap(i, h);
         }
+    }
+
+    /// The last token's logits after all blocks, with `inputs` (memory)
+    /// applied and `tap` called on `h` (`[toks × d]`, editable) after each
+    /// block: for lenses and interventions.
+    pub fn logits_tapped(&self, toks: &[u32], inputs: &LmInputs, tap: &mut dyn FnMut(usize, &mut [f32])) -> Vec<f32> {
+        let n = toks.len();
+        let mut h = self.model.embed_seq(toks);
+        let mut sink = Vec::new();
+        self.run(&mut h, &[Segment { start: 0, len: n }], self.model.blocks.len() - 1, inputs, &[], &mut sink, tap);
+        self.model.logits_rows(&h, &[n - 1]).0
     }
 
     /// Mean hidden state after `layer + 1` blocks over `toks`.
@@ -127,7 +141,7 @@ impl FrozenLm {
         let d = self.model.config.model_dim.get();
         let mut h = self.model.embed_seq(toks);
         let mut sink = Vec::new();
-        self.run(&mut h, &[Segment { start: 0, len: toks.len() }], layer, &LmInputs::default(), &[], &mut sink);
+        self.run(&mut h, &[Segment { start: 0, len: toks.len() }], layer, &LmInputs::default(), &[], &mut sink, &mut |_, _| {});
         let mut v = vec![0.0f32; d];
         for row in h.chunks(d) { for (a, x) in v.iter_mut().zip(row) { *a += x; } }
         let inv = 1.0 / toks.len() as f32;
@@ -139,7 +153,7 @@ impl FrozenLm {
     pub fn token_hidden(&self, toks: &[u32], layer: usize) -> Vec<f32> {
         let mut h = self.model.embed_seq(toks);
         let mut sink = Vec::new();
-        self.run(&mut h, &[Segment { start: 0, len: toks.len() }], layer, &LmInputs::default(), &[], &mut sink);
+        self.run(&mut h, &[Segment { start: 0, len: toks.len() }], layer, &LmInputs::default(), &[], &mut sink, &mut |_, _| {});
         h
     }
 
@@ -152,7 +166,7 @@ impl FrozenLm {
         for t in texts { segs.push(Segment { start: toks.len(), len: t.len() }); toks.extend_from_slice(t); }
         let mut h = self.model.embed_seq(&toks);
         let mut sink = Vec::new();
-        self.run(&mut h, &segs, layer, &LmInputs::default(), &[], &mut sink);
+        self.run(&mut h, &segs, layer, &LmInputs::default(), &[], &mut sink, &mut |_, _| {});
         segs.iter().map(|s| h[s.start * d..(s.start + s.len) * d].to_vec()).collect()
     }
 
@@ -162,7 +176,7 @@ impl FrozenLm {
         let Some(last) = layers.iter().map(|l| l.index()).max() else { return Vec::new() };
         let mut h = self.model.embed_seq(toks);
         let mut out = Vec::new();
-        self.run(&mut h, &[Segment { start: 0, len: toks.len() }], last, &LmInputs::default(), layers, &mut out);
+        self.run(&mut h, &[Segment { start: 0, len: toks.len() }], last, &LmInputs::default(), layers, &mut out, &mut |_, _| {});
         out
     }
 
@@ -358,7 +372,7 @@ impl FrozenLm {
         }
         let mut h = self.model.embed_seq(&toks);
         let mut sink = Vec::new();
-        self.run(&mut h, &segs, self.model.blocks.len() - 1, inputs, &[], &mut sink);
+        self.run(&mut h, &segs, self.model.blocks.len() - 1, inputs, &[], &mut sink, &mut |_, _| {});
         spans.iter().map(|&(at, n)| {
             let rows: Vec<usize> = (0..n).map(|j| at + j - 1).collect();
             let (logits, _) = self.model.logits_rows(&h, &rows);
