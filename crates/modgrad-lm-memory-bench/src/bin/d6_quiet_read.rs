@@ -39,6 +39,20 @@
 //!   than upper ones); D6 drift ≈ +0.03, recall within 1 point of E20;
 //!   D6-NO-GATE drifts more than D6 but less than E20 (≈ +0.08): both parts
 //!   contribute.
+//!
+//! RESULT (2026-10-19, 1 seed, ~2.5 GPU hours: capture 9.5 min, 600 steps
+//! at ~8.5 s, evaluation ~55 min): THE READ STAYS QUIET: YES. Dev: D6 drift
+//! +0.028 (E20 +0.136), recall 100 in every category (E20 99.7, TEXT-1 100).
+//! Held-out (no bar): drift +0.008 (E20 +0.104), recall 95.8 (E20 96.9,
+//! TEXT-1 99.0; Current 91.7 and Previous 89.6 vs E20's 93.8 / 93.8). The
+//! gate is not what did it: D6-NO-GATE (the same projections, gate
+//! removed) drifts *less* (+0.018 dev, +0.001 held-out) and recalls as well
+//! or better (100 dev, 97.4 held-out). The in-context off-cue replay taught
+//! the projections themselves to be quiet once text is present; the gate
+//! drifted to −0.3…−0.9 (lowest layers 26/28 and 31–33) and only costs a
+//! little recall on held-out. Wrong predictions: gate ≈ −1.5 (−0.65 mean);
+//! D6-NO-GATE ≈ +0.08 (it is the quietest arm); "both parts contribute"
+//! (only the replay does). Use D6's projections without the gate.
 
 use std::sync::Arc;
 use std::time::Instant;
