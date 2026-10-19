@@ -33,6 +33,21 @@
 //!   near 0.6–0.65 (after block ~19–20), so layer 22 is outside it; band PR
 //!   ≈ 80–150 (below the 447M model's 206); J-lens top-10 intermediates
 //!   peak mid-band at ≈ 30% vs the logit lens ≈ 10%: YES.
+//!
+//! RESULT (2026-10-19, 360M, J fit 2.7 h on a shared CPU): J-SPACE AT THIS
+//! SCALE: YES — but not where predicted. CKA segmentation: input after
+//! blocks 0–8, middle 9–22 (relative depth 0.31–0.72), output 23–30; the
+//! sharpest edges are the CKA drops 6→7 (0.890) and 22→23 (0.918). Layer
+//! 22 is the band's LAST layer, not past it (prediction wrong). PR rises
+//! with depth throughout (19.6 at block 4 → 87.0 band median → 438 at
+//! block 30), no plateau. Two-hop intermediates in the top 10: ≤ 3% at
+//! every band layer; J-lens 50.0 / 59.4 / 59.4 / 68.8 / 43.8% at blocks
+//! 26–30 vs logit lens 0–12.5% (best gap +59.4); any layer J 75.0%, logit
+//! 12.5%; the model answers 46.9%. In this small model the verbalizable
+//! intermediates form late (relative depth 0.84–0.94), in what CKA calls
+//! the output block — unlike the Claude-scale picture (mid-band) — so J0's
+//! layer 22 was one block too early to see content. Next: J0's content test
+//! at blocks 26–29.
 
 use std::time::Instant;
 

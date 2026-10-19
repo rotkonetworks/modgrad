@@ -385,3 +385,5 @@ Not adopted: MoE, mHC, DSpark and the RL pipeline: they're about scale and servi
 
 **Refactor regression (2026-10-19).** After the integration pass (bench crate split, budget/read traits, `MemoryModel`, own facets), E8 held-out on 360M with the 3B judge reproduces every recorded row exactly (NONE, AGENT, ORACLE-1, IDENTITY+UPDATES; raw and evidence recall), and E23–E25 reproduces `result_e25.txt` byte for byte.
 
+**J0b (2026-10-19): 360M has a J-space, and its content forms late.** Replicating the open recipe (eliebak.com/viz/jspace-open-v2: WikiText, 4096-token dictionary, all layers in one reverse sweep): a CKA block map splits SmolLM2-360M into input (blocks 0–8), middle (9–22, depth 0.31–0.72; median 87 effective directions) and output (23–30). The paper's two-hop test (is the unspoken intermediate in the lens?) finds it in the J-lens top 10 at 50–69% of prompts in blocks 26–29 versus 0–12.5% for the logit lens, and at ≤ 3% anywhere in the middle band. J0 measured block 22 — the band's last layer, before any content is sayable; the content tests move to blocks 26–29.
+
