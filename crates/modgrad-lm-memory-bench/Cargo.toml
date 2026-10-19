@@ -8,6 +8,7 @@ license = "MIT"
 [dependencies]
 modgrad-lm-memory = { path = "../modgrad-lm-memory" }
 modgrad-ctm = { path = "../modgrad-ctm" }
+modgrad-traits = { path = "../modgrad-traits" }
 modgrad-autograd = { path = "../modgrad-autograd" }
 modgrad-transformer = { path = "../modgrad-transformer" }
 modgrad-memory = { path = "../modgrad-memory" }

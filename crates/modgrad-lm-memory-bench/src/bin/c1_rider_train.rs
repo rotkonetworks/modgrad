@@ -1,0 +1,199 @@
+//! C1 (ctm-lm.md §16): teach the rider what to hold. The brain perceives a
+//! whole timeline as lived (session by session, chunk by chunk, its state
+//! carried through), and its final slots are what the frozen LM reads when a
+//! question comes with nothing else in context. Teacher: the LM reading the
+//! lived conversations before the cue (E9/E11's recipe); off-cue replay
+//! (filler, teacher = the plain LM) keeps the slots quiet where nothing is
+//! asked (D6). The gradient reaches the slots through the frozen upper
+//! blocks (`kv_student_row_grads`) and the brain through its tape.
+//!   cargo run --release -p modgrad-lm-memory-bench --bin c1_rider_train
+//!   C1_STEPS (400), C1_SEED (0), C1_POINTER (1), C1_GATE (-2)
+//!
+//! PRE-REGISTERED (written 2026-10-19, before the first run):
+//! - SmolLM2-360M bf16, block 22, chunk 32, 4 ticks, 8 slots, CTM + CMM
+//!   (the C0 rider). Training: `training_timeline` 0–159 (vocabulary
+//!   disjoint from E8's); per step one timeline, 2 questions and 1 filler;
+//!   Adam 1e-3 on every brain parameter.
+//! - Evaluation (C0's): E8 dev worlds 0–7, cue-only context, 4-way
+//!   calibrated. RIDER (trained); SHUF (the same brain's slots from another
+//!   dev world: memory or habit?). C0 gives NONE / RIDER-untrained /
+//!   RETRIEVE / ROWS for the band.
+//! - Structural limit: a pointer slot holds blends of rows it chose while
+//!   perceiving, without knowing the question; 8 slots for ≈ 60 turns. It
+//!   cannot reach ROWS (the answer's own turn handed over); a partial lift
+//!   over NONE that SHUF does not have is the win.
+//! - Logged from step 0 (the pilot's two failure modes): the mean gate on
+//!   chunks, and the pointer attention entropy (÷ ln c; 1 = uniform).
+//! - SMALL WIN if RIDER − SHUF ≥ 5 points overall.
+//! - Predictions: RIDER ≈ NONE + 8; SHUF ≈ NONE + 2; gate moves away from
+//!   σ(−2) on fact chunks; entropy falls from ≈ 0.99 to ≈ 0.8.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use modgrad_autograd::{Ops, Tape, Tensor};
+use modgrad_compute::neuron::SimpleRng;
+use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig};
+use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
+use modgrad_io::tokenizer::HfTokenizer;
+use modgrad_lm_memory::brain::BrainConfig;
+use modgrad_lm_memory::distill::{student_input, teacher, DistillConfig};
+use modgrad_lm_memory::keys::LayerStats;
+use modgrad_lm_memory::kv_read::{kv_student_row_grads, MomentKvRead};
+use modgrad_lm_memory::rider::{Rider, RiderConfig};
+use modgrad_lm_memory::{FrozenLm, LmInputs};
+use modgrad_lm_memory_bench::bench::{CALIBRATION, TRAIN_FILLER};
+use modgrad_lm_memory_bench::moment_read::{cue, header};
+use modgrad_lm_memory_bench::timeline::{timeline, training_timeline, Timeline, KINDS};
+use modgrad_traits::optim::{adam_bias_correction, adamw_update};
+
+const LAYER: usize = 22;
+const LATENT: usize = 27;
+const CHUNK: usize = 32;
+const TICKS: usize = 4;
+
+/// The sessions of a timeline as lived text, in order.
+fn sessions(t: &Timeline) -> Vec<(usize, String)> {
+    let n_s = t.turns.iter().map(|x| x.session).max().unwrap() + 1;
+    (0..n_s).map(|s| {
+        let idx: Vec<usize> = (0..t.turns.len()).filter(|&i| t.turns[i].session == s).collect();
+        let h = header(t.turns[idx[0]].day, t.turns[idx[0]].place);
+        (s, format!("{h}\n{}\n", idx.iter().map(|&i| t.turns[i].text.clone()).collect::<Vec<_>>().join("\n")))
+    }).collect()
+}
+/// The sessions holding `turns`, as lived (the teacher's context).
+fn lived(t: &Timeline, turns: &[usize]) -> String {
+    let mut ss: Vec<usize> = turns.iter().map(|&i| t.turns[i].session).collect();
+    ss.sort_unstable();
+    ss.dedup();
+    let all = sessions(t);
+    ss.iter().map(|&s| all[s].1.clone()).collect()
+}
+
+fn main() {
+    let env = |k: &str, v: i64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
+    let (steps, seed) = (env("C1_STEPS", 400) as usize, env("C1_SEED", 0) as u64);
+    let (pointer, gate) = (env("C1_POINTER", 1) == 1, env("C1_GATE", -2) as f32);
+    let name = "HuggingFaceTB/SmolLM2-360M";
+    let snap = hf_cache_snapshot(name).expect("snapshot");
+    let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
+    let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 4096, None).unwrap(), tok, name: name.into() };
+    let d = lm.model.config.model_dim.get();
+    let calib: Vec<f32> = CALIBRATION.iter().flat_map(|t| lm.token_hidden(&lm.encode(t), LATENT)).collect();
+    let dcfg = DistillConfig { latent: LayerStats::from_rows(LATENT, &calib, d), w_latent: 1.0, w_kl: 1.0 };
+    let read = MomentKvRead::from_model(&lm.model, LAYER);
+    let brain = BrainConfig {
+        d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: 8, pairs_per_slot: 16, slot_rank: 16,
+        persist: true, gate_bias: gate, pointer, ptr_dim: 32,
+        core: CtmCoreConfig { d_in: 64, d: 128, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
+    };
+    let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
+    let rcfg = RiderConfig { layer: LAYER, chunk: CHUNK, ticks: TICKS };
+    let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
+    let out = format!("benchmarks/c1_rider_train/{}seed{seed}", if pointer { "" } else { "free_" });
+    let _ = std::fs::create_dir_all(&out);
+    println!("C1 rider training, {name}; pointer {pointer}, gate bias {gate}, {steps} steps, seed {seed}");
+
+    // Percepts of a timeline (frozen side, cached): per chunk the block-22 rows.
+    let mut cache: HashMap<usize, Vec<Vec<f32>>> = HashMap::new();
+    let percepts = |t: &Timeline| -> Vec<Vec<f32>> {
+        sessions(t).iter().flat_map(|(_, s)| lm.encode(s).chunks(CHUNK).map(|c| lm.token_hidden(c, LAYER)).collect::<Vec<_>>()).collect()
+    };
+    let train: Vec<Timeline> = (0..160).map(training_timeline).collect();
+    let n_p = rider.store.data.len();
+    let (mut m1, mut m2) = (vec![0.0f32; n_p], vec![0.0f32; n_p]);
+    let mut rng = SimpleRng::new(0xC1_00 + seed);
+    let t0 = Instant::now();
+    let (mut lsum, mut gsum, mut esum, mut nlog) = (0.0f32, 0.0f32, 0.0f32, 0usize);
+    for step in 0..steps {
+        let wi = rng.below(train.len());
+        let t = &train[wi];
+        let ps = cache.entry(wi).or_insert_with(|| percepts(t)).clone();
+        // The brain perceives the whole timeline on a tape.
+        let mut tape = Tape::new();
+        let leaves = rider.store.lift_tape(&mut tape);
+        let mut st = rider.brain.init(&mut tape, &leaves, 1);
+        let mut slots = None;
+        for h in &ps {
+            let n = h.len() / d;
+            let x = tape.constant(Tensor::from_slice(h, n, d));
+            let co = rider.brain.chunk_out(&mut tape, &leaves, &mut st, &x, 1, n, TICKS);
+            if let Some(g) = &co.gate { gsum += tape.vals[g.0].data.iter().sum::<f32>() / tape.vals[g.0].data.len() as f32; }
+            if let Some(a) = &co.ptr_att {
+                let att = &tape.vals[a.0].data;
+                let ent: f32 = att.chunks(n).map(|r| -r.iter().map(|p| if *p > 0.0 { p * p.ln() } else { 0.0 }).sum::<f32>()).sum::<f32>() / 8.0;
+                esum += if n > 1 { ent / (n as f32).ln() } else { 1.0 };
+            }
+            nlog += 1;
+            slots = Some(co.slots);
+        }
+        let slots = slots.unwrap();
+        let sv = tape.vals[slots.0].data.clone();
+        // Loss at the slots: 2 questions + 1 off-cue filler.
+        let mut seed_g = vec![0.0f32; sv.len()];
+        let mut loss = 0.0;
+        for k in 0..3 {
+            let (c, tg) = if k < 2 {
+                let q = &t.questions[rng.below(t.questions.len())];
+                let c = lm.encode(&cue(&q.text, &q.candidates[0]));
+                let tg = teacher(&lm.model, &lm.encode(&lived(t, &q.resolved)), &c, &dcfg.latent);
+                (c, tg)
+            } else {
+                let c = lm.encode(TRAIN_FILLER[rng.below(TRAIN_FILLER.len())]);
+                let tg = teacher(&lm.model, &[], &c, &dcfg.latent);
+                (c, tg)
+            };
+            let inp = student_input(&lm.model, LAYER, &[], &c);
+            let (parts, dr) = kv_student_row_grads(&lm.model, &read, &sv, &inp, &tg, &dcfg);
+            loss += parts.total();
+            for (a, b) in seed_g.iter_mut().zip(&dr) { *a += b / 3.0; }
+        }
+        lsum += loss / 3.0;
+        let grads = tape.backward_seeded(slots, &seed_g);
+        let g = rider.store.collect_grads(&grads, &leaves);
+        let (bc1, bc2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
+        adamw_update(&mut rider.store.data, &g, &mut m1, &mut m2, 1e-3, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
+        if step % 25 == 0 || step + 1 == steps {
+            let k = (step % 25 + 1).min(25) as f32;
+            eprintln!("step {step}: loss {:.3} | gate {:.3} | pointer entropy {:.3} | {:.1}s/step",
+                lsum / k, gsum / nlog.max(1) as f32, esum / nlog.max(1) as f32, t0.elapsed().as_secs_f32() / (step + 1) as f32);
+            println!("step {step}: loss {:.3} gate {:.3} entropy {:.3}", lsum / k, gsum / nlog.max(1) as f32, esum / nlog.max(1) as f32);
+            lsum = 0.0; gsum = 0.0; esum = 0.0; nlog = 0;
+        }
+    }
+    let _ = std::fs::write(format!("{out}/brain.bin"), bincode::serialize(&rider.store.data).unwrap());
+
+    // Evaluation on E8 dev worlds 0–7.
+    let dev: Vec<Timeline> = (0..8).map(timeline).collect();
+    let mut dev_slots = Vec::new();
+    for t in &dev {
+        rider.reset();
+        for (_, s) in sessions(t) { rider.perceive(&lm.encode(&s)); }
+        dev_slots.push(rider.slots().to_vec());
+    }
+    let inp = |rows: &[f32]| LmInputs { kv_prefix: Some(Arc::new(read.prepare(rows))), ..Default::default() };
+    let nk = KINDS.len();
+    let (mut r_rider, mut r_shuf, mut r_none, mut n) = (vec![0usize; nk], vec![0usize; nk], vec![0usize; nk], vec![0usize; nk]);
+    for (wi, t) in dev.iter().enumerate() {
+        for q in &t.questions {
+            let k = KINDS.iter().position(|x| *x == q.kind).unwrap();
+            let prompt = lm.encode(&format!("Q: {}\nA:", q.text));
+            let conts: Vec<Vec<u32>> = q.candidates.iter().map(|c| lm.encode(&format!(" {c}"))).collect();
+            let prior = lm.score(&prompt, &conts, &LmInputs::default());
+            let ok = |s: &[f32]| (1..s.len()).all(|j| s[0] - prior[0] > s[j] - prior[j]);
+            r_none[k] += (1..prior.len()).all(|j| prior[0] > prior[j]) as usize;
+            r_rider[k] += ok(&lm.score(&prompt, &conts, &inp(&dev_slots[wi]))) as usize;
+            r_shuf[k] += ok(&lm.score(&prompt, &conts, &inp(&dev_slots[(wi + 1) % dev.len()]))) as usize;
+            n[k] += 1;
+        }
+    }
+    let row = |r: &[usize]| format!("{} | {:5.1}", (0..nk).map(|k| format!("{:8.1}", 100.0 * r[k] as f32 / n[k] as f32)).collect::<Vec<_>>().join(" "),
+        100.0 * r.iter().sum::<usize>() as f32 / n.iter().sum::<usize>() as f32);
+    println!("{:7} | {} | all", "arm", KINDS.iter().map(|k| format!("{:>8}", format!("{k:?}"))).collect::<Vec<_>>().join(" "));
+    println!("{:7} | {}", "NONE", row(&r_none));
+    println!("{:7} | {}", "RIDER", row(&r_rider));
+    println!("{:7} | {}", "SHUF", row(&r_shuf));
+    let all = |r: &[usize]| 100.0 * r.iter().sum::<usize>() as f32 / n.iter().sum::<usize>() as f32;
+    println!("SMALL WIN: {} (RIDER − SHUF {:+.1})", if all(&r_rider) - all(&r_shuf) >= 5.0 { "YES" } else { "NO" }, all(&r_rider) - all(&r_shuf));
+}
