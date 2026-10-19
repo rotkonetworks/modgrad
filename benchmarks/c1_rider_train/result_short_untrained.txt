@@ -1,0 +1,6 @@
+C1 rider training, HuggingFaceTB/SmolLM2-360M; pointer true (temperature 0.1), gate bias -2, 0 steps, seed 0
+arm     |  Current Previous     When    Where    Alias     Lure | all
+NONE    |     41.7     18.8     22.9     22.9     15.6     18.8 |  24.2
+RIDER   |     54.2     56.2     25.0     39.6     46.9     59.4 |  46.1
+SHUF    |     25.0     29.2     22.9     27.1     31.2     31.2 |  27.3
+SMALL WIN: YES (RIDER − SHUF +18.8)

@@ -442,3 +442,16 @@ The borrow checker still enforces the core of §9 (one writer per weight set, no
 Tommi knows this route may not work and prefers it anyway: a well-measured negative is an acceptable outcome.
 
 **S1 (2026-10-19): only a write kept off earlier writes' directions survives.** 64 facts written one after another into the MLP down projections of blocks 12–19 (360M, 4 orders). Main weights: the first 8 facts at 31% after all 64 (27.7% of all). A persistent rank-8 LoRA: 18.8% and the general text ruined (+1.4 nats). A full-rank plastic matrix whose every gradient is projected off the input directions of earlier facts: 100% of the first 8, 98.4% of all, and general text slightly *better* (−0.05). The plastic tier's overwrite problem is solved by the null-space write. But in every arm a written fact completes the sentence it was written as and does not answer a question about it (paraphrase recall 15–18%, chance 10): carving facts in by gradient is not yet memory the model can use. That is the gap the rider (§16) and a plastilin-style write — residue from riding, not facts hammered in — are meant to close.
+
+## 16. The rider: prompting the frozen LM through the CTM (2026-10-19)
+A CTM + CMM brain rides the frozen LM (`rider.rs`, `ctm_chat`). Each 32-token chunk of what is said goes through the LM's lower blocks to its block-22 states. The brain ticks over them, carrying its state and CMM bank from chunk to chunk, and writes 8 slots. The slots enter every upper block as a K/V prefix through that block's own wk/wv (E11's read). The LM's own context holds only the current prompt.
+- **The write is a pointer.** Each slot is a softmax blend of the chunk's own rows, plus a learned correction that starts at zero, so slots are states the LM produced.
+- **C0:** the LM reads a slot well only when it is close to one real state. Real rows give 98.8, 8 segment means 68.8, one mean 44.5. So the pointer starts sharp (temperature 0.1).
+- **The training signal is dense.** The gradient reaches the slots through the frozen upper blocks (`kv_student_row_grads`, FD-checked) and the brain through its tape. The teacher is the LM reading the lived conversation (E9/E11), with off-cue replay (D6).
+- **C1 (a whole 60-turn timeline into 8 slots): no.** The gate stayed flat at 0.12, so only the last chunks survive. This is the 2026-10-11 pilot's failure mode.
+- **C2 (the one conversation that holds the answer): yes.** Recall goes 24.2 (no memory) → 46.1 (untrained) → 59.4 (trained) vs 22.3 with another conversation's slots. When goes 25 → 92, and the gate learned (0.12 → 0.22).
+
+The CTM now measurably changes what the frozen LM says. Next steps:
+- lengthen the horizon (2, 4, 8 conversations) and watch the gate hold;
+- more seeds;
+- the slot read in open generation, not only 4-way.

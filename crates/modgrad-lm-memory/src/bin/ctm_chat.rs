@@ -5,7 +5,8 @@
 //! saved parameter store.
 //!   cargo run --release -p modgrad-lm-memory --bin ctm_chat
 //!   CTM_CHAT_MODEL (SmolLM2-360M), CTM_CHAT_LAYER (22), CTM_CHAT_CHUNK (32),
-//!   CTM_CHAT_TICKS (4), CTM_CHAT_SCRIPT=file (one prompt per line, no stdin)
+//!   CTM_CHAT_TICKS (4), CTM_CHAT_SCRIPT=file (one prompt per line, no stdin),
+//!   CTM_CHAT_BRAIN=file + CTM_CHAT_SEED (the trained brain and its build seed)
 //! Commands: :on / :off (brain read), :reset (fresh brain), :trace (show
 //! which tokens each slot points at), :quit.
 
@@ -44,7 +45,10 @@ fn main() {
         core: CtmCoreConfig { d_in: 64, d: 128, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
     };
     let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
-    let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, cfg, 0xC7);
+    // The seed fixes the brain's sync pairings (not in the parameter store):
+    // load a trained brain with the seed it was built with (C1: 0xC1 + seed).
+    let seed = env("CTM_CHAT_SEED", 0xC7) as u64;
+    let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, cfg, seed);
     if let Ok(path) = std::env::var("CTM_CHAT_BRAIN") {
         // The parameter values (bincode Vec<f32>) of a brain with this config.
         let data: Vec<f32> = bincode::deserialize(&std::fs::read(&path).expect("brain file")).expect("decode brain");

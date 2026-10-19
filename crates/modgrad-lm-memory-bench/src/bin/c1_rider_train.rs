@@ -54,6 +54,16 @@
 //! NONE + 10. Also run untrained (C1_STEPS=0) as the start point.
 //! Predictions: untrained RIDER ≈ 35 (sharp pointers on the fact rows),
 //! trained ≈ 55, SHUF ≈ 22: YES.
+//!
+//! RESULT C2 (2026-10-19, seed 0): SMALL WIN: YES. All (4-way): NONE 24.2;
+//! untrained RIDER 46.1 (SHUF 27.3); trained RIDER 59.4, SHUF 22.3 (+37.1
+//! over SHUF, +35.2 over NONE). Per kind, trained: Current 41.7, Previous
+//! 64.6, When 91.7 (untrained 25.0), Where 64.6, Alias 46.9, Lure 34.4
+//! (untrained 59.4 — one seed, trades away). Loss 1.46 → 1.01; this time
+//! the gate learned (0.12 → 0.22) and the pointer stayed sharp (≈ 0.05).
+//! A trained CTM measurably moves the frozen LM: over a conversation it
+//! perceived, with nothing but the question in context. Predictions:
+//! untrained ≈ 35 (46.1), trained ≈ 55 (59.4), SHUF ≈ 22 (22.3).
 
 use std::collections::HashMap;
 use std::sync::Arc;
