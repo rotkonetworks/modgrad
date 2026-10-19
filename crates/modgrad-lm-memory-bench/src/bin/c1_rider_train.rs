@@ -87,6 +87,15 @@
 //! sync group has 8 neurons). Same bars as C3, with the full C2 bar
 //! enforced in the verdict. Predictions: 4-way RIDER ≈ 45, open ≈ 8: 4-way
 //! YES, open NO.
+//!
+//! RESULT C4 (2026-10-19, seed 0): SMALL WIN: YES; OPEN WIN: YES. 4-way:
+//! NONE 23.4, RIDER 68.4 (Current 45.8, Previous 62.5, When 93.8, Where
+//! 100, Alias 28.1, Lure 65.6), SHUF 26.2. Open generation, gold in the
+//! first 12 tokens: NONE 2.0, RIDER 28.5 (When 58.3, Lure 43.8, Previous
+//! 35.4; Where 4.2), SHUF 5.5. Capacity was the bottleneck: 8 one-token
+//! slots steer, 32 let the LM say the value. The gate stayed ≈ 0.12 (short
+//! episodes need little holding). Predictions: 4-way 45 (68.4), open 8
+//! (28.5): both better than predicted.
 
 use std::collections::HashMap;
 use std::sync::Arc;

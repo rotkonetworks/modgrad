@@ -455,3 +455,9 @@ The CTM now measurably changes what the frozen LM says. Next steps:
 - lengthen the horizon (2, 4, 8 conversations) and watch the gate hold;
 - more seeds;
 - the slot read in open generation, not only 4-way.
+
+**C3/C4 (2026-10-19): the rider speaks in chat format.** Chat turns, chat prompts, and open generation scored as "is the gold value in the first 12 tokens".
+- **8 slots:** each slot is one token's state (the pointer goes one-hot). They steer the 4-way choice weakly (32.0 vs 23.4) and never get the value said (1.6%).
+- **32 slots:** 4-way 68.4 (Where 100, When 93.8) vs 26.2 with another conversation's slots, and the LM *says* the remembered value 28.5% of the time vs 2.0 without memory and 5.5 with the wrong slots.
+
+Capacity, not the read, was the bottleneck.

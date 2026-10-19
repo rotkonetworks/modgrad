@@ -6,7 +6,7 @@
 //!   cargo run --release -p modgrad-lm-memory --bin ctm_chat
 //!   CTM_CHAT_MODEL (SmolLM2-360M), CTM_CHAT_LAYER (22), CTM_CHAT_CHUNK (32),
 //!   CTM_CHAT_TICKS (4), CTM_CHAT_SCRIPT=file (one prompt per line, no stdin),
-//!   CTM_CHAT_BRAIN=file + CTM_CHAT_SEED (the trained brain and its build seed)
+//!   CTM_CHAT_BRAIN=file + CTM_CHAT_SEED + CTM_CHAT_SLOTS (the trained brain, its build seed, its slots)
 //! Commands: :on / :off (brain read), :reset (fresh brain), :trace (show
 //! which tokens each slot points at), :quit.
 
@@ -40,9 +40,9 @@ fn main() {
     let d = lm.model.config.model_dim.get();
     let cfg = RiderConfig { layer: env("CTM_CHAT_LAYER", 22), chunk: env("CTM_CHAT_CHUNK", 32), ticks: env("CTM_CHAT_TICKS", 4) };
     let brain = BrainConfig {
-        d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: 8, pairs_per_slot: 16, slot_rank: 16,
+        d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: env("CTM_CHAT_SLOTS", 8), pairs_per_slot: 16, slot_rank: 16,
         persist: true, gate_bias: -2.0, pointer: true, ptr_dim: 32, ptr_temp: 0.1,
-        core: CtmCoreConfig { d_in: 64, d: 128, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
+        core: CtmCoreConfig { d_in: 64, d: (8 * env("CTM_CHAT_SLOTS", 8)).max(128), m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
     };
     let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
     // The seed fixes the brain's sync pairings (not in the parameter store):
@@ -55,7 +55,7 @@ fn main() {
         assert_eq!(data.len(), rider.store.data.len(), "brain file is for another config");
         rider.store.data = data;
     }
-    println!("ctm_chat: {name}, brain after block {} (CTM + CMM, 8 pointer slots), chunk {}, {} ticks. :help for commands.", cfg.layer, cfg.chunk, cfg.ticks);
+    println!("ctm_chat: {name}, brain after block {} (CTM + CMM, {} pointer slots), chunk {}, {} ticks. :help for commands.", cfg.layer, rider.brain.cfg.slots, cfg.chunk, cfg.ticks);
 
     let lines: Box<dyn Iterator<Item = String>> = match std::env::var("CTM_CHAT_SCRIPT") {
         Ok(f) => Box::new(std::fs::read_to_string(f).expect("script").lines().map(String::from).collect::<Vec<_>>().into_iter()),
