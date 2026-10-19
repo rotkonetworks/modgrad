@@ -1,0 +1,2 @@
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+features: 1152 train / 768 test turns (148s)

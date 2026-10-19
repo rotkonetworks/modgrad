@@ -51,6 +51,27 @@
 //!   recall 16 ≈ 22 > 27 by a few points: UNINFORMATIVE or PASS.
 //!   3B (run only if the 360M gate passes): write site ρ ≈ 0.3, the J0b band
 //!   end ≈ 0.60 (open replication).
+//!
+//! RESULT (2026-10-19, 360M): WRITE SITE block 31 (ρ 1.00) by the rule;
+//! GATE: FAIL. A turn's MEAN state carries its place early and weakly and
+//! its day late and weakly: DAY 19.9 (embeddings) → 33 by block 7 → 47–52
+//! at 28–31; PLACE 30 at block 0 → 55–63 from block 7 on (chance 16.7 / 25).
+//! The turn's LAST row carries far more: PLACE 88 at block 1 and 85–90
+//! throughout; DAY 56–71 at blocks 0–11, ≈ 46 at 15–23, then 81 at 24 and
+//! 91–94 at 28–31. Nulls hold: SHUFFLED 15–20, HEADER-ABSENT 19–24 (no leak
+//! through the turn text); PARAPHRASE ("It is …") 30–45, so the binding is
+//! partly to the header's wording. VALUE on the last row 100 at blocks 1–2,
+//! falling to 21–48 later (copy, as predicted, then overwritten). Gate (When
+//! + Where, resolved + 6 other conversations' turns, untrained K/V read):
+//! 17.2 / 26.0 / 21.9 at blocks 16 / 22 / 27 without header rows, 22.9 /
+//! 20.3 / 30.2 with them, i.e. all near chance (25). With distractors from
+//! other days the untrained read cannot tell which turn's day to report
+//! (E11's 97.9 had the resolved turns only), so the gate could not have
+//! agreed with any probe; the 3-point UNINFORMATIVE margin was tighter than
+//! the noise (SE ≈ 3 at n = 192). Predictions wrong: no plateau ≥ 90 on the
+//! mean, no mid-depth site; the day is bound into a turn's closing row,
+//! and late. For memory: a moment should keep its turn's last row (or its
+//! header), and the day is readable there from block 24 on.
 
 use std::sync::Arc;
 
