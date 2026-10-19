@@ -126,6 +126,17 @@
 //!   (diminishing); WIDE, T16, BANK ≈ C4 (within noise); LONG 4-way ≈ 75,
 //!   open ≈ 35; LIVE well below RIDER in every arm (open ≈ 10: replies
 //!   overwrite what the gate holds).
+//!
+//! PRE-REGISTERED C6 (2026-10-20, before running): the LM axis. C4's setup
+//! (C1_SHORT=1 C1_CHAT=1 C1_SLOTS=32, seed 0) on SmolLM3-3B: moments after
+//! block 25, read into 26–35, latent at 30 (E20's), weights resident on the
+//! GPU (C1_GPU=1, bf16 activations there). Same bars and LIVE as C5; the
+//! 3B NONE / SHUF are its own. Question: does a bigger reader make more of
+//! the same brain's slots (J2: 360M does not treat injected memory as its
+//! own)? Compared with C4 on RIDER − NONE (4-way and open), beyond C5's
+//! noise floor. Predictions: NONE 4-way ≈ 30, open ≈ 5 (3B knows more
+//! priors); RIDER 4-way ≈ 75, open ≈ 45; LIVE open ≈ 20: a larger lift
+//! than C4 on open generation, the same on 4-way.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -147,8 +158,6 @@ use modgrad_lm_memory_bench::moment_read::{cue, header};
 use modgrad_lm_memory_bench::timeline::{timeline, training_timeline, Timeline, KINDS};
 use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 
-const LAYER: usize = 22;
-const LATENT: usize = 27;
 const CHUNK: usize = 32;
 
 static CHAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -200,31 +209,45 @@ fn main() {
     let chat = env("C1_CHAT", 0) == 1;
     CHAT.store(chat, std::sync::atomic::Ordering::Relaxed);
     let temp = std::env::var("C1_TEMP").ok().and_then(|s| s.parse().ok()).unwrap_or(0.1f32);
-    let name = "HuggingFaceTB/SmolLM2-360M";
+    // C6 (the LM axis): C1_MODEL, with moment / latent layers C1_LAYER /
+    // C1_LATENT (SmolLM3-3B: 25 / 30, E20's), C1_GPU=1 keeps its weights
+    // resident (needs --features rocm).
+    let name_s = std::env::var("C1_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM2-360M".into());
+    let name = name_s.as_str();
+    let big = name.contains("3B");
+    let (layer, latent) = (env("C1_LAYER", if big { 25 } else { 22 }) as usize, env("C1_LATENT", if big { 30 } else { 27 }) as usize);
     let snap = hf_cache_snapshot(name).expect("snapshot");
     let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
-    let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 4096, None).unwrap(), tok, name: name.into() };
+    #[allow(unused_mut)]
+    let mut model = load_hf_llama_family_bf16(&snap, 4096, None).unwrap();
+    if env("C1_GPU", 0) == 1 {
+        #[cfg(feature = "rocm")]
+        { let b = model.upload_weights_to_device().expect("upload"); eprintln!("C1_GPU: {:.2} GB resident", b as f64 / 1e9); }
+        #[cfg(not(feature = "rocm"))]
+        panic!("C1_GPU needs --features rocm");
+    }
+    let lm = FrozenLm { model, tok, name: name.into() };
     let d = lm.model.config.model_dim.get();
-    let calib: Vec<f32> = CALIBRATION.iter().flat_map(|t| lm.token_hidden(&lm.encode(t), LATENT)).collect();
-    let dcfg = DistillConfig { latent: LayerStats::from_rows(LATENT, &calib, d), w_latent: 1.0, w_kl: 1.0 };
-    let read = MomentKvRead::from_model(&lm.model, LAYER);
+    let calib: Vec<f32> = CALIBRATION.iter().flat_map(|t| lm.token_hidden(&lm.encode(t), latent)).collect();
+    let dcfg = DistillConfig { latent: LayerStats::from_rows(latent, &calib, d), w_latent: 1.0, w_kl: 1.0 };
+    let read = MomentKvRead::from_model(&lm.model, layer);
     let brain = BrainConfig {
         d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: n_slots, pairs_per_slot: 16, slot_rank: 16,
         persist: true, gate_bias: gate, pointer, ptr_dim: 32, ptr_temp: temp,
         core: CtmCoreConfig { d_in: 64, d: core_d, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
     };
     let mem = CmmConfig { m_l: bank, blocks: 1, heads: 4, ..Default::default() };
-    let rcfg = RiderConfig { layer: LAYER, chunk: CHUNK, ticks };
+    let rcfg = RiderConfig { layer, chunk: CHUNK, ticks };
     let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
     let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + &if steps != 400 { format!("s{steps}_") } else { String::new() };
-    let out = format!("benchmarks/c1_rider_train/{size}{}{}{}{}seed{seed}", if n_slots != 8 { format!("m{n_slots}_") } else { String::new() }, if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
+    let out = format!("benchmarks/c1_rider_train/{}{size}{}{}{}{}seed{seed}", if big { "3b_" } else { "" }, if n_slots != 8 { format!("m{n_slots}_") } else { String::new() }, if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
     let _ = std::fs::create_dir_all(&out);
     println!("C1 rider training, {name}; pointer {pointer} (temperature {temp}), gate bias {gate}, {steps} steps, seed {seed}");
 
     // Percepts of a timeline (frozen side, cached): per chunk the block-22 rows.
     let mut cache: HashMap<(usize, usize), Vec<Vec<f32>>> = HashMap::new();
     let chunked = |texts: &[String]| -> Vec<Vec<f32>> {
-        texts.iter().flat_map(|s| lm.encode(s).chunks(CHUNK).map(|c| lm.token_hidden(c, LAYER)).collect::<Vec<_>>()).collect()
+        texts.iter().flat_map(|s| lm.encode(s).chunks(CHUNK).map(|c| lm.token_hidden(c, layer)).collect::<Vec<_>>()).collect()
     };
     let percepts = |t: &Timeline, qi: Option<usize>| -> Vec<Vec<f32>> {
         match qi {
@@ -294,7 +317,7 @@ fn main() {
                 let tg = teacher(&lm.model, &[], &c, &dcfg.latent);
                 (c, tg)
             };
-            let inp = student_input(&lm.model, LAYER, &[], &c);
+            let inp = student_input(&lm.model, layer, &[], &c);
             let (parts, dr) = kv_student_row_grads(&lm.model, &read, &sv, &inp, &tg, &dcfg);
             loss += parts.total();
             for (a, b) in seed_g.iter_mut().zip(&dr) { *a += b / items as f32; }
