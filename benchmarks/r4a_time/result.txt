@@ -1,0 +1,10 @@
+R4a time at write time, LoCoMo temporal questions, reader SmolLM3-3B, rule-based resolver
+turns with a resolution: 463 of 5882 (7.9%)
+token F1, all (320) / resolvable (233):
+  ORACLE          26.7  23.6
+  ORACLE+TIME     42.3  44.9
+  BM25-10         20.0  18.7
+  BM25-10+TIME    30.3  32.3
+  ORACLE+TIME vs ORACLE: wins 158 / ties 132 / losses 30
+  BM25-10+TIME vs BM25-10: wins 130 / ties 169 / losses 21
+BM25-10+TIME 30.3 vs BM25-10 20.0 → TIME AT WRITE HELPS: YES

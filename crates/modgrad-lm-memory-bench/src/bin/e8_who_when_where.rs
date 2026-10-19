@@ -161,6 +161,32 @@
 //! RESULT held-out, 3B reader + 3B judge: PASSES. IDENTITY+UPDATES 100 /
 //! 91.7 / 100 / 100 / 100 / 100 = ORACLE-1 in every category (raw 100 /
 //! 97.9 / 100 …); AGENT 60 / 35 / 25 / 19 / 44 / 50.
+//!
+//! PRE-REGISTERED, bounded judge (R4, 2026-10-19, before its runs): on
+//! LoCoMo the judge compares a new turn with every earlier episode of each
+//! person it names (1.7M comparisons). `E8_JUDGE_K=k` bounds it to the k
+//! earlier current episodes per entity most like the new one
+//! (`Agent::similarity`, which skips tokens both texts share, i.e. the
+//! name). Held-out set, 360M reader, 3B judge, f32 weights on the CPU, arms
+//! AGENT / ORACLE-1 / IDENTITY+UPDATES: the recorded run's settings
+//! (heldout_360m.txt), with the bound added.
+//! - k = 10 (the bound used on LoCoMo): IDENTITY+UPDATES must not drop
+//!   from 100 / 97.9 / 100 / 100 / 100 / 100. No E8 person has more than
+//!   three episodes, so the bound never binds: the table is expected to be
+//!   identical (a guard that the bounded path changes nothing).
+//! - k = 1 (the discriminating check): when an update arrives, the one
+//!   episode judged must be the fact it updates, not the alias
+//!   introduction ("My mentor, Percival, came round for dinner.") or
+//!   another fact. Prediction: identical as well; at most one question
+//!   lower in Current / Previous where the alias turn outranks the fact.
+//!
+//! RESULT bounded judge (2026-10-19): does not drop. k = 10 and k = 1 both
+//! give IDENTITY+UPDATES 100 / 97.9 / 100 / 100 / 100 / 100 (raw 89.6 /
+//! 83.3 / 100 / 100 / 84.4 / 93.8), the recorded table, identical per
+//! world; bar PASSES. With k = 1 the similarity ranking always handed the
+//! judge the fact being updated. (AGENT Alias reads 37.5 here vs 34.4
+//! recorded, one question; that arm has no judge, so it is not the bound.)
+//! heldout_360m_judgek{10,1}.txt.
 
 use std::path::PathBuf;
 
@@ -223,6 +249,9 @@ fn main() {
     if flag("E8_DUMP") { dump(&world_of(0)); return; }
     let worlds: usize = std::env::var("E8_WORLDS").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
     let (gate, all, faults) = (flag("E8_GATE"), flag("E8_ALL"), flag("E8_FAULTS"));
+    // E8_JUDGE_K=k: the update judge sees only the k most similar earlier
+    // episodes per entity.
+    let judge_k: Option<usize> = std::env::var("E8_JUDGE_K").ok().and_then(|s| s.parse().ok());
     let only: Option<Vec<String>> = std::env::var("E8_ARMS").ok().map(|s| s.split(',').map(str::to_string).collect());
     let on = |a: usize| match a {
         _ if faults => a == NONE || a == IDENTITY,
@@ -340,8 +369,9 @@ fn main() {
         let updates = on(UPDATES).then(|| {
             let dir = PathBuf::from(format!("/tmp/claude-1000/e8-UPDATES-w{w}"));
             let _ = std::fs::remove_dir_all(&dir);
-            let mut a = Agent::open(&dir, &lm, config(key_layer)).unwrap().with_mentions(Box::new(LexicalMentions))
+            let a = Agent::open(&dir, &lm, config(key_layer)).unwrap().with_mentions(Box::new(LexicalMentions))
                 .with_judge(Box::new(LmUpdateJudge { lm: judge_lm, threshold: 2.0 }));
+            let mut a = match judge_k { Some(k) => a.with_judge_bound(k), None => a };
             let ids: Vec<_> = t.turns.iter().map(|x| a.observe_at(&x.text, Stamp { time: x.session as u64, place: PLACES[x.place].into() })).collect();
             (a, ids)
         });

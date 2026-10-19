@@ -45,6 +45,37 @@ pub trait UpdateJudge {
     fn updates(&self, older: &str, newer: &str) -> bool;
 }
 
+/// A time expression in a text, resolved against the environment's date:
+/// bytes `start..end` of the text say `resolved` ("yesterday" → "7 May
+/// 2023"). The resolved form is as precise as the expression (a month for
+/// "last month", never a day).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimeRef { pub start: usize, pub end: usize, pub resolved: String }
+
+/// Resolves relative time expressions at write time, when the date they
+/// are relative to is known. `day` is the turn's stamp time read as days
+/// since 1970-01-01 (civil calendar); a store whose stamps count something
+/// else (sessions, ticks) must not plug one in. Implementations may be
+/// rules or a model; spans are in text order and don't overlap.
+pub trait TimeResolver {
+    fn resolve(&self, text: &str, day: u64) -> Vec<TimeRef>;
+}
+
+/// `text` with each resolved expression followed by its resolution in
+/// parentheses: "a choir rehearsal yesterday (7 May 2023)". The original
+/// words are kept.
+pub fn annotate(text: &str, refs: &[TimeRef]) -> String {
+    let mut out = String::with_capacity(text.len() + 16 * refs.len());
+    let mut at = 0;
+    for r in refs {
+        out.push_str(&text[at..r.end]);
+        out.push_str(&format!(" ({})", r.resolved));
+        at = r.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct EntityId(pub u32);
 
@@ -182,6 +213,14 @@ mod tests {
         ix.supersede(ep(0), ep(3));
         assert_eq!(ix.superseded_by(ep(0)), Some(ep(3)));
         assert_eq!(ix.superseded_by(ep(3)), None);
+    }
+
+    #[test]
+    fn annotate_keeps_the_words_and_adds_the_resolution() {
+        let t = "I went yesterday and will go next month.";
+        let refs = [TimeRef { start: 7, end: 16, resolved: "7 May 2023".into() }, TimeRef { start: 29, end: 39, resolved: "June 2023".into() }];
+        assert_eq!(annotate(t, &refs), "I went yesterday (7 May 2023) and will go next month (June 2023).");
+        assert_eq!(annotate(t, &[]), t);
     }
 
     #[test]

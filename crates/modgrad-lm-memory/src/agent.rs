@@ -5,7 +5,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use modgrad_memory::entity::{Coref, EntityIndex, Mention, Mentions, UpdateJudge};
+use modgrad_memory::entity::{annotate, Coref, EntityIndex, Mention, Mentions, TimeResolver, UpdateJudge};
+use modgrad_memory::topic::{idf, TopicIndex, Topics};
 use modgrad_memory::episode::{Affect, Cue, EncoderId, EpisodeId, EpisodeStore, Facet, Precision, Stamp, StoreConfig};
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +50,17 @@ pub struct Agent<'a> {
     mentions: Option<Box<dyn Mentions + 'a>>,
     judge: Option<Box<dyn UpdateJudge + 'a>>,
     coref: Option<Box<dyn Coref + 'a>>,
+    /// Compare a new episode with at most this many earlier ones per entity
+    /// (the most similar), not all of them.
+    judge_k: Option<usize>,
+    /// Resolves relative time expressions against the stamp at write time.
+    time: Option<Box<dyn TimeResolver + 'a>>,
+    /// Episodes' texts with their time expressions resolved (only those
+    /// that had one); the stored text stays as said.
+    notes: HashMap<(u32, u32), String>,
+    /// What episodes are about (empty unless a topic extractor is set).
+    topics: Option<Box<dyn Topics + 'a>>,
+    topic_index: TopicIndex,
     /// The current conversation: its turns so far and the names mentioned
     /// in it, most recent last (for coreference).
     conversation: (Vec<String>, Vec<String>),
@@ -147,7 +159,17 @@ impl<'a> Agent<'a> {
             Ok(s) => serde_json::from_str(&s).map_err(|e| e.to_string())?,
             Err(_) => EntityIndex::new(),
         };
-        Ok(Agent { lm, enc, cfg, store, texts, kv, tok, tok_center, entities, mentions: None, judge: None, coref: None, conversation: (Vec::new(), Vec::new()), header: String::new(), moments: None, dir: dir.to_path_buf(), session })
+        // Written by later versions only; absent means none.
+        let notes: HashMap<(u32, u32), String> = match std::fs::read_to_string(dir.join("notes.json")) {
+            Ok(s) => serde_json::from_str::<Vec<((u32, u32), String)>>(&s).map_err(|e| e.to_string())?.into_iter().collect(),
+            Err(_) => HashMap::new(),
+        };
+        let topic_index = match std::fs::read_to_string(dir.join("topics.json")) {
+            Ok(s) => serde_json::from_str(&s).map_err(|e| e.to_string())?,
+            Err(_) => TopicIndex::new(),
+        };
+        Ok(Agent { lm, enc, cfg, store, texts, kv, tok, tok_center, entities, mentions: None, judge: None, coref: None, judge_k: None,
+            time: None, notes, topics: None, topic_index, conversation: (Vec::new(), Vec::new()), header: String::new(), moments: None, dir: dir.to_path_buf(), session })
     }
 
     /// Link every observed episode to the entities `m` finds in it.
@@ -156,6 +178,20 @@ impl<'a> Agent<'a> {
     /// Ask `j`, for each new episode, whether it updates an earlier
     /// still-current episode about one of the same entities.
     pub fn with_judge(mut self, j: Box<dyn UpdateJudge + 'a>) -> Self { self.judge = Some(j); self }
+
+    /// Bound the update judge: each new episode is compared with only its
+    /// `k` most similar earlier current episodes of each entity it names
+    /// ([`similarity`](Self::similarity)), instead of all of them.
+    pub fn with_judge_bound(mut self, k: usize) -> Self { self.judge_k = Some(k); self }
+
+    /// Resolve relative time expressions with `t` when a stamped episode is
+    /// stored; the resolved form is the episode's [`note`](Self::note). The
+    /// stamp's time must be days since 1970-01-01 (see [`TimeResolver`]).
+    pub fn with_time(mut self, t: Box<dyn TimeResolver + 'a>) -> Self { self.time = Some(t); self }
+
+    /// Index every observed episode under its topic keys from `t`, minus
+    /// the names the mention extractor finds (if one is set).
+    pub fn with_topics(mut self, t: Box<dyn Topics + 'a>) -> Self { self.topics = Some(t); self }
 
     /// Resolve pronouns at write time with `c`; a turn whose pronoun stands
     /// for a name is linked to that name's entity.
@@ -195,6 +231,7 @@ impl<'a> Agent<'a> {
         // No place known (empty label): the session is the context.
         let context = match &stamp { Some(s) if !s.place.is_empty() => s.place.clone(), _ => format!("conversation session {}", self.session) };
         let where_ = self.enc.facet(self.lm, &self.lm.encode(&context));
+        let day = stamp.as_ref().map(|s| s.time);
         let id = self.store.store_at(what, where_, Affect::default(), stamp).expect("encoder ids match by construction");
         let kv = self.lm.capture_kv(&toks, &self.cfg.kv_layers);
         let tok = self.token_keys(&toks);
@@ -202,7 +239,12 @@ impl<'a> Agent<'a> {
         self.texts.retain(|k, _| k.0 != id.slot);
         self.kv.retain(|k, _| k.0 != id.slot);
         self.tok.retain(|k, _| k.0 != id.slot);
+        self.notes.retain(|k, _| k.0 != id.slot);
         self.texts.insert(id_key(id), text.to_string());
+        if let (Some(t), Some(day)) = (&self.time, day) {
+            let refs = t.resolve(text, day);
+            if !refs.is_empty() { self.notes.insert(id_key(id), annotate(text, &refs)); }
+        }
         self.kv.insert(id_key(id), kv);
         self.tok.insert(id_key(id), tok);
         if let Some((layer, _)) = &self.moments {
@@ -211,13 +253,20 @@ impl<'a> Agent<'a> {
             self.moments.as_mut().unwrap().1.retain(|k, _| k.0 != id.slot);
             self.moments.as_mut().unwrap().1.insert(id_key(id), m);
         }
-        if let Some(m) = &self.mentions {
+        let found: Option<Vec<Mention>> = self.mentions.as_ref().map(|m| {
             let mut found = m.extract(text);
             if let Some(c) = &self.coref {
                 for name in c.resolve(&self.conversation.0, text, &self.conversation.1) {
                     if !found.iter().any(|f| f.surface.eq_ignore_ascii_case(&name)) { found.push(Mention { surface: name, alias_of: None }); }
                 }
             }
+            found
+        });
+        if let Some(t) = &self.topics {
+            let keys = self.topic_keys(t.as_ref(), text, found.as_deref().unwrap_or(&[]));
+            self.topic_index.insert(id, keys);
+        }
+        if let Some(found) = found {
             for f in &found {
                 let n = f.alias_of.clone().unwrap_or_else(|| f.surface.clone());
                 self.conversation.1.retain(|x| *x != n);
@@ -227,9 +276,16 @@ impl<'a> Agent<'a> {
             if let Some(j) = &self.judge {
                 let mut earlier: Vec<EpisodeId> = Vec::new();
                 for e in &linked {
-                    for ep in &self.entities.get(*e).unwrap().episodes {
-                        if *ep != id && !earlier.contains(ep) && self.store.get(*ep).is_some() && self.entities.superseded_by(*ep).is_none() { earlier.push(*ep); }
+                    let mut mine: Vec<EpisodeId> = self.entities.get(*e).unwrap().episodes.iter().copied()
+                        .filter(|ep| *ep != id && self.store.get(*ep).is_some() && self.entities.superseded_by(*ep).is_none()).collect();
+                    if let Some(k) = self.judge_k && mine.len() > k {
+                        // The k most like the new episode (stable on ties: earlier first).
+                        let kn = self.tok.get(&id_key(id)).unwrap();
+                        let mut scored: Vec<(EpisodeId, f32)> = mine.iter().map(|ep| (*ep, self.similarity_to(kn, &toks, *ep).unwrap_or(f32::NEG_INFINITY))).collect();
+                        scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+                        mine = scored.into_iter().take(k).map(|(ep, _)| ep).collect();
                     }
+                    for ep in mine { if !earlier.contains(&ep) { earlier.push(ep); } }
                 }
                 for ep in earlier {
                     let old = self.texts.get(&id_key(ep)).cloned().unwrap_or_default();
@@ -323,16 +379,62 @@ impl<'a> Agent<'a> {
     /// averaged. Tokens shared by both texts verbatim (names, mostly) are
     /// skipped, so what's left compares what is said, not who it's about.
     pub fn similarity(&self, a: EpisodeId, b: EpisodeId) -> Option<f32> {
+        let ka = self.tok.get(&id_key(a))?;
+        self.similarity_to(ka, &self.lm.encode(self.text(a)?), b)
+    }
+
+    /// [`similarity`](Self::similarity) of a text (its token keys `ka` and
+    /// tokens `ta`) to stored episode `b`.
+    fn similarity_to(&self, ka: &[f32], ta: &[u32], b: EpisodeId) -> Option<f32> {
         let d = self.tok_center.len();
-        let (ka, kb) = (self.tok.get(&id_key(a))?, self.tok.get(&id_key(b))?);
-        let (ta, tb) = (self.lm.encode(self.text(a)?), self.lm.encode(self.text(b)?));
+        let kb = self.tok.get(&id_key(b))?;
+        let tb = self.lm.encode(self.text(b)?);
         let one_way = |kq: &[f32], tq: &[u32], ks: &[f32], ts: &[u32]| -> f32 {
             let rows: Vec<&[f32]> = kq.chunks(d).zip(tq).filter(|(_, t)| !ts.contains(t)).map(|(r, _)| r).collect();
             if rows.is_empty() { return 1.0; }
             rows.iter().map(|qr| ks.chunks(d).map(|sr| qr.iter().zip(sr).map(|(x, y)| x * y).sum::<f32>())
                 .fold(f32::NEG_INFINITY, f32::max)).sum::<f32>() / rows.len() as f32
         };
-        Some(0.5 * (one_way(ka, &ta, kb, &tb) + one_way(kb, &tb, ka, &ta)))
+        Some(0.5 * (one_way(ka, ta, kb, &tb) + one_way(kb, &tb, ka, ta)))
+    }
+
+    /// `text`'s topic keys without the names in `found`.
+    fn topic_keys(&self, t: &dyn Topics, text: &str, found: &[Mention]) -> Vec<String> {
+        let names: Vec<String> = found.iter().filter(|m| t.is_name(m)).flat_map(|m| t.keys(&m.surface)).collect();
+        t.keys(text).into_iter().filter(|k| !names.contains(k)).collect()
+    }
+
+    /// Episodes by what `query` says happened, with who it names as a
+    /// weight, not a filter: BM25 over the topic keys (names excluded),
+    /// plus `entity_weight` × the inverse episode frequency of each entity
+    /// the query names that the episode is linked to (a speaker of half the
+    /// conversation adds little, a rarely mentioned name a lot). Best
+    /// first; episodes scoring 0 are left out. Empty without a topic
+    /// extractor.
+    pub fn recall_topic_scored(&self, query: &str, entity_weight: f32) -> Vec<(EpisodeId, f32)> {
+        let Some(t) = &self.topics else { return Vec::new() };
+        let found = self.mentions.as_ref().map(|m| m.extract(query)).unwrap_or_default();
+        let live = |e: &EpisodeId| self.store.get(*e).is_some();
+        let mut score: HashMap<(u32, u32), f32> = self.topic_index.score(&self.topic_keys(t.as_ref(), query, &found)).into_iter()
+            .filter(|(e, _)| live(e)).map(|(e, s)| (id_key(e), s)).collect();
+        if entity_weight != 0.0 {
+            let n = self.store.len();
+            for e in self.entities.resolve(&found) {
+                let eps: Vec<EpisodeId> = self.entities.get(e).unwrap().episodes.iter().copied().filter(live).collect();
+                let w = entity_weight * idf(n, eps.len());
+                for ep in eps { *score.entry(id_key(ep)).or_default() += w; }
+            }
+        }
+        let mut out: Vec<(EpisodeId, f32)> = score.into_iter().filter(|(_, s)| *s > 0.0)
+            .map(|(k, s)| (EpisodeId { slot: k.0, generation: k.1 }, s)).collect();
+        out.sort_by(|a, b| b.1.total_cmp(&a.1).then((a.0.slot, a.0.generation).cmp(&(b.0.slot, b.0.generation))));
+        out
+    }
+
+    /// The episode's text with its time expressions resolved, if a time
+    /// resolver found any when it was stored; otherwise its text.
+    pub fn note(&self, id: EpisodeId) -> Option<&str> {
+        self.notes.get(&id_key(id)).or_else(|| self.texts.get(&id_key(id))).map(String::as_str)
     }
 
     /// [`recall_about`](Self::recall_about), then keep only what is
@@ -388,7 +490,140 @@ impl<'a> Agent<'a> {
             w(self.dir.join("kv").join(format!("tok-{}-{}.bin", k.0, k.1)), bincode::serialize(t).map_err(|e| e.to_string())?)?;
         }
         w(self.dir.join("entities.json"), serde_json::to_vec(&self.entities).map_err(|e| e.to_string())?)?;
+        let notes: Vec<(&(u32, u32), &String)> = self.notes.iter().collect();
+        w(self.dir.join("notes.json"), serde_json::to_vec(&notes).map_err(|e| e.to_string())?)?;
+        w(self.dir.join("topics.json"), serde_json::to_vec(&self.topic_index).map_err(|e| e.to_string())?)?;
         w(self.dir.join("session"), self.session.to_string().into_bytes())?;
         w(self.dir.join("manifest.json"), serde_json::to_vec_pretty(&Self::manifest(self.lm, &self.cfg)).map_err(|e| e.to_string())?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use modgrad_memory::entity::UpdateJudge;
+    use modgrad_memory::episode::Stamp;
+
+    use super::*;
+    use crate::lm::LmInputs;
+    use crate::mentions::LexicalMentions;
+    use crate::moments::Moment;
+
+    /// A model-free stand-in: one token per word, each word a fixed
+    /// pseudo-random vector, except that words in one group share it (so
+    /// similarity has something to find).
+    struct Toy { vocab: RefCell<Vec<String>> }
+
+    const D: usize = 32;
+    const GROUPS: &[&[&str]] = &[&["bike", "bicycle"], &["blue", "crimson", "red"]];
+
+    impl Toy {
+        fn new() -> Self { Toy { vocab: RefCell::new(Vec::new()) } }
+        fn vec_of(&self, t: u32) -> Vec<f32> {
+            let w = self.vocab.borrow()[t as usize].clone();
+            let seed = GROUPS.iter().position(|g| g.contains(&w.as_str())).map(|g| 1_000_000 + g as u64)
+                .unwrap_or_else(|| w.bytes().fold(1469598103934665603u64, |h, b| (h ^ b as u64).wrapping_mul(1099511628211)));
+            let mut x = seed | 1;
+            (0..D).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x % 2001) as f32 / 1000.0 - 1.0 }).collect()
+        }
+    }
+
+    impl MemoryModel for Toy {
+        fn name(&self) -> &str { "toy" }
+        fn model_dim(&self) -> usize { D }
+        fn num_layers(&self) -> usize { 2 }
+        fn encode(&self, text: &str) -> Vec<u32> {
+            let mut v = self.vocab.borrow_mut();
+            text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| {
+                let w = w.to_lowercase();
+                v.iter().position(|x| *x == w).unwrap_or_else(|| { v.push(w); v.len() - 1 }) as u32
+            }).collect()
+        }
+        fn decode(&self, toks: &[u32]) -> String { toks.iter().map(|t| self.vocab.borrow()[*t as usize].clone()).collect::<Vec<_>>().join(" ") }
+        fn pooled_hidden(&self, toks: &[u32], layer: usize) -> Vec<f32> {
+            let h = self.token_hidden(toks, layer);
+            let mut m = vec![0.0; D];
+            for r in h.chunks(D) { for (a, b) in m.iter_mut().zip(r) { *a += b / toks.len() as f32; } }
+            m
+        }
+        fn token_hidden(&self, toks: &[u32], _layer: usize) -> Vec<f32> { toks.iter().flat_map(|t| self.vec_of(*t)).collect() }
+        fn capture_kv(&self, _toks: &[u32], _layers: &[NopeLayer]) -> Vec<LayerKv> { Vec::new() }
+        fn capture_moments(&self, _layer: usize, _header: &str, _turns: &[String]) -> Vec<Moment> { unimplemented!() }
+        fn score(&self, _prompt: &[u32], _c: &[Vec<u32>], _inputs: &LmInputs) -> Vec<f32> { unimplemented!() }
+        fn generate(&self, _prompt: &[u32], _inputs: &LmInputs, _max_new: usize, _stop: &[u32]) -> String { unimplemented!() }
+    }
+
+    fn cfg() -> AgentConfig {
+        AgentConfig { key_layer: 0, kv_layers: Vec::new(), calibration: vec!["an unrelated calibration sentence".into(), "another one here".into()], capacity: 64 }
+    }
+
+    fn agent<'a>(lm: &'a Toy, name: &str) -> Agent<'a> {
+        let dir = std::env::temp_dir().join(format!("modgrad-agent-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Agent::open(&dir, lm, cfg()).unwrap()
+    }
+
+    /// Records every pair it is asked about; never says yes.
+    struct Recorder<'r>(&'r RefCell<Vec<(String, String)>>);
+    impl UpdateJudge for Recorder<'_> {
+        fn updates(&self, older: &str, newer: &str) -> bool { self.0.borrow_mut().push((older.into(), newer.into())); false }
+    }
+
+    #[test]
+    fn bounded_judge_sees_only_the_most_similar_earlier_episodes() {
+        let earlier = ["Ann's cat is fluffy.", "Ann's bike is blue.", "Ann's job is dull."];
+        let new = "Ann's bicycle is crimson.";
+        for (bound, want) in [(None, 3usize), (Some(1), 1), (Some(5), 3)] {
+            let lm = Toy::new();
+            let calls = RefCell::new(Vec::new());
+            let mut a = agent(&lm, &format!("judge-{want}-{bound:?}")).with_mentions(Box::new(LexicalMentions)).with_judge(Box::new(Recorder(&calls)));
+            if let Some(k) = bound { a = a.with_judge_bound(k); }
+            for t in earlier { a.observe(t); }
+            calls.borrow_mut().clear();
+            a.observe(new);
+            let got = calls.borrow();
+            assert_eq!(got.len(), want, "bound {bound:?}: {got:?}");
+            if want == 1 { assert_eq!(got[0].0, "Ann's bike is blue."); }
+        }
+    }
+
+    #[test]
+    fn time_notes_keep_the_text_and_persist() {
+        let lm = Toy::new();
+        let mut a = agent(&lm, "time").with_time(Box::new(crate::time::RuleTimeResolver));
+        // 8 May 2023.
+        let x = a.observe_at("Mara: I went to a choir rehearsal yesterday.", Stamp { time: 19485, place: String::new() });
+        let y = a.observe_at("Theo: That's lovely.", Stamp { time: 19485, place: String::new() });
+        let z = a.observe("No stamp, so yesterday stays as said.");
+        assert_eq!(a.text(x), Some("Mara: I went to a choir rehearsal yesterday."));
+        assert_eq!(a.note(x), Some("Mara: I went to a choir rehearsal yesterday (7 May 2023)."));
+        assert_eq!(a.note(y), a.text(y));
+        assert_eq!(a.note(z), a.text(z));
+        a.save().unwrap();
+        let dir = a.dir.clone();
+        drop(a);
+        let b = Agent::open(&dir, &lm, cfg()).unwrap();
+        assert_eq!(b.note(x), Some("Mara: I went to a choir rehearsal yesterday (7 May 2023)."));
+    }
+
+    #[test]
+    fn topics_rank_what_happened_and_names_only_weigh() {
+        let lm = Toy::new();
+        let mut a = agent(&lm, "topic").with_mentions(Box::new(LexicalMentions)).with_topics(Box::new(crate::topics::ContentWords));
+        let texts = ["Mara: I went to a choir rehearsal today.", "Theo: I sketched a lighthouse.", "Mara: My sketching class was fun.",
+            "Theo: The kids loved the aquarium.", "Mara: Lovely.", "Theo: Mara, see you soon."];
+        let ids: Vec<EpisodeId> = texts.iter().map(|t| a.observe(t)).collect();
+        // The speaker's name is not a key: only what happened is.
+        assert_eq!(a.topic_index.keys(ids[0]).unwrap(), ["went", "choir", "rehearsal", "today"]);
+        let topic = a.recall_topic_scored("When did Theo sketch a lighthouse?", 0.0);
+        assert_eq!(topic[0].0, ids[1]);
+        assert!(topic.iter().all(|(e, _)| *e == ids[1] || *e == ids[2]), "{topic:?}");
+        // With the entity weight Theo's other turns join, below the topic
+        // match; Mara's sketching turn stays (a filter would drop it).
+        let weighted = a.recall_topic_scored("When did Theo sketch a lighthouse?", 1.0);
+        assert_eq!(weighted[0].0, ids[1]);
+        assert!(weighted.iter().any(|(e, _)| *e == ids[2]) && weighted.iter().any(|(e, _)| *e == ids[3]), "{weighted:?}");
+        assert!(agent(&lm, "topic-none").recall_topic_scored("lighthouse", 1.0).is_empty());
     }
 }
