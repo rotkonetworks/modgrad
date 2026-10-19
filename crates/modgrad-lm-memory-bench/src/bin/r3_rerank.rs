@@ -45,6 +45,22 @@
 //!   unread. The judge now runs `JUDGE_SHOTS` once and continues each
 //!   candidate from its K/V cache (`FrozenLm::next_logprobs_cached`; the
 //!   shots and the candidate are tokenized separately). Design unchanged.
+//!
+//! RESULT (2026-10-19, 4.2 h on GPU; 1443 questions load, BM25 matches R1):
+//! all three bars YES. Coverage@10 (multi-hop / temporal / single-hop |
+//! all), subset of 400: BM25 5.3 / 56.7 / 58.1 | 47.8; BM25@30 (ceiling)
+//! 56.8; RERANK 7.9 / 62.2 / 68.8 | 55.8 (+8.0, YES; 98% of its ceiling);
+//! HOP 52.0; RERANK+HOP 10.5 / 64.4 / 70.9 | 58.0 (above the ceiling: the
+//! follow-up reaches past BM25's top 30). All 1443: BM25 49.0, HOP 53.2;
+//! multi-hop evidence recall@10 BM25 21.0 → HOP 26.9 (+5.9, YES; coverage
+//! 7.1 → 10.3). Token F1 (subset): BM25-10 22.9, RERANK-10 25.3, HOP-10
+//! 22.6, RERANK+HOP-10 26.0 (YES by 0.1; paired differences vs BM25: +2.4
+//! ± 1.1, −0.3 ± 0.9, +3.1 ± 1.1 s.e.). Wrong predictions: HOP was to
+//! restate the question and lose BM25's ranks 6–10 (≈ 45); it gained 4.2
+//! coverage overall and on every category. RERANK+HOP was to trail RERANK;
+//! it leads by 2.2. RERANK coverage was as predicted (55.8 vs ≈ 54), F1
+//! slightly under (25.3 vs ≈ 26). Retrieval gains turn into reading gains
+//! at about a third the rate: +10 coverage → +3 F1, oracle still 44.
 
 use std::io::Write as _;
 

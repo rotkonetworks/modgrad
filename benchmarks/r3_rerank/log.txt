@@ -1,0 +1,71 @@
+hf_llama: safetensors → bf16 (streamed) in 1.9s
+  judge 30 candidates: 13.8s
+  What did Caroline see at the council meeting for adoption? (gold "many people wanting to create loving homes for children in need") follow-up "Caroline adoption council meeting" / "Caroline council meeting for adoption"
+    [BM25-10] "Caroline saw an inspiring and emotional experience at the council meeting for adoption, with many people wanting to create loving homes for children"
+    [RERANK-10] "Caroline saw that many people wanted to create loving homes for children in need, which made her even more determined to adopt."
+    [HOP-10] "Caroline saw that many people wanted to create loving homes for children in need. The experience was inspiring and emotional for her."
+    [RERANK+HOP-10] "Caroline saw that many people wanted to create loving homes for children in need. The meeting was inspiring and emotional. She felt"
+conversation 0: 419 turns, 139 questions (1577s, total 1577s)
+  judge 30 candidates: 13.2s
+  Why did Gina decide to start her own clothing store? (gold "She always loved fashion trends and finding unique pieces and she lost her job so decided it was time to start her own business.") follow-up "Gina lost job" / "Gina lost job"
+    [BM25-10] "Gina decided to start her own clothing store because she lost her job and wanted to be her own boss and do something she"
+    [RERANK-10] "Gina decided to start her own clothing store because she lost her job and wanted to take control of her own destiny and do"
+    [HOP-10] "Gina decided to start her own clothing store because she lost her job at Door Dash and wanted to be her own boss and"
+    [RERANK+HOP-10] "Gina decided to start her own clothing store because she lost her job at Door Dash and wanted to take control of her own"
+conversation 1: 369 turns, 81 questions (1625s, total 3202s)
+  judge 30 candidates: 11.9s
+  What are the names of John's children? (gold "Kyle, Sara") follow-up "John children names" / "John children names"
+    [BM25-10] "The question does not provide any information about the names of John's children. Therefore, the answer is: There is not"
+    [RERANK-10] "The problem does not provide any information about the names of John's children. Therefore, the answer is: The problem does"
+    [HOP-10] "The question is not answerable based on the information provided in the text. There is no mention of John having children in"
+    [RERANK+HOP-10] "The question is unanswerable because the text does not mention any children's names. The text only mentions John's family"
+conversation 2: 663 turns, 144 questions (1615s, total 4817s)
+  judge 30 candidates: 12.1s
+  What kind of frosting did Joanna use on the cake she made recently in May 2022? (gold "coconut cream") follow-up "dairy-free frosting recipe" / "dairy-free frosting recipe"
+    [BM25-10] "white"
+    [RERANK-10] "The passage does not mention the type of frosting Joanna used on the cake she made recently in May 2022. It"
+    [HOP-10] "Joanna used coconut cream frosting on the cake she made recently in May 2022."
+    [RERANK+HOP-10] "Joanna used dairy-free vanilla with strawberry filling and coconut cream frosting on the cake she made recently in May 2022."
+conversation 3: 629 turns, 188 questions (1437s, total 6254s)
+  judge 30 candidates: 12.0s
+  How was John's experience in New York City? (gold "Amazing") follow-up "John New York City experience" / "John New York City experience"
+    [BM25-10] "John's experience in New York City was awesome. He enjoyed exploring the city and trying all the restaurants. He also shared"
+    [RERANK-10] "John had trouble figuring out the subway at first but then it was easy after someone helped explain it. He also had the"
+    [HOP-10] "John loved the energy, diversity, and awesome food of New York City. He tried local seafood and enjoyed the support from"
+    [RERANK+HOP-10] "John's experience in New York City was awesome. He tried local seafood and enjoyed the support from the fans at games."
+conversation 4: 680 turns, 164 questions (1540s, total 7794s)
+  judge 30 candidates: 13.6s
+  When did Audrey adopt Pixie? (gold "around April 2, 2023") follow-up "Audrey Pixie adoption" / "Audrey Pixie adoption date"
+    [BM25-10] "On 2 April 2023, Audrey mentioned that Pixie is so cute and that she's been keeping them busy"
+    [RERANK-10] "On 2 April 2023"
+    [HOP-10] "On 2 April 2023"
+    [RERANK+HOP-10] "On 2 April 2023"
+conversation 5: 675 turns, 116 questions (1803s, total 9598s)
+  judge 30 candidates: 17.9s
+  What kind of assignment was giving John a hard time at work? (gold "Coding assignment") follow-up "John coding assignment" / "John project assignment"
+    [BM25-10] "John was working on a difficult coding assignment. He was frustrated because he was stuck on it and not making progress."
+    [RERANK-10] "A difficult assignment that involves coding"
+    [HOP-10] "John was working on a difficult coding assignment for his project. He mentioned that it was challenging and frustrating because he was stuck"
+    [RERANK+HOP-10] "John was working on a website for a local small business. It was his first professional project outside of class. The assignment"
+conversation 6: 689 turns, 137 questions (1646s, total 11244s)
+  judge 30 candidates: 14.8s
+  Have Deborah and Jolene been to Rio de Janeiro? (gold "yes") follow-up "Deborah Rio de Janeiro" / "Deborah been to Rio de Janeiro"
+    [BM25-10] "Yes, they both have been to Rio de Janeiro. Deborah shared a photo from her trip there, and Jolene"
+    [RERANK-10] "Yes, they both have been to Rio de Janeiro. Deborah shared a photo from her trip there, and Jolene"
+    [HOP-10] "Yes, they have. Deborah was there three years ago and Jolene was there recently."
+    [RERANK+HOP-10] "Yes"
+conversation 7: 681 turns, 181 questions (1530s, total 12773s)
+  judge 30 candidates: 9.5s
+  How did Evan start his transformation journey two years ago? (gold "Changed his diet and started walking regularly") follow-up "Evan transformation journey" / "Evan weight lifting"
+    [BM25-10] "Evan started his transformation journey two years ago by committing to a long-term healthy lifestyle change. He has been working on it"
+    [RERANK-10] "Evan started his transformation journey two years ago by struggling with his health and deciding to make lifestyle changes, including exercising regularly and"
+    [HOP-10] "Evan started his transformation journey two years ago by lifting weights. He mentioned that it was a struggle at first, but he"
+    [RERANK+HOP-10] "Evan started lifting weights one year ago and it was a journey. It was a struggle at first, but he's seeing"
+conversation 8: 509 turns, 143 questions (1228s, total 14002s)
+  judge 30 candidates: 8.6s
+  What event did Calvin attend in Boston? (gold "Fancy gala") follow-up "Calvin attended event Boston" / "Calvin Boston event"
+    [BM25-10] "Calvin attended a networking event to meet more artists in Boston."
+    [RERANK-10] "Calvin attended a networking event in Boston."
+    [HOP-10] "Calvin attended a rock concert in Boston. The photo shared by Dave shows a stage with a crowd of people watching a band"
+    [RERANK+HOP-10] "Calvin attended a networking event to meet more artists in Boston."
+conversation 9: 568 turns, 150 questions (1254s, total 15256s)
