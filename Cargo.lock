@@ -4832,7 +4832,9 @@ name = "modgrad-lm-memory-bench"
 version = "0.1.0"
 dependencies = [
  "bincode",
+ "modgrad-autograd",
  "modgrad-compute",
+ "modgrad-ctm",
  "modgrad-io",
  "modgrad-lm-memory",
  "modgrad-memory",
