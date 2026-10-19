@@ -282,9 +282,22 @@ impl<'a> Agent<'a> {
     /// inside; late interaction over everything if it names no one known
     /// (R1's INDEX→LATE). Best first.
     pub fn recall_ranked(&self, query: &str, k: usize) -> Vec<EpisodeId> {
+        self.recall_relevant(query, k, &recall::AdmitAll)
+    }
+
+    /// [`recall_ranked`](Self::recall_ranked) with scores, keeping only what
+    /// `gate` finds relevant (it sees every stored episode's score too). An
+    /// empty result means nothing should reach the model (D5).
+    pub fn recall_relevant_scored(&self, query: &str, k: usize, gate: &dyn recall::Relevance) -> Vec<(EpisodeId, f32)> {
         let late = self.recall_late_scored(query, usize::MAX);
+        let store: Vec<f32> = late.iter().map(|(_, s)| *s).collect();
         let cands: Vec<EpisodeId> = self.resolve(query).into_iter().map(|c| c.id).collect();
-        late.into_iter().map(|(e, _)| e).filter(|e| cands.is_empty() || cands.contains(e)).take(k).collect()
+        let ranked: Vec<(EpisodeId, f32)> = late.into_iter().filter(|(e, _)| cands.is_empty() || cands.contains(e)).collect();
+        gate.admit(ranked, &store).into_iter().take(k).collect()
+    }
+
+    pub fn recall_relevant(&self, query: &str, k: usize, gate: &dyn recall::Relevance) -> Vec<EpisodeId> {
+        self.recall_relevant_scored(query, k, gate).into_iter().map(|(e, _)| e).collect()
     }
 
     /// Candidate episodes about whoever `query` names, oldest first (by

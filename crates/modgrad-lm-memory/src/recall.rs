@@ -78,6 +78,50 @@ impl Narrow for Current {
     }
 }
 
+/// Whether recalled episodes are relevant enough to reach the model (D5,
+/// ctm-lm.md §15): injecting memory perturbs unrelated text, so a read
+/// should only happen when recall found something. Scores are the
+/// retriever's (higher is more alike); `store` is the score of every stored
+/// episode for the same query, for gates relative to the store.
+pub trait Relevance {
+    fn name(&self) -> &'static str;
+    /// Keep the relevant ones of `ranked` (best first), order kept.
+    fn admit(&self, ranked: Vec<(EpisodeId, f32)>, store: &[f32]) -> Vec<(EpisodeId, f32)>;
+}
+
+/// Everything recalled is relevant (no gate).
+pub struct AdmitAll;
+impl Relevance for AdmitAll {
+    fn name(&self) -> &'static str { "admit-all" }
+    fn admit(&self, ranked: Vec<(EpisodeId, f32)>, _: &[f32]) -> Vec<(EpisodeId, f32)> { ranked }
+}
+
+/// Relevant if the score reaches an absolute threshold.
+pub struct MinScore(pub f32);
+impl Relevance for MinScore {
+    fn name(&self) -> &'static str { "min-score" }
+    fn admit(&self, ranked: Vec<(EpisodeId, f32)>, _: &[f32]) -> Vec<(EpisodeId, f32)> {
+        ranked.into_iter().filter(|(_, s)| *s >= self.0).collect()
+    }
+}
+
+/// Relevant if the score stands `z` standard deviations above the mean
+/// score of the whole store for this query (robust to how alike the query
+/// is to everything, e.g. by length or register). Nothing passes a store of
+/// fewer than two episodes or with no spread.
+pub struct AboveStore { pub z: f32 }
+impl Relevance for AboveStore {
+    fn name(&self) -> &'static str { "above-store" }
+    fn admit(&self, ranked: Vec<(EpisodeId, f32)>, store: &[f32]) -> Vec<(EpisodeId, f32)> {
+        if store.len() < 2 { return Vec::new(); }
+        let n = store.len() as f32;
+        let mean = store.iter().sum::<f32>() / n;
+        let sd = (store.iter().map(|s| (s - mean) * (s - mean)).sum::<f32>() / n).sqrt();
+        if sd <= 0.0 { return Vec::new(); }
+        ranked.into_iter().filter(|(_, s)| (s - mean) / sd >= self.z).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +158,30 @@ mod tests {
         assert_eq!(Current.narrow(&q("before?", true), cs.clone(), &ix), vec![cs[0].clone()]);
         // Nothing superseded: a past question keeps everything.
         assert_eq!(Current.narrow(&q("before?", true), cs.clone(), &EntityIndex::new()), cs);
+    }
+
+    fn ranked(xs: &[f32]) -> Vec<(EpisodeId, f32)> {
+        xs.iter().enumerate().map(|(i, s)| (EpisodeId { slot: i as u32, generation: 0 }, *s)).collect()
+    }
+
+    #[test]
+    fn min_score_keeps_what_reaches_the_threshold() {
+        let r = ranked(&[0.8, 0.5, 0.49, 0.1]);
+        assert_eq!(MinScore(0.5).admit(r.clone(), &[]), r[..2].to_vec());
+        assert!(MinScore(0.9).admit(r.clone(), &[]).is_empty());
+        assert_eq!(AdmitAll.admit(r.clone(), &[]), r);
+        assert!(MinScore(0.0).admit(Vec::new(), &[]).is_empty());
+    }
+
+    #[test]
+    fn above_store_is_relative_to_the_store() {
+        // Store mean 0.3, sd ~0.236: z of 0.7 is ~1.7, of 0.5 is ~0.85.
+        let store = [0.7, 0.5, 0.1, 0.1, 0.1];
+        let r = ranked(&store);
+        assert_eq!(AboveStore { z: 1.5 }.admit(r.clone(), &store), r[..1].to_vec());
+        assert_eq!(AboveStore { z: 0.5 }.admit(r.clone(), &store), r[..2].to_vec());
+        // Everything scores alike: nothing stands out.
+        assert!(AboveStore { z: 0.5 }.admit(ranked(&[0.6, 0.6]), &[0.6, 0.6]).is_empty());
+        assert!(AboveStore { z: -9.0 }.admit(ranked(&[0.9]), &[0.9]).is_empty());
     }
 }

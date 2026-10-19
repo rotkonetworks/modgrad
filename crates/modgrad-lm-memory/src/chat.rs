@@ -1,8 +1,9 @@
 //! The memory behind a chat server: [`MemoryChat`] implements
 //! `modgrad_serve::LanguageModel`, so any frontend the server speaks (REST,
 //! the Anthropic Messages API, MCP) talks to a model that remembers. Each
-//! reply recalls for the newest user message ([`Agent::recall_ranked`]),
-//! reaches the model through a [`ReadPath`], and the exchange is then
+//! reply recalls for the newest user message ([`Agent::recall_relevant`]),
+//! what the [`Relevance`] gate admits reaches the model through a
+//! [`ReadPath`] (nothing admitted: no memory at all), and the exchange is then
 //! stored with the environment's stamp and persisted.
 
 use modgrad_memory::episode::Stamp;
@@ -11,6 +12,7 @@ use modgrad_serve::{ChatMessage, Generation, LanguageModel, Role};
 use crate::agent::Agent;
 use crate::model::MemoryModel;
 use crate::read::ReadPath;
+use crate::recall::Relevance;
 
 pub struct MemoryChat<'a> {
     pub agent: Agent<'a>,
@@ -18,6 +20,8 @@ pub struct MemoryChat<'a> {
     pub read: Box<dyn ReadPath + 'a>,
     /// Episodes recalled per reply.
     pub k: usize,
+    /// Which recalled episodes are relevant enough to inject.
+    pub relevance: Box<dyn Relevance + 'a>,
     /// The environment's time and place for what is observed now.
     pub now: Box<dyn Fn() -> Stamp + 'a>,
     /// Messages → prompt text (the model's chat template).
@@ -45,7 +49,7 @@ impl LanguageModel for MemoryChat<'_> {
                 on_delta: &mut dyn FnMut(&str)) -> Result<Generation, String> {
         let query = messages.iter().rev().find(|m| m.role == Role::User).map(|m| m.content.clone()).ok_or("no user message")?;
         let t0 = std::time::Instant::now();
-        let ids = self.agent.recall_ranked(&query, self.k);
+        let ids = self.agent.recall_relevant(&query, self.k, self.relevance.as_ref());
         let inputs = self.read.inputs_for(self.lm, &self.agent.recalled(&ids), &query);
         let prompt_text = if wrap { (self.template)(messages) } else { query.clone() };
         let prompt = self.lm.encode(&prompt_text);
