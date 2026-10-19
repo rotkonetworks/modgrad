@@ -1,0 +1,19 @@
+S1 sequential forgetting, HuggingFaceTB/SmolLM2-360M f32; site: MLP down, blocks 12..20 (960 × 2560); 1 orders × 4 facts; calibration NLL 3.813
+Main (lr 0.1; mean steps per write 10.8; unwritten recall 0.0):
+   n | EARLY | ALL   | DRIFT
+   1 | 100.0 | 100.0 | -0.015
+   2 | 100.0 | 100.0 | -0.069
+   4 | 100.0 | 100.0 | -0.068
+  PARAPHRASE at n = 4: 25.0 | Main: PASS
+Lora (lr 0.3; mean steps per write 9.5; unwritten recall 0.0):
+   n | EARLY | ALL   | DRIFT
+   1 | 100.0 | 100.0 | -0.013
+   2 |  50.0 |  50.0 | -0.138
+   4 |  75.0 |  75.0 | -0.130
+  PARAPHRASE at n = 4: 25.0 | Lora: PASS
+Null (lr 0.1; mean steps per write 17.5; unwritten recall 0.0):
+   n | EARLY | ALL   | DRIFT
+   1 | 100.0 | 100.0 | -0.015
+   2 | 100.0 | 100.0 | -0.053
+   4 | 100.0 | 100.0 | -0.057
+  PARAPHRASE at n = 4: 25.0 | Null: PASS
