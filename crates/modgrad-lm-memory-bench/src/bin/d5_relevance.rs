@@ -46,6 +46,29 @@
 //!   pass; at the selected threshold the off-cue admit rate is ≤ 10% and
 //!   ORACLE recall loses ≤ 1 point. RECALL-arm drift falls with the admit
 //!   rate and with fewer rows.
+//!
+//! RESULT (2026-10-19): THE GATE FIXES DRIFT: NO, and the premise fails.
+//! Late-interaction scores on 3B keys (layer 34) don't separate relevant
+//! from unrelated: off-cue sentences outscore the questions' best episode
+//! (dev top-1 median 0.48 off-cue vs 0.42 on-cue; AUROC 0.29 absolute, 0.58
+//! as z; held-out 0.67 / 0.75). Every threshold that brings DRAW drift under
+//! +0.05 shuts the questions out too: MinScore selected τ 0.6 (dev drift
+//! +0.005, ORACLE recall 0.7 vs 99.7; held-out 9.0 vs 96.9), AboveStore
+//! selected z 2.5 (dev +0.038, recall 50.0; held-out +0.014, 60.4).
+//! Ungated, DRAW reproduces D2 (+0.136 dev; held-out +0.104); the RECALL
+//! arm drifts less (+0.073 dev, +0.090 held-out) but recall-through-MaxSim
+//! reads only 74 / 71 (the 3B keys retrieve poorly, as R1 found for 360M).
+//! Why: the off-cue sentences are full declaratives in the register of the
+//! stores' distractor turns ("The museum has a room full of old maps." vs
+//! "The museum has a new exhibition."), so MaxSim finds near-paraphrases;
+//! questions are short, half function words, and the entity filter
+//! restricts them to one person's turns. Wrong predictions: AUROC (0.95 /
+//! 0.97 predicted), both families passing, ≤ 10% admit, ≤ 1 point recall.
+//! The similarity a retriever ranks by is not a relevance signal; a gate
+//! needs a calibrated one (a cue that asks about something stored —
+//! entities named, a question form — or a learned relevance head), and the
+//! read itself has to be quiet when what it is handed is beside the point
+//! (D6).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
