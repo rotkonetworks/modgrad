@@ -96,6 +96,36 @@
 //! slots steer, 32 let the LM say the value. The gate stayed ≈ 0.12 (short
 //! episodes need little holding). Predictions: 4-way 45 (68.4), open 8
 //! (28.5): both better than predicted.
+//!
+//! PRE-REGISTERED C5 (2026-10-20, before running; every arm C1_SHORT=1
+//! C1_CHAT=1, C4's setup unless named): which kind of "larger" carries C4?
+//! New knobs C1_CORE (core width), C1_TICKS, C1_BANK (CMM bank rows),
+//! C1_STATIC, and C4's evaluation plus LIVE.
+//! - STATIC is pooling without a brain: the pointer queries are learned
+//!   per-slot constants (the query bias, started N(0,1) from seed 0x57A71C)
+//!   over the learned key projection; the correction and the gate are
+//!   constants (their readouts of the CTM's sync state held at 0). Nothing
+//!   the slots hold depends on the CTM.
+//! - LIVE: the same dev episodes lived as the zish feat lives them, each
+//!   "User: …" line answered by the LM through the slots (12 tokens) and
+//!   the line and reply perceived (header lines as is). Live chat (one
+//!   example, 2026-10-20) answered "When does Anna move?" with "When the
+//!   bus comes"; LIVE measures that gap on the benchmark.
+//! - Arms, in queue order: N (m32 seed 1: the noise floor; |N − C4| on
+//!   4-way and open is what a single-seed difference must beat); STATIC
+//!   (m32); M64 (core 512); M128 (core 1024); WIDE (m32, core 1024); T16
+//!   (m32, 16 ticks); BANK (m32, bank 64); LONG (m32, 2000 steps).
+//! - Readings: STATIC within the noise floor of C4 on 4-way and open → the
+//!   slot write carries C4 and the CTM has not earned its place yet (a
+//!   measured negative; its job must be the holding C1 failed at). WIDE,
+//!   T16 or BANK beyond the floor → the recurrent part scales. M64/M128
+//!   beyond the floor and STATIC tracking them → capacity is copying room.
+//! - Not in C5: the LM axis (360M → 3B, same brain) is C6.
+//! - Predictions: N ≈ C4 ± 5; STATIC 4-way ≈ 60, open ≈ 20 (most of C4,
+//!   the pointer does the work); M64 4-way ≈ 75, open ≈ 40; M128 ≈ M64
+//!   (diminishing); WIDE, T16, BANK ≈ C4 (within noise); LONG 4-way ≈ 75,
+//!   open ≈ 35; LIVE well below RIDER in every arm (open ≈ 10: replies
+//!   overwrite what the gate holds).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -120,7 +150,6 @@ use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 const LAYER: usize = 22;
 const LATENT: usize = 27;
 const CHUNK: usize = 32;
-const TICKS: usize = 4;
 
 static CHAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn chat() -> bool { CHAT.load(std::sync::atomic::Ordering::Relaxed) }
@@ -161,6 +190,11 @@ fn main() {
     // question's answer (what the teacher reads), not the whole timeline.
     let short = env("C1_SHORT", 0) == 1;
     let n_slots = env("C1_SLOTS", 8) as usize;
+    // C5 (size): core width, ticks per chunk, CMM bank rows; STATIC control.
+    let core_d = env("C1_CORE", (8 * n_slots).max(128) as i64) as usize;
+    let ticks = env("C1_TICKS", 4) as usize;
+    let bank = env("C1_BANK", 8) as usize;
+    let fixed = env("C1_STATIC", 0) == 1;
     // C3: the chat format ctm_chat speaks — turns as "User: …" lines, cues
     // and questions as "User: …\nAssistant: …"; evaluated in open generation too.
     let chat = env("C1_CHAT", 0) == 1;
@@ -177,12 +211,13 @@ fn main() {
     let brain = BrainConfig {
         d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: n_slots, pairs_per_slot: 16, slot_rank: 16,
         persist: true, gate_bias: gate, pointer, ptr_dim: 32, ptr_temp: temp,
-        core: CtmCoreConfig { d_in: 64, d: (8 * n_slots).max(128), m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
+        core: CtmCoreConfig { d_in: 64, d: core_d, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
     };
-    let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
-    let rcfg = RiderConfig { layer: LAYER, chunk: CHUNK, ticks: TICKS };
+    let mem = CmmConfig { m_l: bank, blocks: 1, heads: 4, ..Default::default() };
+    let rcfg = RiderConfig { layer: LAYER, chunk: CHUNK, ticks };
     let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
-    let out = format!("benchmarks/c1_rider_train/{}{}{}{}seed{seed}", if n_slots != 8 { format!("m{n_slots}_") } else { String::new() }, if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
+    let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + &if steps != 400 { format!("s{steps}_") } else { String::new() };
+    let out = format!("benchmarks/c1_rider_train/{size}{}{}{}{}seed{seed}", if n_slots != 8 { format!("m{n_slots}_") } else { String::new() }, if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
     let _ = std::fs::create_dir_all(&out);
     println!("C1 rider training, {name}; pointer {pointer} (temperature {temp}), gate bias {gate}, {steps} steps, seed {seed}");
 
@@ -199,6 +234,21 @@ fn main() {
     };
     let train: Vec<Timeline> = (0..160).map(training_timeline).collect();
     let n_p = rider.store.data.len();
+    // STATIC: the slots no longer depend on the CTM. Pointer queries are
+    // learned per-slot constants (the query bias, started random), the
+    // correction and the gate are constants (their CTM readouts held at 0):
+    // learned-query pooling with a learned constant hold.
+    let frozen: Vec<std::ops::Range<usize>> = if fixed {
+        let names = ["brain.write.ptr.q.w", "brain.write.out.w", "brain.write.gate.w"];
+        let r: Vec<_> = rider.store.entries.iter().filter(|e| names.contains(&e.name.as_str())).map(|e| e.offset..e.offset + e.rows * e.cols).collect();
+        assert_eq!(r.len(), 3, "STATIC: brain parameter names changed");
+        for x in &r { rider.store.data[x.clone()].fill(0.0); }
+        let qb = rider.store.entries.iter().find(|e| e.name == "brain.write.ptr.q.b").expect("pointer");
+        let mut qr = SimpleRng::new(0x57A71C);
+        for v in &mut rider.store.data[qb.offset..qb.offset + qb.rows * qb.cols] { *v = qr.next_normal(); }
+        r
+    } else { Vec::new() };
+    println!("brain: {n_slots} slots, core {core_d}, {ticks} ticks, bank {bank}{}; {n_p} parameters", if fixed { ", STATIC (no CTM in the write)" } else { "" });
     let (mut m1, mut m2) = (vec![0.0f32; n_p], vec![0.0f32; n_p]);
     let mut rng = SimpleRng::new(0xC1_00 + seed);
     let t0 = Instant::now();
@@ -217,7 +267,7 @@ fn main() {
         for h in &ps {
             let n = h.len() / d;
             let x = tape.constant(Tensor::from_slice(h, n, d));
-            let co = rider.brain.chunk_out(&mut tape, &leaves, &mut st, &x, 1, n, TICKS);
+            let co = rider.brain.chunk_out(&mut tape, &leaves, &mut st, &x, 1, n, ticks);
             if let Some(g) = &co.gate { gsum += tape.vals[g.0].data.iter().sum::<f32>() / tape.vals[g.0].data.len() as f32; }
             if let Some(a) = &co.ptr_att {
                 let att = &tape.vals[a.0].data;
@@ -251,7 +301,8 @@ fn main() {
         }
         lsum += loss / items as f32;
         let grads = tape.backward_seeded(slots, &seed_g);
-        let g = rider.store.collect_grads(&grads, &leaves);
+        let mut g = rider.store.collect_grads(&grads, &leaves);
+        for x in &frozen { g[x.clone()].fill(0.0); }
         let (bc1, bc2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
         adamw_update(&mut rider.store.data, &g, &mut m1, &mut m2, 1e-3, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
         if step % 25 == 0 || step + 1 == steps {
@@ -278,11 +329,23 @@ fn main() {
     } else {
         vec![perceive(sessions(t).into_iter().map(|x| x.1).collect())]
     }).collect();
+    // C5 LIVE (short only): the episode lived as the zish feat lives it —
+    // each "User: …" line answered by the LM through the slots (12 tokens),
+    // then the line and the reply perceived; header lines perceived as is.
+    let live = short && chat && env("C1_LIVE", 1) == 1;
+    let live_slots: Vec<Vec<Vec<f32>>> = if live { dev.iter().map(|t| t.questions.iter().map(|q| {
+        rider.reset();
+        for l in lived(t, &q.resolved).lines() {
+            if l.starts_with("User:") { rider.respond(&format!("{l}\nAssistant:"), 12, "\nUser:"); } else { rider.perceive(&lm.encode(&format!("{l}\n"))); }
+        }
+        rider.slots().to_vec()
+    }).collect()).collect() } else { Vec::new() };
     let slots_for = |wi: usize, qi: usize| -> &Vec<f32> { if short { &dev_slots[wi][qi] } else { &dev_slots[wi][0] } };
     let inp = |rows: &[f32]| LmInputs { kv_prefix: Some(Arc::new(read.prepare(rows))), ..Default::default() };
     let nk = KINDS.len();
     let (mut r_rider, mut r_shuf, mut r_none, mut n) = (vec![0usize; nk], vec![0usize; nk], vec![0usize; nk], vec![0usize; nk]);
     let (mut g_rider, mut g_shuf, mut g_none) = (vec![0usize; nk], vec![0usize; nk], vec![0usize; nk]);
+    let (mut r_live, mut g_live) = (vec![0usize; nk], vec![0usize; nk]);
     for (wi, t) in dev.iter().enumerate() {
         for (qi, q) in t.questions.iter().enumerate() {
             let k = KINDS.iter().position(|x| *x == q.kind).unwrap();
@@ -301,6 +364,10 @@ fn main() {
                 g_none[k] += said(&LmInputs::default()) as usize;
                 g_rider[k] += said(&inp(slots_for(wi, qi))) as usize;
                 g_shuf[k] += said(&inp(slots_for(wj, qi.min(dev[wj].questions.len() - 1)))) as usize;
+                if live {
+                    r_live[k] += ok(&lm.score(&prompt, &conts, &inp(&live_slots[wi][qi]))) as usize;
+                    g_live[k] += said(&inp(&live_slots[wi][qi])) as usize;
+                }
             }
             n[k] += 1;
         }
@@ -311,11 +378,13 @@ fn main() {
     println!("{:7} | {}", "NONE", row(&r_none));
     println!("{:7} | {}", "RIDER", row(&r_rider));
     println!("{:7} | {}", "SHUF", row(&r_shuf));
+    if live { println!("{:7} | {}", "LIVE", row(&r_live)); }
     if chat {
         println!("open generation (gold in the first 12 tokens):");
         println!("{:7} | {}", "NONE", row(&g_none));
         println!("{:7} | {}", "RIDER", row(&g_rider));
         println!("{:7} | {}", "SHUF", row(&g_shuf));
+        if live { println!("{:7} | {}", "LIVE", row(&g_live)); }
     }
     let all = |r: &[usize]| 100.0 * r.iter().sum::<usize>() as f32 / n.iter().sum::<usize>() as f32;
     let win = all(&r_rider) - all(&r_shuf) >= 5.0 && (!short || all(&r_rider) - all(&r_none) >= 10.0);
