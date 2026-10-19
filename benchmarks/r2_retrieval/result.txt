@@ -1,0 +1,17 @@
+R2 LoCoMo retrieval: BM25, MaxSim keys of SmolLM2-360M and SmolLM3-3B, fusion, next-turn expansion; reader SmolLM3-3B
+coverage (all evidence in top-k), multi-hop / temporal / single-hop / all:
+  BM25       @10    7.1  57.8  59.7 |  49.0
+  BM25       @25   12.4  65.0  69.2 |  57.2
+  LATE-360M  @10    6.0  56.9  50.7 |  43.3
+  LATE-360M  @25   10.3  65.3  59.8 |  51.4
+  LATE-3B    @10    9.2  65.0  54.5 |  48.0
+  LATE-3B    @25   13.1  72.2  66.1 |  57.1
+  RRF        @10   10.3  66.2  64.6 |  54.3
+  RRF        @25   15.6  76.2  74.7 |  63.5
+  RRF+NEXT   @10    6.7  63.4  72.3 |  57.5
+  RRF+NEXT   @25   14.5  71.9  81.3 |  66.2
+token F1 (40 questions per conversation), multi-hop / temporal / single-hop / all:
+  BM25-10       14.9  18.8  27.1 |  22.9
+  RRF-10        15.5  19.0  27.4 |  23.3
+  RRF+NEXT-10   17.3  20.7  31.6 |  26.4
+best fusion @10 57.5 vs BM25 @10 49.0 → FUSION BEATS KEYWORDS: YES
