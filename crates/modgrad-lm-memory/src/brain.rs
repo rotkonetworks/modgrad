@@ -52,6 +52,15 @@ pub struct BrainConfig {
     pub persist: bool,
     #[serde(default)]
     pub gate_bias: f32,
+    /// Pointer write: each slot is a softmax blend of this chunk's percept
+    /// rows (the LM's own states), chosen by a query from the slot's sync
+    /// group, plus the learned write as a correction (zero at init). At
+    /// init the slots are already states the LM can read. `ptr_dim` is the
+    /// query/key width. Off: slots are the learned write alone.
+    #[serde(default)]
+    pub pointer: bool,
+    #[serde(default)]
+    pub ptr_dim: usize,
     /// The thinking block. `core.d_in` is the perceive output width;
     /// `core.d` must be divisible by `slots`. Its own sync readout
     /// (`n_sync`, `out_dims`) is unused here: keep them minimal.
@@ -86,6 +95,8 @@ pub struct ChunkOut<V> {
     pub new: V,
     /// The persistence gate, `[batch, M]` (`persist` only).
     pub gate: Option<V>,
+    /// Pointer attention over the chunk's rows, `[batch·M, c]` (`pointer` only).
+    pub ptr_att: Option<V>,
 }
 
 pub struct Brain<M: WorkingMemory> {
@@ -104,6 +115,9 @@ pub struct Brain<M: WorkingMemory> {
     /// Persistent-slot gate (`persist`): per-slot readout of the slot's
     /// normalised sync group, `[M × pairs_per_slot]` and `[1 × M]`.
     gate: Option<(P, P)>,
+    /// Pointer write (`pointer`): per-slot query `[M·ptr_dim × pairs]`,
+    /// `[1 × M·ptr_dim]`, and the percept key projection `[ptr_dim × d_lm]`.
+    ptr: Option<(P, P, P)>,
 }
 
 /// The state carried from chunk to chunk: the block's state and, with
@@ -151,9 +165,15 @@ impl<M: WorkingMemory> Brain<M> {
             store.add("brain.write.gate.w", m, pp, Init::Normal(0.1 / (pp as f32).sqrt()), rng),
             store.add("brain.write.gate.b", 1, m, Init::Const(cfg.gate_bias), rng),
         ));
+        let ptr = cfg.pointer.then(|| {
+            let dp = cfg.ptr_dim.max(1);
+            (store.add("brain.write.ptr.q.w", m * dp, pp, Init::Normal(1.0 / (pp as f32).sqrt()), rng),
+             store.add("brain.write.ptr.q.b", 1, m * dp, Init::Zeros, rng),
+             store.add("brain.write.ptr.k", dp, dl, Init::Normal(s), rng))
+        });
         let ctm = Ctm::<M>::build(cfg.core.clone(), mem_cfg, store, rng);
         Brain { cfg, ctm, kv_ln_g, kv_ln_b, wk, wv, wq, bq, wo, bo, q_ln_g, q_ln_b, act_decay, act_l, act_r,
-            w_decay, w_l, w_r, w_ln_g, w_ln_b, rd_w, rd_b, out_w, out_b, gate }
+            w_decay, w_l, w_r, w_ln_g, w_ln_b, rd_w, rd_b, out_w, out_b, gate, ptr }
     }
 
     /// Fresh state for `batch` documents.
@@ -205,8 +225,23 @@ impl<M: WorkingMemory> Brain<M> {
         let s = o.reshape(&s, batch, m * pp);
         let r = o.grouped_linear(&s, &p[self.rd_w.0], &p[self.rd_b.0], m, pp, rk);
         let r = o.reshape(&r, batch * m, rk);
-        let new = o.linear(&r, &p[self.out_w.0], Some(&p[self.out_b.0]));
-        let Some((gw, gb)) = self.gate else { return ChunkOut { slots: new.clone(), new, gate: None } };
+        let mut new = o.linear(&r, &p[self.out_w.0], Some(&p[self.out_b.0]));
+        let mut ptr_att = None;
+        if let Some((qw, qb, kw)) = self.ptr {
+            // Each slot's query (from its own sync group) over this chunk's
+            // rows; the slot is the attention-weighted blend of the raw rows.
+            let dp = self.cfg.ptr_dim.max(1);
+            let q = o.grouped_linear(&s, &p[qw.0], &p[qb.0], m, pp, dp);
+            let q = o.reshape(&q, batch * m, dp);
+            let kp = o.linear(&tok, &p[kw.0], None);
+            let sc = o.bmm(&q, &kp, batch, m, dp, c, true);
+            let sc = o.scalar_mul(&sc, 1.0 / (dp as f32).sqrt());
+            let att = o.softmax_rows(&sc);
+            let blend = o.bmm(&att, percept, batch, m, c, self.cfg.d_lm, false);
+            ptr_att = Some(att);
+            new = o.add(&blend, &new);
+        }
+        let Some((gw, gb)) = self.gate else { return ChunkOut { slots: new.clone(), new, gate: None, ptr_att } };
         // slots = prev + g ⊙ (new − prev); g [batch·M, 1] broadcast over d_lm
         // by a product with a constant ones row.
         let g = o.grouped_linear(&s, &p[gw.0], &p[gb.0], m, pp, 1);
@@ -220,7 +255,7 @@ impl<M: WorkingMemory> Brain<M> {
         let gd = o.mul(&g, &dn);
         let out = o.add(&prev, &gd);
         st.slots = Some(out.clone());
-        ChunkOut { slots: out, new, gate: Some(gate) }
+        ChunkOut { slots: out, new, gate: Some(gate), ptr_att }
     }
 
     /// Move a state off its backend (`f = to_tensor`) and back
@@ -249,13 +284,17 @@ pub(crate) mod tests {
     use modgrad_autograd::{Eager, Tape};
     use modgrad_ctm::cmm::{CmmConfig, CmmMemory, NoMemory};
 
+    pub(crate) fn small_cfg_pointer(d_lm: usize) -> BrainConfig {
+        BrainConfig { pointer: true, ptr_dim: 3, ..small_cfg_persist(d_lm) }
+    }
+
     pub(crate) fn small_cfg_persist(d_lm: usize) -> BrainConfig {
         BrainConfig { persist: true, gate_bias: -2.0, ..small_cfg(d_lm) }
     }
 
     pub(crate) fn small_cfg(d_lm: usize) -> BrainConfig {
         BrainConfig {
-            d_lm, heads: 2, d_head: 3, n_action: 6, slots: 2, pairs_per_slot: 4, slot_rank: 3, persist: false, gate_bias: 0.0,
+            d_lm, heads: 2, d_head: 3, n_action: 6, slots: 2, pairs_per_slot: 4, slot_rank: 3, persist: false, gate_bias: 0.0, pointer: false, ptr_dim: 0,
             core: CtmCoreConfig { d_in: 5, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 2, out_dims: 1 },
         }
     }
@@ -337,6 +376,30 @@ pub(crate) mod tests {
         }
     }
 
+    /// Pointer write at init: each slot is a convex blend of the chunk's
+    /// rows (the learned correction is zero), so every slot coordinate lies
+    /// between that coordinate's min and max over the rows.
+    #[test]
+    fn pointer_slots_start_as_blends_of_rows() {
+        let mut rng = SimpleRng::new(4);
+        let mut store = ParamStore::new();
+        let cfg = BrainConfig { persist: false, ..small_cfg_pointer(6) };
+        let b: Brain<NoMemory> = Brain::build(cfg, &(), &mut store, &mut rng);
+        let mut e = Eager;
+        let p = store.lift(&mut e);
+        let mut st = b.init(&mut e, &p, 2);
+        let (c, d) = (5, 6);
+        let raw = percept(2, c, d, 7);
+        let x = e.constant(Tensor::from_slice(&raw, 2 * c, d));
+        let s = b.chunk(&mut e, &p, &mut st, &x, 2, c, 3);
+        for bi in 0..2 { for m in 0..2 { for j in 0..d {
+            let col: Vec<f32> = (0..c).map(|r| raw[(bi * c + r) * d + j]).collect();
+            let (lo, hi) = col.iter().fold((f32::MAX, f32::MIN), |(a, z), &v| (a.min(v), z.max(v)));
+            let v = s.data[(bi * 2 + m) * d + j];
+            assert!(v >= lo - 1e-5 && v <= hi + 1e-5, "slot outside the rows' hull: {v} not in [{lo}, {hi}]");
+        } } }
+    }
+
     /// Zero-initialised write: every slot is exactly zero at init.
     #[test]
     fn slots_start_at_zero() {
@@ -360,7 +423,7 @@ pub(crate) mod tests {
     #[test]
     fn gradients_match_finite_differences() {
         fn check<M: WorkingMemory>(mem_cfg: &M::Config) {
-          for cfg in [small_cfg(6), small_cfg_persist(6)] {
+          for cfg in [small_cfg(6), small_cfg_persist(6), small_cfg_pointer(6)] {
             let (batch, c, dl) = (2, 4, 6);
             let mut rng = SimpleRng::new(3);
             let mut store = ParamStore::new();
