@@ -148,7 +148,7 @@ fn main() {
     let sites: Vec<(usize, Proj)> = BLOCKS.map(|b| (b, Proj::Down)).collect();
     let dff = Proj::Down.dims(&model.blocks[BLOCKS.start]).1;
     let enc = EncoderId { model: name.into(), layer: 0, precision: Precision::F32, version: 1 };
-    let s = S1 { slow: SlowWeights { model }, tok, enc, sites };
+    let s = S1 { slow: SlowWeights::new(model), tok, enc, sites };
     for r in &RELS { let f: Vec<u32> = r.values.iter().map(|v| s.encode(&format!(" {v}"))[0]).collect(); for (i, a) in f.iter().enumerate() { assert!(!f[..i].contains(a), "shared first token in {:?}", r.values); } }
     let nll0 = s.calib_nll(None);
     println!("S1 sequential forgetting, {name} f32; site: MLP down, blocks {BLOCKS:?} ({d} × {dff}); {orders} orders × {nfacts} facts; calibration NLL {nll0:.3}");

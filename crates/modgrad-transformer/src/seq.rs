@@ -476,6 +476,23 @@ impl TransformerBlock {
         capture: Option<&mut KvCapture>,
         save: Option<&mut BlockSaved>,
     ) {
+        self.forward_seq_mem_overlaid(h, segs, rope, lambdas, mem, capture, None, save)
+    }
+
+    /// [`Self::forward_seq_mem`] with this block's entries of `ov` added to
+    /// its weights.
+    #[allow(clippy::too_many_arguments)]
+    pub fn forward_seq_mem_overlaid(
+        &self,
+        h: &mut [f32],
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+        mem: Option<MemKv<'_>>,
+        capture: Option<&mut KvCapture>,
+        ov: Option<&WeightOverlay>,
+        save: Option<&mut BlockSaved>,
+    ) {
         if let Some(m) = &mem {
             assert!(!self.attn.use_rope, "memory K/V injected into a RoPE layer (layer {}): \
                 stored keys carry no position; use a NoPE layer", self.layer_idx.get());
@@ -485,7 +502,7 @@ impl TransformerBlock {
             assert_eq!(m.values.len(), m.n * kvd, "MemKv values shape");
         }
         let m = match mem { Some(m) => Mem::Kv(m), None => Mem::None };
-        self.forward_impl(h, segs, rope, lambdas, m, capture, save, None)
+        self.forward_impl(h, segs, rope, lambdas, m, capture, save, ov)
     }
 
     /// [`Self::forward_seq`] with a memory prefix ([`MemPrefix`]). `save`
@@ -499,11 +516,28 @@ impl TransformerBlock {
         mem: MemPrefix<'_>,
         save: Option<&mut BlockSaved>,
     ) {
+        self.forward_seq_prefix_overlaid(h, segs, rope, lambdas, mem, None, save)
+    }
+
+    /// [`Self::forward_seq_prefix`] with this block's entries of `ov` added
+    /// to its weights.
+    #[allow(clippy::too_many_arguments)]
+    pub fn forward_seq_prefix_overlaid(
+        &self,
+        h: &mut [f32],
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+        mem: MemPrefix<'_>,
+        ov: Option<&WeightOverlay>,
+        save: Option<&mut BlockSaved>,
+    ) {
+        assert!(ov.is_none() || save.is_none(), "an overlaid memory-prefix forward has no backward");
         let kvd = self.attn.head_dims().1 * self.attn.head_dims().2;
         assert_eq!(mem.keys.len(), mem.n * kvd, "MemPrefix keys shape");
         assert_eq!(mem.values.len(), mem.n * kvd, "MemPrefix values shape");
         assert!(segs.iter().all(|s| mem.n + s.len <= rope.max_seq_len()), "memory prefix + segment exceed max_seq_len");
-        self.forward_impl(h, segs, rope, lambdas, if mem.n == 0 { Mem::None } else { Mem::Prefix(mem) }, None, save, None)
+        self.forward_impl(h, segs, rope, lambdas, if mem.n == 0 { Mem::None } else { Mem::Prefix(mem) }, None, save, ov)
     }
 
     #[allow(clippy::too_many_arguments)]
