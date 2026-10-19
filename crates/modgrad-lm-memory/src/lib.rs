@@ -21,6 +21,7 @@ pub mod coref;
 pub mod recall;
 pub mod budget;
 pub mod model;
+pub mod plastic;
 pub mod chat;
 pub mod brain;
 pub mod rider;

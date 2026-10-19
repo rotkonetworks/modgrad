@@ -28,6 +28,7 @@ pub mod offload;
 pub mod train;
 /// Sequence-batched CPU f32 forward + input-gradient backward over the host blocks.
 pub mod seq;
+pub mod overlay;
 pub mod lens;
 pub mod loss;
 pub mod loop_lm;
