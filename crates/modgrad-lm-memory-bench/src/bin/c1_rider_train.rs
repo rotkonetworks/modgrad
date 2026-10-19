@@ -149,6 +149,23 @@
 //!   C5's noise floor of C4.
 //! - Predictions: RIDER 4-way ≈ 65, open ≈ 25; LIVE open ≈ 22 vs N's ≈ 10;
 //!   the gate rises above 0.12 (replies are chunks to hold through): YES.
+//!
+//! PRE-REGISTERED C8 (2026-10-20, before running; C1_HORIZON=h, C4's setup
+//! otherwise): holding. C2–C4 episodes are 2–4 chunks, so the brain never
+//! had to keep anything (the gate never left 0.12). Now the answer's
+//! episode sits at a random place among h − 1 other conversations (other
+//! training timelines' question episodes; at evaluation, other dev worlds'
+//! at a fixed place per question), all perceived in order from one fresh
+//! state; the teacher still reads only the answer's episode. At a flat
+//! write fraction g a fact k chunks back keeps ≈ (1 − g)^k; to hold across
+//! 8 conversations (≈ 25 chunks) the gate must close on what does not
+//! matter and open on what does.
+//! - Arms: H2, H4, H8 (32 slots). LIVE as C5 (all h episodes lived).
+//! - HOLDS at h if RIDER − SHUF ≥ 10 (4-way); the reading is how the lift
+//!   falls with h, and whether the gate spreads (logged mean ≠ 0.12).
+//! - Predictions: RIDER 4-way H2 ≈ 58, H4 ≈ 48, H8 ≈ 38 (SHUF ≈ 24
+//!   throughout); open H2 ≈ 20, H8 ≈ 8; HOLDS at 2 and 4, not at 8; the
+//!   mean gate falls below 0.10 (closing on distractors).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -217,6 +234,8 @@ fn main() {
     let bank = env("C1_BANK", 8) as usize;
     let fixed = env("C1_STATIC", 0) == 1;
     let replies = env("C1_REPLIES", 0) == 1;
+    let horizon = env("C1_HORIZON", 1).max(1) as usize;
+    assert!(horizon == 1 || short, "C1_HORIZON needs C1_SHORT=1");
     // C3: the chat format ctm_chat speaks — turns as "User: …" lines, cues
     // and questions as "User: …\nAssistant: …"; evaluated in open generation too.
     let chat = env("C1_CHAT", 0) == 1;
@@ -252,7 +271,7 @@ fn main() {
     let mem = CmmConfig { m_l: bank, blocks: 1, heads: 4, ..Default::default() };
     let rcfg = RiderConfig { layer, chunk: CHUNK, ticks };
     let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
-    let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + if replies { "voiced_" } else { "" } + &if steps != 400 { format!("s{steps}_") } else { String::new() };
+    let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + &if horizon > 1 { format!("h{horizon}_") } else { String::new() } + if replies { "voiced_" } else { "" } + &if steps != 400 { format!("s{steps}_") } else { String::new() };
     let out = format!("benchmarks/c1_rider_train/{}{size}{}{}{}{}seed{seed}", if big { "3b_" } else { "" }, if n_slots != 8 { format!("m{n_slots}_") } else { String::new() }, if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
     let _ = std::fs::create_dir_all(&out);
     println!("C1 rider training, {name}; pointer {pointer} (temperature {temp}), gate bias {gate}, {steps} steps, seed {seed}");
@@ -307,7 +326,20 @@ fn main() {
         let t = &train[wi];
         let qi = rng.below(t.questions.len());
         let key = (wi, if short { qi } else { usize::MAX });
-        let ps = cache.entry(key).or_insert_with(|| percepts(t, short.then_some(qi))).clone();
+        let mut ps = cache.entry(key).or_insert_with(|| percepts(t, short.then_some(qi))).clone();
+        // C8 horizon: the answer's episode at a random place among
+        // horizon − 1 other conversations (other training timelines).
+        if horizon > 1 {
+            let pos = rng.below(horizon);
+            let mut seq = Vec::new();
+            for i in 0..horizon {
+                if i == pos { seq.extend(ps.iter().cloned()); continue; }
+                let wj = (wi + 1 + rng.below(train.len() - 1)) % train.len();
+                let qj = rng.below(train[wj].questions.len());
+                seq.extend(cache.entry((wj, qj)).or_insert_with(|| percepts(&train[wj], Some(qj))).iter().cloned());
+            }
+            ps = seq;
+        }
         // The brain perceives the whole timeline on a tape.
         let mut tape = Tape::new();
         let leaves = rider.store.lift_tape(&mut tape);
@@ -375,8 +407,18 @@ fn main() {
         for s in texts { rider.perceive(&lm.encode(&s)); }
         rider.slots().to_vec()
     };
-    let dev_slots: Vec<Vec<Vec<f32>>> = dev.iter().map(|t| if short {
-        t.questions.iter().map(|q| perceive(vec![voice(lived(t, &q.resolved))])).collect()
+    // An evaluation episode: the question's sessions, with C8's horizon the
+    // sessions of horizon − 1 other dev worlds' questions around them (the
+    // answer's place fixed per question).
+    let episode = |wi: usize, qi: usize| -> Vec<String> {
+        let own = lived(&dev[wi], &dev[wi].questions[qi].resolved);
+        if horizon == 1 { return vec![own]; }
+        let pos = (wi * 7 + qi) % horizon;
+        let mut others = (1..horizon).map(|i| { let wj = (wi + i) % dev.len(); lived(&dev[wj], &dev[wj].questions[qi % dev[wj].questions.len()].resolved) });
+        (0..horizon).map(|i| if i == pos { own.clone() } else { others.next().unwrap() }).collect()
+    };
+    let dev_slots: Vec<Vec<Vec<f32>>> = dev.iter().enumerate().map(|(wi, t)| if short {
+        (0..t.questions.len()).map(|qi| perceive(episode(wi, qi).into_iter().map(&voice).collect())).collect()
     } else {
         vec![perceive(sessions(t).into_iter().map(|x| x.1).collect())]
     }).collect();
@@ -384,9 +426,9 @@ fn main() {
     // each "User: …" line answered by the LM through the slots (12 tokens),
     // then the line and the reply perceived; header lines perceived as is.
     let live = short && chat && env("C1_LIVE", 1) == 1;
-    let live_slots: Vec<Vec<Vec<f32>>> = if live { dev.iter().map(|t| t.questions.iter().map(|q| {
+    let live_slots: Vec<Vec<Vec<f32>>> = if live { dev.iter().enumerate().map(|(wi, t)| (0..t.questions.len()).map(|qi| {
         rider.reset();
-        for l in lived(t, &q.resolved).lines() {
+        for l in episode(wi, qi).concat().lines() {
             if l.starts_with("User:") { rider.respond(&format!("{l}\nAssistant:"), 12, "\nUser:"); } else { rider.perceive(&lm.encode(&format!("{l}\n"))); }
         }
         rider.slots().to_vec()
