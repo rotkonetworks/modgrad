@@ -31,6 +31,17 @@
 //!   collapse to a fixed row.
 //! - Predictions: RIDER ≈ NONE + 8; SHUF ≈ NONE + 2; gate moves away from
 //!   σ(−2) on fact chunks; entropy falls from ≈ 0.99 to ≈ 0.8.
+//!
+//! RESULT (2026-10-19, seed 0, temperature 0.1): SMALL WIN: NO. All
+//! (4-way): NONE 24.2, RIDER 23.8, SHUF 20.7 (RIDER − SHUF +3.1). Training
+//! loss 1.76 → 1.30 per item (the log lines before 399 print sums of 25,
+//! a logging bug since fixed); the gate never moved (0.10–0.13, the
+//! pilot's failure mode one) while the pointer went one-hot (entropy 0.22
+//! → 0.04). With a flat gate of ≈ 0.12 a slot keeps ≈ 0.88ⁿ of what it
+//! held n chunks ago, so after a 30-chunk timeline it holds the last few
+//! chunks; the loss gain is not memory of the timeline. Predictions:
+//! RIDER ≈ NONE + 8 (no), SHUF ≈ NONE + 2 (−3.5), gate moves (no),
+//! entropy ≈ 0.8 (0.04: the temperature amendment changed the start).
 
 use std::collections::HashMap;
 use std::sync::Arc;
