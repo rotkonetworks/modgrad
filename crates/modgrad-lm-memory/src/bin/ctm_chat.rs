@@ -12,11 +12,10 @@
 
 use std::io::{BufRead, Write};
 
-use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig};
+use modgrad_ctm::cmm::{CmmConfig, CmmMemory};
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
-use modgrad_lm_memory::brain::BrainConfig;
-use modgrad_lm_memory::rider::{ChunkTrace, Rider, RiderConfig};
+use modgrad_lm_memory::rider::{chat_brain, ChunkTrace, Rider, RiderConfig};
 use modgrad_lm_memory::FrozenLm;
 
 fn env(k: &str, d: usize) -> usize { std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(d) }
@@ -39,11 +38,7 @@ fn main() {
     let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 2048, None).unwrap(), tok, name: name.clone() };
     let d = lm.model.config.model_dim.get();
     let cfg = RiderConfig { layer: env("CTM_CHAT_LAYER", 22), chunk: env("CTM_CHAT_CHUNK", 32), ticks: env("CTM_CHAT_TICKS", 4) };
-    let brain = BrainConfig {
-        d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: env("CTM_CHAT_SLOTS", 8), pairs_per_slot: 16, slot_rank: 16,
-        persist: true, gate_bias: -2.0, pointer: true, ptr_dim: 32, ptr_temp: 0.1,
-        core: CtmCoreConfig { d_in: 64, d: (8 * env("CTM_CHAT_SLOTS", 8)).max(128), m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
-    };
+    let brain = chat_brain(d, env("CTM_CHAT_SLOTS", 8));
     let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
     // The seed fixes the brain's sync pairings (not in the parameter store):
     // load a trained brain with the seed it was built with (C1: 0xC1 + seed).

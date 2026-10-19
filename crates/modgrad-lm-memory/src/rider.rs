@@ -30,6 +30,18 @@ pub struct RiderConfig {
     pub ticks: usize,
 }
 
+/// The brain the C1–C4 rider runs were trained with (bench
+/// `c1_rider_train`): pointer + persistent slots, gate bias −2, temperature
+/// 0.1, core width growing with the slot count. A saved parameter store only
+/// loads into this config (and the build seed it was trained with).
+pub fn chat_brain(d_lm: usize, slots: usize) -> BrainConfig {
+    BrainConfig {
+        d_lm, heads: 4, d_head: 32, n_action: 64, slots, pairs_per_slot: 16, slot_rank: 16,
+        persist: true, gate_bias: -2.0, pointer: true, ptr_dim: 32, ptr_temp: 0.1,
+        core: modgrad_ctm::cmm::CtmCoreConfig { d_in: 64, d: (8 * slots).max(128), m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
+    }
+}
+
 /// What one perceived chunk did: its tokens and, per slot, the pointer
 /// attention over the chunk's rows (empty without the pointer write).
 #[derive(Debug, Clone)]
