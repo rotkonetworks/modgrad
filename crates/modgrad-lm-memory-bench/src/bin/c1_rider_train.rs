@@ -7,7 +7,7 @@
 //! asked (D6). The gradient reaches the slots through the frozen upper
 //! blocks (`kv_student_row_grads`) and the brain through its tape.
 //!   cargo run --release -p modgrad-lm-memory-bench --bin c1_rider_train
-//!   C1_STEPS (400), C1_SEED (0), C1_POINTER (1), C1_GATE (-2), C1_TEMP (0.1), C1_SHORT (0), C1_CHAT (0), C1_NOEVAL=1 (timing smoke)
+//!   C1_STEPS (400), C1_SEED (0), C1_POINTER (1), C1_GATE (-2), C1_TEMP (0.1), C1_SHORT (0), C1_CHAT (0), C1_SLOTS (8), C1_NOEVAL=1 (timing smoke)
 //!
 //! PRE-REGISTERED (written 2026-10-19, before the first run):
 //! - SmolLM2-360M bf16, block 22, chunk 32, 4 ticks, 8 slots, CTM + CMM
@@ -73,6 +73,20 @@
 //! value in the first 12 generated tokens (greedy)? SMALL WIN (4-way) as
 //! C2; OPEN WIN if open RIDER − SHUF ≥ 10. Predictions: 4-way RIDER ≈ 55,
 //! SHUF ≈ 22; open NONE ≈ 3, RIDER ≈ 20, SHUF ≈ 3: both YES.
+//!
+//! RESULT C3 (2026-10-19, seed 0): SMALL WIN: NO by C2's full bar (RIDER
+//! − SHUF +8.2 passes, RIDER − NONE +8.6 < 10; the printed verdict checks
+//! only the first). 4-way: NONE 23.4, RIDER 32.0 (Where 60.4), SHUF 23.8.
+//! OPEN WIN: NO — gold in the first 12 tokens: NONE 2.0, RIDER 1.6, SHUF
+//! 1.6. The gate stayed flat (0.12) in this format. Eight one-token slots
+//! steer the LM but cannot spell a value (E12 spoke 81% with whole turns).
+//! Predictions: 4-way RIDER ≈ 55 (32.0), open RIDER ≈ 20 (1.6).
+//!
+//! PRE-REGISTERED C4 (2026-10-19, before running; C1_SHORT=1 C1_CHAT=1
+//! C1_SLOTS=32): capacity. C3 with 32 slots (core width 256 so each slot's
+//! sync group has 8 neurons). Same bars as C3, with the full C2 bar
+//! enforced in the verdict. Predictions: 4-way RIDER ≈ 45, open ≈ 8: 4-way
+//! YES, open NO.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -137,6 +151,7 @@ fn main() {
     // C2: short episodes — the brain perceives only the sessions holding the
     // question's answer (what the teacher reads), not the whole timeline.
     let short = env("C1_SHORT", 0) == 1;
+    let n_slots = env("C1_SLOTS", 8) as usize;
     // C3: the chat format ctm_chat speaks — turns as "User: …" lines, cues
     // and questions as "User: …\nAssistant: …"; evaluated in open generation too.
     let chat = env("C1_CHAT", 0) == 1;
@@ -151,14 +166,14 @@ fn main() {
     let dcfg = DistillConfig { latent: LayerStats::from_rows(LATENT, &calib, d), w_latent: 1.0, w_kl: 1.0 };
     let read = MomentKvRead::from_model(&lm.model, LAYER);
     let brain = BrainConfig {
-        d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: 8, pairs_per_slot: 16, slot_rank: 16,
+        d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: n_slots, pairs_per_slot: 16, slot_rank: 16,
         persist: true, gate_bias: gate, pointer, ptr_dim: 32, ptr_temp: temp,
-        core: CtmCoreConfig { d_in: 64, d: 128, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
+        core: CtmCoreConfig { d_in: 64, d: (8 * n_slots).max(128), m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
     };
     let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
     let rcfg = RiderConfig { layer: LAYER, chunk: CHUNK, ticks: TICKS };
     let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
-    let out = format!("benchmarks/c1_rider_train/{}{}{}seed{seed}", if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
+    let out = format!("benchmarks/c1_rider_train/{}{}{}{}seed{seed}", if n_slots != 8 { format!("m{n_slots}_") } else { String::new() }, if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
     let _ = std::fs::create_dir_all(&out);
     println!("C1 rider training, {name}; pointer {pointer} (temperature {temp}), gate bias {gate}, {steps} steps, seed {seed}");
 
@@ -197,7 +212,7 @@ fn main() {
             if let Some(g) = &co.gate { gsum += tape.vals[g.0].data.iter().sum::<f32>() / tape.vals[g.0].data.len() as f32; }
             if let Some(a) = &co.ptr_att {
                 let att = &tape.vals[a.0].data;
-                let ent: f32 = att.chunks(n).map(|r| -r.iter().map(|p| if *p > 0.0 { p * p.ln() } else { 0.0 }).sum::<f32>()).sum::<f32>() / 8.0;
+                let ent: f32 = att.chunks(n).map(|r| -r.iter().map(|p| if *p > 0.0 { p * p.ln() } else { 0.0 }).sum::<f32>()).sum::<f32>() / n_slots as f32;
                 esum += if n > 1 { ent / (n as f32).ln() } else { 1.0 };
             }
             nlog += 1;
@@ -294,5 +309,10 @@ fn main() {
         println!("{:7} | {}", "SHUF", row(&g_shuf));
     }
     let all = |r: &[usize]| 100.0 * r.iter().sum::<usize>() as f32 / n.iter().sum::<usize>() as f32;
-    println!("SMALL WIN: {} (RIDER − SHUF {:+.1})", if all(&r_rider) - all(&r_shuf) >= 5.0 { "YES" } else { "NO" }, all(&r_rider) - all(&r_shuf));
+    let win = all(&r_rider) - all(&r_shuf) >= 5.0 && (!short || all(&r_rider) - all(&r_none) >= 10.0);
+    println!("SMALL WIN: {} (RIDER − SHUF {:+.1}, RIDER − NONE {:+.1})", if win { "YES" } else { "NO" }, all(&r_rider) - all(&r_shuf), all(&r_rider) - all(&r_none));
+    if chat {
+        let o = all(&g_rider) - all(&g_shuf);
+        println!("OPEN WIN: {} (RIDER − SHUF {o:+.1})", if o >= 10.0 { "YES" } else { "NO" });
+    }
 }
