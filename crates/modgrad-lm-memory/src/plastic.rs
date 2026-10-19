@@ -5,9 +5,9 @@
 //! set, by borrows: [`Day`] holds the tier `&mut` and the slow weights `&`,
 //! [`Night`] holds both `&mut`.
 //!
-//! The tiers are S1's arms with S1's arithmetic (`s1_forgetting.rs`):
+//! The tiers are the write arms of ctm-lm.md §15, bit for bit:
 //! [`MainWrite`], [`LoraWrite`], [`FullDelta`], and the [`NullSpace`] layer
-//! over any of them (S1's NULL is `NullSpace<FullDelta>`). Recall is a forward
+//! over any of them (the null-space arm is `NullSpace<FullDelta>`). Recall is a forward
 //! pass of the overlaid model: a tier keeps no index of what it was written,
 //! `EpisodeStore` stays the only indexed store.
 
@@ -173,7 +173,7 @@ impl GradTier for FullDelta {
 }
 
 /// The baseline: writes go straight into the site weights (nanoctm's
-/// failure). Kept as ΔW over W₀, the arithmetic of S1's MAIN, which makes
+/// failure). Kept as ΔW over W₀, the arithmetic of §15's main-weights arm, which makes
 /// it the same update as [`FullDelta`].
 #[derive(Debug, Clone)]
 pub struct MainWrite(FullDelta);
@@ -382,20 +382,21 @@ mod tests {
         m.logits_rows(&h, &[toks.len() - 1]).0
     }
 
-    /// LoraWrite materialises ΔW = B·A and the forward adds it to W₀; S1
-    /// accumulates B·A into W₀ in one GEMM. Same bits, at S1's site shape.
+    /// LoraWrite materialises ΔW = B·A and the forward adds it to W₀; the
+    /// in-place form accumulates B·A into W₀ in one GEMM. Same bits, at a
+    /// SmolLM2-360M MLP-down shape.
     #[test]
-    fn lora_delta_plus_w0_is_s1s_accumulated_gemm() {
+    fn lora_delta_plus_w0_is_the_accumulated_gemm() {
         let (d, r, dff) = (960, 8, 2560);
         let mut rng = SimpleRng::new(3);
         let mut v = |n: usize, s: f32| (0..n).map(|_| rng.next_normal() * s).collect::<Vec<f32>>();
         let (w0, b, a) = (v(d * dff, 0.05), v(d * r, 0.01), v(r * dff, 0.02));
-        let mut s1 = w0.clone();
-        gemm_nn(&b, WeightView::F32(&a), &mut s1, d, r, dff, true);
+        let mut inplace = w0.clone();
+        gemm_nn(&b, WeightView::F32(&a), &mut inplace, d, r, dff, true);
         let mut delta = vec![0.0f32; d * dff];
         gemm_nn(&b, WeightView::F32(&a), &mut delta, d, r, dff, false);
         let ours: Vec<f32> = w0.iter().zip(&delta).map(|(x, dx)| x + dx).collect();
-        assert!(s1.iter().zip(&ours).all(|(x, y)| x.to_bits() == y.to_bits()));
+        assert!(inplace.iter().zip(&ours).all(|(x, y)| x.to_bits() == y.to_bits()));
     }
 
     fn writes_and_leaves_slow_untouched<T: PlasticTier>(mut t: T) -> T {
@@ -440,12 +441,12 @@ mod tests {
         let s0 = Day::new(&mut t, &slow).recall(&cue);
         assert_eq!(s0.v, hidden(&slow.model, &cue.tokens, 2));
         Day::new(&mut t, &slow).write(&exp(&[3, 17, 42, 8, 9]), opts(1)).unwrap();
-        let s1 = Day::new(&mut t, &slow).recall(&cue);
-        assert_ne!(s0.v, s1.v);
+        let s2 = Day::new(&mut t, &slow).recall(&cue);
+        assert_ne!(s0.v, s2.v);
         let mut mutated = tiny_llama_model(4);
         t.overlay().add_into(&mut mutated);
-        assert_eq!(s1.v, hidden(&mutated, &cue.tokens, 2));
-        assert_eq!((s1.version, s1.enc.layer), (1, 2));
+        assert_eq!(s2.v, hidden(&mutated, &cue.tokens, 2));
+        assert_eq!((s2.version, s2.enc.layer), (1, 2));
     }
 
     /// The second write moves ΔW only off the first write's protected input
