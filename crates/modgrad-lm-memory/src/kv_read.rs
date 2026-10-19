@@ -8,7 +8,7 @@
 //! projections (the norm scales stay fixed).
 
 use modgrad_transformer::model::GptModel;
-use modgrad_transformer::seq::{gemm_nt, BlockSaved, MemPrefix, Segment};
+use modgrad_transformer::seq::{gemm_nn, gemm_nt, BlockSaved, MemPrefix, Segment};
 use modgrad_transformer::tensor::WeightView;
 use serde::{Deserialize, Serialize};
 
@@ -171,8 +171,31 @@ pub fn kv_gated_grads(model: &GptModel, read: &MomentKvRead, gate: &KvGate, rows
     grads_impl(model, read, Some(gate), rows, inp, target, cfg)
 }
 
+/// Loss and its gradient w.r.t. the memory rows themselves (`[n × d]`, the
+/// read fixed): what a writer upstream of the read (a brain) learns from.
+pub fn kv_student_row_grads(model: &GptModel, read: &MomentKvRead, rows: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> (LossParts, Vec<f32>) {
+    let (parts, _, _, drows) = grads_all(model, read, None, rows, inp, target, cfg);
+    (parts, drows)
+}
+
 fn grads_impl(model: &GptModel, read: &MomentKvRead, gate: Option<&KvGate>, rows: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> (LossParts, KvReadGrads, Vec<f32>) {
+    let (parts, g, dgate, _) = grads_all(model, read, gate, rows, inp, target, cfg);
+    (parts, g, dgate)
+}
+
+/// `dx += ∂/∂x` of `y = x / rms(x) ⊙ g` given `dy`.
+fn rms_backward(dy: &[f32], x: &[f32], g: &[f32], eps: f32, dx: &mut [f32]) {
+    let d = x.len() as f32;
+    let ms = x.iter().map(|v| v * v).sum::<f32>() / d;
+    let inv = 1.0 / (ms + eps).sqrt();
+    let dot: f32 = dy.iter().zip(g).zip(x).map(|((a, b), c)| a * b * c).sum();
+    let k = inv * inv * inv * dot / d;
+    for (((o, a), b), c) in dx.iter_mut().zip(dy).zip(g).zip(x) { *o += inv * a * b - k * c; }
+}
+
+fn grads_all(model: &GptModel, read: &MomentKvRead, gate: Option<&KvGate>, rows: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> (LossParts, KvReadGrads, Vec<f32>, Vec<f32>) {
     let p = pass(model, read, gate, rows, inp, target, cfg);
+    let mut drows = vec![0.0f32; rows.len()];
     let mut dgate = vec![0.0f32; read.layers.len()];
     let d = model.config.model_dim.get();
     let n_mem = rows.len() / d;
@@ -190,6 +213,13 @@ fn grads_impl(model: &GptModel, read: &MomentKvRead, gate: Option<&KvGate>, rows
                 let (n1, _, v) = &p.mem[slot];
                 let (dk, dv, db) = model.blocks[li].backward_seq_input_prefix_bias(&mut dh, &p.saved[li], &p.segs, &model.rope, &model.lambdas, v);
                 dgate[i] += db;
+                // Rows: dn1 = dK·wk + dV·wv, then back through the RMS norm.
+                let mut dn1 = vec![0.0f32; n_mem * d];
+                gemm_nn(&dk, WeightView::F32(&read.wk[i]), &mut dn1, n_mem, read.kvd, d, false);
+                gemm_nn(&dv, WeightView::F32(&read.wv[i]), &mut dn1, n_mem, read.kvd, d, true);
+                for r in 0..n_mem {
+                    rms_backward(&dn1[r * d..(r + 1) * d], &rows[r * d..(r + 1) * d], &read.norm[i], read.eps, &mut drows[r * d..(r + 1) * d]);
+                }
                 // dW[o, c] = Σ_rows d(K|V)[row, o] · n1[row, c]
                 for (dw, dm) in [(&mut g.wk[i], &dk), (&mut g.wv[i], &dv)] {
                     for r in 0..n_mem {
@@ -204,7 +234,7 @@ fn grads_impl(model: &GptModel, read: &MomentKvRead, gate: Option<&KvGate>, rows
             _ => model.blocks[li].backward_seq_input(&mut dh, &p.saved[li], &p.segs, &model.rope, &model.lambdas),
         }
     }
-    (p.parts, g, dgate)
+    (p.parts, g, dgate, drows)
 }
 
 /// Adam over the read's projections.
@@ -317,6 +347,25 @@ mod tests {
         let fd = (kv_gated_loss(&model, &shift(eps), &gate, &rows, &inp, &target, &cfg).total()
             - kv_gated_loss(&model, &shift(-eps), &gate, &rows, &inp, &target, &cfg).total()) as f64 / (2.0 * eps as f64);
         assert!((fd - analytic).abs() < 2e-2 * (fd.abs() + 1e-3) + 2e-4, "gated wv: fd {fd} vs analytic {analytic}");
+    }
+
+    /// The rows' gradient (what a brain writing the rows learns from),
+    /// directional finite differences.
+    #[test]
+    fn row_gradients_match_fd() {
+        let (model, cfg, target, inp, rows) = setup();
+        let read = MomentKvRead::from_model(&model, 0);
+        let (_, dr) = kv_student_row_grads(&model, &read, &rows, &inp, &target, &cfg);
+        let mut rng = SimpleRng::new(12);
+        let eps = 3e-3f32;
+        for _ in 0..3 {
+            let dir: Vec<f32> = (0..rows.len()).map(|_| rng.next_normal()).collect();
+            let analytic: f64 = dir.iter().zip(&dr).map(|(a, b)| (a * b) as f64).sum();
+            let shift = |s: f32| rows.iter().zip(&dir).map(|(x, d)| x + s * d).collect::<Vec<f32>>();
+            let fd = (kv_student_loss(&model, &read, &shift(eps), &inp, &target, &cfg).total()
+                - kv_student_loss(&model, &read, &shift(-eps), &inp, &target, &cfg).total()) as f64 / (2.0 * eps as f64);
+            assert!((fd - analytic).abs() < 2e-2 * (fd.abs() + 1e-3) + 2e-4, "rows: fd {fd} vs analytic {analytic}");
+        }
     }
 
     /// A zero gate is the ungated read; a shut gate is the plain model.

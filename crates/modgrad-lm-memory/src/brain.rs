@@ -178,7 +178,9 @@ impl<M: WorkingMemory> Brain<M> {
 
     /// Fresh state for `batch` documents.
     pub fn init<O: Ops>(&self, o: &mut O, p: &[O::Val], batch: usize) -> BrainState<O::Val, M> {
-        let slots = self.cfg.persist.then(|| o.constant(Tensor::zeros(batch * self.cfg.slots, self.cfg.d_lm)));
+        // Pointer slots start empty and are set by the first chunk (zeros
+        // are not a state the LM ever produced); learned slots start at zero.
+        let slots = (self.cfg.persist && !self.cfg.pointer).then(|| o.constant(Tensor::zeros(batch * self.cfg.slots, self.cfg.d_lm)));
         BrainState { core: self.ctm.init(o, p, batch, &Reset::Learned), slots }
     }
 
@@ -250,7 +252,11 @@ impl<M: WorkingMemory> Brain<M> {
         let g = o.reshape(&g, batch * m, 1);
         let ones = o.constant(Tensor::from_slice(&vec![1.0; self.cfg.d_lm], self.cfg.d_lm, 1));
         let g = o.linear(&g, &ones, None);
-        let prev = st.slots.take().expect("persist state");
+        let Some(prev) = st.slots.take() else {
+            // First chunk with pointer slots: the write itself.
+            st.slots = Some(new.clone());
+            return ChunkOut { slots: new.clone(), new, gate: Some(gate), ptr_att };
+        };
         let dn = o.sub(&new, &prev);
         let gd = o.mul(&g, &dn);
         let out = o.add(&prev, &gd);
