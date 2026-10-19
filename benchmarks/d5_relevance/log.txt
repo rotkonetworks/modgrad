@@ -1,0 +1,17 @@
+hf_llama: safetensors → bf16 (streamed) in 3.2s
+dev world 0: admit-all draw +0.1184 recall-arm +0.0614 | oracle 100.0 recall 72.2
+dev world 1: admit-all draw +0.1269 recall-arm +0.0403 | oracle 100.0 recall 72.2
+dev world 2: admit-all draw +0.1325 recall-arm +0.0574 | oracle 100.0 recall 71.3
+dev world 3: admit-all draw +0.1316 recall-arm +0.0671 | oracle 99.3 recall 73.6
+dev world 4: admit-all draw +0.1338 recall-arm +0.0727 | oracle 99.4 recall 73.9
+dev world 5: admit-all draw +0.1332 recall-arm +0.0729 | oracle 99.5 recall 74.5
+dev world 6: admit-all draw +0.1319 recall-arm +0.0767 | oracle 99.6 recall 74.6
+dev world 7: admit-all draw +0.1363 recall-arm +0.0734 | oracle 99.7 recall 74.3
+held-out world 0: admit-all draw +0.0752 recall-arm +0.0959 | oracle 97.2 recall 72.2
+held-out world 1: admit-all draw +0.0681 recall-arm +0.1019 | oracle 97.2 recall 72.2
+held-out world 2: admit-all draw +0.0822 recall-arm +0.1065 | oracle 97.2 recall 70.4
+held-out world 3: admit-all draw +0.0917 recall-arm +0.0996 | oracle 97.2 recall 72.2
+held-out world 4: admit-all draw +0.0891 recall-arm +0.1020 | oracle 97.2 recall 71.7
+held-out world 5: admit-all draw +0.0888 recall-arm +0.0942 | oracle 97.7 recall 71.3
+held-out world 6: admit-all draw +0.0989 recall-arm +0.0887 | oracle 98.0 recall 71.8
+held-out world 7: admit-all draw +0.1041 recall-arm +0.0897 | oracle 96.9 recall 71.0

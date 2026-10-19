@@ -249,7 +249,7 @@ fn main() {
     let gap = (0..nl).map(|l| jtop[l] as f64 - ltop[l] as f64).fold(f64::NEG_INFINITY, f64::max) / k * 100.0;
     let present = (y - x) as f64 / nb as f64 >= 0.30 && med >= 50.0 && gap >= 10.0;
     println!("J-SPACE AT THIS SCALE: {} (middle block {:.0}% of depth, median PR {med:.1}, best J − logit top-10 gap {gap:+.1})", if present { "YES" } else { "NO" }, 100.0 * (y - x) as f64 / nb as f64);
-    let _ = std::fs::write(format!("{out}/cka_{tag}.json"), serde_json::to_string(&serde_json::json!({ "pr": pr, "cka": cka })).unwrap());
+    let _ = std::fs::write(if (np, plen) == (16, 128) { format!("{out}/cka_{tag}.json") } else { format!("{out}/cka_{tag}_{np}x{plen}.json") }, serde_json::to_string(&serde_json::json!({ "pr": pr, "cka": cka })).unwrap());
 }
 
 fn jacobians_len(j: &[Vec<f32>]) -> usize { j.len() }

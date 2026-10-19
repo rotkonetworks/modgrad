@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::coref::RecencyCoref;
+use modgrad_lm_memory::recall::AdmitAll;
 use modgrad_lm_memory::mentions::LexicalMentions;
 use modgrad_lm_memory::{plain_template, Agent, AgentConfig, FrozenLm, MemoryChat, TextRead};
 use modgrad_memory::episode::Stamp;
@@ -35,6 +36,7 @@ fn main() {
     let start = std::time::Instant::now();
     let chat = MemoryChat {
         agent, lm: &lm, read: Box::new(TextRead), k: env("MEM_K", "6").parse().unwrap_or(6),
+        relevance: Box::new(AdmitAll),
         now: Box::new(move || Stamp { time: start.elapsed().as_secs(), place: String::new() }),
         template: Box::new(plain_template), stop: "\n".into(), context_len: 2048,
     };
