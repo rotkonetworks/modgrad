@@ -12,6 +12,8 @@ pub mod read;
 pub mod rehearse;
 pub mod distill;
 pub mod mentions;
+pub mod time;
+pub mod topics;
 pub mod supersede;
 pub mod moments;
 pub mod kv_read;

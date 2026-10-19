@@ -210,7 +210,7 @@ mod tests {
         for (li, blk) in model.blocks.iter().enumerate() {
             let (_, k, v) = prefix.iter().find(|p| p.0 == li).unwrap();
             let n = head.len() + a.len();
-            blk.forward_seq_prefix(&mut hb, &[Segment { start: 0, len: b.len() }], &model.rope, &model.lambdas, MemPrefix { keys: k, values: v, n }, None);
+            blk.forward_seq_prefix(&mut hb, &[Segment { start: 0, len: b.len() }], &model.rope, &model.lambdas, MemPrefix { keys: k, values: v, n, bias: 0.0 }, None);
         }
         for (x, y) in hb.iter().zip(&hj[(head.len() + a.len()) * d..]) { assert!((x - y).abs() < 1e-4, "{x} vs {y}"); }
     }
