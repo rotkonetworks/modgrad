@@ -23,6 +23,7 @@ use rayon::prelude::*;
 
 use super::block::{scaled_rms, TransformerBlock};
 use super::model::GptModel;
+use super::overlay::{Proj, WeightOverlay};
 use super::residual::ResidualLambdas;
 use super::rope::RotaryEmbedding;
 use super::train::{backward_rope, backward_scaled_rms_norm};
@@ -197,6 +198,34 @@ mod device_gemm {
 
 /// Rows (or columns) of a bf16 weight widened to f32 at a time: the tile a
 /// thread converts before handing it to sgemm (≤ 64 × K floats).
+/// `W + ΔW` of an overlaid projection, by the elementwise add that writing
+/// ΔW into W would do (so an overlaid GEMM has the mutated model's bits).
+fn with_delta<R, C>(w: &Tensor2<R, C>, delta: Option<&[f32]>) -> Option<Vec<f32>> {
+    delta.map(|d| {
+        let mut e = w.as_slice().to_vec();
+        assert_eq!(e.len(), d.len(), "overlay shape");
+        for (x, dx) in e.iter_mut().zip(d) { *x += dx; }
+        e
+    })
+}
+
+/// [`gemm_nt_w`] on `W + ΔW` when the projection is overlaid.
+fn gemm_nt_ov<R, C>(x: &[f32], w: &Tensor2<R, C>, delta: Option<&[f32]>, y: &mut [f32], m: usize, k: usize, n: usize) {
+    match with_delta(w, delta) {
+        Some(e) => gemm_nt(x, WeightView::F32(&e), y, m, k, n),
+        None => gemm_nt_w(x, w, y, m, k, n),
+    }
+}
+
+/// [`gemm_nn_w`] on `W + ΔW` when the projection is overlaid.
+#[allow(clippy::too_many_arguments)]
+fn gemm_nn_ov<R, C>(dy: &[f32], w: &Tensor2<R, C>, delta: Option<&[f32]>, dx: &mut [f32], m: usize, n: usize, k: usize, accumulate: bool) {
+    match with_delta(w, delta) {
+        Some(e) => gemm_nn(dy, WeightView::F32(&e), dx, m, n, k, accumulate),
+        None => gemm_nn_w(dy, w, dx, m, n, k, accumulate),
+    }
+}
+
 const BF16_TILE: usize = 64;
 
 /// `y[m×n] = x[m×k] @ w[n×k]^T` (row-major; `w` is a PyTorch-layout Linear
@@ -419,6 +448,20 @@ impl TransformerBlock {
         self.forward_seq_mem(h, segs, rope, lambdas, None, None, save)
     }
 
+    /// [`Self::forward_seq`] with this block's entries of `ov` added to its
+    /// weights. `ov = None` is exactly `forward_seq`.
+    pub fn forward_seq_overlaid(
+        &self,
+        h: &mut [f32],
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+        ov: Option<&WeightOverlay>,
+        save: Option<&mut BlockSaved>,
+    ) {
+        self.forward_impl(h, segs, rope, lambdas, Mem::None, None, save, ov)
+    }
+
     /// [`Self::forward_seq`] with optional memory K/V prepended to attention
     /// and optional capture of this layer's K/V. `mem = None, capture = None`
     /// is exactly `forward_seq`.
@@ -442,7 +485,7 @@ impl TransformerBlock {
             assert_eq!(m.values.len(), m.n * kvd, "MemKv values shape");
         }
         let m = match mem { Some(m) => Mem::Kv(m), None => Mem::None };
-        self.forward_impl(h, segs, rope, lambdas, m, capture, save)
+        self.forward_impl(h, segs, rope, lambdas, m, capture, save, None)
     }
 
     /// [`Self::forward_seq`] with a memory prefix ([`MemPrefix`]). `save`
@@ -460,7 +503,7 @@ impl TransformerBlock {
         assert_eq!(mem.keys.len(), mem.n * kvd, "MemPrefix keys shape");
         assert_eq!(mem.values.len(), mem.n * kvd, "MemPrefix values shape");
         assert!(segs.iter().all(|s| mem.n + s.len <= rope.max_seq_len()), "memory prefix + segment exceed max_seq_len");
-        self.forward_impl(h, segs, rope, lambdas, if mem.n == 0 { Mem::None } else { Mem::Prefix(mem) }, None, save)
+        self.forward_impl(h, segs, rope, lambdas, if mem.n == 0 { Mem::None } else { Mem::Prefix(mem) }, None, save, None)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -473,6 +516,7 @@ impl TransformerBlock {
         mem: Mem<'_>,
         capture: Option<&mut KvCapture>,
         save: Option<&mut BlockSaved>,
+        ov: Option<&WeightOverlay>,
     ) {
         check_llama_block(self, lambdas);
         let off = match mem { Mem::Prefix(m) => m.n, _ => 0 };
@@ -489,6 +533,7 @@ impl TransformerBlock {
         let mlp = self.swiglu.as_ref().unwrap();
         let f = mlp.weights.gate.rows;
         let w = &self.attn.weights;
+        let dw = |p: Proj| ov.and_then(|o| o.get(li, p));
 
         // ── attention ──
         let x_in = if save.is_some() { h.to_vec() } else { Vec::new() };
@@ -497,9 +542,9 @@ impl TransformerBlock {
         let mut q = vec![0.0f32; t_rows * qd];
         let mut k = vec![0.0f32; t_rows * kvd];
         let mut v = vec![0.0f32; t_rows * kvd];
-        gemm_nt_w(&n1, &w.wq, &mut q, t_rows, d, qd);
-        gemm_nt_w(&n1, &w.wk, &mut k, t_rows, d, kvd);
-        gemm_nt_w(&n1, &w.wv, &mut v, t_rows, d, kvd);
+        gemm_nt_ov(&n1, &w.wq, dw(Proj::Wq), &mut q, t_rows, d, qd);
+        gemm_nt_ov(&n1, &w.wk, dw(Proj::Wk), &mut k, t_rows, d, kvd);
+        gemm_nt_ov(&n1, &w.wv, dw(Proj::Wv), &mut v, t_rows, d, kvd);
         drop(n1);
         // Applied on every layer, before RoPE (a rotation, so it commutes).
         let scale = query_scale(hd);
@@ -534,7 +579,7 @@ impl TransformerBlock {
             Mem::Prefix(m) => attn_forward_prefix(&q, &k, &v, &mem_k, m.values, m.n, m.bias, &mut ctx, segs, nh, nkv, hd),
         };
         let mut attn_out = vec![0.0f32; t_rows * d];
-        gemm_nt_w(&ctx, &w.wo, &mut attn_out, t_rows, qd, d);
+        gemm_nt_ov(&ctx, &w.wo, dw(Proj::Wo), &mut attn_out, t_rows, qd, d);
         let ctx = if save.is_some() { ctx } else { Vec::new() };
         for (hv, a) in h.iter_mut().zip(&attn_out) { *hv += r * a; }
         drop(attn_out);
@@ -545,14 +590,14 @@ impl TransformerBlock {
         n2.par_chunks_mut(d).zip(h.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g2, o, eps));
         let mut gate = vec![0.0f32; t_rows * f];
         let mut up = vec![0.0f32; t_rows * f];
-        gemm_nt_w(&n2, &mlp.weights.gate, &mut gate, t_rows, d, f);
-        gemm_nt_w(&n2, &mlp.weights.up, &mut up, t_rows, d, f);
+        gemm_nt_ov(&n2, &mlp.weights.gate, dw(Proj::Gate), &mut gate, t_rows, d, f);
+        gemm_nt_ov(&n2, &mlp.weights.up, dw(Proj::Up), &mut up, t_rows, d, f);
         drop(n2);
         let mut act = vec![0.0f32; t_rows * f];
         act.par_iter_mut().zip(gate.par_iter().zip(up.par_iter()))
             .for_each(|(a, (&g, &u))| *a = (g / (1.0 + (-g).exp())) * u);
         let mut mlp_out = vec![0.0f32; t_rows * d];
-        gemm_nt_w(&act, &mlp.weights.down, &mut mlp_out, t_rows, f, d);
+        gemm_nt_ov(&act, &mlp.weights.down, dw(Proj::Down), &mut mlp_out, t_rows, f, d);
         for (hv, m) in h.iter_mut().zip(&mlp_out) { *hv += r * m; }
 
         if let Some(sv) = save {
@@ -572,7 +617,7 @@ impl TransformerBlock {
         lambdas: &ResidualLambdas,
     ) {
         assert_eq!(saved.mem_n, 0, "saved with a memory prefix: use backward_seq_input_prefix");
-        self.backward_impl(dh, saved, segs, rope, lambdas, None, None);
+        self.backward_impl(dh, saved, segs, rope, lambdas, None, None, None);
     }
 
     /// [`Self::backward_seq_input`] that also accumulates this block's
@@ -586,8 +631,25 @@ impl TransformerBlock {
         lambdas: &ResidualLambdas,
         grads: &mut BlockGrads,
     ) {
+        self.backward_seq_weights_overlaid(dh, saved, segs, rope, lambdas, None, grads)
+    }
+
+    /// [`Self::backward_seq_weights`] through `W + ΔW` for a forward run with
+    /// [`Self::forward_seq_overlaid`] and the same `ov`. The weight gradients
+    /// are wrt `W + ΔW`, hence also wrt ΔW.
+    #[allow(clippy::too_many_arguments)]
+    pub fn backward_seq_weights_overlaid(
+        &self,
+        dh: &mut [f32],
+        saved: &BlockSaved,
+        segs: &[Segment],
+        rope: &RotaryEmbedding,
+        lambdas: &ResidualLambdas,
+        ov: Option<&WeightOverlay>,
+        grads: &mut BlockGrads,
+    ) {
         assert_eq!(saved.mem_n, 0, "weight gradients with a memory prefix are not supported");
-        self.backward_impl(dh, saved, segs, rope, lambdas, None, Some(grads));
+        self.backward_impl(dh, saved, segs, rope, lambdas, None, Some(grads), ov);
     }
 
     /// [`Self::backward_seq_input`] for a forward with a memory prefix:
@@ -603,7 +665,7 @@ impl TransformerBlock {
         mem_values: &[f32],
     ) -> (Vec<f32>, Vec<f32>) {
         assert!(saved.mem_n > 0, "saved without a memory prefix");
-        self.backward_impl(dh, saved, segs, rope, lambdas, Some(mem_values), None).expect("prefix grads")
+        self.backward_impl(dh, saved, segs, rope, lambdas, Some(mem_values), None, None).expect("prefix grads")
     }
 
     fn backward_impl(
@@ -615,6 +677,7 @@ impl TransformerBlock {
         lambdas: &ResidualLambdas,
         mem_values: Option<&[f32]>,
         mut grads: Option<&mut BlockGrads>,
+        ov: Option<&WeightOverlay>,
     ) -> Option<(Vec<f32>, Vec<f32>)> {
         check_llama_block(self, lambdas);
         let off = saved.mem_n;
@@ -631,11 +694,12 @@ impl TransformerBlock {
         let mlp = self.swiglu.as_ref().unwrap();
         let f = mlp.weights.gate.rows;
         let w = &self.attn.weights;
+        let dw = |p: Proj| ov.and_then(|o| o.get(li, p));
 
         // ── MLP backward: h2 = h1 + r * down(silu(gate) * up) ──
         let d_out: Vec<f32> = dh.iter().map(|v| r * v).collect();
         let mut d_act = vec![0.0f32; t_rows * f];
-        gemm_nn_w(&d_out, &mlp.weights.down, &mut d_act, t_rows, d, f, false);
+        gemm_nn_ov(&d_out, &mlp.weights.down, dw(Proj::Down), &mut d_act, t_rows, d, f, false);
         if let Some(g) = grads.as_deref_mut() {
             let act: Vec<f32> = saved.gate.iter().zip(&saved.up).map(|(&gv, &u)| gv / (1.0 + (-gv).exp()) * u).collect();
             gemm_tn_acc(&d_out, &act, &mut g.down, t_rows, d, f);
@@ -652,8 +716,8 @@ impl TransformerBlock {
                 *da *= silu;
             });
         let mut d_n2 = vec![0.0f32; t_rows * d];
-        gemm_nn_w(&d_gate, &mlp.weights.gate, &mut d_n2, t_rows, f, d, false);
-        gemm_nn_w(&d_act, &mlp.weights.up, &mut d_n2, t_rows, f, d, true);
+        gemm_nn_ov(&d_gate, &mlp.weights.gate, dw(Proj::Gate), &mut d_n2, t_rows, f, d, false);
+        gemm_nn_ov(&d_act, &mlp.weights.up, dw(Proj::Up), &mut d_n2, t_rows, f, d, true);
         if let Some(g) = grads.as_deref_mut() {
             let mut n2 = vec![0.0f32; t_rows * d];
             n2.par_chunks_mut(d).zip(saved.h_mid.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g2, o, eps));
@@ -667,7 +731,7 @@ impl TransformerBlock {
         // ── attention backward: h1 = x + r * o_proj(attn(rms(x))) ──
         let d_attn_out: Vec<f32> = dh.iter().map(|v| r * v).collect();
         let mut d_ctx = vec![0.0f32; t_rows * qd];
-        gemm_nn_w(&d_attn_out, &w.wo, &mut d_ctx, t_rows, d, qd, false);
+        gemm_nn_ov(&d_attn_out, &w.wo, dw(Proj::Wo), &mut d_ctx, t_rows, d, qd, false);
         if let Some(g) = grads.as_deref_mut() {
             assert_eq!(saved.ctx.len(), t_rows * qd, "weight gradients need a forward that saved ctx");
             gemm_tn_acc(&d_attn_out, &saved.ctx, &mut g.wo, t_rows, d, qd);
@@ -730,9 +794,9 @@ impl TransformerBlock {
             gemm_tn_acc(&dv, &n1, &mut g.wv, t_rows, kvd, d);
         }
         let mut d_n1 = vec![0.0f32; t_rows * d];
-        gemm_nn_w(&dq, &w.wq, &mut d_n1, t_rows, qd, d, false);
-        gemm_nn_w(&dk, &w.wk, &mut d_n1, t_rows, kvd, d, true);
-        gemm_nn_w(&dv, &w.wv, &mut d_n1, t_rows, kvd, d, true);
+        gemm_nn_ov(&dq, &w.wq, dw(Proj::Wq), &mut d_n1, t_rows, qd, d, false);
+        gemm_nn_ov(&dk, &w.wk, dw(Proj::Wk), &mut d_n1, t_rows, kvd, d, true);
+        gemm_nn_ov(&dv, &w.wv, dw(Proj::Wv), &mut d_n1, t_rows, kvd, d, true);
         rms_backward_add(&d_n1, &saved.x, g1, dh, d, eps, grads.map(|g| &mut g.attn_norm[..]));
         mem_grads
     }
@@ -784,6 +848,13 @@ impl BlockGrads {
             wq: z(w.wq.rows * w.wq.cols), wk: z(w.wk.rows * w.wk.cols), wv: z(w.wv.rows * w.wv.cols), wo: z(w.wo.rows * w.wo.cols),
             gate: z(m.gate.rows * m.gate.cols), up: z(m.up.rows * m.up.cols), down: z(m.down.rows * m.down.cols),
             attn_norm: z(w.wq.cols), mlp_norm: z(w.wq.cols),
+        }
+    }
+    /// The gradient of projection `p`, laid out as its weight.
+    pub fn proj(&self, p: Proj) -> &[f32] {
+        match p {
+            Proj::Wq => &self.wq, Proj::Wk => &self.wk, Proj::Wv => &self.wv, Proj::Wo => &self.wo,
+            Proj::Gate => &self.gate, Proj::Up => &self.up, Proj::Down => &self.down,
         }
     }
     fn parts(&self) -> [&Vec<f32>; 9] { [&self.wq, &self.wk, &self.wv, &self.wo, &self.gate, &self.up, &self.down, &self.attn_norm, &self.mlp_norm] }
@@ -1343,8 +1414,13 @@ impl GptModel {
 
     /// Run blocks `range` over `h` in place (no activation saving).
     pub fn forward_blocks_seq(&self, h: &mut [f32], segs: &[Segment], range: std::ops::Range<usize>) {
+        self.forward_blocks_seq_overlaid(h, segs, range, None)
+    }
+
+    /// [`Self::forward_blocks_seq`] with `ov` added to the weights.
+    pub fn forward_blocks_seq_overlaid(&self, h: &mut [f32], segs: &[Segment], range: std::ops::Range<usize>, ov: Option<&WeightOverlay>) {
         for li in range {
-            self.blocks[li].forward_seq(h, segs, &self.rope, &self.lambdas, None);
+            self.blocks[li].forward_seq_overlaid(h, segs, &self.rope, &self.lambdas, ov, None);
         }
     }
 
@@ -1401,6 +1477,12 @@ impl GptModel {
     /// sequence `tokens` (`segs`), and the gradient of every weight
     /// (f32 weights, no softcap, Llama-family blocks).
     pub fn lm_grads(&self, tokens: &[u32], segs: &[Segment], rows: &[usize], targets: &[u32]) -> (f32, ModelGrads) {
+        self.lm_grads_overlaid(tokens, segs, rows, targets, None)
+    }
+
+    /// [`Self::lm_grads`] of the model with `ov` added to its weights. Block
+    /// gradients are wrt `W + ΔW`, which equal those wrt each entry's ΔW.
+    pub fn lm_grads_overlaid(&self, tokens: &[u32], segs: &[Segment], rows: &[usize], targets: &[u32], ov: Option<&WeightOverlay>) -> (f32, ModelGrads) {
         assert!(self.config.logit_cap == 0.0, "softcap backward not implemented");
         assert_eq!(rows.len(), targets.len());
         let d = self.config.model_dim.get();
@@ -1408,7 +1490,7 @@ impl GptModel {
         let mut h = self.embed_seq(tokens);
         let saved: Vec<BlockSaved> = self.blocks.iter().map(|b| {
             let mut sv = BlockSaved::default();
-            b.forward_seq(&mut h, segs, &self.rope, &self.lambdas, Some(&mut sv));
+            b.forward_seq_overlaid(&mut h, segs, &self.rope, &self.lambdas, ov, Some(&mut sv));
             sv
         }).collect();
         let (logits, normed) = self.logits_rows(&h, rows);
@@ -1428,7 +1510,7 @@ impl GptModel {
         }
         let mut blocks: Vec<BlockGrads> = self.blocks.iter().map(BlockGrads::zeros).collect();
         for li in (0..self.blocks.len()).rev() {
-            self.blocks[li].backward_seq_weights(&mut dh, &saved[li], segs, &self.rope, &self.lambdas, &mut blocks[li]);
+            self.blocks[li].backward_seq_weights_overlaid(&mut dh, &saved[li], segs, &self.rope, &self.lambdas, ov, &mut blocks[li]);
         }
         let tied = self.config.tie_embeddings;
         let mut embed = if tied { head.clone() } else { vec![0.0f32; vocab * d] };
