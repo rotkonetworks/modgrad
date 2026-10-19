@@ -16,6 +16,16 @@
 //!   2 points of β = 0.
 //! - Prediction: β = −2 does it (drift ≈ +0.04, recall −1); β = −4 costs
 //!   recall (≈ −10).
+//!
+//! RESULT (2026-10-19): THE GATE FIXES DRIFT: NO, narrowly. β 0: drift
+//! +0.136, recall 99.7; β −1: +0.094, 99.7; β −2: +0.056, 97.6; β −4:
+//! +0.013, 93.1. A smooth trade: each −1 of bias removes ~0.04 nats of
+//! drift, recall holds to −1 and then falls (Previous / Alias first). β −2
+//! misses both clauses by a hair (0.056 > 0.05; −2.1 points). A fixed gate
+//! turns the memory down for every cue; one that opens only when the cue
+//! asks (a trained gate or a quieter read, D6) is what is needed.
+//! Predictions: β −2 right in shape (predicted +0.04 / −1), β −4 recall
+//! cost smaller than predicted (−6.6, not −10).
 
 use std::sync::Arc;
 

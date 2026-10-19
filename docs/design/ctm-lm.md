@@ -381,3 +381,5 @@ Not adopted: MoE, mHC, DSpark and the RL pipeline: they're about scale and servi
 
 **J0 (2026-10-18): no J-space at 360M.** Full reverse-mode J at layer 22 (31 min on CPU). A 25-atom non-negative code over the J-lens vectors explains 4.8% of a moment row's variance (random dictionary 30.3%, logit lens 15.3%), readouts are barely peaked (excess kurtosis 0.7), and an answer value just said ranks ~14k of 49k. Consistent with L3; the workspace paper's structure is not visible at this size, so J-space memory (J1) waits for a 3B check.
 
+**D3/D4 (2026-10-18/19): what the 3B drift is.** Not the attention sink: giving the model its own start-of-text K/V row before the memory changes the drift from +0.136 to +0.125. A fixed logit bias on the memory rows trades smoothly: β −1 +0.094 (recall 99.7), β −2 +0.056 (97.6), β −4 +0.013 (93.1). The cost is plain attention mass on memory rows; a cue-independent gate can't remove it for free.
+

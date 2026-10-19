@@ -1,0 +1,6 @@
+D4 memory gate, HuggingFaceTB/SmolLM3-3B layer 25, E20 trained read; drift over 32 items (nats), recall on E9 dev questions (calibrated 4-way)
+  β +0: drift +0.1363 | recall  99.7 (100 / 98 / 100 / 100 / 100 / 100) 
+  β -1: drift +0.0943 | recall  99.7 (100 / 98 / 100 / 100 / 100 / 100) 
+  β -2: drift +0.0555 | recall  97.6 (100 / 92 / 100 / 100 / 94 / 100) 
+  β -4: drift +0.0127 | recall  93.1 (92 / 88 / 98 / 100 / 84 / 97) 
+THE GATE FIXES DRIFT: NO
