@@ -160,7 +160,7 @@ fn main() {
         let (bc1, bc2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
         adamw_update(&mut rider.store.data, &g, &mut m1, &mut m2, 1e-3, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
         if step % 25 == 0 || step + 1 == steps {
-            let k = (step % 25 + 1).min(25) as f32;
+            let k = if step == 0 { 1.0 } else { ((step - 1) % 25 + 1) as f32 };
             eprintln!("step {step}: loss {:.3} | gate {:.3} | pointer entropy {:.3} | {:.1}s/step",
                 lsum / k, gsum / nlog.max(1) as f32, esum / nlog.max(1) as f32, t0.elapsed().as_secs_f32() / (step + 1) as f32);
             println!("step {step}: loss {:.3} gate {:.3} entropy {:.3}", lsum / k, gsum / nlog.max(1) as f32, esum / nlog.max(1) as f32);
