@@ -25,6 +25,7 @@ pub mod plastic;
 pub mod chat;
 pub mod brain;
 pub mod rider;
+pub mod rerank;
 
 pub use agent::{Agent, AgentConfig, Manifest};
 pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};
