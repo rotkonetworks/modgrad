@@ -179,6 +179,14 @@
 //!   introduction ("My mentor, Percival, came round for dinner.") or
 //!   another fact. Prediction: identical as well; at most one question
 //!   lower in Current / Previous where the alias turn outranks the fact.
+//!
+//! RESULT bounded judge (2026-10-19): does not drop. k = 10 and k = 1 both
+//! give IDENTITY+UPDATES 100 / 97.9 / 100 / 100 / 100 / 100 (raw 89.6 /
+//! 83.3 / 100 / 100 / 84.4 / 93.8), the recorded table, identical per
+//! world; bar PASSES. With k = 1 the similarity ranking always handed the
+//! judge the fact being updated. (AGENT Alias reads 37.5 here vs 34.4
+//! recorded, one question; that arm has no judge, so it is not the bound.)
+//! heldout_360m_judgek{10,1}.txt.
 
 use std::path::PathBuf;
 
