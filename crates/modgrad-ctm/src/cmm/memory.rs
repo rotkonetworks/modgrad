@@ -86,6 +86,9 @@ pub trait WorkingMemory {
         trace: Option<&mut MemoryAttnTrace>,
     ) -> Vec<O::Val>;
 
+    /// Map every value of a state through `f` (e.g. off a tape and back).
+    fn map_state<A: Clone, B: Clone>(s: &Self::State<A>, f: &mut dyn FnMut(&A) -> B) -> Self::State<B>;
+
     /// Update cadence in inner ticks.
     fn cadence(&self) -> NonZeroU32;
 
@@ -109,6 +112,7 @@ impl WorkingMemory for NoMemory {
     ) -> Vec<O::Val> {
         stm.to_vec()
     }
+    fn map_state<A: Clone, B: Clone>(_: &(), _: &mut dyn FnMut(&A) -> B) {}
     fn cadence(&self) -> NonZeroU32 { NonZeroU32::MIN }
     fn cost(&self, _: usize, _: usize) -> Cost { Cost::default() }
 }
@@ -305,6 +309,8 @@ impl WorkingMemory for CmmMemory {
         let _ = d;
         (0..m_s).map(|t| o.slice_rows(&x, (1 + m_l + t) * batch, batch)).collect()
     }
+
+    fn map_state<A: Clone, B: Clone>(s: &CmmState<A>, f: &mut dyn FnMut(&A) -> B) -> CmmState<B> { CmmState { b: f(&s.b) } }
 
     fn cadence(&self) -> NonZeroU32 { self.cfg.cadence }
 

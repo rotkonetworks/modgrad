@@ -22,6 +22,7 @@ pub mod recall;
 pub mod budget;
 pub mod model;
 pub mod chat;
+pub mod brain;
 
 pub use agent::{Agent, AgentConfig, Manifest};
 pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};

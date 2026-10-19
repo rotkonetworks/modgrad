@@ -141,6 +141,14 @@ impl<M: WorkingMemory> Ctm<M> {
 
     /// One tick with input `x [batch, d_in]`; returns this tick's logits.
     pub fn step<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>, x: &O::Val, batch: usize) -> O::Val {
+        self.tick(o, p, st, x, batch);
+        self.readout(o, p, st)
+    }
+
+    /// The tick without the readout: synapse, STM, memory, NLM → `st.z`.
+    /// For callers that read the state their own way (CTM-LM's grouped
+    /// slot readout); `step` is `tick` then the sync readout.
+    pub fn tick<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>, x: &O::Val, batch: usize) {
         let (d, ms, h) = (self.cfg.d, self.cfg.m_s, self.cfg.nlm_hidden);
         let zx = o.hcat(&st.z, x);
         let s = o.linear(&zx, &p[self.syn_w.0], None);
@@ -167,6 +175,10 @@ impl<M: WorkingMemory> Ctm<M> {
         let h1 = o.grouped_glu(&h1, d, h);
         let h2 = o.grouped_linear(&h1, &p[self.nlm2_w.0], &p[self.nlm2_b.0], d, h, 2);
         st.z = o.grouped_glu(&h2, d, 1);
+    }
+
+    /// Output sync accumulation for this tick's `st.z` and the logits.
+    fn readout<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>) -> O::Val {
         let zl = o.gather_cols(&st.z, &self.pairs_l);
         let zr = o.gather_cols(&st.z, &self.pairs_r);
         let prod = o.mul(&zl, &zr);
@@ -181,6 +193,37 @@ impl<M: WorkingMemory> Ctm<M> {
         let inv = o.recip(st.beta.as_ref().unwrap());
         let sync = o.mul_row(st.alpha.as_ref().unwrap(), &inv);
         o.linear(&sync, &p[self.out_w.0], Some(&p[self.out_b.0]))
+    }
+
+    /// Map every value of a state (z, STM, sync accumulators, memory) through
+    /// `f`. With `f = to_tensor` it moves a state off a tape; see
+    /// [`Self::lift_state`] for the way back.
+    pub fn map_state<A: Clone, B: Clone>(&self, st: &BlockState<A, M::State<A>>, f: &mut dyn FnMut(&A) -> B) -> BlockState<B, M::State<B>> {
+        BlockState {
+            z: f(&st.z),
+            stm: st.stm.iter().map(&mut *f).collect(),
+            alpha: st.alpha.as_ref().map(&mut *f),
+            beta: st.beta.as_ref().map(&mut *f),
+            r: f(&st.r),
+            mem: M::map_state(&st.mem, f),
+            t: st.t,
+        }
+    }
+
+    /// Lift a host state onto `o` as constants (a truncated-BPTT boundary:
+    /// no gradient flows into the past). The decay `r` is recomputed from
+    /// `p`, so it keeps learning in the new window.
+    pub fn lift_state<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &BlockState<Tensor, M::State<Tensor>>) -> BlockState<O::Val, M::State<O::Val>> {
+        let mut s = self.map_state(st, &mut |t: &Tensor| o.constant(t.clone()));
+        s.r = o.exp_neg_clamp(&p[self.decay.0], 0.0, 15.0);
+        s
+    }
+
+    /// Number of f32 values in a state (invariant: constant over time).
+    pub fn state_len(&self, st: &BlockState<Tensor, M::State<Tensor>>) -> usize {
+        let mut n = 0;
+        let _ = self.map_state(st, &mut |t: &Tensor| { n += t.data.len(); });
+        n
     }
 
     /// Run one episode. `xs[t]` is the input at tick `t` (`[batch, d_in]`);
@@ -249,6 +292,41 @@ mod tests {
         for (a, b) in ye.iter().zip(&yt) {
             assert_eq!(a.data, t.vals[b.0].data);
         }
+    }
+
+    /// Moving a state off the backend and back (a truncated-BPTT boundary)
+    /// changes nothing in the forward: ticks 0..5 straight through equal
+    /// ticks 0..3, `map_state(to_tensor)`, `lift_state`, ticks 3..5.
+    #[test]
+    fn state_round_trip_continues_identically() {
+        fn check<M: WorkingMemory>(mem_cfg: &M::Config) {
+            let mut rng = SimpleRng::new(4);
+            let mut store = ParamStore::new();
+            let m: Ctm<M> = Ctm::build(cfg(), mem_cfg, &mut store, &mut rng);
+            for e in &store.entries.clone() { if e.name.ends_with("gamma") { store.data[e.offset] = 0.5; } }
+            let xs = inputs(2, 5, 3);
+            let mut e = Eager;
+            let p = store.lift(&mut e);
+            let xv: Vec<_> = xs.iter().map(|x| Ctm::<M>::input(&mut e, x, 2, 3)).collect();
+            let straight = m.forward(&mut e, &p, &xv, 2, &Reset::Learned);
+            let mut st = m.init(&mut e, &p, 2, &Reset::Learned);
+            let mut ys: Vec<Tensor> = xv[..3].iter().map(|x| m.step(&mut e, &p, &mut st, x, 2)).collect();
+            let host = m.map_state(&st, &mut |v: &Tensor| e.to_tensor(v));
+            let n = m.state_len(&host);
+            let mut t = Tape::new();
+            let pt = store.lift_tape(&mut t);
+            let mut st2 = m.lift_state(&mut t, &pt, &host);
+            for x in &xs[3..] {
+                let xv = Ctm::<M>::input(&mut t, x, 2, 3);
+                let y = m.step(&mut t, &pt, &mut st2, &xv, 2);
+                ys.push(t.vals[y.0].clone());
+            }
+            for (a, b) in straight.iter().zip(&ys) { assert_eq!(a.data, b.data); }
+            let host2 = m.map_state(&st2, &mut |v| t.vals[v.0].clone());
+            assert_eq!(m.state_len(&host2), n);
+        }
+        check::<NoMemory>(&());
+        check::<CmmMemory>(&CmmConfig { m_l: 2, blocks: 1, heads: 2, ..Default::default() });
     }
 
     /// Finite-difference check through the whole episode, CTM and CMM params.

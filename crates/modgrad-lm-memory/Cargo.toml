@@ -12,6 +12,8 @@ modgrad-mouth = { path = "../modgrad-mouth" }
 modgrad-io = { path = "../modgrad-io" }
 modgrad-compute = { path = "../modgrad-compute" }
 modgrad-serve = { path = "../modgrad-serve" }
+modgrad-ctm = { path = "../modgrad-ctm" }
+modgrad-autograd = { path = "../modgrad-autograd" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bincode = "1"
