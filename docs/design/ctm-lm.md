@@ -383,3 +383,5 @@ Not adopted: MoE, mHC, DSpark and the RL pipeline: they're about scale and servi
 
 **D3/D4 (2026-10-18/19): what the 3B drift is.** Not the attention sink: giving the model its own start-of-text K/V row before the memory changes the drift from +0.136 to +0.125. A fixed logit bias on the memory rows trades smoothly: β −1 +0.094 (recall 99.7), β −2 +0.056 (97.6), β −4 +0.013 (93.1). The cost is plain attention mass on memory rows; a cue-independent gate can't remove it for free.
 
+**Refactor regression (2026-10-19).** After the integration pass (bench crate split, budget/read traits, `MemoryModel`, own facets), E8 held-out on 360M with the 3B judge reproduces every recorded row exactly (NONE, AGENT, ORACLE-1, IDENTITY+UPDATES; raw and evidence recall), and E23–E25 reproduces `result_e25.txt` byte for byte.
+
