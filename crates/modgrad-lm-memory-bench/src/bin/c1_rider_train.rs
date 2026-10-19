@@ -137,6 +137,18 @@
 //! noise floor. Predictions: NONE 4-way ≈ 30, open ≈ 5 (3B knows more
 //! priors); RIDER 4-way ≈ 75, open ≈ 45; LIVE open ≈ 20: a larger lift
 //! than C4 on open generation, the same on 4-way.
+//!
+//! PRE-REGISTERED C7 (2026-10-20, before running; C1_REPLIES=1, C4's setup
+//! otherwise): train on conversations as they are lived. Every "User: …"
+//! line of an episode is followed by "Assistant: <the plain LM's own
+//! 12-token reply to that line>" — in the brain's percepts, in the
+//! teacher's context and in the RIDER evaluation. The live demo failed
+//! where the brain perceived its own replies, which it never saw in
+//! training. LIVE (slot-conditioned replies, as the zish feat) is the test.
+//! - WIN if LIVE open ≥ C5 N's LIVE open + 10 and RIDER 4-way stays within
+//!   C5's noise floor of C4.
+//! - Predictions: RIDER 4-way ≈ 65, open ≈ 25; LIVE open ≈ 22 vs N's ≈ 10;
+//!   the gate rises above 0.12 (replies are chunks to hold through): YES.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -204,6 +216,7 @@ fn main() {
     let ticks = env("C1_TICKS", 4) as usize;
     let bank = env("C1_BANK", 8) as usize;
     let fixed = env("C1_STATIC", 0) == 1;
+    let replies = env("C1_REPLIES", 0) == 1;
     // C3: the chat format ctm_chat speaks — turns as "User: …" lines, cues
     // and questions as "User: …\nAssistant: …"; evaluated in open generation too.
     let chat = env("C1_CHAT", 0) == 1;
@@ -239,11 +252,24 @@ fn main() {
     let mem = CmmConfig { m_l: bank, blocks: 1, heads: 4, ..Default::default() };
     let rcfg = RiderConfig { layer, chunk: CHUNK, ticks };
     let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
-    let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + &if steps != 400 { format!("s{steps}_") } else { String::new() };
+    let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + if replies { "voiced_" } else { "" } + &if steps != 400 { format!("s{steps}_") } else { String::new() };
     let out = format!("benchmarks/c1_rider_train/{}{size}{}{}{}{}seed{seed}", if big { "3b_" } else { "" }, if n_slots != 8 { format!("m{n_slots}_") } else { String::new() }, if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
     let _ = std::fs::create_dir_all(&out);
     println!("C1 rider training, {name}; pointer {pointer} (temperature {temp}), gate bias {gate}, {steps} steps, seed {seed}");
 
+    // C7 (C1_REPLIES=1): conversations voiced as the feat lives them — each
+    // "User: …" line followed by the plain LM's own 12-token reply to it
+    // (cached per line), for the brain's percepts, the teacher's context and
+    // the RIDER evaluation alike. LIVE keeps the slot-conditioned replies.
+    let said: std::cell::RefCell<HashMap<String, String>> = Default::default();
+    let voice = |text: String| -> String {
+        if !replies { return text; }
+        let stop = lm.encode("\nUser:");
+        text.lines().map(|l| if l.starts_with("User:") {
+            let r = said.borrow_mut().entry(l.to_string()).or_insert_with(|| lm.generate(&lm.encode(&format!("{l}\nAssistant:")), &LmInputs::default(), 12, &stop).trim().to_string()).clone();
+            format!("{l}\nAssistant: {r}\n")
+        } else { format!("{l}\n") }).collect()
+    };
     // Percepts of a timeline (frozen side, cached): per chunk the block-22 rows.
     let mut cache: HashMap<(usize, usize), Vec<Vec<f32>>> = HashMap::new();
     let chunked = |texts: &[String]| -> Vec<Vec<f32>> {
@@ -252,7 +278,7 @@ fn main() {
     let percepts = |t: &Timeline, qi: Option<usize>| -> Vec<Vec<f32>> {
         match qi {
             None => chunked(&sessions(t).into_iter().map(|x| x.1).collect::<Vec<_>>()),
-            Some(qi) => chunked(&[lived(t, &t.questions[qi].resolved)]),
+            Some(qi) => chunked(&[voice(lived(t, &t.questions[qi].resolved))]),
         }
     };
     let train: Vec<Timeline> = (0..160).map(training_timeline).collect();
@@ -310,7 +336,7 @@ fn main() {
             let (c, tg) = if k + 1 < items {
                 let q = if short { &t.questions[qi] } else { &t.questions[rng.below(t.questions.len())] };
                 let c = lm.encode(&ask(&q.text, Some(&q.candidates[0])));
-                let tg = teacher(&lm.model, &lm.encode(&lived(t, &q.resolved)), &c, &dcfg.latent);
+                let tg = teacher(&lm.model, &lm.encode(&voice(lived(t, &q.resolved))), &c, &dcfg.latent);
                 (c, tg)
             } else {
                 let c = lm.encode(TRAIN_FILLER[rng.below(TRAIN_FILLER.len())]);
@@ -348,7 +374,7 @@ fn main() {
         rider.slots().to_vec()
     };
     let dev_slots: Vec<Vec<Vec<f32>>> = dev.iter().map(|t| if short {
-        t.questions.iter().map(|q| perceive(vec![lived(t, &q.resolved)])).collect()
+        t.questions.iter().map(|q| perceive(vec![voice(lived(t, &q.resolved))])).collect()
     } else {
         vec![perceive(sessions(t).into_iter().map(|x| x.1).collect())]
     }).collect();
