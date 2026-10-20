@@ -335,6 +335,9 @@
 //! +11.7 over K4. With a write that chooses, slots are capacity again (the
 //! gate brain gained nothing from 64 → 128, C10). Predictions: K4 45 (25.8,
 //! wrong), K4M64 52 (37.5), SIZE PAYS (right).
+//! RESULT C12 K8 (32 slots, H8): does NOT hold (RIDER 26.2, SHUF 31.2,
+//! −5.1; open 3.9): no place above 37.5. As expected after K4: 32 slots
+//! carry about two conversations. Predictions: K8 ≈ 35, HOLDS barely: wrong.
 //!
 //! PRE-REGISTERED C12b (2026-10-20, before running): the size curve under
 //! the keep write. K4M128 (H4, 128 slots, core 1024) and K8M128 (H8, 128).
