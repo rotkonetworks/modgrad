@@ -8,6 +8,8 @@
 //! - `topic`: what episodes are about (content keys, inverted index).
 //! - `episodic`: legacy slot store, still used by ctm organism/plural/dream
 //! - `gated_delta`, `gated_delta_device`: fast weights (gated delta rule)
+//! - `engram`: conditional memory, hashed n-gram tables read by a backbone
+//!   layer (static, parametric; trained with the model)
 
 // Threading prelude shim: rayon on native, serial fallback on wasm32.
 pub mod rayon_shim;
@@ -23,3 +25,7 @@ pub mod episodic;
 // substrate as the CTM tick loop (Phase 2). See LEARNED_WRITE_DESIGN.md.
 pub mod gated_delta;
 pub mod gated_delta_device;
+
+// Conditional memory (Engram): O(1) hashed n-gram lookup fused into a
+// backbone layer; tables stay off the tape and update sparsely.
+pub mod engram;
