@@ -17,6 +17,11 @@
 //! baseline by ≥ 0.05. Pilot only: n ≈ 45 per class, AUROC s.e. ≈ 0.06.
 //! Prediction (J0c: content read passively stays out of the J-space):
 //! JGAIN ≈ 0.6, JPEAK ≈ 0.55, LEN ≈ 0.65 — NO at write time.
+//! RESULT (pilot, 47 vs 46 lines): block 22 JGAIN 0.358, JPEAK 0.464, LEN
+//! 0.763, NORM 0.603, LPEAK 0.621. NO: the line's length beats every J
+//! score, and JGAIN points the wrong way (trivial lines steer more).
+//! Exploratory, not registered: block 27 JGAIN 0.399, JPEAK 0.585. The
+//! prediction's NO was right; its values for J were too high.
 
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;

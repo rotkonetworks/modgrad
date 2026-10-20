@@ -443,6 +443,11 @@
 //!   NOCMM is within 5 on both.
 //! - Predictions: N1 ≈ 69, N4 ≈ 32: DEAD WEIGHT (the LM never reads the
 //!   bank, and BANK64 did worse than 8).
+//! RESULT C14: N1 42.2 / 18.0 (SHUF 20.3) vs K1's 70.7 / 34.4: −28.5, the
+//! bank earns at H1. N4 31.6 / 10.5 (SHUF 25.8) vs K4M64's 34.4: −2.8, within
+//! the floor. CMM EARNS (at H1; at H4 both brains are near the floor).
+//! Prediction DEAD WEIGHT wrong: the brain without its bank keeps half of
+//! what it carries.
 
 use std::collections::HashMap;
 use std::sync::Arc;
