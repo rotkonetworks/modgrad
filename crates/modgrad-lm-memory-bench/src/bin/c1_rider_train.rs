@@ -141,6 +141,12 @@
 //! the CTM-driven write carries about a third of the open one (Where 0.0
 //! vs C4's 6.2, Current 10.4 vs 18.8). Predictions (60 / 20): right.
 //!
+//! RESULT C5 M64 (2026-10-20, 64 slots, core 512): 4-way RIDER 59.4 (C4
+//! 68.4), SHUF 24.2, LIVE 32.8; open RIDER 24.6 (C4 30.9), SHUF 3.5, LIVE
+//! 1.6. Doubling the slots is worse by 9.0 on 4-way (beyond the 5.0 floor),
+//! Where 37.5 from 100: on 2–4-chunk episodes more slots are more rows to
+//! blend away from the one that answers. Predictions (75 / 40): wrong.
+//!
 //! PRE-REGISTERED C6 (2026-10-20, before running): the LM axis. C4's setup
 //! (C1_SHORT=1 C1_CHAT=1 C1_SLOTS=32, seed 0) on SmolLM3-3B: moments after
 //! block 25, read into 26–35, latent at 30 (E20's), weights resident on the
@@ -233,6 +239,11 @@
 //! rose (0.119 → 0.134) instead of closing: it learned to write more, not
 //! to choose. Predictions: 4-way 58 (37.5), open 20 (6.2), gate < 0.10
 //! (0.134): wrong.
+//!
+//! RESULT C8 H4 (2026-10-20): does NOT hold at 4 (RIDER − SHUF +9.4). 4-way
+//! RIDER 30.9, SHUF 21.5, LIVE 23.0; open RIDER 3.5. The gate fell a
+//! little (0.115) but the lift is gone: the curve is 45 (H1), 14 (H2), 7
+//! (H4) points over NONE. Predictions: H4 ≈ 48 (30.9), HOLDS at 4: wrong.
 //!
 //! PRE-REGISTERED C10 (2026-10-20, before running): why H2 loses the lift.
 //! - D (C1_LOAD=h2 brain, no training, LIVE off): RIDER split by the
