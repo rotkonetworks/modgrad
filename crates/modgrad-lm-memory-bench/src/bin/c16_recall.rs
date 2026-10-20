@@ -64,6 +64,14 @@
 //! BM25's rank and the learned arm's rank within the top 20.
 //! - FUSION HELPS if TICK1+BM25 or TICK4+BM25 recall@1 ≥ BM25 + 5 (61.8).
 //! - Prediction: YES, narrowly (≈ 62 @1, ≈ 82 @5); DUAL+BM25 ≈ BM25.
+//! RESULT C16c (seed 0): TICK1+BM25 64.1 / 80.7, TICK4+BM25 60.9 / 80.2,
+//! DUAL+BM25 55.7 / 73.4, BM25 56.8 / 74.0 (the unfused arms repeat C16b
+//! exactly). FUSION HELPS: YES (+7.3 @1, +6.7 @5 for TICK1); the CTM adds
+//! what the dual does not. Four ticks still trail one. Prediction right.
+//! One seed, 192 questions: a replication is due before it stands.
+//!
+//! PRE-REGISTERED R3 (2026-10-21, before running): C16c with C16_SEED=1.
+//! REPLICATES if TICK1+BM25 or TICK4+BM25 recall@1 ≥ BM25 + 5 again.
 
 use std::collections::HashMap;
 use std::time::Instant;
