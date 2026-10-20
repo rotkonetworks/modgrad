@@ -33,6 +33,15 @@
 //! - TICKS HELP if TICK4 ≥ TICK1 + 5 on recall@5.
 //! - Predictions: BM25 ≈ 60, COS ≈ 25, DUAL ≈ 50, TICK1 ≈ TICK4 ≈ 50: NO
 //!   and NO (the questions reuse the line's words, which favours BM25).
+//! RESULT (seed 0): BM25 56.8 / 74.0 (recall@1 / @5; chance @5 3.4), COS
+//! 1.0 / 4.7, DUAL 0.5 / 24.5, TICK1 2.1 / 15.6, TICK4 2.6 / 7.3. CTM
+//! RECALLS: NO; TICKS HELP: NO (four ticks worse than one). Predictions
+//! right on the verdicts; the learned arms fell far below them (50
+//! predicted). DUAL's held-out loss sat at the clamp (−ln 1e-9) throughout:
+//! overconfident, it found the episode (24.5 @5 is about 5 random lines of
+//! the right episode, ~18 lines) but not the line. From mean block-22 rows
+//! and 2208 training questions, no learned scorer comes near lexical
+//! matching; untrained, the rows carry no retrieval signal at all (COS).
 
 use std::collections::HashMap;
 use std::time::Instant;
