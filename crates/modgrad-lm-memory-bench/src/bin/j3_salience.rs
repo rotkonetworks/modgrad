@@ -42,6 +42,17 @@
 //! leading, and ANS ≈ 0.7 right; FUT ≈ 0.6 too low. A read-time J score
 //! carries neither kind of importance; the need is measurable (FUT) but
 //! only after the fact, so a write rule must learn to predict it.
+//!
+//! PRE-REGISTERED J3c (2026-10-21, before running; J3_TARGET=model
+//! J3_DUMP, the pilot plus batches 00–04: 48 episodes, ~750 lines; probe in
+//! benchmarks/j3_salience/probe.py): can a learned linear read of the line's
+//! mean centred block-22 row predict the model's need? Ridge, 4 folds by
+//! episode, strength by an inner split. Primary target: FUT with position
+//! and length regressed out (what neither baseline explains); top vs bottom
+//! third, AUROC of the held-out prediction.
+//! - LEARNABLE if that AUROC ≥ 0.65 (POS and LEN ≈ 0.5 by construction).
+//! - Reported too: ANS likewise, raw FUT, the labels 4–5 vs 1–2 (vs LEN).
+//! - Prediction: 0.62 (NO, narrowly); the labels ≈ 0.75 (≈ LEN).
 
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
@@ -98,6 +109,9 @@ fn main() {
 
     // Per line: (importance, [JGAIN, JPEAK, LEN, NORM, LPEAK, POS], FUT, ANS).
     let mut lines: Vec<(i64, [f32; 6], f32, f32)> = Vec::new();
+    // J3c (J3_DUMP=file): per line its episode, label, FUT, ANS, POS, LEN and
+    // mean centred block row, as JSON lines, for a probe fit outside.
+    let mut dump = std::env::var("J3_DUMP").ok().map(|f| std::io::BufWriter::new(std::fs::File::create(f).expect("J3_DUMP")));
     for (ei, e) in episodes.iter().enumerate() {
         // The episode as the rider hears it: a header line per session, then
         // "User: …" lines; each line's token span recorded.
@@ -135,12 +149,14 @@ fn main() {
         let mean: Vec<f32> = (0..d).map(|i| (0..n).map(|r| h[r * d + i]).sum::<f32>() / n as f32).collect();
         for (li, (a, b, imp)) in spans.into_iter().enumerate() {
             let mut f = [0.0f32; 6];
+            let mut row = vec![0.0f32; d];
             for r in a..b {
                 let hc: Vec<f32> = (0..d).map(|i| h[r * d + i] - mean[i]).collect();
                 let g = apply_j(&hc);
                 f[0] += norm(&g) / norm(&hc).max(1e-6);
                 f[1] += top_prob(&readout(&g));
                 f[3] += norm(&hc);
+                for (x, y) in row.iter_mut().zip(&hc) { *x += y / (b - a) as f32; }
                 f[4] += top_prob(&readout(&h[r * d..(r + 1) * d]));
             }
             let k = (b - a) as f32;
@@ -148,9 +164,14 @@ fn main() {
             f[2] = k;
             // POS: how early the line comes (more future to lean on it).
             f[5] = 1.0 - li as f32 / n_lines as f32;
+            if let Some(w) = dump.as_mut() {
+                use std::io::Write;
+                writeln!(w, "{}", serde_json::json!({"episode": ei, "label": imp, "fut": worth[li].0, "ans": worth[li].1, "pos": f[5], "len": f[2], "row": row})).unwrap();
+            }
             lines.push((imp, f, worth[li].0, worth[li].1));
         }
     }
+    drop(dump);
     let names = ["JGAIN", "JPEAK", "LEN", "NORM", "LPEAK", "POS"];
     let report = |title: &str, pos: Vec<&[f32; 6]>, neg: Vec<&[f32; 6]>| {
         println!("{title}: {} important vs {} trivial lines", pos.len(), neg.len());
