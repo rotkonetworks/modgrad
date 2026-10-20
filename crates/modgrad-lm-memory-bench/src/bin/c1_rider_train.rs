@@ -464,6 +464,20 @@
 //! - TRANSFERS if XFER's RIDER − SHUF ≥ 5.
 //! - Predictions: ORACLE ≈ 60, NAT32 ≈ 38 vs SHUF ≈ 28 (YES, narrowly),
 //!   NAT64 ≈ NAT32, XFER ≈ SHUF (NO: the templates teach their own world).
+//! RESULT C15 (192 held-out questions): ORACLE 37.0 / 17.2: the 360M reads
+//! a whole natural episode barely above chance (where 15.6, when 37.5).
+//! NAT32 24.0 / 1.6 (SHUF 21.9, NONE 23.4), NAT64 26.0 / 0.5 (SHUF 21.4):
+//! NATURAL WORKS: NO. XFER 23.4 / 0.5 (SHUF 18.2): TRANSFERS by the letter
+//! (+5.2) but RIDER = NONE and SHUF fell below chance; noise, not transfer.
+//! Predictions wrong on ORACLE (60) and NAT32 (38). The teacher is the
+//! same 360M with the episode in context; at 37% it teaches near noise. On
+//! natural text the frozen reader, not the memory, is the limit.
+//!
+//! PRE-REGISTERED C15b (2026-10-21, before running): the reader axis.
+//! Gate: SmolLM3-3B's ORACLE on the same 192 questions (C1_STEPS=0, CPU).
+//! If ORACLE ≥ 55, train the 3B rider on the natural episodes (32 slots,
+//! 400 steps, GPU) and score it with C15's bars. Prediction: 3B ORACLE ≈ 60,
+//! the rider then ≈ 35 vs SHUF 25 (SMALL WIN, narrowly).
 
 use std::collections::HashMap;
 use std::sync::Arc;
