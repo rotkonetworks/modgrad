@@ -343,6 +343,15 @@
 //! the keep write. K4M128 (H4, 128 slots, core 1024) and K8M128 (H8, 128).
 //! SIZE PAYS AGAIN if K4M128 4-way ≥ K4M64 + 5 (C5's noise floor).
 //! Predictions: K4M128 ≈ 45, open ≈ 13; K8M128 holds (≥ SHUF + 10), ≈ 35.
+//!
+//! PRE-REGISTERED ORACLE (2026-10-20, before running; C1_LOAD, no
+//! training): the ceiling. ORACLE answers with no brain and the episode's
+//! text in the prompt (all h conversations under a horizon) — what the
+//! teacher sees. Run on K1 (keep, H1) and K4M64 (keep, H4, 64 slots).
+//! - HEADROOM if ORACLE − RIDER ≥ 15 (open) on K1: the memory, and its
+//!   learning signal, are the limit. NEAR CEILING if < 15: the reader is.
+//! - Predictions: ORACLE 4-way ≈ 85, open ≈ 55 at H1 (HEADROOM: +17);
+//!   at H4 ≈ 75 / 40.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -660,6 +669,10 @@ fn main() {
     let (mut g_rider, mut g_shuf, mut g_none) = (vec![0usize; nk], vec![0usize; nk], vec![0usize; nk]);
     let (mut r_live, mut g_live) = (vec![0usize; nk], vec![0usize; nk]);
     let (mut r_stream, mut g_stream) = (vec![0usize; nk], vec![0usize; nk]);
+    // ORACLE (short only): no brain, the episode's text in the prompt — the
+    // teacher's own answer, the ceiling the slots are distilled toward.
+    let oracle = short && env("C1_ORACLE", 1) == 1;
+    let (mut r_oracle, mut g_oracle) = (vec![0usize; nk], vec![0usize; nk]);
     // C8: RIDER by the answer's place among the horizon's conversations.
     let (mut r_pos, mut g_pos, mut n_pos) = (vec![vec![0usize; nk]; horizon], vec![vec![0usize; nk]; horizon], vec![vec![0usize; nk]; horizon]);
     for (wi, t) in dev.iter().enumerate() {
@@ -693,6 +706,15 @@ fn main() {
                     g_stream[k] += said(&inp(&stream_slots[wi][qi])) as usize;
                 }
             }
+            if oracle {
+                let ctx: String = episode(wi, qi).into_iter().map(&voice).collect();
+                let p_ctx = lm.encode(&format!("{ctx}{}", ask(&q.text, None)));
+                r_oracle[k] += ok(&lm.score(&p_ctx, &conts, &LmInputs::default())) as usize;
+                if chat {
+                    let stop = lm.encode("\nUser:");
+                    g_oracle[k] += lm.generate(&p_ctx, &LmInputs::default(), 12, &stop).to_lowercase().contains(&q.candidates[0].to_lowercase()) as usize;
+                }
+            }
             n[k] += 1;
         }
     }
@@ -703,12 +725,14 @@ fn main() {
     println!("{:7} | {}", "RIDER", row(&r_rider));
     println!("{:7} | {}", "SHUF", row(&r_shuf));
     if live { println!("{:7} | {}", "LIVE", row(&r_live)); println!("{:7} | {}", "STREAM", row(&r_stream)); }
+    if oracle { println!("{:7} | {}", "ORACLE", row(&r_oracle)); }
     if chat {
         println!("open generation (gold in the first 12 tokens):");
         println!("{:7} | {}", "NONE", row(&g_none));
         println!("{:7} | {}", "RIDER", row(&g_rider));
         println!("{:7} | {}", "SHUF", row(&g_shuf));
         if live { println!("{:7} | {}", "LIVE", row(&g_live)); println!("{:7} | {}", "STREAM", row(&g_stream)); }
+        if oracle { println!("{:7} | {}", "ORACLE", row(&g_oracle)); }
     }
     let all = |r: &[usize]| 100.0 * r.iter().sum::<usize>() as f32 / n.iter().sum::<usize>() as f32;
     let win = all(&r_rider) - all(&r_shuf) >= 5.0 && (!short || all(&r_rider) - all(&r_none) >= 10.0);
