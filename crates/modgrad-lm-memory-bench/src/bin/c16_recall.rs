@@ -72,6 +72,12 @@
 //!
 //! PRE-REGISTERED R3 (2026-10-21, before running): C16c with C16_SEED=1.
 //! REPLICATES if TICK1+BM25 or TICK4+BM25 recall@1 ≥ BM25 + 5 again.
+//! RESULT R3 (seed 1): TICK1+BM25 57.8 / 78.1, TICK4+BM25 58.9 / 80.2,
+//! DUAL+BM25 57.3 / 79.7, BM25 56.8 / 74.0. REPLICATES: NO (+2.1 at best).
+//! Seed variance is large: DUAL alone 9.4 / 67.2 on seed 0, 42.2 / 77.6 on
+//! seed 1. Two-seed means, fused @1: TICK1 61.0, TICK4 59.9, DUAL 56.5 vs
+//! BM25 56.8. What stands: fusing a learned reranker lifts recall@5 by
+//! 4–7 on both seeds (BM25 74.0); recall@1 gains are within seed noise.
 //!
 //! PRE-REGISTERED C17 (2026-10-21, before running; C16c's settings, seed 0,
 //! C16_ARMS=ATTN,TICK1,TICK2,TICK4L,TICK4X): why four ticks trail one.
@@ -84,6 +90,8 @@
 //! - TICKS CAN HELP if TICK2, TICK4L or TICK4X (+BM25) ≥ TICK1+BM25 + 5.
 //! - Predictions: ATTN+BM25 ≈ 62 (CORE: NO); TICK2 ≈ 63, TICK4L ≈ 64,
 //!   TICK4X ≈ 62 (TICKS: NO; the questions are one-hop).
+//! AMENDED before any C17 result (after R3 showed the seed variance): run
+//! seeds 0 and 1, judge both bars on the two-seed means.
 
 use std::collections::HashMap;
 use std::time::Instant;
