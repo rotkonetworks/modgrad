@@ -273,7 +273,11 @@
 //! answer's facts are lost whichever side the other conversation is on.
 //! RESULT C10 M64 (64 slots, H2): 4-way 50.8 (+13.3 over H2, under the 15
 //! bar), open 10.9; place 0 64.1 vs place 1 37.5. Room helps hold what came
-//! first, not admit what comes second: not CAPACITY (M128 pending).
+//! first, not admit what comes second: not CAPACITY.
+//! RESULT C10 M128 (128 slots, H2): 4-way 50.4, open 16.0; place 0 61.7 /
+//! 25.8, place 1 39.1 / 6.2. Same as M64 (+12.9 over H2): not CAPACITY.
+//! Doubling again buys nothing on 4-way; the gate still blends (88% of
+//! values under 0.2). The keep write at 32 slots (55.1 / 22.7) beats both.
 //! Predictions: BLENDING (right), M64 ≈ 42 (50.8: more help than predicted).
 //!
 //! PRE-REGISTERED C11 (2026-10-20, before running; C1_KEEP=1, C4's setup
