@@ -478,6 +478,21 @@
 //! If ORACLE ≥ 55, train the 3B rider on the natural episodes (32 slots,
 //! 400 steps, GPU) and score it with C15's bars. Prediction: 3B ORACLE ≈ 60,
 //! the rider then ≈ 35 vs SHUF 25 (SMALL WIN, narrowly).
+//! RESULT C15b gate: 3B ORACLE 44.3 4-way (bar 55): NO by the letter, no
+//! training. But its open generation is 47.9 (360M: 17.2; who 87.5, current
+//! 62.5): the 3B does read the episodes. The 4-way score fails here, not
+//! the reader: `where` is 12.5 for both models, below chance, and 4-way sits
+//! under open for the 3B. Free-form candidates of different lengths (a third
+//! of Sonnet's distractors never said in the episode) break the
+//! prior-corrected log-probability comparison.
+//!
+//! PRE-REGISTERED C15c (2026-10-21, before running): C15b's training run on
+//! the open-generation metric, since 4-way is unreliable on natural
+//! candidates. 3B rider, natural episodes, 32 slots, 400 steps, GPU, seed 0.
+//! - OPEN WIN if RIDER − SHUF ≥ 10 on open generation (ORACLE 47.9 the
+//!   ceiling, NONE 1.0). 4-way reported, not judged.
+//! - Prediction: open ≈ 12 vs SHUF ≈ 1: YES, with who and current
+//!   leading (the ORACLE's best kinds).
 
 use std::collections::HashMap;
 use std::sync::Arc;
