@@ -407,6 +407,16 @@
 //! if 4-way ≥ C8 H2 + 10 (47.5). K1s1 LIVE (C1_LOAD of R1's K1s1 brain,
 //! LIVE on; CPU): REPLICATES if LIVE open ≥ C5 N's LIVE open + 10 (12.0).
 //! Predictions: K2s1 ≈ 50 (yes), K1s1 LIVE ≈ 62 / 28 (yes).
+//!
+//! RESULT R2 (2026-10-20): K1s1 LIVE REPLICATES: LIVE 68.0 / 26.6, STREAM
+//! 69.5 / 29.3 (C5 N's LIVE 39.1 / 2.0: open +24.6). On both seeds a keep
+//! brain lived line by line scores as it does offline — the keep write's
+//! firmest result. K2s1 does NOT replicate: 4-way 41.8 (bar 47.5), open
+//! 10.2; it holds (SHUF 22.7, +19.1), places 38.3 / 45.3. Two-seed mean at
+//! H2: 48.5 / 16.5 vs the gate's one seed 37.5 / 6.2. Predictions: right on
+//! LIVE, K2 ≈ 50 (41.8) wrong.
+//! STANDING (two seeds): the keep write (a) makes live per-line use work,
+//! (b) holds at H2 and at H4 with 64 slots, (c) ties the gate offline at H1.
 
 use std::collections::HashMap;
 use std::sync::Arc;
