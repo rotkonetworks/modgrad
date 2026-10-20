@@ -90,6 +90,8 @@ pub struct Rider<'a, M: WorkingMemory> {
     read: MomentKvRead,
     state: BrainState<Tensor, M>,
     slots: Vec<f32>,
+    /// Heard tokens not yet a whole chunk ([`Rider::hear`]).
+    pending: Vec<u32>,
 }
 
 impl<'a, M: WorkingMemory> Rider<'a, M> {
@@ -104,7 +106,7 @@ impl<'a, M: WorkingMemory> Rider<'a, M> {
         let p = store.lift(&mut e);
         let st = brain.init(&mut e, &p, 1);
         let state = brain.to_host(&e, &st);
-        Rider { lm, brain, store, cfg, enabled: true, read, state, slots: Vec::new() }
+        Rider { lm, brain, store, cfg, enabled: true, read, state, slots: Vec::new(), pending: Vec::new() }
     }
 
     /// Forget everything: fresh brain state, no slots.
@@ -114,6 +116,7 @@ impl<'a, M: WorkingMemory> Rider<'a, M> {
         let st = self.brain.init(&mut e, &p, 1);
         self.state = self.brain.to_host(&e, &st);
         self.slots.clear();
+        self.pending.clear();
     }
 
     /// Perceive `toks`, chunk by chunk.
@@ -139,6 +142,29 @@ impl<'a, M: WorkingMemory> Rider<'a, M> {
         out
     }
 
+    /// Hear `toks` as part of one stream: the brain perceives whole chunks
+    /// wherever they fall, so lines and replies of any length reach it in
+    /// the chunks it was trained on (a persistent slot is set by the first
+    /// chunk, so a lone short first line would otherwise fill every slot).
+    /// The rest waits in [`Rider::pending`] for more or for [`Rider::flush`].
+    pub fn hear(&mut self, toks: &[u32]) -> Vec<ChunkTrace> {
+        self.pending.extend_from_slice(toks);
+        let c = self.cfg.chunk.max(1);
+        let whole = self.pending.len() / c * c;
+        if whole == 0 { return Vec::new(); }
+        let ready: Vec<u32> = self.pending.drain(..whole).collect();
+        self.perceive(&ready)
+    }
+
+    /// Perceive what is pending as a last, shorter chunk.
+    pub fn flush(&mut self) -> Vec<ChunkTrace> {
+        let rest = std::mem::take(&mut self.pending);
+        if rest.is_empty() { Vec::new() } else { self.perceive(&rest) }
+    }
+
+    /// Heard tokens the brain has not perceived yet (less than a chunk).
+    pub fn pending(&self) -> &[u32] { &self.pending }
+
     /// The current slots, `[M × d_lm]` (empty before anything is perceived).
     pub fn slots(&self) -> &[f32] { &self.slots }
 
@@ -149,15 +175,17 @@ impl<'a, M: WorkingMemory> Rider<'a, M> {
         LmInputs { kv_prefix: Some(Arc::new(self.read.prepare(&self.slots))), ..Default::default() }
     }
 
-    /// One exchange: the LM answers the prompt with the slots as they are
-    /// (what was held before the question, as in training), then the brain
-    /// lives the exchange: it perceives the prompt and the answer.
+    /// One exchange: the LM answers the prompt from the slots plus the
+    /// heard tail the brain has not perceived yet (under a chunk, so the
+    /// LM's own context never holds more than the last few words), then
+    /// the prompt and the answer are heard.
     pub fn respond(&mut self, prompt: &str, max_new: usize, stop: &str) -> (String, Vec<ChunkTrace>) {
         let p = self.lm.encode(prompt);
-        let answer = self.lm.generate(&p, &self.inputs(), max_new, &self.lm.encode(stop));
-        let mut trace = self.perceive(&p);
-        let a = self.lm.encode(answer.trim());
-        if !a.is_empty() { trace.extend(self.perceive(&a)); }
+        let ctx: Vec<u32> = self.pending.iter().chain(&p).copied().collect();
+        let answer = self.lm.generate(&ctx, &self.inputs(), max_new, &self.lm.encode(stop));
+        let mut trace = self.hear(&p);
+        let a = self.lm.encode(&format!(" {}\n", answer.trim()));
+        trace.extend(self.hear(&a));
         (answer, trace)
     }
 }
@@ -175,6 +203,23 @@ mod tests {
             persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 4, ptr_temp: 0.0,
             core: CtmCoreConfig { d_in: 6, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 2, out_dims: 1 },
         }
+    }
+
+    /// Heard text reaches the brain in whole chunks however it is split,
+    /// and a flush perceives the rest: the same slots as perceiving it whole.
+    #[test]
+    fn hearing_in_pieces_is_perceiving_whole() {
+        let lm = tiny_lm();
+        let d = lm.model.config.model_dim.get();
+        let toks: Vec<u32> = (0..11).map(|i| (i * 7 + 3) % 50).collect();
+        let mut whole: Rider<NoMemory> = Rider::new(&lm, cfg(d), &(), RiderConfig { layer: 0, chunk: 4, ticks: 2 }, 3);
+        whole.perceive(&toks);
+        let mut heard: Rider<NoMemory> = Rider::new(&lm, cfg(d), &(), RiderConfig { layer: 0, chunk: 4, ticks: 2 }, 3);
+        for piece in [&toks[..1], &toks[1..6], &toks[6..7], &toks[7..]] { heard.hear(piece); }
+        assert_eq!(heard.pending().len(), 3);
+        heard.flush();
+        assert!(heard.pending().is_empty());
+        assert_eq!(whole.slots(), heard.slots());
     }
 
     /// Disabled, the LM reads nothing from the brain: identical inputs.

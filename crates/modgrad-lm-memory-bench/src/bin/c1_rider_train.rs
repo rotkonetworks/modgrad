@@ -127,6 +127,13 @@
 //!   open ≈ 35; LIVE well below RIDER in every arm (open ≈ 10: replies
 //!   overwrite what the gate holds).
 //!
+//! RESULT C5 N (2026-10-20, m32 seed 1): 4-way NONE 23.4, RIDER 73.4,
+//! SHUF 25.0, LIVE 39.1; open NONE 2.0, RIDER 27.0, SHUF 3.9, LIVE 2.0.
+//! Noise floor against C4 (seed 0): 4-way 5.0, open 1.5. LIVE keeps a
+//! little of the 4-way lift and none of the open one: lived line by line,
+//! as the feat lives it, the brain hands the LM nothing it can say. Gate
+//! 0.148 at the end.
+//!
 //! PRE-REGISTERED C6 (2026-10-20, before running): the LM axis. C4's setup
 //! (C1_SHORT=1 C1_CHAT=1 C1_SLOTS=32, seed 0) on SmolLM3-3B: moments after
 //! block 25, read into 26–35, latent at 30 (E20's), weights resident on the
@@ -149,6 +156,25 @@
 //!   C5's noise floor of C4.
 //! - Predictions: RIDER 4-way ≈ 65, open ≈ 25; LIVE open ≈ 22 vs N's ≈ 10;
 //!   the gate rises above 0.12 (replies are chunks to hold through): YES.
+//!
+//! RESULT C7 (2026-10-20, seed 0): WIN: NO. 4-way NONE 23.4, RIDER 43.4
+//! (When 29.2, from C4's 93.8), SHUF 22.7, LIVE 32.0; open RIDER 6.6, SHUF
+//! 1.2, LIVE 3.5. Voicing the episodes made them longer, and the brain
+//! could not hold the facts through the replies (gate 0.13): the C1
+//! failure again, not a format fix. Predictions: RIDER 65 (43.4), LIVE
+//! open 22 (3.5), gate rises (barely: 0.12 → 0.13).
+//!
+//! PRE-REGISTERED C9 (2026-10-20, before running; C1_LOAD, no training):
+//! why LIVE fails. A persistent slot is set outright by the first chunk
+//! and written ≈ 12% by each after, and LIVE perceives every line as its
+//! own chunk, so the session header ("On Monday, at the office") fills
+//! every slot and the facts barely enter. STREAM hears the episode as one
+//! stream (`Rider::hear`: whole 32-token chunks wherever they fall, the
+//! replies generated from the slots plus the unperceived tail), flushed at
+//! the episode's end. Brains: C4 (seed 0) and C5 N (seed 1); weights on
+//! the GPU, so LIVE and STREAM are compared within each run.
+//! - FIXED if STREAM open ≥ LIVE open + 10 on both brains.
+//! - Predictions: STREAM 4-way ≈ 60, open ≈ 15; LIVE as C5 N: FIXED.
 //!
 //! PRE-REGISTERED C8 (2026-10-20, before running; C1_HORIZON=h, C4's setup
 //! otherwise): holding. C2–C4 episodes are 2–4 chunks, so the brain never
@@ -273,7 +299,7 @@ fn main() {
     let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
     let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + &if horizon > 1 { format!("h{horizon}_") } else { String::new() } + if replies { "voiced_" } else { "" } + &if steps != 400 { format!("s{steps}_") } else { String::new() };
     let out = format!("benchmarks/c1_rider_train/{}{size}{}{}{}{}seed{seed}", if big { "3b_" } else { "" }, if n_slots != 8 { format!("m{n_slots}_") } else { String::new() }, if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
-    let _ = std::fs::create_dir_all(&out);
+    if std::env::var("C1_LOAD").is_err() { let _ = std::fs::create_dir_all(&out); }
     println!("C1 rider training, {name}; pointer {pointer} (temperature {temp}), gate bias {gate}, {steps} steps, seed {seed}");
 
     // C7 (C1_REPLIES=1): conversations voiced as the feat lives them — each
@@ -317,6 +343,16 @@ fn main() {
         r
     } else { Vec::new() };
     println!("brain: {n_slots} slots, core {core_d}, {ticks} ticks, bank {bank}{}; {n_p} parameters", if fixed { ", STATIC (no CTM in the write)" } else { "" });
+    // C1_LOAD=dir: evaluate a trained brain (its brain.bin; this build's
+    // knobs must match its rider.json), no training.
+    let load = std::env::var("C1_LOAD").ok();
+    if let Some(dir) = &load {
+        let data: Vec<f32> = bincode::deserialize(&std::fs::read(format!("{dir}/brain.bin")).expect("C1_LOAD brain.bin")).expect("decode brain");
+        assert_eq!(data.len(), n_p, "C1_LOAD: {dir} is another brain config");
+        rider.store.data = data;
+        println!("loaded {dir}/brain.bin (no training)");
+    }
+    let steps = if load.is_some() { 0 } else { steps };
     let (mut m1, mut m2) = (vec![0.0f32; n_p], vec![0.0f32; n_p]);
     let mut rng = SimpleRng::new(0xC1_00 + seed);
     let t0 = Instant::now();
@@ -394,9 +430,9 @@ fn main() {
             lsum = 0.0; gsum = 0.0; esum = 0.0; nlog = 0;
         }
     }
-    let _ = std::fs::write(format!("{out}/brain.bin"), bincode::serialize(&rider.store.data).unwrap());
+    if load.is_none() { let _ = std::fs::write(format!("{out}/brain.bin"), bincode::serialize(&rider.store.data).unwrap()); }
     let spec = RiderSpec { model: name.into(), layer, chunk: CHUNK, ticks, slots: n_slots, core: core_d, bank, seed: 0xC1 + seed };
-    let _ = std::fs::write(format!("{out}/rider.json"), serde_json::to_string_pretty(&spec).unwrap());
+    if load.is_none() { let _ = std::fs::write(format!("{out}/rider.json"), serde_json::to_string_pretty(&spec).unwrap()); }
 
     if env("C1_NOEVAL", 0) == 1 { return; }
     // Evaluation on E8 dev worlds 0–7.
@@ -426,11 +462,31 @@ fn main() {
     // each "User: …" line answered by the LM through the slots (12 tokens),
     // then the line and the reply perceived; header lines perceived as is.
     let live = short && chat && env("C1_LIVE", 1) == 1;
+    // (Per line: each line, prompt and reply perceived as chunks of their
+    // own, the replies generated from the slots alone — C5's LIVE.)
+    let stop = lm.encode("\nUser:");
     let live_slots: Vec<Vec<Vec<f32>>> = if live { dev.iter().enumerate().map(|(wi, t)| (0..t.questions.len()).map(|qi| {
         rider.reset();
         for l in episode(wi, qi).concat().lines() {
-            if l.starts_with("User:") { rider.respond(&format!("{l}\nAssistant:"), 12, "\nUser:"); } else { rider.perceive(&lm.encode(&format!("{l}\n"))); }
+            if l.starts_with("User:") {
+                let p = lm.encode(&format!("{l}\nAssistant:"));
+                let a = lm.generate(&p, &rider.inputs(), 12, &stop);
+                rider.perceive(&p);
+                let a = lm.encode(a.trim());
+                if !a.is_empty() { rider.perceive(&a); }
+            } else { rider.perceive(&lm.encode(&format!("{l}\n"))); }
         }
+        rider.slots().to_vec()
+    }).collect()).collect() } else { Vec::new() };
+    // C9 STREAM: the same, heard as one stream ([`Rider::hear`]: whole
+    // chunks wherever they fall; replies from the slots and the unperceived
+    // tail), flushed when the episode ends — the rider as the feat runs it.
+    let stream_slots: Vec<Vec<Vec<f32>>> = if live { dev.iter().enumerate().map(|(wi, t)| (0..t.questions.len()).map(|qi| {
+        rider.reset();
+        for l in episode(wi, qi).concat().lines() {
+            if l.starts_with("User:") { rider.respond(&format!("{l}\nAssistant:"), 12, "\nUser:"); } else { rider.hear(&lm.encode(&format!("{l}\n"))); }
+        }
+        rider.flush();
         rider.slots().to_vec()
     }).collect()).collect() } else { Vec::new() };
     let slots_for = |wi: usize, qi: usize| -> &Vec<f32> { if short { &dev_slots[wi][qi] } else { &dev_slots[wi][0] } };
@@ -439,6 +495,7 @@ fn main() {
     let (mut r_rider, mut r_shuf, mut r_none, mut n) = (vec![0usize; nk], vec![0usize; nk], vec![0usize; nk], vec![0usize; nk]);
     let (mut g_rider, mut g_shuf, mut g_none) = (vec![0usize; nk], vec![0usize; nk], vec![0usize; nk]);
     let (mut r_live, mut g_live) = (vec![0usize; nk], vec![0usize; nk]);
+    let (mut r_stream, mut g_stream) = (vec![0usize; nk], vec![0usize; nk]);
     for (wi, t) in dev.iter().enumerate() {
         for (qi, q) in t.questions.iter().enumerate() {
             let k = KINDS.iter().position(|x| *x == q.kind).unwrap();
@@ -460,6 +517,8 @@ fn main() {
                 if live {
                     r_live[k] += ok(&lm.score(&prompt, &conts, &inp(&live_slots[wi][qi]))) as usize;
                     g_live[k] += said(&inp(&live_slots[wi][qi])) as usize;
+                    r_stream[k] += ok(&lm.score(&prompt, &conts, &inp(&stream_slots[wi][qi]))) as usize;
+                    g_stream[k] += said(&inp(&stream_slots[wi][qi])) as usize;
                 }
             }
             n[k] += 1;
@@ -471,13 +530,13 @@ fn main() {
     println!("{:7} | {}", "NONE", row(&r_none));
     println!("{:7} | {}", "RIDER", row(&r_rider));
     println!("{:7} | {}", "SHUF", row(&r_shuf));
-    if live { println!("{:7} | {}", "LIVE", row(&r_live)); }
+    if live { println!("{:7} | {}", "LIVE", row(&r_live)); println!("{:7} | {}", "STREAM", row(&r_stream)); }
     if chat {
         println!("open generation (gold in the first 12 tokens):");
         println!("{:7} | {}", "NONE", row(&g_none));
         println!("{:7} | {}", "RIDER", row(&g_rider));
         println!("{:7} | {}", "SHUF", row(&g_shuf));
-        if live { println!("{:7} | {}", "LIVE", row(&g_live)); }
+        if live { println!("{:7} | {}", "LIVE", row(&g_live)); println!("{:7} | {}", "STREAM", row(&g_stream)); }
     }
     let all = |r: &[usize]| 100.0 * r.iter().sum::<usize>() as f32 / n.iter().sum::<usize>() as f32;
     let win = all(&r_rider) - all(&r_shuf) >= 5.0 && (!short || all(&r_rider) - all(&r_none) >= 10.0);
