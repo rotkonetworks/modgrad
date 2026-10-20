@@ -35,6 +35,13 @@
 //! - Predictions: NO again (J0c); LEN and POS lead FUT (≈ 0.75); ANS sorts
 //!   the labels at ≈ 0.7 (the questions were written about important lines),
 //!   FUT at ≈ 0.6.
+//! RESULT J3b (32 episodes, 505 lines, 169 per third): FUT: JGAIN 0.555,
+//! JPEAK 0.497 vs POS 0.784, LEN 0.681. ANS: JGAIN 0.492, JPEAK 0.494 vs LEN
+//! 0.697. J PREDICTS IT: NO on both. The model's need does track the labels:
+//! FUT sorts 4–5 vs 1–2 at 0.695, ANS at 0.658. Predictions: NO, POS and LEN
+//! leading, and ANS ≈ 0.7 right; FUT ≈ 0.6 too low. A read-time J score
+//! carries neither kind of importance; the need is measurable (FUT) but
+//! only after the fact, so a write rule must learn to predict it.
 
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
