@@ -43,7 +43,7 @@ fn main() {
             RiderSpec {
                 model: std::env::var("CTM_CHAT_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM2-360M".into()),
                 layer: env("CTM_CHAT_LAYER", 22), chunk: env("CTM_CHAT_CHUNK", 32), ticks: env("CTM_CHAT_TICKS", 4),
-                slots, core: (8 * slots).max(128), bank: 8, seed: env("CTM_CHAT_SEED", 0xC7) as u64,
+                slots, core: (8 * slots).max(128), bank: 8, seed: env("CTM_CHAT_SEED", 0xC7) as u64, keep: false,
             }
         });
     let name = spec.model.clone();

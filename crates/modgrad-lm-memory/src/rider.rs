@@ -37,7 +37,7 @@ pub struct RiderConfig {
 pub fn chat_brain(d_lm: usize, slots: usize) -> BrainConfig {
     BrainConfig {
         d_lm, heads: 4, d_head: 32, n_action: 64, slots, pairs_per_slot: 16, slot_rank: 16,
-        persist: true, gate_bias: -2.0, pointer: true, ptr_dim: 32, ptr_temp: 0.1,
+        persist: true, gate_bias: -2.0, pointer: true, ptr_dim: 32, ptr_temp: 0.1, ptr_keep: false,
         core: modgrad_ctm::cmm::CtmCoreConfig { d_in: 64, d: (8 * slots).max(128), m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
     }
 }
@@ -57,16 +57,20 @@ pub struct RiderSpec {
     /// CMM bank rows (`m_l`).
     pub bank: usize,
     pub seed: u64,
+    /// The keep write ([`BrainConfig::ptr_keep`]; C11).
+    #[serde(default)]
+    pub keep: bool,
 }
 
 impl RiderSpec {
     /// C4's brain (bench `c1_rider_train`, 32 slots, seed 0).
     pub fn c4() -> Self {
-        RiderSpec { model: "HuggingFaceTB/SmolLM2-360M".into(), layer: 22, chunk: 32, ticks: 4, slots: 32, core: 256, bank: 8, seed: 0xC1 }
+        RiderSpec { model: "HuggingFaceTB/SmolLM2-360M".into(), layer: 22, chunk: 32, ticks: 4, slots: 32, core: 256, bank: 8, seed: 0xC1, keep: false }
     }
     pub fn brain(&self, d_lm: usize) -> BrainConfig {
         let mut b = chat_brain(d_lm, self.slots);
         b.core.d = self.core;
+        b.ptr_keep = self.keep;
         b
     }
     pub fn memory(&self) -> modgrad_ctm::cmm::CmmConfig {
@@ -200,7 +204,7 @@ mod tests {
     fn cfg(d_lm: usize) -> BrainConfig {
         BrainConfig {
             d_lm, heads: 2, d_head: 4, n_action: 8, slots: 2, pairs_per_slot: 4, slot_rank: 3,
-            persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 4, ptr_temp: 0.0,
+            persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 4, ptr_temp: 0.0, ptr_keep: false,
             core: CtmCoreConfig { d_in: 6, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 2, out_dims: 1 },
         }
     }

@@ -240,6 +240,19 @@
 //!   conversations fit); else write policy.
 //! - Predictions: D shows BLENDING (place gap < 15, gate unimodal around
 //!   0.1–0.2); M64 ≈ 42, M128 ≈ 44: not CAPACITY.
+//!
+//! PRE-REGISTERED C11 (2026-10-20, before running; C1_KEEP=1, C4's setup
+//! otherwise, C1_GPU=1): the keep write. From the second chunk on each
+//! slot's previous content is one more candidate in its own pointer
+//! softmax (temperature 0.1, a learned per-slot bias from 0), replacing
+//! the gate: a slot holds or takes a row near-wholly. At init about half
+//! the slots are rewritten per chunk (logged "gate" = share not kept,
+//! 0.55 at step 0 on H2).
+//! - Arms: K1 (no horizon: must not break C4), K2 (C1_HORIZON=2).
+//! - KEEPS if K2 RIDER 4-way ≥ C8 H2 + 10 (47.5) and K1 within C5's noise
+//!   floor of C4 on 4-way (≥ 63.4).
+//! - Predictions: K1 4-way ≈ 66, open ≈ 25; K2 4-way ≈ 50, open ≈ 12: KEEPS;
+//!   the logged share falls to ≈ 0.2.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -307,6 +320,8 @@ fn main() {
     let ticks = env("C1_TICKS", 4) as usize;
     let bank = env("C1_BANK", 8) as usize;
     let fixed = env("C1_STATIC", 0) == 1;
+    // C11: the keep write (each slot's previous content a pointer candidate).
+    let keep = env("C1_KEEP", 0) == 1;
     let replies = env("C1_REPLIES", 0) == 1;
     let horizon = env("C1_HORIZON", 1).max(1) as usize;
     assert!(horizon == 1 || short, "C1_HORIZON needs C1_SHORT=1");
@@ -339,13 +354,13 @@ fn main() {
     let read = MomentKvRead::from_model(&lm.model, layer);
     let brain = BrainConfig {
         d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: n_slots, pairs_per_slot: 16, slot_rank: 16,
-        persist: true, gate_bias: gate, pointer, ptr_dim: 32, ptr_temp: temp,
+        persist: true, gate_bias: gate, pointer, ptr_dim: 32, ptr_temp: temp, ptr_keep: keep,
         core: CtmCoreConfig { d_in: 64, d: core_d, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
     };
     let mem = CmmConfig { m_l: bank, blocks: 1, heads: 4, ..Default::default() };
     let rcfg = RiderConfig { layer, chunk: CHUNK, ticks };
     let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
-    let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + &if horizon > 1 { format!("h{horizon}_") } else { String::new() } + if replies { "voiced_" } else { "" } + &if steps != 400 { format!("s{steps}_") } else { String::new() };
+    let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + if keep { "keep_" } else { "" } + &if horizon > 1 { format!("h{horizon}_") } else { String::new() } + if replies { "voiced_" } else { "" } + &if steps != 400 { format!("s{steps}_") } else { String::new() };
     let out = format!("benchmarks/c1_rider_train/{}{size}{}{}{}{}seed{seed}", if big { "3b_" } else { "" }, if n_slots != 8 { format!("m{n_slots}_") } else { String::new() }, if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
     if std::env::var("C1_LOAD").is_err() { let _ = std::fs::create_dir_all(&out); }
     println!("C1 rider training, {name}; pointer {pointer} (temperature {temp}), gate bias {gate}, {steps} steps, seed {seed}");
@@ -390,7 +405,7 @@ fn main() {
         for v in &mut rider.store.data[qb.offset..qb.offset + qb.rows * qb.cols] { *v = qr.next_normal(); }
         r
     } else { Vec::new() };
-    println!("brain: {n_slots} slots, core {core_d}, {ticks} ticks, bank {bank}{}; {n_p} parameters", if fixed { ", STATIC (no CTM in the write)" } else { "" });
+    println!("brain: {n_slots} slots, core {core_d}, {ticks} ticks, bank {bank}{}; {n_p} parameters", if fixed { ", STATIC (no CTM in the write)" } else if keep { ", KEEP write" } else { "" });
     // C1_LOAD=dir: evaluate a trained brain (its brain.bin; this build's
     // knobs must match its rider.json), no training.
     let load = std::env::var("C1_LOAD").ok();
@@ -479,7 +494,7 @@ fn main() {
         }
     }
     if load.is_none() { let _ = std::fs::write(format!("{out}/brain.bin"), bincode::serialize(&rider.store.data).unwrap()); }
-    let spec = RiderSpec { model: name.into(), layer, chunk: CHUNK, ticks, slots: n_slots, core: core_d, bank, seed: 0xC1 + seed };
+    let spec = RiderSpec { model: name.into(), layer, chunk: CHUNK, ticks, slots: n_slots, core: core_d, bank, seed: 0xC1 + seed, keep };
     if load.is_none() { let _ = std::fs::write(format!("{out}/rider.json"), serde_json::to_string_pretty(&spec).unwrap()); }
 
     if env("C1_NOEVAL", 0) == 1 { return; }

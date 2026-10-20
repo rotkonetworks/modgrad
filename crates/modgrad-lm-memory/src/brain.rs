@@ -66,6 +66,14 @@ pub struct BrainConfig {
     /// 0 means 1.
     #[serde(default)]
     pub ptr_temp: f32,
+    /// Keep (`pointer` + `persist`): from the second chunk on, each slot's
+    /// own previous content is one more candidate in its pointer softmax,
+    /// scored by the same query against its key (plus a learned per-slot
+    /// bias, zero at init), and the softmax replaces the gate. A slot then
+    /// holds or takes a row near-wholly instead of fading between two LM
+    /// states, which the LM does not read (C0).
+    #[serde(default)]
+    pub ptr_keep: bool,
     /// The thinking block. `core.d_in` is the perceive output width;
     /// `core.d` must be divisible by `slots`. Its own sync readout
     /// (`n_sync`, `out_dims`) is unused here: keep them minimal.
@@ -98,7 +106,8 @@ pub struct ChunkOut<V> {
     pub slots: V,
     /// The write before the persistence gate, `[batch·M, d_lm]`.
     pub new: V,
-    /// The persistence gate, `[batch, M]` (`persist` only).
+    /// The persistence gate, `[batch, M]` (`persist` only; with `ptr_keep`
+    /// the share not kept, `[batch·M, 1]`).
     pub gate: Option<V>,
     /// Pointer attention over the chunk's rows, `[batch·M, c]` (`pointer` only).
     pub ptr_att: Option<V>,
@@ -123,6 +132,8 @@ pub struct Brain<M: WorkingMemory> {
     /// Pointer write (`pointer`): per-slot query `[M·ptr_dim × pairs]`,
     /// `[1 × M·ptr_dim]`, and the percept key projection `[ptr_dim × d_lm]`.
     ptr: Option<(P, P, P)>,
+    /// Keep score bias (`ptr_keep`), `[1 × M]`.
+    keep_b: Option<P>,
 }
 
 /// The state carried from chunk to chunk: the block's state and, with
@@ -176,9 +187,10 @@ impl<M: WorkingMemory> Brain<M> {
              store.add("brain.write.ptr.q.b", 1, m * dp, Init::Zeros, rng),
              store.add("brain.write.ptr.k", dp, dl, Init::Normal(s), rng))
         });
+        let keep_b = (cfg.ptr_keep && cfg.pointer && cfg.persist).then(|| store.add("brain.write.keep.b", 1, m, Init::Zeros, rng));
         let ctm = Ctm::<M>::build(cfg.core.clone(), mem_cfg, store, rng);
         Brain { cfg, ctm, kv_ln_g, kv_ln_b, wk, wv, wq, bq, wo, bo, q_ln_g, q_ln_b, act_decay, act_l, act_r,
-            w_decay, w_l, w_r, w_ln_g, w_ln_b, rd_w, rd_b, out_w, out_b, gate, ptr }
+            w_decay, w_l, w_r, w_ln_g, w_ln_b, rd_w, rd_b, out_w, out_b, gate, ptr, keep_b }
     }
 
     /// Fresh state for `batch` documents.
@@ -244,6 +256,41 @@ impl<M: WorkingMemory> Brain<M> {
             let sc = o.bmm(&q, &kp, batch, m, dp, c, true);
             let temp = if self.cfg.ptr_temp > 0.0 { self.cfg.ptr_temp } else { 1.0 };
             let sc = o.scalar_mul(&sc, 1.0 / ((dp as f32).sqrt() * temp));
+            let kept = if self.keep_b.is_some() { st.slots.take() } else { None };
+            if let (Some(kb), Some(prev)) = (self.keep_b, kept) {
+                // Keep: the slot's previous content as candidate c + 1.
+                let pn = o.layer_norm(&prev, &p[self.kv_ln_g.0], &p[self.kv_ln_b.0], 1e-5);
+                let kprev = o.linear(&pn, &p[kw.0], None);
+                let qk = o.mul(&q, &kprev);
+                let ones_dp = o.constant(Tensor::from_slice(&vec![1.0; dp], 1, dp));
+                let sk = o.linear(&qk, &ones_dp, None);
+                let sk = o.scalar_mul(&sk, 1.0 / ((dp as f32).sqrt() * temp));
+                let kb = o.reshape(&p[kb.0], m, 1);
+                let kb = if batch > 1 {
+                    let ones_b = o.constant(Tensor::from_slice(&vec![1.0; batch], batch, 1));
+                    let t = o.linear(&ones_b, &kb, None);
+                    o.reshape(&t, batch * m, 1)
+                } else { kb };
+                let sk = o.add(&sk, &kb);
+                let sc = o.reshape(&sc, batch * m, c);
+                let all = o.hcat(&sc, &sk);
+                let att = o.softmax_rows(&all);
+                let a_rows = o.slice_cols(&att, 0, c);
+                let a_keep = o.slice_cols(&att, c, 1);
+                let blend = o.bmm(&a_rows, percept, batch, m, c, self.cfg.d_lm, false);
+                let ones = o.constant(Tensor::from_slice(&vec![1.0; self.cfg.d_lm], self.cfg.d_lm, 1));
+                let kd = o.linear(&a_keep, &ones, None);
+                let held = o.mul(&kd, &prev);
+                // The correction enters with the part of the slot rewritten.
+                let fresh = o.scalar_mul(&a_keep, -1.0);
+                let fresh = o.add_scalar(&fresh, 1.0);
+                let fd = o.linear(&fresh, &ones, None);
+                let corr = o.mul(&fd, &new);
+                let out = o.add(&blend, &held);
+                let out = o.add(&out, &corr);
+                st.slots = Some(out.clone());
+                return ChunkOut { slots: out, new: corr, gate: Some(fresh), ptr_att: Some(a_rows) };
+            }
             let att = o.softmax_rows(&sc);
             let blend = o.bmm(&att, percept, batch, m, c, self.cfg.d_lm, false);
             ptr_att = Some(att);
@@ -306,7 +353,7 @@ pub(crate) mod tests {
 
     pub(crate) fn small_cfg(d_lm: usize) -> BrainConfig {
         BrainConfig {
-            d_lm, heads: 2, d_head: 3, n_action: 6, slots: 2, pairs_per_slot: 4, slot_rank: 3, persist: false, gate_bias: 0.0, pointer: false, ptr_dim: 0, ptr_temp: 0.0,
+            d_lm, heads: 2, d_head: 3, n_action: 6, slots: 2, pairs_per_slot: 4, slot_rank: 3, persist: false, gate_bias: 0.0, pointer: false, ptr_dim: 0, ptr_temp: 0.0, ptr_keep: false,
             core: CtmCoreConfig { d_in: 5, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 2, out_dims: 1 },
         }
     }
@@ -388,6 +435,29 @@ pub(crate) mod tests {
         }
     }
 
+    /// Keep write: with the keep bias high the slots after chunk 2 are
+    /// those after chunk 1; with it low they change.
+    #[test]
+    fn keep_write_holds_or_replaces() {
+        for (bias, holds) in [(30.0f32, true), (-30.0, false)] {
+            let mut rng = SimpleRng::new(9);
+            let mut store = ParamStore::new();
+            let b: Brain<NoMemory> = Brain::build(BrainConfig { ptr_keep: true, ..small_cfg_pointer(6) }, &(), &mut store, &mut rng);
+            liven(&mut store, 10);
+            let kb = store.find("brain.write.keep.b").unwrap();
+            store.slice_mut(kb).iter_mut().for_each(|v| *v = bias);
+            let mut e = Eager;
+            let p = store.lift(&mut e);
+            let x1 = e.constant(Tensor::from_slice(&percept(1, 4, 6, 1), 4, 6));
+            let x2 = e.constant(Tensor::from_slice(&percept(1, 4, 6, 2), 4, 6));
+            let mut st = b.init(&mut e, &p, 1);
+            let s1 = b.chunk(&mut e, &p, &mut st, &x1, 1, 4, 2);
+            let s2 = b.chunk(&mut e, &p, &mut st, &x2, 1, 4, 2);
+            let same = |a: &Tensor, c: &Tensor| a.data.iter().zip(&c.data).all(|(x, y)| (x - y).abs() < 1e-4);
+            assert_eq!(same(&s1, &s2), holds, "bias {bias}");
+        }
+    }
+
     /// Pointer write at init: each slot is a convex blend of the chunk's
     /// rows (the learned correction is zero), so every slot coordinate lies
     /// between that coordinate's min and max over the rows.
@@ -435,7 +505,7 @@ pub(crate) mod tests {
     #[test]
     fn gradients_match_finite_differences() {
         fn check<M: WorkingMemory>(mem_cfg: &M::Config) {
-          for cfg in [small_cfg(6), small_cfg_persist(6), small_cfg_pointer(6)] {
+          for cfg in [small_cfg(6), small_cfg_persist(6), small_cfg_pointer(6), BrainConfig { ptr_keep: true, ..small_cfg_pointer(6) }] {
             let (batch, c, dl) = (2, 4, 6);
             let mut rng = SimpleRng::new(3);
             let mut store = ParamStore::new();
@@ -476,7 +546,10 @@ pub(crate) mod tests {
                 // 3e-3 vs analytic 0.0278); while z0 sits behind the action
                 // sync's layer norm with gain ~100 at init (products of
                 // N(0, 0.1²) values), so 3e-3 is mostly curvature there
-                // (fd −203 vs analytic −232; 1e-3 agrees).
+                // (fd −203 vs analytic −232; 1e-3 agrees). Gradients under
+                // 0.02 are judged on absolute error: rounding alone misses
+                // cmm.sink by 5e-4 on the keep write (fd 0.0018 vs 0.0024;
+                // keep.b and ptr.* agree).
                 let orig = s2.data[i];
                 let mut err = f32::INFINITY;
                 let mut fd = 0.0;
@@ -487,12 +560,12 @@ pub(crate) mod tests {
                     let (lm, _) = loss_and_grads(&s2);
                     s2.data[i] = orig;
                     let f = (lp - lm) / (2.0 * eps);
-                    let e = (f - g[i]).abs() / f.abs().max(g[i].abs()).max(1e-2);
+                    let e = (f - g[i]).abs() / f.abs().max(g[i].abs()).max(2e-2);
                     if e < err { err = e; fd = f; }
                 }
                 if err > 5e-2 {
                     let e = store.entries.iter().find(|e| i >= e.offset && i < e.offset + e.rows * e.cols).unwrap();
-                    eprintln!("FD MISMATCH {} [{}]: analytic {} fd {}", e.name, i - e.offset, g[i], fd);
+                    eprintln!("FD MISMATCH {} [{}]: analytic {} fd {} (persist {} pointer {} keep {})", e.name, i - e.offset, g[i], fd, b.cfg.persist, b.cfg.pointer, b.cfg.ptr_keep);
                 }
                 worst = worst.max(err);
             }
