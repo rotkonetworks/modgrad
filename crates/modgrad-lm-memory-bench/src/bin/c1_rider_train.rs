@@ -164,6 +164,15 @@
 //! (C1_STEPS=2000), STREAM measured too (C9). Undertrained if RIDER 4-way
 //! ≥ C6 + 10 or open ≥ C6 + 10. Predictions: 4-way ≈ 62, open ≈ 18: YES.
 //!
+//! RESULT C6b (2026-10-20): NOT undertrained; worse. 4-way NONE 21.1,
+//! RIDER 29.7 (C6 49.6), SHUF 24.2, LIVE 25.8, STREAM 29.3; open RIDER
+//! 5.5, SHUF 1.2, STREAM 3.9. SMALL WIN: NO (+5.5 over SHUF). Training loss
+//! fell to 0.888 (C6 1.37) while dev fell to near chance, and the pointer
+//! entropy went to 0.009 (C6 ≈ 0.07): five times the steps over the 160
+//! training timelines fits them, not the skill (each question episode seen
+//! ≈ 2–3 times). C6's gap to 360M is not steps. Predictions (62 / 18):
+//! wrong.
+//!
 //! PRE-REGISTERED C7 (2026-10-20, before running; C1_REPLIES=1, C4's setup
 //! otherwise): train on conversations as they are lived. Every "User: …"
 //! line of an episode is followed by "Assistant: <the plain LM's own
