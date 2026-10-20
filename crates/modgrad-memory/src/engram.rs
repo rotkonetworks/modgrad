@@ -52,7 +52,20 @@ pub struct EngramConfig {
     pub d_model: usize,
     /// Causal convolution kernel width (the paper: 4).
     pub kernel: usize,
+    /// Which address function the tables were trained under. Addresses
+    /// must never change for a trained table, so the function is frozen
+    /// per version (pinned by tests) and a config names its version.
+    #[serde(default = "hash_v1")]
+    pub hash_version: u32,
+    /// Seed of the per-table hash seeds: addresses depend only on this,
+    /// the version and the token ids.
+    #[serde(default)]
+    pub hash_seed: u64,
 }
+
+/// The current (and only) address function.
+pub const HASH_VERSION: u32 = 1;
+fn hash_v1() -> u32 { 1 }
 
 impl EngramConfig {
     pub fn n_tables(&self) -> usize { self.orders.len() * self.heads }
@@ -141,7 +154,9 @@ fn is_prime(n: usize) -> bool {
 
 fn next_prime(mut n: usize) -> usize { while !is_prime(n) { n += 1; } n }
 
-/// Multiplicative-XOR hash of an n-gram under `seed`.
+/// Multiplicative-XOR hash of an n-gram under `seed` (address function
+/// v1; frozen: a change re-addresses every trained table, so it fails the
+/// pinned-address test and needs a new [`HASH_VERSION`]).
 fn hash(seed: u64, gram: impl Iterator<Item = u64>) -> u64 {
     const MUL: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut h = seed;
@@ -152,17 +167,18 @@ fn hash(seed: u64, gram: impl Iterator<Item = u64>) -> u64 {
 impl Engram {
     pub fn new(cfg: EngramConfig, seed: u64) -> Self {
         assert!(!cfg.orders.is_empty() && cfg.orders.iter().all(|&n| n >= 1), "orders must be ≥ 1");
+        assert_eq!(cfg.hash_version, HASH_VERSION, "tables addressed by hash v{} cannot be read by v{HASH_VERSION}", cfg.hash_version);
         assert!(cfg.heads >= 1 && cfg.d_head >= 1 && cfg.d_model >= 1 && cfg.kernel >= 1 && cfg.table_rows >= 2);
         let mut rng = SimpleRng::new(seed);
         let (mut rows, mut offset, mut seeds) = (Vec::new(), Vec::new(), Vec::new());
         let mut p = cfg.table_rows - 1;
         let mut total = 0;
-        for _ in 0..cfg.n_tables() {
+        for j in 0..cfg.n_tables() {
             p = next_prime(p + 1);
             rows.push(p);
             offset.push(total);
             total += p * cfg.d_head;
-            seeds.push(rng.next_u64());
+            seeds.push(hash(cfg.hash_seed, std::iter::once(j as u64)));
         }
         let s = 1.0 / (cfg.d_head as f32).sqrt();
         let tables = (0..total).map(|_| rng.next_normal() * s).collect();
@@ -304,8 +320,11 @@ mod tests {
     use modgrad_autograd::{Eager, Tape};
 
     fn cfg() -> EngramConfig {
-        EngramConfig { orders: vec![2, 3], heads: 2, table_rows: 97, d_head: 3, d_model: 5, kernel: 3 }
+        EngramConfig { orders: vec![2, 3], heads: 2, table_rows: 97, d_head: 3, d_model: 5, kernel: 3, hash_version: HASH_VERSION, hash_seed: 0 }
     }
+
+    const PIN_RAW: [u64; 3] = [7204111610020089664, 14970076884242802768, 6320623120569143778];
+    const PIN_ADDR: [usize; 20] = [75, 126, 212, 322, 94, 178, 267, 304, 91, 195, 291, 399, 3, 151, 245, 309, 10, 110, 291, 344];
 
     fn noise(n: usize, seed: usize) -> Vec<f32> {
         (0..n).map(|i| ((i * 31 + seed * 7) as f32 * 0.37).sin()).collect()
@@ -337,6 +356,30 @@ mod tests {
             let start = g.offset[j] / g.cfg.d_head;
             assert!(r >= start && r < start + g.rows[j]);
         }
+    }
+
+    /// Address function v1, pinned: these numbers must never change.
+    #[test]
+    fn addresses_are_pinned() {
+        let raw = [hash(0, [1u64, 2].into_iter()), hash(7, [42u64].into_iter()), hash(0, [PAD, 5, 9].into_iter())];
+        let g = Engram::new(cfg(), 1);
+        let a = g.addresses(&[3, 1, 4, 1, 5], None);
+        assert_eq!(raw, PIN_RAW);
+        assert_eq!(g.rows, [97, 101, 103, 107]);
+        assert_eq!(a, PIN_ADDR);
+    }
+
+    /// Distinct n-grams spread evenly: bucket counts of 50 000 bigrams over
+    /// a prime table pass a χ² test (1008 degrees of freedom: mean 1008,
+    /// sd ≈ 45; the bound is ≈ 4 sd).
+    #[test]
+    fn addresses_are_uniform() {
+        let m = 1009u64;
+        let mut counts = vec![0usize; m as usize];
+        for a in 0..250u64 { for b in 0..200u64 { counts[(hash(3, [a, b].into_iter()) % m) as usize] += 1; } }
+        let e = 50_000.0 / m as f64;
+        let chi2: f64 = counts.iter().map(|&c| (c as f64 - e).powi(2) / e).sum();
+        assert!(chi2 < 1190.0 && chi2 > 830.0, "χ² {chi2}");
     }
 
     #[test]
@@ -431,7 +474,7 @@ mod tests {
     /// training the tables and the dense part drives the error down.
     #[test]
     fn learns_a_bigram_lookup() {
-        let c = EngramConfig { orders: vec![2], heads: 2, table_rows: 211, d_head: 4, d_model: 6, kernel: 2 };
+        let c = EngramConfig { orders: vec![2], heads: 2, table_rows: 211, d_head: 4, d_model: 6, kernel: 2, hash_version: HASH_VERSION, hash_seed: 0 };
         let mut g = Engram::new(c, 5);
         let mut rng = SimpleRng::new(6);
         let toks: Vec<u32> = (0..48).map(|_| rng.below(6) as u32).collect();
