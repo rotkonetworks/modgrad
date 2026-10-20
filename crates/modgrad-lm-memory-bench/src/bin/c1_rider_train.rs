@@ -154,6 +154,13 @@
 //! worse. A wider core or more thinking per chunk, trained 400 steps on the
 //! same 160 timelines, makes less of the same task. Predictions (WIDE, T16
 //! ≈ C4): wrong in direction.
+//! RESULT C5 BANK (CMM bank 64 rows): 4-way 59.8, open 19.9: worse than C4
+//! (−8.6 / −11.0). RESULT C5 LONG (2000 steps): 4-way 55.9, open 19.9,
+//! training loss 0.568 (C4 0.87): overfit, as C6b on 3B — When falls from
+//! 93.8 to 18.8 while Where rises. C5 READING: no "larger" carries C4 on
+//! this data. Slots, core width, ticks, bank and steps beyond C4 all lose;
+//! the CTM write earns a third of open (STATIC). Predictions: BANK ≈ C4
+//! (wrong), LONG 75 / 35 (wrong).
 //!
 //! PRE-REGISTERED C6 (2026-10-20, before running): the LM axis. C4's setup
 //! (C1_SHORT=1 C1_CHAT=1 C1_SLOTS=32, seed 0) on SmolLM3-3B: moments after
