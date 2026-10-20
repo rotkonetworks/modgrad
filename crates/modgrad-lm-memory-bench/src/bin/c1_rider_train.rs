@@ -265,6 +265,17 @@
 //! - Predictions: D shows BLENDING (place gap < 15, gate unimodal around
 //!   0.1–0.2); M64 ≈ 42, M128 ≈ 44: not CAPACITY.
 //!
+//! RESULT C10 D (2026-10-20, GPU; RIDER 35.5 / open 5.9 here vs 37.5 / 6.2
+//! on CPU): BLENDING. Place 0 (answer's conversation first) 4-way 40.6,
+//! open 10.9; place 1: 30.5, 0.8 — gap 10.1 < 15. Gate after the first
+//! chunk: 90.2% of per-slot values in [0, 0.2) (25.3 / 64.9), none above
+//! 0.5 but 2.9%: unimodal, every slot fading a little every chunk. The
+//! answer's facts are lost whichever side the other conversation is on.
+//! RESULT C10 M64 (64 slots, H2): 4-way 50.8 (+13.3 over H2, under the 15
+//! bar), open 10.9; place 0 64.1 vs place 1 37.5. Room helps hold what came
+//! first, not admit what comes second: not CAPACITY (M128 pending).
+//! Predictions: BLENDING (right), M64 ≈ 42 (50.8: more help than predicted).
+//!
 //! PRE-REGISTERED C11 (2026-10-20, before running; C1_KEEP=1, C4's setup
 //! otherwise, C1_GPU=1): the keep write. From the second chunk on each
 //! slot's previous content is one more candidate in its own pointer
@@ -277,6 +288,14 @@
 //!   floor of C4 on 4-way (≥ 63.4).
 //! - Predictions: K1 4-way ≈ 66, open ≈ 25; K2 4-way ≈ 50, open ≈ 12: KEEPS;
 //!   the logged share falls to ≈ 0.2.
+//!
+//! RESULT C11 K2 (2026-10-20): 4-way RIDER 55.1 (C8 H2 37.5: +17.6, bar
+//! 47.5 passed), SHUF 25.4; open RIDER 22.7 (H2 6.2), SHUF 5.1: OPEN WIN.
+//! The place gap is gone (place 0: 57.0 / 21.9; place 1: 53.1 / 23.4). The
+//! share not kept, per slot after the first chunk, is bimodal: 55.6% in
+//! [0, 0.1), 31.8% in [0.9, 1] — slots hold or replace, they no longer
+//! fade. The mean share fell (0.55 → 0.30 by step 399, not to 0.2). With 32
+//! slots it beats C10's 64-slot gate brain (50.8 / 10.9). K1 pending.
 
 use std::collections::HashMap;
 use std::sync::Arc;
