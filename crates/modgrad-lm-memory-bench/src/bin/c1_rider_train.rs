@@ -391,6 +391,16 @@
 //! K4M64s1 (keep, H4, 64 slots; GPU). REPLICATES if K1s1 4-way ≥ 68.4 + 5
 //! and open ≥ 30.9 + 1.5 (beats C4 by the floor), and K4M64s1 holds (RIDER
 //! − SHUF ≥ 10). Predictions: K1s1 ≈ 73 / 36, K4M64s1 ≈ 36: REPLICATES.
+//!
+//! RESULT R1 (2026-10-20): PARTLY. K1s1: 4-way 66.8, open 31.6 (ORACLE
+//! 87.9 / 62.9) — does NOT beat C4 (bar 73.4 / 32.4). Over two seeds the
+//! keep write at H1 is 70.7 / 34.8 and the gate (C4, N) 70.9 / 29.0: equal
+//! on 4-way, keep ahead ≈ 6 on open. K11's "beats C4" was seed 0. K4M64s1
+//! holds: RIDER 31.2, SHUF 18.8 (+12.5), open 7.4; by place 43.8, 25.0,
+//! 29.7, 26.6 (the first conversation favoured). What stands on two seeds:
+//! the keep write holds at H4 with 64 slots where the gate did not (C8 H4
+//! +9.4, one seed). K2's gain over the gate (55.1 vs 37.5) and K1's LIVE
+//! (71.9 / 35.2) are still one seed each. Predictions: wrong on K1.
 
 use std::collections::HashMap;
 use std::sync::Arc;
