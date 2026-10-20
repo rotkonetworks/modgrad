@@ -248,6 +248,10 @@
 //! RIDER 30.9, SHUF 21.5, LIVE 23.0; open RIDER 3.5. The gate fell a
 //! little (0.115) but the lift is gone: the curve is 45 (H1), 14 (H2), 7
 //! (H4) points over NONE. Predictions: H4 ≈ 48 (30.9), HOLDS at 4: wrong.
+//! RESULT C8 H8: no lift at all (RIDER 30.1, SHUF 31.6, −1.6; open 3.1 =
+//! SHUF). The gated brain holds nothing across 8 conversations. Curve over
+//! NONE: 45 (H1), 14 (H2), 7 (H4), 7 (H8, all of it at SHUF's level).
+//! Predictions: H8 ≈ 38 (30.1), HOLDS at 2 and 4 (only 2): wrong.
 //!
 //! PRE-REGISTERED C10 (2026-10-20, before running): why H2 loses the lift.
 //! - D (C1_LOAD=h2 brain, no training, LIVE off): RIDER split by the
