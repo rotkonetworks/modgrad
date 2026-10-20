@@ -146,6 +146,9 @@
 //! 1.6. Doubling the slots is worse by 9.0 on 4-way (beyond the 5.0 floor),
 //! Where 37.5 from 100: on 2–4-chunk episodes more slots are more rows to
 //! blend away from the one that answers. Predictions (75 / 40): wrong.
+//! RESULT C5 M128 (128 slots, core 1024): 4-way RIDER 66.8, SHUF 26.6,
+//! LIVE 31.6; open 23.8. Within the floor of C4 on 4-way (−1.6), −7.1 on
+//! open: past 32 slots the gate brain gains nothing on short episodes.
 //!
 //! PRE-REGISTERED C6 (2026-10-20, before running): the LM axis. C4's setup
 //! (C1_SHORT=1 C1_CHAT=1 C1_SLOTS=32, seed 0) on SmolLM3-3B: moments after
@@ -321,6 +324,22 @@
 //! - Predictions: K4 4-way ≈ 45, open ≈ 14 (HOLDS; C8 H4 did not); K8 ≈ 35,
 //!   open ≈ 7 (HOLDS barely); K4M64 ≈ 52, open ≈ 18: SIZE PAYS once the
 //!   write chooses.
+//!
+//! RESULT C12 K4 (2026-10-20): does NOT hold at 4 with 32 slots (RIDER 25.8,
+//! SHUF 22.7, +3.1; open 5.5), below the gated C8 H4 (30.9). By place:
+//! 14.1, 28.1, 21.9, 39.1 — recency: 32 keep slots are rewritten by every
+//! conversation (share not kept 0.22; 19.9% of values in [0.9, 1]) and the
+//! last one wins.
+//! RESULT C12 K4M64: HOLDS at 4 with 64 slots (RIDER 37.5, SHUF 22.3,
+//! +15.2; open 9.0) and evenly (places 34.4, 35.9, 40.6, 39.1). SIZE PAYS:
+//! +11.7 over K4. With a write that chooses, slots are capacity again (the
+//! gate brain gained nothing from 64 → 128, C10). Predictions: K4 45 (25.8,
+//! wrong), K4M64 52 (37.5), SIZE PAYS (right).
+//!
+//! PRE-REGISTERED C12b (2026-10-20, before running): the size curve under
+//! the keep write. K4M128 (H4, 128 slots, core 1024) and K8M128 (H8, 128).
+//! SIZE PAYS AGAIN if K4M128 4-way ≥ K4M64 + 5 (C5's noise floor).
+//! Predictions: K4M128 ≈ 45, open ≈ 13; K8M128 holds (≥ SHUF + 10), ≈ 35.
 
 use std::collections::HashMap;
 use std::sync::Arc;
