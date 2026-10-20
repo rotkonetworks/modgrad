@@ -224,6 +224,22 @@
 //! rose (0.119 → 0.134) instead of closing: it learned to write more, not
 //! to choose. Predictions: 4-way 58 (37.5), open 20 (6.2), gate < 0.10
 //! (0.134): wrong.
+//!
+//! PRE-REGISTERED C10 (2026-10-20, before running): why H2 loses the lift.
+//! - D (C1_LOAD=h2 brain, no training, LIVE off): RIDER split by the
+//!   answer's place (first / second of the two conversations), and the
+//!   per-slot gate after the first chunk binned by tenths. ADMISSION if
+//!   place 0 − place 1 ≥ 15 (4-way): the other conversation's first chunk
+//!   sets every slot and the answer's facts enter at ≈ 13% per chunk.
+//!   BLENDING if |place 0 − place 1| < 15: slots are degraded either way,
+//!   and with the gate unimodal (≥ 80% of values in one or two adjacent
+//!   tenths) the soft interpolation of two LM states — which C0 found the
+//!   LM cannot read — is the suspect.
+//! - Size: H2 with 64 and 128 slots (C1_SLOTS, core 8·M), 400 steps,
+//!   C1_GPU=1. CAPACITY if RIDER 4-way at 64 or 128 ≥ H2 + 15 (both
+//!   conversations fit); else write policy.
+//! - Predictions: D shows BLENDING (place gap < 15, gate unimodal around
+//!   0.1–0.2); M64 ≈ 42, M128 ≈ 44: not CAPACITY.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -470,18 +486,27 @@ fn main() {
     // Evaluation on E8 dev worlds 0–7.
     let dev: Vec<Timeline> = (0..8).map(timeline).collect();
     // Slots per dev world (whole timeline) or per question (short episodes).
+    // Per-slot gate values after the first chunk (the first sets the slots
+    // outright), binned by tenths: blending (one mode near the mean) or
+    // choosing (modes at 0 and 1).
+    let mut gate_hist = [0usize; 10];
     let mut perceive = |texts: Vec<String>| -> Vec<f32> {
         rider.reset();
-        for s in texts { rider.perceive(&lm.encode(&s)); }
+        let mut first = true;
+        for s in texts { for c in rider.perceive(&lm.encode(&s)) {
+            if !first { for g in &c.gate { gate_hist[((g * 10.0) as usize).min(9)] += 1; } }
+            first = false;
+        } }
         rider.slots().to_vec()
     };
     // An evaluation episode: the question's sessions, with C8's horizon the
     // sessions of horizon − 1 other dev worlds' questions around them (the
     // answer's place fixed per question).
+    let pos_of = |wi: usize, qi: usize| (wi * 7 + qi) % horizon;
     let episode = |wi: usize, qi: usize| -> Vec<String> {
         let own = lived(&dev[wi], &dev[wi].questions[qi].resolved);
         if horizon == 1 { return vec![own]; }
-        let pos = (wi * 7 + qi) % horizon;
+        let pos = pos_of(wi, qi);
         let mut others = (1..horizon).map(|i| { let wj = (wi + i) % dev.len(); lived(&dev[wj], &dev[wj].questions[qi % dev[wj].questions.len()].resolved) });
         (0..horizon).map(|i| if i == pos { own.clone() } else { others.next().unwrap() }).collect()
     };
@@ -490,6 +515,8 @@ fn main() {
     } else {
         vec![perceive(sessions(t).into_iter().map(|x| x.1).collect())]
     }).collect();
+    let gh: usize = gate_hist.iter().sum();
+    if gh > 0 { println!("per-slot gate after the first chunk, by tenths: {}", gate_hist.iter().map(|c| format!("{:.1}", 100.0 * *c as f32 / gh as f32)).collect::<Vec<_>>().join(" ")); }
     // C5 LIVE (short only): the episode lived as the zish feat lives it —
     // each "User: …" line answered by the LM through the slots (12 tokens),
     // then the line and the reply perceived; header lines perceived as is.
@@ -528,6 +555,8 @@ fn main() {
     let (mut g_rider, mut g_shuf, mut g_none) = (vec![0usize; nk], vec![0usize; nk], vec![0usize; nk]);
     let (mut r_live, mut g_live) = (vec![0usize; nk], vec![0usize; nk]);
     let (mut r_stream, mut g_stream) = (vec![0usize; nk], vec![0usize; nk]);
+    // C8: RIDER by the answer's place among the horizon's conversations.
+    let (mut r_pos, mut g_pos, mut n_pos) = (vec![vec![0usize; nk]; horizon], vec![vec![0usize; nk]; horizon], vec![vec![0usize; nk]; horizon]);
     for (wi, t) in dev.iter().enumerate() {
         for (qi, q) in t.questions.iter().enumerate() {
             let k = KINDS.iter().position(|x| *x == q.kind).unwrap();
@@ -536,7 +565,11 @@ fn main() {
             let prior = lm.score(&prompt, &conts, &LmInputs::default());
             let ok = |s: &[f32]| (1..s.len()).all(|j| s[0] - prior[0] > s[j] - prior[j]);
             r_none[k] += (1..prior.len()).all(|j| prior[0] > prior[j]) as usize;
-            r_rider[k] += ok(&lm.score(&prompt, &conts, &inp(slots_for(wi, qi)))) as usize;
+            let hit = ok(&lm.score(&prompt, &conts, &inp(slots_for(wi, qi)))) as usize;
+            r_rider[k] += hit;
+            let pq = if short { pos_of(wi, qi) } else { 0 };
+            r_pos[pq][k] += hit;
+            n_pos[pq][k] += 1;
             // Another world's slots (short: the same question index of the next world).
             let wj = (wi + 1) % dev.len();
             r_shuf[k] += ok(&lm.score(&prompt, &conts, &inp(slots_for(wj, qi.min(dev[wj].questions.len() - 1))))) as usize;
@@ -544,7 +577,9 @@ fn main() {
                 let stop = lm.encode("\nUser:");
                 let said = |i: &LmInputs| lm.generate(&prompt, i, 12, &stop).to_lowercase().contains(&q.candidates[0].to_lowercase());
                 g_none[k] += said(&LmInputs::default()) as usize;
-                g_rider[k] += said(&inp(slots_for(wi, qi))) as usize;
+                let said_r = said(&inp(slots_for(wi, qi))) as usize;
+                g_rider[k] += said_r;
+                g_pos[pq][k] += said_r;
                 g_shuf[k] += said(&inp(slots_for(wj, qi.min(dev[wj].questions.len() - 1)))) as usize;
                 if live {
                     r_live[k] += ok(&lm.score(&prompt, &conts, &inp(&live_slots[wi][qi]))) as usize;
@@ -573,6 +608,10 @@ fn main() {
     let all = |r: &[usize]| 100.0 * r.iter().sum::<usize>() as f32 / n.iter().sum::<usize>() as f32;
     let win = all(&r_rider) - all(&r_shuf) >= 5.0 && (!short || all(&r_rider) - all(&r_none) >= 10.0);
     println!("SMALL WIN: {} (RIDER − SHUF {:+.1}, RIDER − NONE {:+.1})", if win { "YES" } else { "NO" }, all(&r_rider) - all(&r_shuf), all(&r_rider) - all(&r_none));
+    if horizon > 1 {
+        let tot = |r: &[usize], n: &[usize]| 100.0 * r.iter().sum::<usize>() as f32 / n.iter().sum::<usize>().max(1) as f32;
+        for p in 0..horizon { println!("RIDER at place {p}/{horizon} ({} items): 4-way {:.1}, open {:.1}", n_pos[p].iter().sum::<usize>(), tot(&r_pos[p], &n_pos[p]), tot(&g_pos[p], &n_pos[p])); }
+    }
     if chat {
         let o = all(&g_rider) - all(&g_shuf);
         println!("OPEN WIN: {} (RIDER − SHUF {o:+.1})", if o >= 10.0 { "YES" } else { "NO" });
