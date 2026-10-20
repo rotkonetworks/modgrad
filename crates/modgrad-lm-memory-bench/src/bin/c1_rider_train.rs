@@ -417,6 +417,16 @@
 //! LIVE, K2 ≈ 50 (41.8) wrong.
 //! STANDING (two seeds): the keep write (a) makes live per-line use work,
 //! (b) holds at H2 and at H4 with 64 slots, (c) ties the gate offline at H1.
+//!
+//! PRE-REGISTERED C13a (2026-10-20, before running; keep write, H4,
+//! C1_STEPS=1200): does more data let size pay? C1_TRAIN = number of
+//! procedural training timelines (160 through C12; same templates, new
+//! names and fact combinations). Arms: CTRL (64 slots, 160 timelines; CPU),
+//! D64 (64 slots, 2000; GPU), D128 (128 slots, 2000; GPU).
+//! - DATA HELPS if D64 4-way ≥ CTRL + 5 (the noise floor; same steps).
+//! - SIZE PAYS WITH DATA if D128 ≥ D64 + 5 (C12b without data: 128 < 64).
+//! - Predictions: CTRL ≈ 33 (overfits like LONG), D64 ≈ 42, D128 ≈ 46:
+//!   both YES.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -524,7 +534,9 @@ fn main() {
     let mem = CmmConfig { m_l: bank, blocks: 1, heads: 4, ..Default::default() };
     let rcfg = RiderConfig { layer, chunk: CHUNK, ticks };
     let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
-    let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + if keep { "keep_" } else { "" } + &if horizon > 1 { format!("h{horizon}_") } else { String::new() } + if replies { "voiced_" } else { "" } + &if steps != 400 { format!("s{steps}_") } else { String::new() };
+    // C13a: how many procedural training timelines (160 through C12).
+    let n_train = env("C1_TRAIN", 160) as usize;
+    let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + if keep { "keep_" } else { "" } + &if horizon > 1 { format!("h{horizon}_") } else { String::new() } + if replies { "voiced_" } else { "" } + &if steps != 400 { format!("s{steps}_") } else { String::new() } + &if n_train != 160 { format!("tr{n_train}_") } else { String::new() };
     let out = format!("benchmarks/c1_rider_train/{}{size}{}{}{}{}seed{seed}", if big { "3b_" } else { "" }, if n_slots != 8 { format!("m{n_slots}_") } else { String::new() }, if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
     if std::env::var("C1_LOAD").is_err() { let _ = std::fs::create_dir_all(&out); }
     println!("C1 rider training, {name}; pointer {pointer} (temperature {temp}), gate bias {gate}, {steps} steps, seed {seed}");
@@ -553,7 +565,7 @@ fn main() {
             Some(qi) => chunked(&[voice(lived(t, &t.questions[qi].resolved))]),
         }
     };
-    let train: Vec<Timeline> = (0..160).map(training_timeline).collect();
+    let train: Vec<Timeline> = (0..n_train).map(training_timeline).collect();
     let n_p = rider.store.data.len();
     // STATIC: the slots no longer depend on the CTM. Pointer queries are
     // learned per-slot constants (the query bias, started random), the
