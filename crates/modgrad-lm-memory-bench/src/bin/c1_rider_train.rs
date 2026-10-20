@@ -145,6 +145,18 @@
 //! priors); RIDER 4-way ≈ 75, open ≈ 45; LIVE open ≈ 20: a larger lift
 //! than C4 on open generation, the same on 4-way.
 //!
+//! RESULT C6 (2026-10-20): SMALL WIN: YES; OPEN WIN: NO; no larger lift
+//! than C4. 4-way NONE 21.1, RIDER 49.6 (When 68.8, Where 77.1), SHUF
+//! 25.4, LIVE 42.6; open NONE 1.2, RIDER 7.8, SHUF 2.3, LIVE 2.0 (C4:
+//! 68.4 / 28.5). Final loss 1.37 (360M: 0.87): the same brain, 400 steps,
+//! fitting a reader twice as wide, is likely undertrained; LIVE loses less
+//! of the 4-way lift than on 360M (−7 vs −34). Predictions: RIDER 75
+//! (49.6), open 45 (7.8): wrong in direction.
+//!
+//! PRE-REGISTERED C6b (2026-10-20, before running): C6 with 2000 steps
+//! (C1_STEPS=2000), STREAM measured too (C9). Undertrained if RIDER 4-way
+//! ≥ C6 + 10 or open ≥ C6 + 10. Predictions: 4-way ≈ 62, open ≈ 18: YES.
+//!
 //! PRE-REGISTERED C7 (2026-10-20, before running; C1_REPLIES=1, C4's setup
 //! otherwise): train on conversations as they are lived. Every "User: …"
 //! line of an episode is followed by "Assistant: <the plain LM's own
