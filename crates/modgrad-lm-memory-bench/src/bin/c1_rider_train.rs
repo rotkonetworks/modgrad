@@ -385,6 +385,12 @@
 //! 4-way. The teacher reads only the answer's conversation (K1's ORACLE,
 //! 87.1 / 67.2), so the training target stays above both. Predictions
 //! (75 / 40): wrong — the reader, not only the memory, is weak at H4.
+//!
+//! PRE-REGISTERED R1 (2026-10-20, before running): the keep write's two
+//! wins on a second seed (C1_SEED=1). K1s1 (keep, H1, 32 slots; CPU) and
+//! K4M64s1 (keep, H4, 64 slots; GPU). REPLICATES if K1s1 4-way ≥ 68.4 + 5
+//! and open ≥ 30.9 + 1.5 (beats C4 by the floor), and K4M64s1 holds (RIDER
+//! − SHUF ≥ 10). Predictions: K1s1 ≈ 73 / 36, K4M64s1 ≈ 36: REPLICATES.
 
 use std::collections::HashMap;
 use std::sync::Arc;
