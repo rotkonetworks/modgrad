@@ -295,7 +295,15 @@
 //! share not kept, per slot after the first chunk, is bimodal: 55.6% in
 //! [0, 0.1), 31.8% in [0.9, 1] — slots hold or replace, they no longer
 //! fade. The mean share fell (0.55 → 0.30 by step 399, not to 0.2). With 32
-//! slots it beats C10's 64-slot gate brain (50.8 / 10.9). K1 pending.
+//! slots it beats C10's 64-slot gate brain (50.8 / 10.9).
+//! RESULT C11 K1 (2026-10-20): KEEPS: YES. Without a horizon the keep write
+//! beats C4 beyond the noise floor: 4-way RIDER 74.6 (C4 68.4), SHUF 23.8;
+//! open 37.9 (C4 30.9; When 89.6). And it closes C5's live gap: LIVE 71.9
+//! / 35.2 (C4 brain: 31.6 / 1.2), STREAM 69.9 / 31.2. Per-line living hurt
+//! only because a gated slot is filled by the first chunk and then fades;
+//! a keep slot replaces the header line when the facts arrive. Share not
+//! kept: 70.0% in [0, 0.1), 18.3% in [0.9, 1]. Predictions: K1 66 / 25
+//! (74.6 / 37.9), K2 50 / 12 (55.1 / 22.7): KEEPS, both beaten.
 //!
 //! PRE-REGISTERED C12 (2026-10-20, before running; C1_KEEP=1, C1_GPU=1,
 //! LIVE off): how far the keep write holds, and whether slots then pay.
