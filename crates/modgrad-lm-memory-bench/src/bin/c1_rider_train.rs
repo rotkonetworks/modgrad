@@ -427,6 +427,12 @@
 //! - SIZE PAYS WITH DATA if D128 ≥ D64 + 5 (C12b without data: 128 < 64).
 //! - Predictions: CTRL ≈ 33 (overfits like LONG), D64 ≈ 42, D128 ≈ 46:
 //!   both YES.
+//! RESULT C13a (CTRL, D64; D128 pending): CTRL 29.3 / 2.7 (SHUF 27.3, ORACLE
+//! 48.0), D64 31.6 / 7.4 (SHUF 23.0, ORACLE 48.8). DATA HELPS: NO (+2.3, bar
+//! +5). Both sit below the 400-step K4M64 (37.5 / 9.0): at 1200 steps the
+//! brain overfits whether there are 160 timelines or 2000. Open +4.7 with
+//! data, beyond its 1.5 floor; at place 0/4 open 14.1 vs 4.7. Predictions
+//! wrong (CTRL 33, D64 42).
 //!
 //! PRE-REGISTERED C14 (2026-10-20, before running; C1_NOCMM=1, keep write):
 //! does the CMM bank earn its place? The CTM runs as itself (`NoMemory`),
