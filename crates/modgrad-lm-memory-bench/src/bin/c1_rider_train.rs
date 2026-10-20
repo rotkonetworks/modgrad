@@ -493,6 +493,13 @@
 //!   ceiling, NONE 1.0). 4-way reported, not judged.
 //! - Prediction: open ≈ 12 vs SHUF ≈ 1: YES, with who and current
 //!   leading (the ORACLE's best kinds).
+//! RESULT C15c: open RIDER 0.5 = SHUF 0.5 (NONE 1.0, ORACLE 47.9); 4-way
+//! 22.9 vs SHUF 23.4. OPEN WIN: NO. Loss 3.44 → 2.85 by step 100, then
+//! flat. Prediction wrong. With a reader that can read the episode, 32
+//! slots of a ~25-line episode still carry nothing: the slot write cannot
+//! select from natural text. That matches E9's MOMENT-ALL (at chance with
+//! no index) and C0's RETRIEVE (32.4). The failure is selection, not
+//! storage or the reader.
 
 use std::collections::HashMap;
 use std::sync::Arc;
