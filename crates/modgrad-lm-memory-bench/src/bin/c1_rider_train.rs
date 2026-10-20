@@ -296,6 +296,15 @@
 //! [0, 0.1), 31.8% in [0.9, 1] — slots hold or replace, they no longer
 //! fade. The mean share fell (0.55 → 0.30 by step 399, not to 0.2). With 32
 //! slots it beats C10's 64-slot gate brain (50.8 / 10.9). K1 pending.
+//!
+//! PRE-REGISTERED C12 (2026-10-20, before running; C1_KEEP=1, C1_GPU=1,
+//! LIVE off): how far the keep write holds, and whether slots then pay.
+//! - Arms: K4 (H4, 32 slots), K8 (H8, 32 slots), K4M64 (H4, 64 slots).
+//! - HOLDS at h if RIDER − SHUF ≥ 10 (4-way), as C8; compared with C8 H4
+//!   (30.9 / 3.5) and H8. SIZE PAYS if K4M64 4-way ≥ K4 + 10.
+//! - Predictions: K4 4-way ≈ 45, open ≈ 14 (HOLDS; C8 H4 did not); K8 ≈ 35,
+//!   open ≈ 7 (HOLDS barely); K4M64 ≈ 52, open ≈ 18: SIZE PAYS once the
+//!   write chooses.
 
 use std::collections::HashMap;
 use std::sync::Arc;
