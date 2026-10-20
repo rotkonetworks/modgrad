@@ -427,6 +427,16 @@
 //! - SIZE PAYS WITH DATA if D128 ≥ D64 + 5 (C12b without data: 128 < 64).
 //! - Predictions: CTRL ≈ 33 (overfits like LONG), D64 ≈ 42, D128 ≈ 46:
 //!   both YES.
+//!
+//! PRE-REGISTERED C14 (2026-10-20, before running; C1_NOCMM=1, keep write):
+//! does the CMM bank earn its place? The CTM runs as itself (`NoMemory`),
+//! 530k parameters instead of 930k at 32 slots. Arms: N1 (H1, 32 slots;
+//! CPU), N4 (H4, 64 slots; GPU), seed 0, 400 steps, 160 timelines.
+//! - CMM EARNS if the keep brain beats NOCMM by ≥ 5 on 4-way: N1 vs K1's
+//!   two-seed mean 70.7, N4 vs K4M64's two-seed mean 34.4. DEAD WEIGHT if
+//!   NOCMM is within 5 on both.
+//! - Predictions: N1 ≈ 69, N4 ≈ 32: DEAD WEIGHT (the LM never reads the
+//!   bank, and BANK64 did worse than 8).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -434,7 +444,7 @@ use std::time::Instant;
 
 use modgrad_autograd::{Ops, Tape, Tensor};
 use modgrad_compute::neuron::SimpleRng;
-use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig};
+use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig, NoMemory, WorkingMemory};
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::brain::BrainConfig;
@@ -482,6 +492,12 @@ fn lived(t: &Timeline, turns: &[usize]) -> String {
 }
 
 fn main() {
+    // C14: C1_NOCMM=1 runs the CTM without its CMM bank (`NoMemory`).
+    if std::env::var("C1_NOCMM").map_or(false, |v| v == "1") { body::<NoMemory>(|_| ()) }
+    else { body::<CmmMemory>(|bank| CmmConfig { m_l: bank, blocks: 1, heads: 4, ..Default::default() }) }
+}
+
+fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
     let env = |k: &str, v: i64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
     let (steps, seed) = (env("C1_STEPS", 400) as usize, env("C1_SEED", 0) as u64);
     let (pointer, gate) = (env("C1_POINTER", 1) == 1, env("C1_GATE", -2) as f32);
@@ -531,9 +547,11 @@ fn main() {
         persist: true, gate_bias: gate, pointer, ptr_dim: 32, ptr_temp: temp, ptr_keep: keep,
         core: CtmCoreConfig { d_in: 64, d: core_d, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
     };
-    let mem = CmmConfig { m_l: bank, blocks: 1, heads: 4, ..Default::default() };
+    let nocmm = std::env::var("C1_NOCMM").map_or(false, |v| v == "1");
+    let bank = if nocmm { 0 } else { bank };
+    let mem = mem_of(bank);
     let rcfg = RiderConfig { layer, chunk: CHUNK, ticks };
-    let mut rider: Rider<CmmMemory> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
+    let mut rider: Rider<M> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
     // C13a: how many procedural training timelines (160 through C12).
     let n_train = env("C1_TRAIN", 160) as usize;
     let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + if keep { "keep_" } else { "" } + &if horizon > 1 { format!("h{horizon}_") } else { String::new() } + if replies { "voiced_" } else { "" } + &if steps != 400 { format!("s{steps}_") } else { String::new() } + &if n_train != 160 { format!("tr{n_train}_") } else { String::new() };
