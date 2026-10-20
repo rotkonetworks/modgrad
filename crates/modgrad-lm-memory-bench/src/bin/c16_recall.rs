@@ -21,6 +21,9 @@
 //!   over the question as one chunk, then over the pool as the next; its
 //!   pointer attention, mean over slots, scores the lines. 1 or 4 ticks.
 //!
+//! Rows are centred on the training store's mean line row and scaled to
+//! unit rms, for every arm.
+//!
 //! Loss: −log of the gold line's score (a softmax over the pool). Recall@k
 //! = the gold line in the top k; reported @1 and @5.
 //!
@@ -149,6 +152,16 @@ fn main() {
     let mut mu = vec![0.0f32; d];
     let n_lines: usize = all[..n_train].iter().map(|e| e.lines.len()).sum();
     for e in &all[..n_train] { for l in &e.lines { for i in 0..d { mu[i] += l.row[i] / n_lines as f32; } } }
+    // Every row (stored and question) centred on that mean and scaled to
+    // unit rms over the training store, for all arms: raw block-22 rows
+    // (norm ≈ 240) saturate DUAL's softmax.
+    let rms = (all[..n_train].iter().flat_map(|e| e.lines.iter()).map(|l| l.row.iter().zip(&mu).map(|(a, b)| (a - b) * (a - b)).sum::<f32>()).sum::<f32>() / (n_lines * d) as f32).sqrt();
+    let mut all = all;
+    for e in &mut all {
+        for l in &mut e.lines { for (x, m) in l.row.iter_mut().zip(&mu) { *x = (*x - m) / rms; } }
+        for q in &mut e.qs { for (i, x) in q.rows.iter_mut().enumerate() { *x = (*x - mu[i % d]) / rms; } }
+    }
+    let mu = vec![0.0f32; d];
 
     // Test items: (episode, question, pool episodes).
     let test: Vec<(usize, usize, Vec<usize>)> = (n_train..all.len()).flat_map(|e| {
