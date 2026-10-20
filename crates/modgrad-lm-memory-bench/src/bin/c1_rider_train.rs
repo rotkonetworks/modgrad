@@ -401,6 +401,12 @@
 //! the keep write holds at H4 with 64 slots where the gate did not (C8 H4
 //! +9.4, one seed). K2's gain over the gate (55.1 vs 37.5) and K1's LIVE
 //! (71.9 / 35.2) are still one seed each. Predictions: wrong on K1.
+//!
+//! PRE-REGISTERED R2 (2026-10-20, before running): the remaining one-seed
+//! claims on seed 1. K2s1 (keep, H2, 32 slots, trained; GPU): REPLICATES
+//! if 4-way ≥ C8 H2 + 10 (47.5). K1s1 LIVE (C1_LOAD of R1's K1s1 brain,
+//! LIVE on; CPU): REPLICATES if LIVE open ≥ C5 N's LIVE open + 10 (12.0).
+//! Predictions: K2s1 ≈ 50 (yes), K1s1 LIVE ≈ 62 / 28 (yes).
 
 use std::collections::HashMap;
 use std::sync::Arc;
