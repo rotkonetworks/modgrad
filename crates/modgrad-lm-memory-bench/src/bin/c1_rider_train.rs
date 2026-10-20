@@ -372,6 +372,12 @@
 //! questions from the episode; the slots give it a little over half of
 //! that. Where is the reader's own weak spot (ORACLE open 43.8), Alias the
 //! 4-way one (59.4). Predictions (85 / 55): right on 4-way, open higher.
+//! RESULT ORACLE K4M64: with all four conversations in its prompt the 360M
+//! reader itself manages only 48.8 / 30.1 (RIDER 37.5 / 9.0): four other
+//! lives in context confuse it nearly as much as they cost the memory on
+//! 4-way. The teacher reads only the answer's conversation (K1's ORACLE,
+//! 87.1 / 67.2), so the training target stays above both. Predictions
+//! (75 / 40): wrong — the reader, not only the memory, is weak at H4.
 
 use std::collections::HashMap;
 use std::sync::Arc;
