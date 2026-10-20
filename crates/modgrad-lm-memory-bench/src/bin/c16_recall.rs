@@ -1,0 +1,259 @@
+//! C16 (ctm-lm.md §16): the CTM as the recaller. A store that is read well
+//! once the right turns are picked exists (E15–E17); what fails at scale is
+//! the picking (E9 MOMENT-ALL at chance, C0 RETRIEVE 32.4, C15c). Here the
+//! brain gets a question, then a pool of stored lines, and its pointer
+//! attention over the pool is the recall: no slots, no LM read, only "which
+//! line holds the answer".
+//!   cargo run --release -p modgrad-lm-memory-bench --bin c16_recall
+//!
+//! Store: each line of the generated episodes (benchmarks/c13_sonnet) as
+//! one row, the mean of its block-22 rows read in its episode (360M). The
+//! question as its own block-22 rows, read alone. Pool: the question's
+//! episode and 7 others (~120 lines); gold: the line the generator cited.
+//! Train on the first 184 episodes, test on the last 16 (C15's split; the
+//! test pool is the question's episode and the next 7 test episodes).
+//!
+//! Arms:
+//! - BM25 over the line's text with its session header ("On <day>, <place>.").
+//! - COS: untrained cosine of the centred mean question row and line rows.
+//! - DUAL: learned one-step dot product (query and key projections, 32-d).
+//! - TICK1 / TICK4: the brain (CTM + CMM bank 8, 4 pointer slots) thinks
+//!   over the question as one chunk, then over the pool as the next; its
+//!   pointer attention, mean over slots, scores the lines. 1 or 4 ticks.
+//!
+//! Loss: −log of the gold line's score (a softmax over the pool). Recall@k
+//! = the gold line in the top k; reported @1 and @5.
+//!
+//! PRE-REGISTERED (2026-10-21, before running; 3000 steps, seed 0; 192 test
+//! questions, recall s.e. ≈ 3.5):
+//! - CTM RECALLS if TICK4 recall@5 ≥ BM25 + 5 and ≥ DUAL + 5.
+//! - TICKS HELP if TICK4 ≥ TICK1 + 5 on recall@5.
+//! - Predictions: BM25 ≈ 60, COS ≈ 25, DUAL ≈ 50, TICK1 ≈ TICK4 ≈ 50: NO
+//!   and NO (the questions reuse the line's words, which favours BM25).
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+use modgrad_autograd::{Eager, Ops, Tape, Tensor};
+use modgrad_compute::neuron::SimpleRng;
+use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig, Init, ParamStore};
+use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
+use modgrad_io::tokenizer::HfTokenizer;
+use modgrad_lm_memory::brain::{Brain, BrainConfig};
+use modgrad_lm_memory::FrozenLm;
+use modgrad_lm_memory_bench::locomo::Bm25;
+use modgrad_traits::optim::{adam_bias_correction, adamw_update};
+
+const LAYER: usize = 22;
+const POOL: usize = 8;
+
+/// A stored line: its text with the session header, its row.
+struct Line { text: String, row: Vec<f32> }
+/// A question: its rows (read alone), its text, the gold line's index in the episode.
+struct Q { text: String, rows: Vec<f32>, n: usize, gold: usize }
+struct Ep { lines: Vec<Line>, qs: Vec<Q> }
+
+fn episodes(lm: &FrozenLm, dir: &str) -> Vec<Ep> {
+    let d = lm.model.config.model_dim.get();
+    let mut files: Vec<_> = std::fs::read_dir(dir).expect("data dir").filter_map(|e| e.ok()).map(|e| e.path())
+        .filter(|p| p.extension().map_or(false, |x| x == "json")).collect();
+    files.sort();
+    let mut out = Vec::new();
+    for f in files {
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        for e in raw["structured_output"]["episodes"].as_array().unwrap() {
+            // The episode as lived: header per session, "User: …" per line.
+            let mut toks: Vec<u32> = Vec::new();
+            let mut spans = Vec::new();
+            let mut index: HashMap<(usize, usize), usize> = HashMap::new();
+            let mut texts = Vec::new();
+            for (si, s) in e["sessions"].as_array().unwrap().iter().enumerate() {
+                let head = format!("On {}, {}.", s["day"].as_str().unwrap(), s["place"].as_str().unwrap());
+                toks.extend(lm.encode(&format!("{head}\n")));
+                for (li, l) in s["lines"].as_array().unwrap().iter().enumerate() {
+                    let t = lm.encode(&format!("User: {}\n", l["text"].as_str().unwrap()));
+                    index.insert((si, li), spans.len());
+                    spans.push((toks.len(), toks.len() + t.len()));
+                    texts.push(format!("{head} {}", l["text"].as_str().unwrap()));
+                    toks.extend(t);
+                }
+            }
+            let h = lm.token_hidden(&toks, LAYER);
+            let lines = spans.iter().zip(texts).map(|(&(a, b), text)| {
+                let mut row = vec![0.0f32; d];
+                for r in a..b { for i in 0..d { row[i] += h[r * d + i] / (b - a) as f32; } }
+                Line { text, row }
+            }).collect();
+            let qs = e["questions"].as_array().unwrap().iter().filter_map(|q| {
+                let gold = *index.get(&(q["session"].as_u64()? as usize, q["line"].as_u64()? as usize))?;
+                let text = q["text"].as_str()?.to_string();
+                let t = lm.encode(&format!("User: {text}\n"));
+                Some(Q { rows: lm.token_hidden(&t, LAYER), n: t.len(), text, gold })
+            }).collect();
+            out.push(Ep { lines, qs });
+        }
+    }
+    out
+}
+
+/// A pool: the lines of `eps` (the question's episode first), and the gold index.
+fn pool<'a>(all: &'a [Ep], eps: &[usize], gold: usize) -> (Vec<&'a Line>, usize) {
+    (eps.iter().flat_map(|&e| all[e].lines.iter()).collect(), gold)
+}
+
+fn recall(rank: &[usize], gold: usize, k: usize) -> bool { rank.iter().take(k).any(|&i| i == gold) }
+fn argsort(s: &[f32]) -> Vec<usize> { let mut i: Vec<usize> = (0..s.len()).collect(); i.sort_by(|a, b| s[*b].total_cmp(&s[*a])); i }
+
+/// The learned scorers: DUAL (one-step dot product) or the brain with `ticks`.
+enum Arm { Dual { q: (usize, usize), k: (usize, usize) }, Brain(Brain<CmmMemory>, usize) }
+
+fn scores<O: Ops>(o: &mut O, p: &[O::Val], arm: &Arm, q: &Q, rows: &[f32], c: usize, d: usize) -> O::Val {
+    let x = o.constant(Tensor::from_slice(rows, c, d));
+    match arm {
+        Arm::Dual { q: (qw, _), k: (kw, _) } => {
+            let mut m = vec![0.0f32; d];
+            for r in 0..q.n { for i in 0..d { m[i] += q.rows[r * d + i] / q.n as f32; } }
+            let mq = o.constant(Tensor::from_slice(&m, 1, d));
+            let qv = o.linear(&mq, &p[*qw], None);
+            let kv = o.linear(&x, &p[*kw], None);
+            let dp = 32;
+            let sc = o.bmm(&qv, &kv, 1, 1, dp, c, true);
+            let sc = o.scalar_mul(&sc, 1.0 / (dp as f32).sqrt());
+            o.softmax_rows(&sc)
+        }
+        Arm::Brain(b, ticks) => {
+            let mut st = b.init(o, p, 1);
+            let qx = o.constant(Tensor::from_slice(&q.rows, q.n, d));
+            b.chunk_out(o, p, &mut st, &qx, 1, q.n, *ticks);
+            b.chunk_out(o, p, &mut st, &x, 1, c, *ticks).ptr_att.expect("pointer")
+        }
+    }
+}
+
+fn main() {
+    let env = |k: &str, v: i64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
+    let (steps, seed) = (env("C16_STEPS", 3000) as usize, env("C16_SEED", 0) as u64);
+    let dir = std::env::var("C16_DATA").unwrap_or_else(|_| "benchmarks/c13_sonnet".into());
+    let name = "HuggingFaceTB/SmolLM2-360M";
+    let snap = hf_cache_snapshot(name).expect("snapshot");
+    let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
+    let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 4096, None).unwrap(), tok, name: name.into() };
+    let d = lm.model.config.model_dim.get();
+    let t0 = Instant::now();
+    let all = episodes(&lm, &dir);
+    let n_dev = 16;
+    let n_train = all.len() - n_dev;
+    println!("C16 recall, {name} block {LAYER}; {} episodes ({n_train} train, {n_dev} test), {} test questions; read in {:.0}s",
+        all.len(), all[n_train..].iter().map(|e| e.qs.len()).sum::<usize>(), t0.elapsed().as_secs_f32());
+    // Centring for COS: the mean line row over the training store.
+    let mut mu = vec![0.0f32; d];
+    let n_lines: usize = all[..n_train].iter().map(|e| e.lines.len()).sum();
+    for e in &all[..n_train] { for l in &e.lines { for i in 0..d { mu[i] += l.row[i] / n_lines as f32; } } }
+
+    // Test items: (episode, question, pool episodes).
+    let test: Vec<(usize, usize, Vec<usize>)> = (n_train..all.len()).flat_map(|e| {
+        let eps: Vec<usize> = (0..POOL).map(|i| n_train + (e - n_train + i) % n_dev).collect();
+        (0..all[e].qs.len()).map(move |q| (e, q, eps.clone()))
+    }).collect();
+    let mut table: Vec<(String, f32, f32)> = Vec::new();
+    let score_arm = |name: &str, f: &mut dyn FnMut(&Q, &[&Line]) -> Vec<f32>, table: &mut Vec<(String, f32, f32)>| {
+        let (mut r1, mut r5) = (0usize, 0usize);
+        for (e, q, eps) in &test {
+            let q = &all[*e].qs[*q];
+            let (lines, gold) = pool(&all, eps, q.gold);
+            let rank = argsort(&f(q, &lines));
+            r1 += recall(&rank, gold, 1) as usize;
+            r5 += recall(&rank, gold, 5) as usize;
+        }
+        let n = test.len() as f32;
+        println!("{name:6} recall@1 {:5.1}  recall@5 {:5.1}", 100.0 * r1 as f32 / n, 100.0 * r5 as f32 / n);
+        table.push((name.to_string(), 100.0 * r1 as f32 / n, 100.0 * r5 as f32 / n));
+    };
+    let n_pool = test.iter().map(|(_, _, eps)| eps.iter().map(|&e| all[e].lines.len()).sum::<usize>()).sum::<usize>() as f32 / test.len() as f32;
+    println!("test pool: {n_pool:.0} lines on average (chance recall@5 {:.1})", 500.0 / n_pool);
+
+    score_arm("BM25", &mut |q, lines| {
+        let bm = Bm25::new(&lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>());
+        let rank = bm.rank(&q.text);
+        let mut s = vec![0.0f32; lines.len()];
+        for (r, &i) in rank.iter().enumerate() { s[i] = -(r as f32); }
+        s
+    }, &mut table);
+    score_arm("COS", &mut |q, lines| {
+        let mut m = vec![0.0f32; d];
+        for r in 0..q.n { for i in 0..d { m[i] += q.rows[r * d + i] / q.n as f32 - mu[i] / q.n as f32; } }
+        let nm = m.iter().map(|x| x * x).sum::<f32>().sqrt();
+        lines.iter().map(|l| {
+            let c: Vec<f32> = l.row.iter().zip(&mu).map(|(a, b)| a - b).collect();
+            c.iter().zip(&m).map(|(a, b)| a * b).sum::<f32>() / (c.iter().map(|x| x * x).sum::<f32>().sqrt() * nm + 1e-6)
+        }).collect()
+    }, &mut table);
+
+    // The learned arms, trained the same way.
+    for arm_name in ["DUAL", "TICK1", "TICK4"] {
+        let mut rng = SimpleRng::new(0xC16 + seed);
+        let mut store = ParamStore::new();
+        let arm = match arm_name {
+            "DUAL" => {
+                let s = 1.0 / (d as f32).sqrt();
+                let q = store.add("dual.q", 32, d, Init::Normal(s), &mut rng);
+                let k = store.add("dual.k", 32, d, Init::Normal(s), &mut rng);
+                Arm::Dual { q: (q.0, 0), k: (k.0, 0) }
+            }
+            _ => {
+                let cfg = BrainConfig {
+                    d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: 4, pairs_per_slot: 16, slot_rank: 16,
+                    persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 32, ptr_temp: 1.0, ptr_keep: false,
+                    core: CtmCoreConfig { d_in: 64, d: 256, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
+                };
+                let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
+                Arm::Brain(Brain::<CmmMemory>::build(cfg, &mem, &mut store, &mut rng), if arm_name == "TICK1" { 1 } else { 4 })
+            }
+        };
+        let n_p = store.data.len();
+        let (mut m1, mut m2) = (vec![0.0f32; n_p], vec![0.0f32; n_p]);
+        let mut rng = SimpleRng::new(0xC16_00 + seed);
+        let t0 = Instant::now();
+        let mut lsum = 0.0f32;
+        for step in 0..steps {
+            let e = rng.below(n_train);
+            if all[e].qs.is_empty() { continue; }
+            let q = &all[e].qs[rng.below(all[e].qs.len())];
+            let mut eps = vec![e];
+            while eps.len() < POOL { let j = rng.below(n_train); if !eps.contains(&j) { eps.push(j); } }
+            let (lines, gold) = pool(&all, &eps, q.gold);
+            let c = lines.len();
+            let rows: Vec<f32> = lines.iter().flat_map(|l| l.row.iter().copied()).collect();
+            let mut tape = Tape::new();
+            let leaves = store.lift_tape(&mut tape);
+            let att = scores(&mut tape, &leaves, &arm, q, &rows, c, d);
+            let a = tape.vals[att.0].data.clone();
+            let m = a.len() / c;
+            let pg: f32 = (0..m).map(|s| a[s * c + gold]).sum::<f32>() / m as f32;
+            lsum += -(pg.max(1e-9)).ln();
+            let mut seed_g = vec![0.0f32; a.len()];
+            for s in 0..m { seed_g[s * c + gold] = -1.0 / (m as f32 * pg.max(1e-9)); }
+            let grads = tape.backward_seeded(att, &seed_g);
+            let g = store.collect_grads(&grads, &leaves);
+            let (bc1, bc2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
+            adamw_update(&mut store.data, &g, &mut m1, &mut m2, 1e-3, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
+            if (step + 1) % 250 == 0 {
+                eprintln!("{arm_name} step {}: loss {:.3} | {:.2}s/step", step + 1, lsum / 250.0, t0.elapsed().as_secs_f32() / (step + 1) as f32);
+                println!("{arm_name} step {}: loss {:.3}", step + 1, lsum / 250.0);
+                lsum = 0.0;
+            }
+        }
+        let mut e = Eager;
+        let p = store.lift(&mut e);
+        score_arm(arm_name, &mut |q, lines| {
+            let rows: Vec<f32> = lines.iter().flat_map(|l| l.row.iter().copied()).collect();
+            let att = scores(&mut e, &p, &arm, q, &rows, lines.len(), d);
+            let m = att.data.len() / lines.len();
+            (0..lines.len()).map(|j| (0..m).map(|s| att.data[s * lines.len() + j]).sum::<f32>()).collect()
+        }, &mut table);
+    }
+    let get = |n: &str| table.iter().find(|t| t.0 == n).unwrap().2;
+    let (b, du, t1, t4) = (get("BM25"), get("DUAL"), get("TICK1"), get("TICK4"));
+    println!("CTM RECALLS: {} (TICK4 {t4:.1} vs BM25 {b:.1}, DUAL {du:.1})", if t4 >= b + 5.0 && t4 >= du + 5.0 { "YES" } else { "NO" });
+    println!("TICKS HELP: {} (TICK4 {t4:.1} vs TICK1 {t1:.1})", if t4 >= t1 + 5.0 { "YES" } else { "NO" });
+}
