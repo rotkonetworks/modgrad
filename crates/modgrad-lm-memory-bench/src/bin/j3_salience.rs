@@ -53,6 +53,13 @@
 //! - LEARNABLE if that AUROC ≥ 0.65 (POS and LEN ≈ 0.5 by construction).
 //! - Reported too: ANS likewise, raw FUT, the labels 4–5 vs 1–2 (vs LEN).
 //! - Prediction: 0.62 (NO, narrowly); the labels ≈ 0.75 (≈ LEN).
+//! RESULT J3c (48 episodes, 734 lines): FUT beyond position and length,
+//! probe AUROC 0.737 (POS 0.435, LEN 0.440; r +0.35): LEARNABLE: YES. ANS
+//! likewise 0.673; raw FUT 0.855 (POS 0.792); the labels 4–5 vs 1–2 0.985
+//! (LEN 0.763). Control: labels and targets shuffled, all 0.50–0.52.
+//! Predictions wrong, both low. The fixed J-map reads none of it (J3b);
+//! a linear read of the same block-22 row reads most of it. Importance is
+//! in the row, not in the J-space: a write rule can learn it at read time.
 
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
