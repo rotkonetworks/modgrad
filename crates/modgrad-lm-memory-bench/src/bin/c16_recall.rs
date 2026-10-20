@@ -42,6 +42,16 @@
 //! the right episode, ~18 lines) but not the line. From mean block-22 rows
 //! and 2208 training questions, no learned scorer comes near lexical
 //! matching; untrained, the rows carry no retrieval signal at all (COS).
+//!
+//! PRE-REGISTERED C16b (2026-10-21, before running; C16_RERANK=20
+//! C16_STEPS=20000 C16_LR=3e-4): the learned arms rerank BM25's top 20
+//! instead of searching the pool (R3's role, where a 3B judge added +8
+//! coverage). Training lists hold the gold line (it replaces the 20th when
+//! BM25 missed it); test lists never do, and below the top 20 BM25's order
+//! stands. Ceiling: BM25's recall@20.
+//! - CTM RERANKS if TICK4 recall@1 ≥ BM25 recall@1 + 5 and ≥ DUAL + 5.
+//! - Prediction: NO; TICK4 ≈ DUAL ≈ BM25 − 10 (the rows still lack the
+//!   signal; 20 candidates do not create it).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -145,6 +155,9 @@ fn scores<O: Ops>(o: &mut O, p: &[O::Val], arm: &Arm, q: &Q, rows: &[f32], c: us
 fn main() {
     let env = |k: &str, v: i64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
     let (steps, seed) = (env("C16_STEPS", 3000) as usize, env("C16_SEED", 0) as u64);
+    let rerank = env("C16_RERANK", 0) as usize;
+    let lr = std::env::var("C16_LR").ok().and_then(|s| s.parse().ok()).unwrap_or(1e-3f32);
+    let bm25_rank = |lines: &[&Line], q: &str| -> Vec<usize> { Bm25::new(&lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>()).rank(q) };
     let dir = std::env::var("C16_DATA").unwrap_or_else(|_| "benchmarks/c13_sonnet".into());
     let name = "HuggingFaceTB/SmolLM2-360M";
     let snap = hf_cache_snapshot(name).expect("snapshot");
@@ -194,6 +207,10 @@ fn main() {
     let n_pool = test.iter().map(|(_, _, eps)| eps.iter().map(|&e| all[e].lines.len()).sum::<usize>()).sum::<usize>() as f32 / test.len() as f32;
     println!("test pool: {n_pool:.0} lines on average (chance recall@5 {:.1})", 500.0 / n_pool);
 
+    if rerank > 0 {
+        let hit = test.iter().filter(|(e, q, eps)| { let q = &all[*e].qs[*q]; let (lines, gold) = pool(&all, eps, q.gold); recall(&bm25_rank(&lines, &q.text), gold, rerank) }).count();
+        println!("rerank BM25's top {rerank}: ceiling (BM25 recall@{rerank}) {:.1}", 100.0 * hit as f32 / test.len() as f32);
+    }
     score_arm("BM25", &mut |q, lines| {
         let bm = Bm25::new(&lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>());
         let rank = bm.rank(&q.text);
@@ -244,6 +261,12 @@ fn main() {
             let mut eps = vec![e];
             while eps.len() < POOL { let j = rng.below(n_train); if !eps.contains(&j) { eps.push(j); } }
             let (lines, gold) = pool(&all, &eps, q.gold);
+            let (lines, gold) = if rerank > 0 {
+                let mut top: Vec<usize> = bm25_rank(&lines, &q.text).into_iter().take(rerank).collect();
+                if !top.contains(&gold) { *top.last_mut().unwrap() = gold; }
+                let g = top.iter().position(|&i| i == gold).unwrap();
+                (top.iter().map(|&i| lines[i]).collect::<Vec<_>>(), g)
+            } else { (lines, gold) };
             let c = lines.len();
             let rows: Vec<f32> = lines.iter().flat_map(|l| l.row.iter().copied()).collect();
             let mut tape = Tape::new();
@@ -258,7 +281,7 @@ fn main() {
             let grads = tape.backward_seeded(att, &seed_g);
             let g = store.collect_grads(&grads, &leaves);
             let (bc1, bc2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
-            adamw_update(&mut store.data, &g, &mut m1, &mut m2, 1e-3, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
+            adamw_update(&mut store.data, &g, &mut m1, &mut m2, lr, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
             if (step + 1) % 250 == 0 {
                 eprintln!("{arm_name} step {}: loss {:.3} | {:.2}s/step", step + 1, lsum / 250.0, t0.elapsed().as_secs_f32() / (step + 1) as f32);
                 println!("{arm_name} step {}: loss {:.3}", step + 1, lsum / 250.0);
@@ -268,14 +291,27 @@ fn main() {
         let mut e = Eager;
         let p = store.lift(&mut e);
         score_arm(arm_name, &mut |q, lines| {
-            let rows: Vec<f32> = lines.iter().flat_map(|l| l.row.iter().copied()).collect();
-            let att = scores(&mut e, &p, &arm, q, &rows, lines.len(), d);
-            let m = att.data.len() / lines.len();
-            (0..lines.len()).map(|j| (0..m).map(|s| att.data[s * lines.len() + j]).sum::<f32>()).collect()
+            // Rerank: score BM25's top `rerank` and keep BM25's order below.
+            let cand: Vec<usize> = if rerank > 0 { bm25_rank(lines, &q.text) } else { (0..lines.len()).collect() };
+            let k = if rerank > 0 { rerank.min(cand.len()) } else { cand.len() };
+            let rows: Vec<f32> = cand[..k].iter().flat_map(|&i| lines[i].row.iter().copied()).collect();
+            let att = scores(&mut e, &p, &arm, q, &rows, k, d);
+            let m = att.data.len() / k;
+            let mut s = vec![0.0f32; lines.len()];
+            for (r, &i) in cand.iter().enumerate() {
+                s[i] = if r < k { 1e3 + (0..m).map(|h| att.data[h * k + r]).sum::<f32>() } else { -(r as f32) };
+            }
+            s
         }, &mut table);
     }
     let get = |n: &str| table.iter().find(|t| t.0 == n).unwrap().2;
     let (b, du, t1, t4) = (get("BM25"), get("DUAL"), get("TICK1"), get("TICK4"));
+    if rerank > 0 {
+        let at1 = |n: &str| table.iter().find(|t| t.0 == n).unwrap().1;
+        let (b1, d1, t41) = (at1("BM25"), at1("DUAL"), at1("TICK4"));
+        println!("CTM RERANKS: {} (TICK4 recall@1 {t41:.1} vs BM25 {b1:.1}, DUAL {d1:.1}; TICK1 {:.1})", if t41 >= b1 + 5.0 && t41 >= d1 + 5.0 { "YES" } else { "NO" }, at1("TICK1"));
+        return;
+    }
     println!("CTM RECALLS: {} (TICK4 {t4:.1} vs BM25 {b:.1}, DUAL {du:.1})", if t4 >= b + 5.0 && t4 >= du + 5.0 { "YES" } else { "NO" });
     println!("TICKS HELP: {} (TICK4 {t4:.1} vs TICK1 {t1:.1})", if t4 >= t1 + 5.0 { "YES" } else { "NO" });
 }
