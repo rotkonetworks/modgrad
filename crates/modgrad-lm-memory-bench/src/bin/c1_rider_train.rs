@@ -354,6 +354,10 @@
 //! 128-slot brain has 4× the core of K4M64 and the same 400 steps and data;
 //! with C5 WIDE / T16 / M64 and C6b, every brain larger than the task needs
 //! does worse here — the data and steps, not the architecture, set the size.
+//! RESULT C12b K8M128 (H8, 128 slots): does NOT hold (RIDER 30.5, SHUF
+//! 31.6; open 6.2 = SHUF). Predictions: K4M128 45 (32.8), K8M128 holds
+//! (no): wrong. The keep write's size curve on this data: H4 holds at 64
+//! slots only; H8 holds at none of 32 / 128.
 //!
 //! PRE-REGISTERED ORACLE (2026-10-20, before running; C1_LOAD, no
 //! training): the ceiling. ORACLE answers with no brain and the episode's
