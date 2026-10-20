@@ -72,6 +72,18 @@
 //!
 //! PRE-REGISTERED R3 (2026-10-21, before running): C16c with C16_SEED=1.
 //! REPLICATES if TICK1+BM25 or TICK4+BM25 recall@1 ≥ BM25 + 5 again.
+//!
+//! PRE-REGISTERED C17 (2026-10-21, before running; C16c's settings, seed 0,
+//! C16_ARMS=ATTN,TICK1,TICK2,TICK4L,TICK4X): why four ticks trail one.
+//! ATTN: no CTM; a learned query attends over the question's rows and the
+//! pooled row is the pointer query. TICK2: two ticks. TICK4L: four ticks,
+//! write-sync decay started at 3 (old ticks weigh e⁻³: the latest
+//! dominates, against the equal average at decay 0). TICK4X: four ticks, 3×
+//! the steps. All fused with BM25, judged on recall@1.
+//! - CTM CORE NEEDED if TICK1+BM25 ≥ ATTN+BM25 + 5.
+//! - TICKS CAN HELP if TICK2, TICK4L or TICK4X (+BM25) ≥ TICK1+BM25 + 5.
+//! - Predictions: ATTN+BM25 ≈ 62 (CORE: NO); TICK2 ≈ 63, TICK4L ≈ 64,
+//!   TICK4X ≈ 62 (TICKS: NO; the questions are one-hop).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -147,7 +159,7 @@ fn recall(rank: &[usize], gold: usize, k: usize) -> bool { rank.iter().take(k).a
 fn argsort(s: &[f32]) -> Vec<usize> { let mut i: Vec<usize> = (0..s.len()).collect(); i.sort_by(|a, b| s[*b].total_cmp(&s[*a])); i }
 
 /// The learned scorers: DUAL (one-step dot product) or the brain with `ticks`.
-enum Arm { Dual { q: (usize, usize), k: (usize, usize) }, Brain(Brain<CmmMemory>, usize) }
+enum Arm { Dual { q: (usize, usize), k: (usize, usize) }, Attn { u: usize, q: usize, k: usize }, Brain(Brain<CmmMemory>, usize) }
 
 fn scores<O: Ops>(o: &mut O, p: &[O::Val], arm: &Arm, q: &Q, rows: &[f32], c: usize, d: usize) -> O::Val {
     let x = o.constant(Tensor::from_slice(rows, c, d));
@@ -161,6 +173,20 @@ fn scores<O: Ops>(o: &mut O, p: &[O::Val], arm: &Arm, q: &Q, rows: &[f32], c: us
             let dp = 32;
             let sc = o.bmm(&qv, &kv, 1, 1, dp, c, true);
             let sc = o.scalar_mul(&sc, 1.0 / (dp as f32).sqrt());
+            o.softmax_rows(&sc)
+        }
+        Arm::Attn { u, q: qw, k: kw } => {
+            // C17 ATTN: no CTM; a learned query attends over the question's
+            // rows, the pooled row is the pointer query.
+            let qx = o.constant(Tensor::from_slice(&q.rows, q.n, d));
+            let a = o.bmm(&p[*u], &qx, 1, 1, d, q.n, true);
+            let a = o.scalar_mul(&a, 1.0 / (d as f32).sqrt());
+            let a = o.softmax_rows(&a);
+            let pooled = o.bmm(&a, &qx, 1, 1, q.n, d, false);
+            let qv = o.linear(&pooled, &p[*qw], None);
+            let kv = o.linear(&x, &p[*kw], None);
+            let sc = o.bmm(&qv, &kv, 1, 1, 32, c, true);
+            let sc = o.scalar_mul(&sc, 1.0 / (32f32).sqrt());
             o.softmax_rows(&sc)
         }
         Arm::Brain(b, ticks) => {
@@ -250,7 +276,13 @@ fn main() {
     }, &mut table);
 
     // The learned arms, trained the same way.
-    for arm_name in ["DUAL", "TICK1", "TICK4"] {
+    // C17: C16_ARMS picks the learned arms: DUAL, ATTN, TICK<n>, with
+    // suffix L (write-sync decay started at 3: the latest tick dominates)
+    // or X (3× the steps).
+    let arms_s = std::env::var("C16_ARMS").unwrap_or_else(|_| "DUAL,TICK1,TICK4".into());
+    let arm_names: Vec<String> = arms_s.split(',').map(|x| x.trim().to_string()).collect();
+    for arm_name in arm_names.iter().map(|x| x.as_str()) {
+        let arm_steps = if arm_name.ends_with('X') { 3 * steps } else { steps };
         let mut rng = SimpleRng::new(0xC16 + seed);
         let mut store = ParamStore::new();
         let arm = match arm_name {
@@ -260,14 +292,28 @@ fn main() {
                 let k = store.add("dual.k", 32, d, Init::Normal(s), &mut rng);
                 Arm::Dual { q: (q.0, 0), k: (k.0, 0) }
             }
+            "ATTN" => {
+                let s = 1.0 / (d as f32).sqrt();
+                let u = store.add("attn.u", 1, d, Init::Normal(1.0), &mut rng);
+                let q = store.add("attn.q", 32, d, Init::Normal(s), &mut rng);
+                let k = store.add("attn.k", 32, d, Init::Normal(s), &mut rng);
+                Arm::Attn { u: u.0, q: q.0, k: k.0 }
+            }
             _ => {
+                let ticks: usize = arm_name.trim_start_matches("TICK").trim_end_matches(['L', 'X']).parse().expect("arm TICK<n>[L|X]");
                 let cfg = BrainConfig {
                     d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: 4, pairs_per_slot: 16, slot_rank: 16,
                     persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 32, ptr_temp: 1.0, ptr_keep: false,
                     core: CtmCoreConfig { d_in: 64, d: 256, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
                 };
                 let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
-                Arm::Brain(Brain::<CmmMemory>::build(cfg, &mem, &mut store, &mut rng), if arm_name == "TICK1" { 1 } else { 4 })
+                let b = Brain::<CmmMemory>::build(cfg, &mem, &mut store, &mut rng);
+                if arm_name.ends_with('L') {
+                    let e = store.entries.iter().find(|e| e.name == "brain.write.decay").expect("write decay");
+                    let r = e.offset..e.offset + e.rows * e.cols;
+                    store.data[r].fill(3.0);
+                }
+                Arm::Brain(b, ticks)
             }
         };
         let n_p = store.data.len();
@@ -275,7 +321,7 @@ fn main() {
         let mut rng = SimpleRng::new(0xC16_00 + seed);
         let t0 = Instant::now();
         let mut lsum = 0.0f32;
-        for step in 0..steps {
+        for step in 0..arm_steps {
             let e = rng.below(n_train);
             if all[e].qs.is_empty() { continue; }
             let q = &all[e].qs[rng.below(all[e].qs.len())];
@@ -341,6 +387,18 @@ fn main() {
             }
             s
         }, &mut table);
+    }
+    if arms_s != "DUAL,TICK1,TICK4" {
+        // C17's verdicts (fused, recall@1).
+        let at1 = |n: &str| table.iter().find(|t| t.0 == n).map(|t| t.1);
+        if let (Some(t1), Some(a)) = (at1("TICK1+BM25"), at1("ATTN+BM25")) {
+            println!("CTM CORE NEEDED: {} (TICK1+BM25 {t1:.1} vs ATTN+BM25 {a:.1})", if t1 >= a + 5.0 { "YES" } else { "NO" });
+        }
+        if let Some(t1) = at1("TICK1+BM25") {
+            let best = ["TICK2+BM25", "TICK4L+BM25", "TICK4X+BM25"].iter().filter_map(|n| at1(n).map(|v| (n, v))).fold(("none", f32::MIN), |a, (n, v)| if v > a.1 { (n, v) } else { a });
+            println!("TICKS CAN HELP: {} (best {} {:.1} vs TICK1+BM25 {t1:.1})", if best.1 >= t1 + 5.0 { "YES" } else { "NO" }, best.0, best.1);
+        }
+        return;
     }
     let get = |n: &str| table.iter().find(|t| t.0 == n).unwrap().2;
     let (b, du, t1, t4) = (get("BM25"), get("DUAL"), get("TICK1"), get("TICK4"));
