@@ -134,6 +134,13 @@
 //! as the feat lives it, the brain hands the LM nothing it can say. Gate
 //! 0.148 at the end.
 //!
+//! RESULT C5 STATIC (2026-10-20, m32 seed 0): 4-way NONE 23.4, RIDER 66.4,
+//! SHUF 27.0, LIVE 32.4; open RIDER 19.5, SHUF 3.9, LIVE 1.2. Against C4:
+//! 4-way −2.0 (inside the 5.0 floor), open −11.4 (beyond the 1.5 floor).
+//! Constant pointer queries over the learned keys carry the 4-way lift;
+//! the CTM-driven write carries about a third of the open one (Where 0.0
+//! vs C4's 6.2, Current 10.4 vs 18.8). Predictions (60 / 20): right.
+//!
 //! PRE-REGISTERED C6 (2026-10-20, before running): the LM axis. C4's setup
 //! (C1_SHORT=1 C1_CHAT=1 C1_SLOTS=32, seed 0) on SmolLM3-3B: moments after
 //! block 25, read into 26–35, latent at 30 (E20's), weights resident on the
@@ -188,6 +195,11 @@
 //! - FIXED if STREAM open ≥ LIVE open + 10 on both brains.
 //! - Predictions: STREAM 4-way ≈ 60, open ≈ 15; LIVE as C5 N: FIXED.
 //!
+//! RESULT C9 C4 (2026-10-20): STREAM open 14.5 vs LIVE 1.2 (+13.3), 4-way
+//! 59.4 vs 31.6 (RIDER 68.4 / 30.9 in the same run). On this brain the
+//! streaming hear recovers half the open lift that line-by-line living
+//! lost. N pending.
+//!
 //! PRE-REGISTERED C8 (2026-10-20, before running; C1_HORIZON=h, C4's setup
 //! otherwise): holding. C2–C4 episodes are 2–4 chunks, so the brain never
 //! had to keep anything (the gate never left 0.12). Now the answer's
@@ -204,6 +216,14 @@
 //! - Predictions: RIDER 4-way H2 ≈ 58, H4 ≈ 48, H8 ≈ 38 (SHUF ≈ 24
 //!   throughout); open H2 ≈ 20, H8 ≈ 8; HOLDS at 2 and 4, not at 8; the
 //!   mean gate falls below 0.10 (closing on distractors).
+//!
+//! RESULT C8 H2 (2026-10-20, seed 0): HOLDS at 2 (RIDER − SHUF +16.8),
+//! barely. 4-way NONE 23.4, RIDER 37.5 (When 16.7 from C4's 93.8), SHUF
+//! 20.7, LIVE 27.3; open RIDER 6.2, SHUF 1.2, LIVE 1.6. One other
+//! conversation in the stream takes 31 of C4's 45-point lift. The gate
+//! rose (0.119 → 0.134) instead of closing: it learned to write more, not
+//! to choose. Predictions: 4-way 58 (37.5), open 20 (6.2), gate < 0.10
+//! (0.134): wrong.
 
 use std::collections::HashMap;
 use std::sync::Arc;
