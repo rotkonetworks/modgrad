@@ -149,6 +149,11 @@
 //! RESULT C5 M128 (128 slots, core 1024): 4-way RIDER 66.8, SHUF 26.6,
 //! LIVE 31.6; open 23.8. Within the floor of C4 on 4-way (−1.6), −7.1 on
 //! open: past 32 slots the gate brain gains nothing on short episodes.
+//! RESULT C5 WIDE (32 slots, core 1024): 4-way 59.0, open 10.9 (C4 68.4 /
+//! 30.9): worse beyond the floor. RESULT C5 T16 (16 ticks): 57.8 / 16.0:
+//! worse. A wider core or more thinking per chunk, trained 400 steps on the
+//! same 160 timelines, makes less of the same task. Predictions (WIDE, T16
+//! ≈ C4): wrong in direction.
 //!
 //! PRE-REGISTERED C6 (2026-10-20, before running): the LM axis. C4's setup
 //! (C1_SHORT=1 C1_CHAT=1 C1_SLOTS=32, seed 0) on SmolLM3-3B: moments after
@@ -343,6 +348,12 @@
 //! the keep write. K4M128 (H4, 128 slots, core 1024) and K8M128 (H8, 128).
 //! SIZE PAYS AGAIN if K4M128 4-way ≥ K4M64 + 5 (C5's noise floor).
 //! Predictions: K4M128 ≈ 45, open ≈ 13; K8M128 holds (≥ SHUF + 10), ≈ 35.
+//! RESULT C12b K4M128 (H4, 128 slots, core 1024): SIZE PAYS AGAIN: NO.
+//! 4-way 32.8 (K4M64 37.5), SHUF 24.2 (+8.6: does not hold by C8's bar);
+//! open 5.9. Even across places (29.7–35.9): no recency, just less. The
+//! 128-slot brain has 4× the core of K4M64 and the same 400 steps and data;
+//! with C5 WIDE / T16 / M64 and C6b, every brain larger than the task needs
+//! does worse here — the data and steps, not the architecture, set the size.
 //!
 //! PRE-REGISTERED ORACLE (2026-10-20, before running; C1_LOAD, no
 //! training): the ceiling. ORACLE answers with no brain and the episode's
@@ -352,6 +363,11 @@
 //!   learning signal, are the limit. NEAR CEILING if < 15: the reader is.
 //! - Predictions: ORACLE 4-way ≈ 85, open ≈ 55 at H1 (HEADROOM: +17);
 //!   at H4 ≈ 75 / 40.
+//! RESULT ORACLE K1: HEADROOM. ORACLE 4-way 87.1, open 67.2 vs RIDER 74.6 /
+//! 37.9 (+29.3 open, bar 15). The reader can answer two thirds of the
+//! questions from the episode; the slots give it a little over half of
+//! that. Where is the reader's own weak spot (ORACLE open 43.8), Alias the
+//! 4-way one (59.4). Predictions (85 / 55): right on 4-way, open higher.
 
 use std::collections::HashMap;
 use std::sync::Arc;
