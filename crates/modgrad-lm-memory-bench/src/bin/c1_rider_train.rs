@@ -213,7 +213,11 @@
 //! RESULT C9 C4 (2026-10-20): STREAM open 14.5 vs LIVE 1.2 (+13.3), 4-way
 //! 59.4 vs 31.6 (RIDER 68.4 / 30.9 in the same run). On this brain the
 //! streaming hear recovers half the open lift that line-by-line living
-//! lost. N pending.
+//! lost. N: STREAM open 16.0 vs LIVE 3.9 (+12.1), 4-way 62.1 vs 39.5
+//! (RIDER 73.0 / 28.1). FIXED on both brains. Streaming keeps 4-way within
+//! ≈ 10 of RIDER and about half its open score: the remaining gap is the
+//! replies (12 tokens each) the brain hears between the facts.
+//! Predictions (60 / 15): right.
 //!
 //! PRE-REGISTERED C8 (2026-10-20, before running; C1_HORIZON=h, C4's setup
 //! otherwise): holding. C2–C4 episodes are 2–4 chunks, so the brain never
