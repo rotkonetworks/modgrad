@@ -52,6 +52,18 @@
 //! - CTM RERANKS if TICK4 recall@1 ≥ BM25 recall@1 + 5 and ≥ DUAL + 5.
 //! - Prediction: NO; TICK4 ≈ DUAL ≈ BM25 − 10 (the rows still lack the
 //!   signal; 20 candidates do not create it).
+//! RESULT C16b: ceiling (BM25 recall@20) 86.5. BM25 56.8 / 74.0; DUAL
+//! 9.4 / 67.2; TICK1 45.8 / 79.7; TICK4 41.1 / 77.6. CTM RERANKS: NO. But
+//! both CTM arms lift recall@5 over BM25 (+5.7, +3.6) while losing @1
+//! (−11.0, −15.7): they pull the gold line into the top 5 and lose BM25's
+//! word-exact top pick. Four ticks again no better than one. Prediction
+//! right on the verdict, wrong on the shape (≈ BM25 − 10 on both).
+//!
+//! PRE-REGISTERED C16c (2026-10-21, before running; C16b's settings plus
+//! C16_FUSE=1): fuse the two, reciprocal-rank fusion (k = 60, R2's) of
+//! BM25's rank and the learned arm's rank within the top 20.
+//! - FUSION HELPS if TICK1+BM25 or TICK4+BM25 recall@1 ≥ BM25 + 5 (61.8).
+//! - Prediction: YES, narrowly (≈ 62 @1, ≈ 82 @5); DUAL+BM25 ≈ BM25.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -156,6 +168,7 @@ fn main() {
     let env = |k: &str, v: i64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
     let (steps, seed) = (env("C16_STEPS", 3000) as usize, env("C16_SEED", 0) as u64);
     let rerank = env("C16_RERANK", 0) as usize;
+    let fuse = env("C16_FUSE", 0) == 1;
     let lr = std::env::var("C16_LR").ok().and_then(|s| s.parse().ok()).unwrap_or(1e-3f32);
     let bm25_rank = |lines: &[&Line], q: &str| -> Vec<usize> { Bm25::new(&lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>()).rank(q) };
     let dir = std::env::var("C16_DATA").unwrap_or_else(|_| "benchmarks/c13_sonnet".into());
@@ -290,6 +303,23 @@ fn main() {
         }
         let mut e = Eager;
         let p = store.lift(&mut e);
+        if fuse && rerank > 0 { score_arm(&format!("{arm_name}+BM25"), &mut |q, lines| {
+            // Reciprocal-rank fusion within BM25's top `rerank`.
+            let cand = bm25_rank(lines, &q.text);
+            let k = rerank.min(cand.len());
+            let rows: Vec<f32> = cand[..k].iter().flat_map(|&i| lines[i].row.iter().copied()).collect();
+            let att = scores(&mut e, &p, &arm, q, &rows, k, d);
+            let m = att.data.len() / k;
+            let learned: Vec<f32> = (0..k).map(|r| (0..m).map(|h| att.data[h * k + r]).sum::<f32>()).collect();
+            let lr_rank = argsort(&learned);
+            let mut rr = vec![0usize; k];
+            for (pos, &r) in lr_rank.iter().enumerate() { rr[r] = pos; }
+            let mut s = vec![0.0f32; lines.len()];
+            for (r, &i) in cand.iter().enumerate() {
+                s[i] = if r < k { 1e3 + 1.0 / (60.0 + r as f32) + 1.0 / (60.0 + rr[r] as f32) } else { -(r as f32) };
+            }
+            s
+        }, &mut table); }
         score_arm(arm_name, &mut |q, lines| {
             // Rerank: score BM25's top `rerank` and keep BM25's order below.
             let cand: Vec<usize> = if rerank > 0 { bm25_rank(lines, &q.text) } else { (0..lines.len()).collect() };
@@ -309,6 +339,10 @@ fn main() {
     if rerank > 0 {
         let at1 = |n: &str| table.iter().find(|t| t.0 == n).unwrap().1;
         let (b1, d1, t41) = (at1("BM25"), at1("DUAL"), at1("TICK4"));
+        if fuse {
+            let (f1, f4, fd) = (at1("TICK1+BM25"), at1("TICK4+BM25"), at1("DUAL+BM25"));
+            println!("FUSION HELPS: {} (TICK1+BM25 {f1:.1}, TICK4+BM25 {f4:.1} vs BM25 {b1:.1}; DUAL+BM25 {fd:.1})", if f1.max(f4) >= b1 + 5.0 { "YES" } else { "NO" });
+        }
         println!("CTM RERANKS: {} (TICK4 recall@1 {t41:.1} vs BM25 {b1:.1}, DUAL {d1:.1}; TICK1 {:.1})", if t41 >= b1 + 5.0 && t41 >= d1 + 5.0 { "YES" } else { "NO" }, at1("TICK1"));
         return;
     }
