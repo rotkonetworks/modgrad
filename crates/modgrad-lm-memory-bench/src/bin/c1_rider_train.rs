@@ -450,6 +450,20 @@
 //! the floor. CMM EARNS (at H1; at H4 both brains are near the floor).
 //! Prediction DEAD WEIGHT wrong: the brain without its bank keeps half of
 //! what it carries.
+//!
+//! PRE-REGISTERED C15 (2026-10-20, before running; keep write, H1):
+//! natural episodes. C1_DATA = 25 `claude -p` batches of 8 (even Sonnet,
+//! odd Haiku; 4–6 sessions of first-person lines, 2 questions of each of 6
+//! kinds), the last 16 episodes held out. A question's sessions are the
+//! whole episode (~25 lines), not the cited one: the brain must pick the
+//! answer out of everything said. Arms: NAT32 (32 slots, CPU), NAT64 (64,
+//! GPU), 400 steps, seed 0; XFER (C1_LOAD the procedural K1 brain,
+//! keep_m32_chat_short_seed0, evaluated on the held-out episodes).
+//! - NATURAL WORKS if NAT32 or NAT64 has SMALL WIN (RIDER − SHUF ≥ 5 and
+//!   RIDER − NONE ≥ 10 on 4-way; ~190 questions, s.e. ≈ 3.5).
+//! - TRANSFERS if XFER's RIDER − SHUF ≥ 5.
+//! - Predictions: ORACLE ≈ 60, NAT32 ≈ 38 vs SHUF ≈ 28 (YES, narrowly),
+//!   NAT64 ≈ NAT32, XFER ≈ SHUF (NO: the templates teach their own world).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -485,24 +499,72 @@ fn ask(q: &str, gold: Option<&str>) -> String {
     }
 }
 
-/// The sessions of a timeline as lived text, in order.
-fn sessions(t: &Timeline) -> Vec<(usize, String)> {
+/// A question about an episode: its kind (an index into the data's kind
+/// names), the gold answer first in `cands`, and the sessions that hold
+/// the answer (what the teacher reads).
+struct Q { kind: usize, text: String, cands: Vec<String>, sess: Vec<usize> }
+/// An episode as lived text, one string per session, in order.
+struct Ep { sessions: Vec<String>, qs: Vec<Q> }
+
+/// A line as the brain hears it.
+fn said_line(text: &str) -> String { if chat() { format!("User: {text}") } else { text.to_string() } }
+
+/// A procedural timeline as an episode.
+fn from_timeline(t: &Timeline) -> Ep {
     let n_s = t.turns.iter().map(|x| x.session).max().unwrap() + 1;
-    (0..n_s).map(|s| {
+    let sessions = (0..n_s).map(|s| {
         let idx: Vec<usize> = (0..t.turns.len()).filter(|&i| t.turns[i].session == s).collect();
         let h = header(t.turns[idx[0]].day, t.turns[idx[0]].place);
-        let turn = |i: usize| if chat() { format!("User: {}", t.turns[i].text) } else { t.turns[i].text.clone() };
-        (s, format!("{h}\n{}\n", idx.iter().map(|&i| turn(i)).collect::<Vec<_>>().join("\n")))
-    }).collect()
+        format!("{h}\n{}\n", idx.iter().map(|&i| said_line(&t.turns[i].text)).collect::<Vec<_>>().join("\n"))
+    }).collect();
+    let qs = t.questions.iter().map(|q| {
+        let mut sess: Vec<usize> = q.resolved.iter().map(|&i| t.turns[i].session).collect();
+        sess.sort_unstable();
+        sess.dedup();
+        Q { kind: KINDS.iter().position(|x| *x == q.kind).unwrap(), text: q.text.clone(), cands: q.candidates.clone(), sess }
+    }).collect();
+    Ep { sessions, qs }
 }
-/// The sessions holding `turns`, as lived (the teacher's context).
-fn lived(t: &Timeline, turns: &[usize]) -> String {
-    let mut ss: Vec<usize> = turns.iter().map(|&i| t.turns[i].session).collect();
-    ss.sort_unstable();
-    ss.dedup();
-    let all = sessions(t);
-    ss.iter().map(|&s| all[s].1.clone()).collect()
+
+/// C15's kinds: the generated episodes' question kinds.
+const NAT_KINDS: [&str; 6] = ["when", "where", "who", "what", "current", "previous"];
+
+/// Generated episodes (`claude -p` batch files in `dir`, file order): each
+/// question's sessions are the whole episode, so the brain must pick the
+/// answer out of everything that was said. Questions whose candidates
+/// repeat, or whose answer the episode never says, are dropped.
+fn natural(dir: &str) -> Vec<Ep> {
+    let mut files: Vec<_> = std::fs::read_dir(dir).expect("C1_DATA dir").filter_map(|e| e.ok()).map(|e| e.path())
+        .filter(|p| p.extension().map_or(false, |x| x == "json")).collect();
+    files.sort();
+    let mut out = Vec::new();
+    for f in files {
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).expect("read batch")).expect("parse batch");
+        for e in raw["structured_output"]["episodes"].as_array().expect("episodes") {
+            let sessions: Vec<String> = e["sessions"].as_array().unwrap().iter().map(|s| {
+                let lines: Vec<String> = s["lines"].as_array().unwrap().iter().map(|l| said_line(l["text"].as_str().unwrap())).collect();
+                format!("On {}, {}.\n{}\n", s["day"].as_str().unwrap(), s["place"].as_str().unwrap(), lines.join("\n"))
+            }).collect();
+            let all = sessions.concat().to_lowercase();
+            let qs = e["questions"].as_array().unwrap().iter().filter_map(|q| {
+                let mut cands = vec![q["answer"].as_str()?.trim().to_string()];
+                cands.extend(q["distractors"].as_array()?.iter().filter_map(|x| x.as_str()).map(|x| x.trim().to_string()));
+                let mut low: Vec<String> = cands.iter().map(|c| c.to_lowercase()).collect();
+                if !all.contains(&low[0]) { return None; }
+                low.sort();
+                low.dedup();
+                if low.len() != 4 { return None; }
+                let kind = NAT_KINDS.iter().position(|k| Some(*k) == q["kind"].as_str())?;
+                Some(Q { kind, text: q["text"].as_str()?.to_string(), cands, sess: (0..sessions.len()).collect() })
+            }).collect();
+            out.push(Ep { sessions, qs });
+        }
+    }
+    out
 }
+
+/// The sessions `sess` of an episode, as lived (the teacher's context).
+fn lived(e: &Ep, sess: &[usize]) -> String { sess.iter().map(|&s| e.sessions[s].clone()).collect() }
 
 fn main() {
     // C14: C1_NOCMM=1 runs the CTM without its CMM bank (`NoMemory`).
@@ -567,7 +629,9 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
     let mut rider: Rider<M> = Rider::new(&lm, brain, &mem, rcfg, 0xC1 + seed);
     // C13a: how many procedural training timelines (160 through C12).
     let n_train = env("C1_TRAIN", 160) as usize;
-    let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + if keep { "keep_" } else { "" } + &if horizon > 1 { format!("h{horizon}_") } else { String::new() } + if replies { "voiced_" } else { "" } + &if steps != 400 { format!("s{steps}_") } else { String::new() } + &if n_train != 160 { format!("tr{n_train}_") } else { String::new() };
+    let data = std::env::var("C1_DATA").ok();
+    assert!(data.is_none() || (short && chat), "C1_DATA needs C1_SHORT=1 C1_CHAT=1");
+    let size = format!("{}{}{}{}", if core_d != (8 * n_slots).max(128) { format!("d{core_d}_") } else { String::new() }, if ticks != 4 { format!("t{ticks}_") } else { String::new() }, if bank != 8 { format!("b{bank}_") } else { String::new() }, if fixed { "static_" } else { "" }) + if keep { "keep_" } else { "" } + &if horizon > 1 { format!("h{horizon}_") } else { String::new() } + if replies { "voiced_" } else { "" } + &if steps != 400 { format!("s{steps}_") } else { String::new() } + &if n_train != 160 { format!("tr{n_train}_") } else { String::new() } + if data.is_some() { "nat_" } else { "" };
     let out = format!("benchmarks/c1_rider_train/{}{size}{}{}{}{}seed{seed}", if big { "3b_" } else { "" }, if n_slots != 8 { format!("m{n_slots}_") } else { String::new() }, if chat { "chat_" } else { "" }, if short { "short_" } else { "" }, if pointer { "" } else { "free_" });
     if std::env::var("C1_LOAD").is_err() { let _ = std::fs::create_dir_all(&out); }
     println!("C1 rider training, {name}; pointer {pointer} (temperature {temp}), gate bias {gate}, {steps} steps, seed {seed}");
@@ -590,13 +654,25 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
     let chunked = |texts: &[String]| -> Vec<Vec<f32>> {
         texts.iter().flat_map(|s| lm.encode(s).chunks(CHUNK).map(|c| lm.token_hidden(c, layer)).collect::<Vec<_>>()).collect()
     };
-    let percepts = |t: &Timeline, qi: Option<usize>| -> Vec<Vec<f32>> {
+    let percepts = |t: &Ep, qi: Option<usize>| -> Vec<Vec<f32>> {
         match qi {
-            None => chunked(&sessions(t).into_iter().map(|x| x.1).collect::<Vec<_>>()),
-            Some(qi) => chunked(&[voice(lived(t, &t.questions[qi].resolved))]),
+            None => chunked(&t.sessions),
+            Some(qi) => chunked(&[voice(lived(t, &t.qs[qi].sess))]),
         }
     };
-    let train: Vec<Timeline> = (0..n_train).map(training_timeline).collect();
+    // C15 (C1_DATA=dir): generated episodes instead of procedural timelines;
+    // the last C1_DEV of them (default 16) held out for evaluation.
+    let (train, dev, kind_names): (Vec<Ep>, Vec<Ep>, Vec<String>) = match &data {
+        Some(dir) => {
+            let mut all = natural(dir);
+            let n_dev = env("C1_DEV", 16) as usize;
+            assert!(all.len() > n_dev, "C1_DATA: {} episodes, {n_dev} held out", all.len());
+            let dev = all.split_off(all.len() - n_dev);
+            (all, dev, NAT_KINDS.iter().map(|k| k.to_string()).collect())
+        }
+        None => ((0..n_train).map(|w| from_timeline(&training_timeline(w))).collect(), (0..8).map(|w| from_timeline(&timeline(w))).collect(), KINDS.iter().map(|k| format!("{k:?}")).collect()),
+    };
+    println!("data: {} training episodes ({} questions), {} held out ({} questions){}", train.len(), train.iter().map(|e| e.qs.len()).sum::<usize>(), dev.len(), dev.iter().map(|e| e.qs.len()).sum::<usize>(), data.as_ref().map_or(String::new(), |d| format!(", from {d}")));
     let n_p = rider.store.data.len();
     // STATIC: the slots no longer depend on the CTM. Pointer queries are
     // learned per-slot constants (the query bias, started random), the
@@ -630,7 +706,7 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
     for step in 0..steps {
         let wi = rng.below(train.len());
         let t = &train[wi];
-        let qi = rng.below(t.questions.len());
+        let qi = rng.below(t.qs.len());
         let key = (wi, if short { qi } else { usize::MAX });
         let mut ps = cache.entry(key).or_insert_with(|| percepts(t, short.then_some(qi))).clone();
         // C8 horizon: the answer's episode at a random place among
@@ -641,7 +717,7 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
             for i in 0..horizon {
                 if i == pos { seq.extend(ps.iter().cloned()); continue; }
                 let wj = (wi + 1 + rng.below(train.len() - 1)) % train.len();
-                let qj = rng.below(train[wj].questions.len());
+                let qj = rng.below(train[wj].qs.len());
                 seq.extend(cache.entry((wj, qj)).or_insert_with(|| percepts(&train[wj], Some(qj))).iter().cloned());
             }
             ps = seq;
@@ -672,9 +748,9 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
         let items = if short { 2 } else { 3 };
         for k in 0..items {
             let (c, tg) = if k + 1 < items {
-                let q = if short { &t.questions[qi] } else { &t.questions[rng.below(t.questions.len())] };
-                let c = lm.encode(&ask(&q.text, Some(&q.candidates[0])));
-                let tg = teacher(&lm.model, &lm.encode(&voice(lived(t, &q.resolved))), &c, &dcfg.latent);
+                let q = if short { &t.qs[qi] } else { &t.qs[rng.below(t.qs.len())] };
+                let c = lm.encode(&ask(&q.text, Some(&q.cands[0])));
+                let tg = teacher(&lm.model, &lm.encode(&voice(lived(t, &q.sess))), &c, &dcfg.latent);
                 (c, tg)
             } else {
                 let c = lm.encode(TRAIN_FILLER[rng.below(TRAIN_FILLER.len())]);
@@ -705,8 +781,7 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
     if load.is_none() { let _ = std::fs::write(format!("{out}/rider.json"), serde_json::to_string_pretty(&spec).unwrap()); }
 
     if env("C1_NOEVAL", 0) == 1 { return; }
-    // Evaluation on E8 dev worlds 0–7.
-    let dev: Vec<Timeline> = (0..8).map(timeline).collect();
+    // Evaluation on E8 dev worlds 0–7 (C15: the held-out episodes).
     // Slots per dev world (whole timeline) or per question (short episodes).
     // Per-slot gate values after the first chunk (the first sets the slots
     // outright), binned by tenths: blending (one mode near the mean) or
@@ -726,16 +801,16 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
     // answer's place fixed per question).
     let pos_of = |wi: usize, qi: usize| (wi * 7 + qi) % horizon;
     let episode = |wi: usize, qi: usize| -> Vec<String> {
-        let own = lived(&dev[wi], &dev[wi].questions[qi].resolved);
+        let own = lived(&dev[wi], &dev[wi].qs[qi].sess);
         if horizon == 1 { return vec![own]; }
         let pos = pos_of(wi, qi);
-        let mut others = (1..horizon).map(|i| { let wj = (wi + i) % dev.len(); lived(&dev[wj], &dev[wj].questions[qi % dev[wj].questions.len()].resolved) });
+        let mut others = (1..horizon).map(|i| { let wj = (wi + i) % dev.len(); lived(&dev[wj], &dev[wj].qs[qi % dev[wj].qs.len()].sess) });
         (0..horizon).map(|i| if i == pos { own.clone() } else { others.next().unwrap() }).collect()
     };
     let dev_slots: Vec<Vec<Vec<f32>>> = dev.iter().enumerate().map(|(wi, t)| if short {
-        (0..t.questions.len()).map(|qi| perceive(episode(wi, qi).into_iter().map(&voice).collect())).collect()
+        (0..t.qs.len()).map(|qi| perceive(episode(wi, qi).into_iter().map(&voice).collect())).collect()
     } else {
-        vec![perceive(sessions(t).into_iter().map(|x| x.1).collect())]
+        vec![perceive(t.sessions.clone())]
     }).collect();
     let gh: usize = gate_hist.iter().sum();
     if gh > 0 { println!("per-slot gate after the first chunk, by tenths: {}", gate_hist.iter().map(|c| format!("{:.1}", 100.0 * *c as f32 / gh as f32)).collect::<Vec<_>>().join(" ")); }
@@ -746,7 +821,7 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
     // (Per line: each line, prompt and reply perceived as chunks of their
     // own, the replies generated from the slots alone — C5's LIVE.)
     let stop = lm.encode("\nUser:");
-    let live_slots: Vec<Vec<Vec<f32>>> = if live { dev.iter().enumerate().map(|(wi, t)| (0..t.questions.len()).map(|qi| {
+    let live_slots: Vec<Vec<Vec<f32>>> = if live { dev.iter().enumerate().map(|(wi, t)| (0..t.qs.len()).map(|qi| {
         rider.reset();
         for l in episode(wi, qi).concat().lines() {
             if l.starts_with("User:") {
@@ -762,7 +837,7 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
     // C9 STREAM: the same, heard as one stream ([`Rider::hear`]: whole
     // chunks wherever they fall; replies from the slots and the unperceived
     // tail), flushed when the episode ends — the rider as the feat runs it.
-    let stream_slots: Vec<Vec<Vec<f32>>> = if live { dev.iter().enumerate().map(|(wi, t)| (0..t.questions.len()).map(|qi| {
+    let stream_slots: Vec<Vec<Vec<f32>>> = if live { dev.iter().enumerate().map(|(wi, t)| (0..t.qs.len()).map(|qi| {
         rider.reset();
         for l in episode(wi, qi).concat().lines() {
             if l.starts_with("User:") { rider.respond(&format!("{l}\nAssistant:"), 12, "\nUser:"); } else { rider.hear(&lm.encode(&format!("{l}\n"))); }
@@ -772,7 +847,7 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
     }).collect()).collect() } else { Vec::new() };
     let slots_for = |wi: usize, qi: usize| -> &Vec<f32> { if short { &dev_slots[wi][qi] } else { &dev_slots[wi][0] } };
     let inp = |rows: &[f32]| LmInputs { kv_prefix: Some(Arc::new(read.prepare(rows))), ..Default::default() };
-    let nk = KINDS.len();
+    let nk = kind_names.len();
     let (mut r_rider, mut r_shuf, mut r_none, mut n) = (vec![0usize; nk], vec![0usize; nk], vec![0usize; nk], vec![0usize; nk]);
     let (mut g_rider, mut g_shuf, mut g_none) = (vec![0usize; nk], vec![0usize; nk], vec![0usize; nk]);
     let (mut r_live, mut g_live) = (vec![0usize; nk], vec![0usize; nk]);
@@ -784,10 +859,10 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
     // C8: RIDER by the answer's place among the horizon's conversations.
     let (mut r_pos, mut g_pos, mut n_pos) = (vec![vec![0usize; nk]; horizon], vec![vec![0usize; nk]; horizon], vec![vec![0usize; nk]; horizon]);
     for (wi, t) in dev.iter().enumerate() {
-        for (qi, q) in t.questions.iter().enumerate() {
-            let k = KINDS.iter().position(|x| *x == q.kind).unwrap();
+        for (qi, q) in t.qs.iter().enumerate() {
+            let k = q.kind;
             let prompt = lm.encode(&ask(&q.text, None));
-            let conts: Vec<Vec<u32>> = q.candidates.iter().map(|c| lm.encode(&format!(" {c}"))).collect();
+            let conts: Vec<Vec<u32>> = q.cands.iter().map(|c| lm.encode(&format!(" {c}"))).collect();
             let prior = lm.score(&prompt, &conts, &LmInputs::default());
             let ok = |s: &[f32]| (1..s.len()).all(|j| s[0] - prior[0] > s[j] - prior[j]);
             r_none[k] += (1..prior.len()).all(|j| prior[0] > prior[j]) as usize;
@@ -798,15 +873,15 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
             n_pos[pq][k] += 1;
             // Another world's slots (short: the same question index of the next world).
             let wj = (wi + 1) % dev.len();
-            r_shuf[k] += ok(&lm.score(&prompt, &conts, &inp(slots_for(wj, qi.min(dev[wj].questions.len() - 1))))) as usize;
+            r_shuf[k] += ok(&lm.score(&prompt, &conts, &inp(slots_for(wj, qi.min(dev[wj].qs.len() - 1))))) as usize;
             if chat {
                 let stop = lm.encode("\nUser:");
-                let said = |i: &LmInputs| lm.generate(&prompt, i, 12, &stop).to_lowercase().contains(&q.candidates[0].to_lowercase());
+                let said = |i: &LmInputs| lm.generate(&prompt, i, 12, &stop).to_lowercase().contains(&q.cands[0].to_lowercase());
                 g_none[k] += said(&LmInputs::default()) as usize;
                 let said_r = said(&inp(slots_for(wi, qi))) as usize;
                 g_rider[k] += said_r;
                 g_pos[pq][k] += said_r;
-                g_shuf[k] += said(&inp(slots_for(wj, qi.min(dev[wj].questions.len() - 1)))) as usize;
+                g_shuf[k] += said(&inp(slots_for(wj, qi.min(dev[wj].qs.len() - 1)))) as usize;
                 if live {
                     r_live[k] += ok(&lm.score(&prompt, &conts, &inp(&live_slots[wi][qi]))) as usize;
                     g_live[k] += said(&inp(&live_slots[wi][qi])) as usize;
@@ -820,15 +895,15 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
                 r_oracle[k] += ok(&lm.score(&p_ctx, &conts, &LmInputs::default())) as usize;
                 if chat {
                     let stop = lm.encode("\nUser:");
-                    g_oracle[k] += lm.generate(&p_ctx, &LmInputs::default(), 12, &stop).to_lowercase().contains(&q.candidates[0].to_lowercase()) as usize;
+                    g_oracle[k] += lm.generate(&p_ctx, &LmInputs::default(), 12, &stop).to_lowercase().contains(&q.cands[0].to_lowercase()) as usize;
                 }
             }
             n[k] += 1;
         }
     }
-    let row = |r: &[usize]| format!("{} | {:5.1}", (0..nk).map(|k| format!("{:8.1}", 100.0 * r[k] as f32 / n[k] as f32)).collect::<Vec<_>>().join(" "),
+    let row = |r: &[usize]| format!("{} | {:5.1}", (0..nk).map(|k| format!("{:8.1}", 100.0 * r[k] as f32 / n[k].max(1) as f32)).collect::<Vec<_>>().join(" "),
         100.0 * r.iter().sum::<usize>() as f32 / n.iter().sum::<usize>() as f32);
-    println!("{:7} | {} | all", "arm", KINDS.iter().map(|k| format!("{:>8}", format!("{k:?}"))).collect::<Vec<_>>().join(" "));
+    println!("{:7} | {} | all", "arm", kind_names.iter().map(|k| format!("{k:>8}")).collect::<Vec<_>>().join(" "));
     println!("{:7} | {}", "NONE", row(&r_none));
     println!("{:7} | {}", "RIDER", row(&r_rider));
     println!("{:7} | {}", "SHUF", row(&r_shuf));
