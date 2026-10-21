@@ -77,6 +77,20 @@
 //!   candidate index (position bias; ~1/16 if tick 1 reads content).
 //! - Prediction: NO (gaps alike, ~10 each); tick 1's query comes from the
 //!   initial, question-free state, so its read is mostly position.
+//!
+//! PRE-REGISTERED C25d (2026-10-21, before running; written after C25c seed
+//! 0's dump: CHAIN's tick 1 picks candidate 0 on 52 / 128 questions, and 9
+//! of its 18 hop-1 hits are hop 1 = candidate 0): the first tick is blind,
+//! its query from the question-free initial state. C25d lets the state read
+//! the question first: C25_QTICKS = 2 ticks of `chunk_ticks` over the
+//! question's rows alone (state carried, those reads unused), then the
+//! ticks over [question; candidates] as before. C25b's setup otherwise
+//! (C25_POOL=1, arms K1 and CHAIN, both get the pre-read), seeds 0 and 1,
+//! two-seed means, hop-2 recall@1 unless said.
+//! - TICK 1 SEES if CHAIN's tick-1 hop-1 @1 ≥ 24 (C25b's 14.1 + 10).
+//! - TICKS PAY ON TWO-HOP (C25's bar) if CHAIN at some K ≥ 2 ≥ this run's
+//!   K1 arm + 5 and ≥ BM25x2 + 5 (19.8).
+//! - Prediction: SEES yes (≈ 30), PAY no (CHAIN ≈ 24 vs K1 ≈ 20).
 
 use std::time::Instant;
 
@@ -313,12 +327,15 @@ fn main() {
 /// (`Brain::chunk_ticks`, the sync carried): each tick's pointer attention, the
 /// candidates' row spans in the percept, and the percept's row count.
 fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&Line], k: usize, d: usize) -> (Vec<O::Val>, Vec<O::Val>, Vec<(usize, usize)>, usize) {
+    let qt: usize = std::env::var("C25_QTICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut rows = q.rows.clone();
     let mut spans = Vec::new();
     for l in cand { let a = rows.len() / d; rows.extend_from_slice(&l.rows); spans.push((a, rows.len() / d)); }
     let c = rows.len() / d;
     let x = o.constant(Tensor::from_slice(&rows, c, d));
     let mut st = b.init(o, p, 1);
+    // C25d: the state reads the question alone first.
+    if qt > 0 { let xq = o.constant(Tensor::from_slice(&q.rows, q.n, d)); b.chunk_ticks(o, p, &mut st, &xq, 1, q.n, qt); }
     let (atts, zs) = b.chunk_ticks(o, p, &mut st, &x, 1, c, k).into_iter().unzip();
     (atts, zs, spans, c)
 }
