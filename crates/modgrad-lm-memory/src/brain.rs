@@ -239,9 +239,7 @@ impl<M: WorkingMemory> Brain<M> {
             s_w = Some(sync_push(o, &mut wr, &st.core.z, &self.w_l, &self.w_r));
         }
         // Write: per-slot layer norm and local readout, shared projection.
-        let s = o.reshape(&s_w.unwrap(), batch * m, pp);
-        let s = o.layer_norm(&s, &p[self.w_ln_g.0], &p[self.w_ln_b.0], 1e-5);
-        let s = o.reshape(&s, batch, m * pp);
+        let s = self.write_sync(o, p, &s_w.unwrap(), batch);
         let r = o.grouped_linear(&s, &p[self.rd_w.0], &p[self.rd_b.0], m, pp, rk);
         let r = o.reshape(&r, batch * m, rk);
         let mut new = o.linear(&r, &p[self.out_w.0], Some(&p[self.out_b.0]));
@@ -252,10 +250,8 @@ impl<M: WorkingMemory> Brain<M> {
             let dp = self.cfg.ptr_dim.max(1);
             let q = o.grouped_linear(&s, &p[qw.0], &p[qb.0], m, pp, dp);
             let q = o.reshape(&q, batch * m, dp);
-            let kp = o.linear(&tok, &p[kw.0], None);
-            let sc = o.bmm(&q, &kp, batch, m, dp, c, true);
+            let sc = self.pointer_scores(o, p, &q, &tok, kw, batch, c);
             let temp = if self.cfg.ptr_temp > 0.0 { self.cfg.ptr_temp } else { 1.0 };
-            let sc = o.scalar_mul(&sc, 1.0 / ((dp as f32).sqrt() * temp));
             let kept = if self.keep_b.is_some() { st.slots.take() } else { None };
             if let (Some(kb), Some(prev)) = (self.keep_b, kept) {
                 // Keep: the slot's previous content as candidate c + 1.
@@ -315,6 +311,66 @@ impl<M: WorkingMemory> Brain<M> {
         let out = o.add(&prev, &gd);
         st.slots = Some(out.clone());
         ChunkOut { slots: out, new, gate: Some(gate), ptr_att }
+    }
+
+    /// The write sync, per-slot layer-normed, `[batch, M·pairs_per_slot]`.
+    fn write_sync<O: Ops>(&self, o: &mut O, p: &[O::Val], s_w: &O::Val, batch: usize) -> O::Val {
+        let (m, pp) = (self.cfg.slots, self.cfg.pairs_per_slot);
+        let s = o.reshape(s_w, batch * m, pp);
+        let s = o.layer_norm(&s, &p[self.w_ln_g.0], &p[self.w_ln_b.0], 1e-5);
+        o.reshape(&s, batch, m * pp)
+    }
+
+    /// Pointer logits `[batch·M, c]`: each slot's query against the keys of
+    /// the chunk's normalised rows, scaled by √ptr_dim and the temperature.
+    fn pointer_scores<O: Ops>(&self, o: &mut O, p: &[O::Val], q: &O::Val, tok: &O::Val, kw: P, batch: usize, c: usize) -> O::Val {
+        let (m, dp) = (self.cfg.slots, self.cfg.ptr_dim.max(1));
+        let kp = o.linear(tok, &p[kw.0], None);
+        let sc = o.bmm(q, &kp, batch, m, dp, c, true);
+        let temp = if self.cfg.ptr_temp > 0.0 { self.cfg.ptr_temp } else { 1.0 };
+        o.scalar_mul(&sc, 1.0 / ((dp as f32).sqrt() * temp))
+    }
+
+    /// Recall over one chunk, read at every tick: `ticks` ticks in one loop
+    /// (the sync accumulators carried across them, as in [`Self::chunk_out`]),
+    /// after each tick the pointer attention over the chunk's rows from the
+    /// write sync so far, `[batch·M, c]`, and the block state z. For
+    /// per-tick supervision and a settle penalty on the last z change. Needs
+    /// `pointer`; writes no slots.
+    pub fn chunk_ticks<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
+                               batch: usize, c: usize, ticks: usize) -> Vec<(O::Val, O::Val)> {
+        assert!(ticks >= 1);
+        let (qw, qb, kw) = self.ptr.expect("chunk_ticks needs the pointer");
+        let (nh, dh) = (self.cfg.heads, self.cfg.d_head);
+        let (m, pp, dp) = (self.cfg.slots, self.cfg.pairs_per_slot, self.cfg.ptr_dim.max(1));
+        let tok = o.layer_norm(percept, &p[self.kv_ln_g.0], &p[self.kv_ln_b.0], 1e-5);
+        let k = o.linear(&tok, &p[self.wk.0], None);
+        let v = o.linear(&tok, &p[self.wv.0], None);
+        let k = o.permute4(&k, [batch, c, nh, dh], [0, 2, 1, 3]);
+        let v = o.permute4(&v, [batch, c, nh, dh], [0, 2, 1, 3]);
+        let mut act = Sync { alpha: None, beta: None, r: o.exp_neg_clamp(&p[self.act_decay.0], 0.0, 15.0) };
+        let mut wr = Sync { alpha: None, beta: None, r: o.exp_neg_clamp(&p[self.w_decay.0], 0.0, 15.0) };
+        let mut out = Vec::with_capacity(ticks);
+        for _ in 0..ticks {
+            let s_a = sync_push(o, &mut act, &st.core.z, &self.act_l, &self.act_r);
+            let s_a = o.layer_norm(&s_a, &p[self.q_ln_g.0], &p[self.q_ln_b.0], 1e-5);
+            let q = o.linear(&s_a, &p[self.wq.0], Some(&p[self.bq.0]));
+            let q = o.reshape(&q, batch * nh, dh);
+            let sc = o.bmm(&q, &k, batch * nh, 1, dh, c, true);
+            let sc = o.scalar_mul(&sc, 1.0 / (dh as f32).sqrt());
+            let att = o.softmax_rows(&sc);
+            let r = o.bmm(&att, &v, batch * nh, 1, c, dh, false);
+            let r = o.reshape(&r, batch, nh * dh);
+            let x = o.linear(&r, &p[self.wo.0], Some(&p[self.bo.0]));
+            self.ctm.tick(o, p, &mut st.core, &x, batch);
+            let s_w = sync_push(o, &mut wr, &st.core.z, &self.w_l, &self.w_r);
+            let s = self.write_sync(o, p, &s_w, batch);
+            let pq = o.grouped_linear(&s, &p[qw.0], &p[qb.0], m, pp, dp);
+            let pq = o.reshape(&pq, batch * m, dp);
+            let sc = self.pointer_scores(o, p, &pq, &tok, kw, batch, c);
+            out.push((o.softmax_rows(&sc), st.core.z.clone()));
+        }
+        out
     }
 
     /// Move a state off its backend (`f = to_tensor`) and back
@@ -456,6 +512,29 @@ pub(crate) mod tests {
             let same = |a: &Tensor, c: &Tensor| a.data.iter().zip(&c.data).all(|(x, y)| (x - y).abs() < 1e-4);
             assert_eq!(same(&s1, &s2), holds, "bias {bias}");
         }
+    }
+
+    /// `chunk_ticks` is `chunk_out` read at every tick: its last read equals
+    /// `chunk_out`'s pointer attention over the same ticks (the sync carried,
+    /// not restarted per tick), and earlier reads differ from it.
+    #[test]
+    fn chunk_ticks_last_read_is_chunk_out() {
+        let mut rng = SimpleRng::new(21);
+        let mut store = ParamStore::new();
+        let b: Brain<NoMemory> = Brain::build(BrainConfig { persist: false, ..small_cfg_pointer(6) }, &(), &mut store, &mut rng);
+        liven(&mut store, 22);
+        let mut e = Eager;
+        let p = store.lift(&mut e);
+        let x = e.constant(Tensor::from_slice(&percept(1, 5, 6, 3), 5, 6));
+        let mut st = b.init(&mut e, &p, 1);
+        let att = b.chunk_out(&mut e, &p, &mut st, &x, 1, 5, 4).ptr_att.unwrap();
+        let mut st2 = b.init(&mut e, &p, 1);
+        let reads = b.chunk_ticks(&mut e, &p, &mut st2, &x, 1, 5, 4);
+        assert_eq!(reads.len(), 4);
+        let diff = |a: &Tensor, c: &Tensor| a.data.iter().zip(&c.data).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+        assert!(diff(&reads[3].0, &att) < 1e-5, "last read {:?} vs chunk_out {:?}", reads[3].0.data, att.data);
+        assert!(diff(&reads[0].0, &att) > 1e-4, "the first read should differ from the fourth");
+        assert!(diff(&st2.core.z, &st.core.z) < 1e-5, "same state after the same ticks");
     }
 
     /// Pointer write at init: each slot is a convex blend of the chunk's
