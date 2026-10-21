@@ -179,6 +179,15 @@
 //!   or fused ≥ BM25 + 10 (66.8), two-seed means: the judge's 14 s per
 //!   question bought by a learned recaller at about 0.01 s.
 //! - Prediction: NO (best alone ≈ 50, fused ≈ 61).
+//! RESULT C19b (this session's C19b, distinct from the one-hop/two-hop C19;
+//! seed 0 / seed 1 / mean, recall@1 alone | fused): TICK1 44.8 / 39.1 /
+//! 42.0 | 59.9 / 60.9 / 60.4; ATTN 4.2 / 32.3 / 18.3 | 56.8 / 47.4 / 52.1;
+//! DUAL 31.8 / 39.1 / 35.5 | 51.6 / 58.9 / 55.3. DISTILLED: NO (bars 62.7
+//! alone, 66.8 fused). Gold-only TICK1 (C17): 43.5 | 61.0, so the judge's
+//! graded labels add nothing. Prediction right fused, high alone (50).
+//! With data (C13a), the reader's rows (C18), ticks (C17) and labels (C19b)
+//! ruled out, what is left is the mean row per line: the judge reads every
+//! word against the question; the student sees one average.
 
 use std::collections::HashMap;
 use std::time::Instant;
