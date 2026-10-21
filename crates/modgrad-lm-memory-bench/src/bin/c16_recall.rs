@@ -92,6 +92,16 @@
 //!   TICK4X ≈ 62 (TICKS: NO; the questions are one-hop).
 //! AMENDED before any C17 result (after R3 showed the seed variance): run
 //! seeds 0 and 1, judge both bars on the two-seed means.
+//!
+//! PRE-REGISTERED C18 (2026-10-21, before running): the reader's rows.
+//! C16c's setup (rerank BM25's top 20, fused, 20000 steps, lr 3e-4) with
+//! the store and question rows from SmolLM3-3B layer 25 (E20's moment
+//! layer) instead of the 360M's block 22. Arms DUAL, TICK1, TICK4; seeds 0
+//! and 1; two-seed means.
+//! - 3B ROWS HELP if the best fused arm's recall@1 ≥ BM25 + 5 (61.8) on
+//!   the two-seed mean, and ≥ the same arm's 360M two-seed mean + 3.
+//! - Reported too: COS (does the 3B's untrained geometry retrieve?).
+//! - Prediction: COS ≈ 10, best fused ≈ 63 (YES, narrowly).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -106,7 +116,6 @@ use modgrad_lm_memory::FrozenLm;
 use modgrad_lm_memory_bench::locomo::Bm25;
 use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 
-const LAYER: usize = 22;
 const POOL: usize = 8;
 
 /// A stored line: its text with the session header, its row.
@@ -115,7 +124,7 @@ struct Line { text: String, row: Vec<f32> }
 struct Q { text: String, rows: Vec<f32>, n: usize, gold: usize }
 struct Ep { lines: Vec<Line>, qs: Vec<Q> }
 
-fn episodes(lm: &FrozenLm, dir: &str) -> Vec<Ep> {
+fn episodes(lm: &FrozenLm, dir: &str, layer: usize) -> Vec<Ep> {
     let d = lm.model.config.model_dim.get();
     let mut files: Vec<_> = std::fs::read_dir(dir).expect("data dir").filter_map(|e| e.ok()).map(|e| e.path())
         .filter(|p| p.extension().map_or(false, |x| x == "json")).collect();
@@ -140,7 +149,7 @@ fn episodes(lm: &FrozenLm, dir: &str) -> Vec<Ep> {
                     toks.extend(t);
                 }
             }
-            let h = lm.token_hidden(&toks, LAYER);
+            let h = lm.token_hidden(&toks, layer);
             let lines = spans.iter().zip(texts).map(|(&(a, b), text)| {
                 let mut row = vec![0.0f32; d];
                 for r in a..b { for i in 0..d { row[i] += h[r * d + i] / (b - a) as f32; } }
@@ -150,7 +159,7 @@ fn episodes(lm: &FrozenLm, dir: &str) -> Vec<Ep> {
                 let gold = *index.get(&(q["session"].as_u64()? as usize, q["line"].as_u64()? as usize))?;
                 let text = q["text"].as_str()?.to_string();
                 let t = lm.encode(&format!("User: {text}\n"));
-                Some(Q { rows: lm.token_hidden(&t, LAYER), n: t.len(), text, gold })
+                Some(Q { rows: lm.token_hidden(&t, layer), n: t.len(), text, gold })
             }).collect();
             out.push(Ep { lines, qs });
         }
@@ -214,16 +223,50 @@ fn main() {
     let lr = std::env::var("C16_LR").ok().and_then(|s| s.parse().ok()).unwrap_or(1e-3f32);
     let bm25_rank = |lines: &[&Line], q: &str| -> Vec<usize> { Bm25::new(&lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>()).rank(q) };
     let dir = std::env::var("C16_DATA").unwrap_or_else(|_| "benchmarks/c13_sonnet".into());
-    let name = "HuggingFaceTB/SmolLM2-360M";
-    let snap = hf_cache_snapshot(name).expect("snapshot");
-    let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
-    let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 4096, None).unwrap(), tok, name: name.into() };
-    let d = lm.model.config.model_dim.get();
+    // C18: the reader whose rows make the store (C16_MODEL, C16_LAYER;
+    // C16_GPU=1 keeps its weights resident). C16_CACHE=file keeps the rows:
+    // read once (C16_READ_ONLY=1 stops there, so the read can hold the GPU
+    // lock and the training the CPU lock).
+    let name_s = std::env::var("C16_MODEL").unwrap_or_else(|_| "HuggingFaceTB/SmolLM2-360M".into());
+    let name = name_s.as_str();
+    let layer = env("C16_LAYER", if name.contains("3B") { 25 } else { 22 }) as usize;
+    let cache = std::env::var("C16_CACHE").ok();
     let t0 = Instant::now();
-    let all = episodes(&lm, &dir);
+    type Raw = Vec<(Vec<(String, Vec<f32>)>, Vec<(String, Vec<f32>, usize, usize)>)>;
+    let all: Vec<Ep> = match cache.as_ref().filter(|f| std::path::Path::new(f).exists()) {
+        Some(f) => {
+            let raw: Raw = bincode::deserialize(&std::fs::read(f).expect("read cache")).expect("decode cache");
+            raw.into_iter().map(|(ls, qs)| Ep {
+                lines: ls.into_iter().map(|(text, row)| Line { text, row }).collect(),
+                qs: qs.into_iter().map(|(text, rows, n, gold)| Q { text, rows, n, gold }).collect(),
+            }).collect()
+        }
+        None => {
+            let snap = hf_cache_snapshot(name).expect("snapshot");
+            let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
+            #[allow(unused_mut)]
+            let mut model = load_hf_llama_family_bf16(&snap, 4096, None).unwrap();
+            if env("C16_GPU", 0) == 1 {
+                #[cfg(feature = "rocm")]
+                { model.upload_weights_to_device().expect("upload"); }
+                #[cfg(not(feature = "rocm"))]
+                panic!("C16_GPU needs --features rocm");
+            }
+            let lm = FrozenLm { model, tok, name: name.into() };
+            let all = episodes(&lm, &dir, layer);
+            if let Some(f) = &cache {
+                let raw: Raw = all.iter().map(|e| (e.lines.iter().map(|l| (l.text.clone(), l.row.clone())).collect(),
+                    e.qs.iter().map(|q| (q.text.clone(), q.rows.clone(), q.n, q.gold)).collect())).collect();
+                std::fs::write(f, bincode::serialize(&raw).unwrap()).expect("write cache");
+            }
+            all
+        }
+    };
+    if env("C16_READ_ONLY", 0) == 1 { println!("read {} episodes into {:?} in {:.0}s", all.len(), cache, t0.elapsed().as_secs_f32()); return; }
+    let d = all[0].lines[0].row.len();
     let n_dev = 16;
     let n_train = all.len() - n_dev;
-    println!("C16 recall, {name} block {LAYER}; {} episodes ({n_train} train, {n_dev} test), {} test questions; read in {:.0}s",
+    println!("C16 recall, {name} block {layer}; {} episodes ({n_train} train, {n_dev} test), {} test questions; read in {:.0}s",
         all.len(), all[n_train..].iter().map(|e| e.qs.len()).sum::<usize>(), t0.elapsed().as_secs_f32());
     // Centring for COS: the mean line row over the training store.
     let mut mu = vec![0.0f32; d];
