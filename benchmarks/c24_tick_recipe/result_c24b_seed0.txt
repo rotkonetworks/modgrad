@@ -1,0 +1,29 @@
+C24 tick recipe, HuggingFaceTB/SmolLM2-360M block 22; 200 episodes (184 train, 16 test); 192 test questions; seed 0; read in 1s
+step 1000: loss 2.901 settle 0.0035
+step 2000: loss 2.877 settle 0.0013
+step 3000: loss 2.819 settle 0.0004
+step 4000: loss 2.803 settle 0.0001
+step 5000: loss 2.764 settle 0.0001
+step 6000: loss 2.792 settle 0.0000
+step 7000: loss 2.804 settle 0.0000
+step 8000: loss 2.731 settle 0.0000
+step 9000: loss 2.767 settle 0.0000
+step 10000: loss 2.729 settle 0.0000
+step 11000: loss 2.720 settle 0.0000
+step 12000: loss 2.730 settle 0.0000
+step 13000: loss 2.725 settle 0.0000
+step 14000: loss 2.765 settle 0.0000
+step 15000: loss 2.730 settle 0.0000
+step 16000: loss 2.732 settle 0.0000
+step 17000: loss 2.696 settle 0.0000
+step 18000: loss 2.683 settle 0.0000
+step 19000: loss 2.713 settle 0.0000
+step 20000: loss 2.696 settle 0.0000
+BM25    recall@1  56.8 @5  74.0
+K1    alone @1   6.8 @5  37.5 | fused @1  31.8 @5  65.6 | three-way @1  47.9 @5  76.0
+K2    alone @1   6.8 @5  37.5 | fused @1  31.8 @5  65.6 | three-way @1  47.9 @5  76.0
+K4    alone @1   6.8 @5  37.5 | fused @1  31.8 @5  65.6 | three-way @1  47.4 @5  76.0
+K8    alone @1   6.8 @5  37.5 | fused @1  31.8 @5  65.6 | three-way @1  47.4 @5  76.0
+K16   alone @1   6.8 @5  37.5 | fused @1  31.8 @5  65.6 | three-way @1  47.4 @5  76.0
+EXIT  alone @1   6.8 @5  37.5 | fused @1  31.8 @5  65.6 | three-way @1  47.9 @5  76.0
+EXIT: 2.00 ticks on average

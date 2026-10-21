@@ -48,6 +48,18 @@
 //!   (63.1) − 2, and EXIT fires before 16 on average.
 //! - TICKS PAY if that best ≥ 63.1 + 3.
 //! - Prediction: DON'T HURT yes (≈ 62), PAY no (one-hop questions).
+//!
+//! RESULT C24b (2026-10-21; result_c24b_seed{0,1}.txt): DON'T HURT NO, PAY
+//! NO. Best of K4/8/16 fused 31.8 / 35.4 → 33.6 (bar 61.1); alone @1 6.8 /
+//! 8.3 (chance over 20 ≈ 5); EXIT 2.00 / 2.02 ticks. The recaller never left
+//! its starting plateau (loss 2.90 → 2.70 / 2.66; C24's per-call loop was at
+//! 2.27 by step 5000), so every K reads the same and the settle penalty went
+//! to 0 because the state stopped moving, not because it was strong (0.0035
+//! vs CE 2.90 at step 1000). The gradient seeding is C25's REC arm's, which
+//! trained. Not a test of ticks: a recaller that doesn't learn. Likely the
+//! question-free first tick (its query comes from the initial state) plus
+//! the loss spread over 4–16 ticks leaving early ticks little signal; not
+//! isolated.
 
 use std::time::Instant;
 
