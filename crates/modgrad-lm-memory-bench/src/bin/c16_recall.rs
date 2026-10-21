@@ -92,6 +92,14 @@
 //!   TICK4X ≈ 62 (TICKS: NO; the questions are one-hop).
 //! AMENDED before any C17 result (after R3 showed the seed variance): run
 //! seeds 0 and 1, judge both bars on the two-seed means.
+//! RESULT C17 (fused recall@1, seed 0 / seed 1 / mean): ATTN 57.3 / 53.6 /
+//! 55.5; TICK1 64.1 / 57.8 / 61.0; TICK2 61.5 / 55.2 / 58.4; TICK4L 54.7 /
+//! 53.1 / 53.9; TICK4X 60.9 / 61.5 / 61.2. CTM CORE NEEDED: YES (+5.5 on
+//! the mean, at the bar; both seeds favour TICK1 over ATTN). TICKS CAN
+//! HELP: NO (TICK4X +0.2). Favouring the latest tick hurts (TICK4L last);
+//! three times the steps brings four ticks level with one, not past it.
+//! Predictions: CORE NO wrong, TICKS NO right. The CTM's single step, not
+//! its iteration, carries the gain over an attention read.
 //!
 //! PRE-REGISTERED C18 (2026-10-21, before running): the reader's rows.
 //! C16c's setup (rerank BM25's top 20, fused, 20000 steps, lr 3e-4) with
