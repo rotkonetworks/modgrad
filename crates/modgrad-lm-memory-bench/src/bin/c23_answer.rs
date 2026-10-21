@@ -15,6 +15,13 @@
 //! - RECALL PAYS if THREE's open accuracy (two-seed mean) ≥ BM25's + 5.
 //! - Predictions: NONE ≈ 1, ORACLE ≈ 48, GOLD ≈ 55, BM25 ≈ 35, THREE ≈ 40
 //!   (YES).
+//!
+//! RESULT (2026-10-21; benchmarks/c23_answer/result.txt): RECALL PAYS, YES.
+//! THREE 48.2 (49.5 / 46.9) vs BM25 42.7 (both seeds), +5.5. TOK1+BM25 42.4.
+//! NONE 1.0, ORACLE 51.0, GOLD 55.2. Five recalled lines read about as well
+//! as the whole episode (48.2 vs 51.0); the ceiling with the right line is
+//! 55.2, so recall leaves 7 points and the 3B reader leaves 45. The fused
+//! TOK1 alone gains nothing over BM25 at answer time, unlike at recall (C21).
 
 use std::collections::HashMap;
 

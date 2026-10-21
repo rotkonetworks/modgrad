@@ -1,0 +1,25 @@
+C21 token recall, HuggingFaceTB/SmolLM2-360M block 22; 200 episodes (184 train, 16 test); 192 test questions; seed 1; read in 1s
+BM25    alone recall@1  56.8 @5  74.0 | fused recall@1  56.8 @5  74.0 | +MAXSIM+BM25 recall@1  60.4 @5  75.0
+MAXSIM  alone recall@1  58.3 @5  74.5 | fused recall@1  60.9 @5  75.5 | +MAXSIM+BM25 recall@1  58.3 @5  76.0
+TOK1 step 1000: loss 2.727
+TOK1 step 2000: loss 2.257
+TOK1 step 3000: loss 1.993
+TOK1 step 4000: loss 1.801
+TOK1 step 5000: loss 1.725
+TOK1 step 6000: loss 1.499
+TOK1 step 7000: loss 1.425
+TOK1 step 8000: loss 1.330
+TOK1 step 9000: loss 1.258
+TOK1 step 10000: loss 1.143
+TOK1 step 11000: loss 1.092
+TOK1 step 12000: loss 1.030
+TOK1 step 13000: loss 0.967
+TOK1 step 14000: loss 0.931
+TOK1 step 15000: loss 0.897
+TOK1 step 16000: loss 0.843
+TOK1 step 17000: loss 0.842
+TOK1 step 18000: loss 0.714
+TOK1 step 19000: loss 0.686
+TOK1 step 20000: loss 0.723
+TOK1    alone recall@1  45.3 @5  82.3 | fused recall@1  64.1 @5  80.2 | +MAXSIM+BM25 recall@1  67.7 @5  81.2
+fused recall@1: BM25 56.8, BM25+3 60.4, MAXSIM 60.9, MAXSIM+3 58.3, TOK1 64.1, TOK1+3 67.7
