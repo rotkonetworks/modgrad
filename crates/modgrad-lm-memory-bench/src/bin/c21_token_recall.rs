@@ -35,6 +35,15 @@
 //! cosine was at chance, C16): the mean row was what threw the signal
 //! away. Trained TOK1 leads untrained MAXSIM by only 2.2 fused; the 3B
 //! judge (C19a) is at 67.7.
+//!
+//! PRE-REGISTERED C22 (2026-10-21, before running; C21_ARMS=TOK1,TOK4,
+//! seeds 0 and 1, two-seed means, recall@1): (a) three-way fusion, BM25 +
+//! MAXSIM + the arm (reciprocal ranks, k = 60, each in the top 20); (b)
+//! ticks over token rows (TOK4: four ticks, ~340 rows to sift where C17's
+//! mean rows gave 20).
+//! - THREE-WAY HELPS if TOK1+MAXSIM+BM25 ≥ TOK1+BM25 + 3.
+//! - TICKS HELP ON TOKENS if TOK4 (+BM25) ≥ TOK1 (+BM25) + 3.
+//! - Predictions: three-way ≈ 66 (YES); TOK4 ≈ TOK1 (NO, as C17).
 
 use std::time::Instant;
 
@@ -103,7 +112,7 @@ fn mean_row(l: &Line, d: usize) -> Vec<f32> { (0..d).map(|i| (0..l.n).map(|r| l.
 /// Line scores from the brain: question chunk, then the candidates (token
 /// rows, or one mean row each); a line's score is its rows' pointer
 /// attention, mean over slots. Returns the attention and each line's row span.
-fn brain_att<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&Line], tokens: bool, d: usize) -> (O::Val, Vec<(usize, usize)>) {
+fn brain_att<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&Line], tokens: bool, ticks: usize, d: usize) -> (O::Val, Vec<(usize, usize)>) {
     let mut rows = Vec::new();
     let mut spans = Vec::new();
     for l in cand {
@@ -114,9 +123,9 @@ fn brain_att<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand:
     let c = rows.len() / d;
     let mut st = b.init(o, p, 1);
     let qx = o.constant(Tensor::from_slice(&q.rows, q.n, d));
-    b.chunk_out(o, p, &mut st, &qx, 1, q.n, 1);
+    b.chunk_out(o, p, &mut st, &qx, 1, q.n, ticks);
     let x = o.constant(Tensor::from_slice(&rows, c, d));
-    (b.chunk_out(o, p, &mut st, &x, 1, c, 1).ptr_att.expect("pointer"), spans)
+    (b.chunk_out(o, p, &mut st, &x, 1, c, ticks).ptr_att.expect("pointer"), spans)
 }
 
 fn line_scores(a: &[f32], spans: &[(usize, usize)]) -> Vec<f32> {
@@ -178,8 +187,15 @@ fn main() {
     // An arm scores BM25's top 20 (`None`: BM25's own order); recall@1/@5
     // alone and fused, the rest of the pool in BM25's order.
     let mut table: Vec<(String, f32)> = Vec::new();
+    let maxsim = |q: &Q, l: &Line| -> f32 {
+        let nr = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+        (0..q.n).map(|a| { let qa = &q.rows[a * d..(a + 1) * d]; (0..l.n).map(|b| { let lb = &l.rows[b * d..(b + 1) * d]; qa.iter().zip(lb).map(|(x, y)| x * y).sum::<f32>() / (nr(qa) * nr(lb)) }).fold(f32::MIN, f32::max) }).sum::<f32>()
+    };
+    let ranks = |s: &[f32]| -> Vec<usize> { let o = argsort(s); let mut rr = vec![0usize; s.len()]; for (pos, &r) in o.iter().enumerate() { rr[r] = pos; } rr };
     let eval = |name: &str, f: &mut dyn FnMut(&Q, &[&Line]) -> Vec<f32>, table: &mut Vec<(String, f32)>| {
         let (mut a1, mut a5, mut f1, mut f5) = (0usize, 0usize, 0usize, 0usize);
+        // C22: also BM25 + MAXSIM + the arm.
+        let (mut t1, mut t5) = (0usize, 0usize);
         for (e, qi, eps) in &test {
             let q = &all[*e].qs[*qi];
             let lines = pool(eps);
@@ -196,18 +212,25 @@ fn main() {
             let hit = |order: &[usize], n: usize| order.iter().take(n).any(|&r| r == gold);
             a1 += hit(&own, 1) as usize; a5 += hit(&own, 5) as usize;
             f1 += hit(&fused, 1) as usize; f5 += hit(&fused, 5) as usize;
+            let mr = ranks(&top.iter().map(|l| maxsim(q, l)).collect::<Vec<_>>());
+            let mut three: Vec<usize> = (0..k).collect();
+            let sc = |r: usize| 1.0 / (60.0 + r as f32) + 1.0 / (60.0 + rr[r] as f32) + 1.0 / (60.0 + mr[r] as f32);
+            three.sort_by(|&a, &b| sc(b).total_cmp(&sc(a)));
+            t1 += hit(&three, 1) as usize; t5 += hit(&three, 5) as usize;
         }
         let n = test.len() as f32;
-        println!("{name:7} alone recall@1 {:5.1} @5 {:5.1} | fused recall@1 {:5.1} @5 {:5.1}", 100.0 * a1 as f32 / n, 100.0 * a5 as f32 / n, 100.0 * f1 as f32 / n, 100.0 * f5 as f32 / n);
+        println!("{name:7} alone recall@1 {:5.1} @5 {:5.1} | fused recall@1 {:5.1} @5 {:5.1} | +MAXSIM+BM25 recall@1 {:5.1} @5 {:5.1}", 100.0 * a1 as f32 / n, 100.0 * a5 as f32 / n, 100.0 * f1 as f32 / n, 100.0 * f5 as f32 / n, 100.0 * t1 as f32 / n, 100.0 * t5 as f32 / n);
         table.push((name.to_string(), 100.0 * f1 as f32 / n));
+        table.push((format!("{name}+3"), 100.0 * t1 as f32 / n));
     };
     eval("BM25", &mut |_, top| (0..top.len()).map(|r| -(r as f32)).collect(), &mut table);
-    eval("MAXSIM", &mut |q, top| top.iter().map(|l| {
-        let nr = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
-        (0..q.n).map(|a| { let qa = &q.rows[a * d..(a + 1) * d]; (0..l.n).map(|b| { let lb = &l.rows[b * d..(b + 1) * d]; qa.iter().zip(lb).map(|(x, y)| x * y).sum::<f32>() / (nr(qa) * nr(lb)) }).fold(f32::MIN, f32::max) }).sum::<f32>()
-    }).collect(), &mut table);
+    eval("MAXSIM", &mut |q, top| top.iter().map(|l| maxsim(q, l)).collect(), &mut table);
 
-    for (arm, tokens) in [("MEAN1", false), ("TOK1", true)] {
+    // C22: C21_ARMS picks the arms (MEAN<n> / TOK<n>, n ticks).
+    let arms_s = std::env::var("C21_ARMS").unwrap_or_else(|_| "MEAN1,TOK1".into());
+    for arm in arms_s.split(',').map(|x| x.trim()) {
+        let tokens = arm.starts_with("TOK");
+        let ticks: usize = arm.trim_start_matches("TOK").trim_start_matches("MEAN").parse().expect("arm MEAN<n> / TOK<n>");
         let mut rng = SimpleRng::new(0xC16 + seed);
         let mut store = ParamStore::new();
         let cfg = BrainConfig {
@@ -233,7 +256,7 @@ fn main() {
             let cand: Vec<&Line> = top.iter().map(|&i| lines[i]).collect();
             let mut tape = Tape::new();
             let leaves = store.lift_tape(&mut tape);
-            let (att, spans) = brain_att(&mut tape, &leaves, &b, q, &cand, tokens, d);
+            let (att, spans) = brain_att(&mut tape, &leaves, &b, q, &cand, tokens, ticks, d);
             let a = tape.vals[att.0].data.clone();
             let c = spans.last().unwrap().1;
             let m = a.len() / c;
@@ -253,8 +276,7 @@ fn main() {
         }
         let mut ea = Eager;
         let p = store.lift(&mut ea);
-        eval(arm, &mut |q, top| { let (att, spans) = brain_att(&mut ea, &p, &b, q, top, tokens, d); line_scores(&att.data, &spans) }, &mut table);
+        eval(arm, &mut |q, top| { let (att, spans) = brain_att(&mut ea, &p, &b, q, top, tokens, ticks, d); line_scores(&att.data, &spans) }, &mut table);
     }
-    let get = |n: &str| table.iter().find(|t| t.0 == n).unwrap().1;
-    println!("fused recall@1: BM25 {:.1}, MEAN1 {:.1}, TOK1 {:.1}", get("BM25"), get("MEAN1"), get("TOK1"));
+    println!("fused recall@1: {}", table.iter().map(|t| format!("{} {:.1}", t.0, t.1)).collect::<Vec<_>>().join(", "));
 }
