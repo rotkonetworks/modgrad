@@ -34,13 +34,24 @@ pub struct CtmCoreConfig {
     /// Sync pairs read out.
     pub n_sync: usize,
     pub out_dims: usize,
+    /// Synapse depth. 1: one gated linear layer. D > 1: the CTM paper's
+    /// U-Net (`SynapseUNET`; depth 8 on mazes and ImageNet): widths
+    /// linspace(d, 16, D), D − 1 down and up blocks of Linear → LN → SiLU,
+    /// each up block's output added to its level's down output, then LN.
+    #[serde(default = "one")]
+    pub syn_depth: usize,
 }
+
+fn one() -> usize { 1 }
 
 pub struct Ctm<M: WorkingMemory> {
     pub cfg: CtmCoreConfig,
     pub mem: M,
     syn_w: P, syn_b: P,
     syn_ln_g: P, syn_ln_b: P,
+    /// U-Net synapse (`syn_depth` > 1): the first projection, then per level
+    /// the down, up and skip-LN parameters, `(w, b, ln g, ln b)` each.
+    unet: Vec<[P; 4]>,
     z0: P, a0: P,
     nlm1_w: P, nlm1_b: P,
     nlm2_w: P, nlm2_b: P,
@@ -110,6 +121,25 @@ impl<M: WorkingMemory> Ctm<M> {
         let syn_b = store.add(n("syn.b"), 1, 2 * d, Init::Zeros, rng);
         let syn_ln_g = store.add(n("syn.ln.g"), 1, d, Init::Ones, rng);
         let syn_ln_b = store.add(n("syn.ln.b"), 1, d, Init::Zeros, rng);
+        let mut unet = Vec::new();
+        if cfg.syn_depth > 1 {
+            let nd = cfg.syn_depth;
+            let w: Vec<usize> = (0..nd).map(|i| (d as f32 + (16.0f32.min(d as f32) - d as f32) * i as f32 / (nd - 1) as f32).round() as usize).collect();
+            let mut layer = |name: String, out: usize, inp: usize, store: &mut ParamStore, rng: &mut SimpleRng| -> [P; 4] {
+                [store.add(format!("{name}.w"), out, inp, Init::Normal(1.0 / (inp as f32).sqrt()), rng),
+                 store.add(format!("{name}.b"), 1, out, Init::Zeros, rng),
+                 store.add(format!("{name}.ln.g"), 1, out, Init::Ones, rng),
+                 store.add(format!("{name}.ln.b"), 1, out, Init::Zeros, rng)]
+            };
+            unet.push(layer(n("syn.u.first"), w[0], d + di, store, rng));
+            for i in 0..nd - 1 {
+                unet.push(layer(n(&format!("syn.u.down{i}")), w[i + 1], w[i], store, rng));
+                unet.push(layer(n(&format!("syn.u.up{i}")), w[i], w[i + 1], store, rng));
+                let g = store.add(n(&format!("syn.u.skip{i}.g")), 1, w[i], Init::Ones, rng);
+                let b = store.add(n(&format!("syn.u.skip{i}.b")), 1, w[i], Init::Zeros, rng);
+                unet.push([g, b, g, b]);
+            }
+        }
         let z0 = store.add(n("z0"), 1, d, Init::Normal(0.1), rng);
         let a0 = store.add(n("a0"), ms, d, Init::Normal(0.1), rng);
         let nlm1_w = store.add(n("nlm1.w"), d, 2 * h * ms, Init::Normal(1.0 / (ms as f32).sqrt()), rng);
@@ -121,7 +151,7 @@ impl<M: WorkingMemory> Ctm<M> {
         let out_b = store.add(n("out.b"), 1, cfg.out_dims, Init::Zeros, rng);
         let (pairs_l, pairs_r) = distinct_pairs(d, ns, rng);
         let mem = M::build(mem_cfg, d, ms, store, rng);
-        Ctm { cfg, mem, syn_w, syn_b, syn_ln_g, syn_ln_b, z0, a0, nlm1_w, nlm1_b, nlm2_w, nlm2_b, decay, out_w, out_b, pairs_l, pairs_r }
+        Ctm { cfg, mem, syn_w, syn_b, syn_ln_g, syn_ln_b, unet, z0, a0, nlm1_w, nlm1_b, nlm2_w, nlm2_b, decay, out_w, out_b, pairs_l, pairs_r }
     }
 
     /// The sync pairs `(left, right)`.
@@ -151,9 +181,13 @@ impl<M: WorkingMemory> Ctm<M> {
     pub fn tick<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>, x: &O::Val, batch: usize) {
         let (d, ms, h) = (self.cfg.d, self.cfg.m_s, self.cfg.nlm_hidden);
         let zx = o.hcat(&st.z, x);
-        let s = o.linear(&zx, &p[self.syn_w.0], None);
-        let s = o.bias_add(&s, &p[self.syn_b.0]);
-        let pre = o.grouped_glu(&s, 1, d);
+        let pre = if self.unet.is_empty() {
+            let s = o.linear(&zx, &p[self.syn_w.0], None);
+            let s = o.bias_add(&s, &p[self.syn_b.0]);
+            o.grouped_glu(&s, 1, d)
+        } else {
+            self.unet_synapse(o, p, &zx)
+        };
         // Normalise what enters the recurrence. Without it z grew without
         // bound (×~1.5 every two ticks) and nothing survived past the
         // trained horizon; the main CTM's U-Net synapse has the same LNs.
@@ -175,6 +209,27 @@ impl<M: WorkingMemory> Ctm<M> {
         let h1 = o.grouped_glu(&h1, d, h);
         let h2 = o.grouped_linear(&h1, &p[self.nlm2_w.0], &p[self.nlm2_b.0], d, h, 2);
         st.z = o.grouped_glu(&h2, d, 1);
+    }
+
+    /// The paper's U-Net synapse over `[z; x]` → `[batch, d]`.
+    fn unet_synapse<O: Ops>(&self, o: &mut O, p: &[O::Val], zx: &O::Val) -> O::Val {
+        let block = |o: &mut O, l: &[P; 4], x: &O::Val| -> O::Val {
+            let h = o.linear(x, &p[l[0].0], Some(&p[l[1].0]));
+            let h = o.layer_norm(&h, &p[l[2].0], &p[l[3].0], 1e-5);
+            let g = o.sigmoid(&h);
+            o.mul(&h, &g)
+        };
+        let levels = (self.unet.len() - 1) / 3;
+        let mut down = vec![block(o, &self.unet[0], zx)];
+        for i in 0..levels { let x = down[i].clone(); down.push(block(o, &self.unet[1 + 3 * i], &x)); }
+        let mut up = down[levels].clone();
+        for i in (0..levels).rev() {
+            let u = block(o, &self.unet[2 + 3 * i], &up);
+            let s = o.add(&u, &down[i]);
+            let ln = &self.unet[3 + 3 * i];
+            up = o.layer_norm(&s, &p[ln[0].0], &p[ln[1].0], 1e-5);
+        }
+        up
     }
 
     /// Output sync accumulation for this tick's `st.z` and the logits.
@@ -246,7 +301,7 @@ mod tests {
     use modgrad_autograd::{Eager, Tape};
 
     fn cfg() -> CtmCoreConfig {
-        CtmCoreConfig { d_in: 3, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 12, out_dims: 3 }
+        CtmCoreConfig { d_in: 3, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 12, out_dims: 3, syn_depth: 1 }
     }
 
     fn inputs(batch: usize, ticks: usize, d_in: usize) -> Vec<Vec<f32>> {
@@ -371,5 +426,50 @@ mod tests {
         }
         check::<NoMemory>(&(), false);
         check::<CmmMemory>(&CmmConfig { m_l: 2, blocks: 1, heads: 2, ..Default::default() }, true);
+    }
+
+    /// The U-Net synapse (`syn_depth` 3, widths 20 → 18 → 16): its own
+    /// parameters and the rest agree with finite differences, and every
+    /// level gets gradient.
+    #[test]
+    fn unet_synapse_gradients_match_finite_differences() {
+        let mut rng = SimpleRng::new(5);
+        let mut store = ParamStore::new();
+        let c = CtmCoreConfig { d_in: 3, d: 20, m_s: 3, nlm_hidden: 2, n_sync: 12, out_dims: 3, syn_depth: 3 };
+        let m: Ctm<NoMemory> = Ctm::build(c, &(), &mut store, &mut rng);
+        assert_eq!(m.unet.len(), 1 + 3 * 2);
+        for e in &store.entries.clone() {
+            if e.name.ends_with("sync.decay") { for v in &mut store.data[e.offset..e.offset + e.rows * e.cols] { *v = 0.3; } }
+        }
+        let xs = inputs(2, 4, 3);
+        let (_, g) = loss_and_grads(&m, &store, &xs, 2);
+        let unet: Vec<_> = store.entries.iter().filter(|e| e.name.contains("syn.u.")).cloned().collect();
+        for e in &unet {
+            let n: f32 = g[e.offset..e.offset + e.rows * e.cols].iter().map(|x| x.abs()).sum();
+            assert!(n > 0.0, "{} gets no gradient", e.name);
+        }
+        let mut probe = SimpleRng::new(6);
+        let mut worst = 0.0f32;
+        for k in 0..60 {
+            let i = if k % 3 == 2 { probe.below(store.data.len()) } else {
+                let e = &unet[probe.below(unet.len())];
+                e.offset + probe.below(e.rows * e.cols)
+            };
+            let eps = 1e-3f32;
+            let orig = store.data[i];
+            store.data[i] = orig + eps;
+            let (lp, _) = loss_and_grads(&m, &store, &xs, 2);
+            store.data[i] = orig - eps;
+            let (lm, _) = loss_and_grads(&m, &store, &xs, 2);
+            store.data[i] = orig;
+            let fd = (lp - lm) / (2.0 * eps);
+            let err = (fd - g[i]).abs() / fd.abs().max(g[i].abs()).max(1e-2);
+            if err > 5e-2 {
+                let e = store.entries.iter().find(|e| i >= e.offset && i < e.offset + e.rows * e.cols).unwrap();
+                eprintln!("FD MISMATCH {} [{}]: analytic {} fd {}", e.name, i - e.offset, g[i], fd);
+            }
+            worst = worst.max(err);
+        }
+        assert!(worst < 5e-2, "worst relative FD error {worst}");
     }
 }

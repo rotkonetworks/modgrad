@@ -16,7 +16,7 @@ use modgrad_ctm::cmm::{Ctm, CtmCoreConfig, NoMemory, ParamStore, Reset};
 use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 
 fn cfg(d_in: usize, out: usize) -> CtmCoreConfig {
-    CtmCoreConfig { d_in, d: 16, m_s: 4, nlm_hidden: 4, n_sync: 32, out_dims: out }
+    CtmCoreConfig { d_in, d: 16, m_s: 4, nlm_hidden: 4, n_sync: 32, out_dims: out, syn_depth: 1 }
 }
 
 fn eager_logits(m: &Ctm<NoMemory>, store: &ParamStore, xs: &[Vec<f32>], batch: usize) -> Vec<Vec<f32>> {

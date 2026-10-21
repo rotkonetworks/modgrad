@@ -161,6 +161,27 @@ fn read(lm: &FrozenLm, dir: &str) -> Vec<Ep> {
     out
 }
 
+/// The episodes of `dir`, through the bincode cache `cache` when given.
+fn load(name: &str, dir: &str, cache: Option<&str>) -> Vec<Ep> {
+    if let Some(f) = cache.filter(|f| std::path::Path::new(f).exists()) {
+        let raw: Raw = bincode::deserialize(&std::fs::read(f).expect("read cache")).expect("decode cache");
+        return raw.into_iter().map(|(ls, qs)| Ep {
+            lines: ls.into_iter().map(|(text, rows, n)| Line { text, rows, n }).collect(),
+            qs: qs.into_iter().map(|(text, rows, n, hop1, hop2)| Q { text, rows, n, hop1, hop2 }).collect(),
+        }).collect();
+    }
+    let snap = hf_cache_snapshot(name).expect("snapshot");
+    let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
+    let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 4096, None).unwrap(), tok, name: name.into() };
+    let all = read(&lm, dir);
+    if let Some(f) = cache {
+        let raw: Raw = all.iter().map(|e| (e.lines.iter().map(|l| (l.text.clone(), l.rows.clone(), l.n)).collect(),
+            e.qs.iter().map(|q| (q.text.clone(), q.rows.clone(), q.n, q.hop1, q.hop2)).collect())).collect();
+        std::fs::write(f, bincode::serialize(&raw).unwrap()).expect("write cache");
+    }
+    all
+}
+
 fn argsort(s: &[f32]) -> Vec<usize> { let mut i: Vec<usize> = (0..s.len()).collect(); i.sort_by(|a, b| s[*b].total_cmp(&s[*a])); i }
 
 fn main() {
@@ -170,26 +191,18 @@ fn main() {
     let cache = std::env::var("C25_CACHE").ok();
     let name = "HuggingFaceTB/SmolLM2-360M";
     let t0 = Instant::now();
-    let all: Vec<Ep> = match cache.as_ref().filter(|f| std::path::Path::new(f).exists()) {
-        Some(f) => {
-            let raw: Raw = bincode::deserialize(&std::fs::read(f).expect("read cache")).expect("decode cache");
-            raw.into_iter().map(|(ls, qs)| Ep {
-                lines: ls.into_iter().map(|(text, rows, n)| Line { text, rows, n }).collect(),
-                qs: qs.into_iter().map(|(text, rows, n, hop1, hop2)| Q { text, rows, n, hop1, hop2 }).collect(),
-            }).collect()
-        }
-        None => {
-            let snap = hf_cache_snapshot(name).expect("snapshot");
-            let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
-            let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 4096, None).unwrap(), tok, name: name.into() };
-            let all = read(&lm, "benchmarks/c24_twohop");
-            if let Some(f) = &cache {
-                let raw: Raw = all.iter().map(|e| (e.lines.iter().map(|l| (l.text.clone(), l.rows.clone(), l.n)).collect(),
-                    e.qs.iter().map(|q| (q.text.clone(), q.rows.clone(), q.n, q.hop1, q.hop2)).collect())).collect();
-                std::fs::write(f, bincode::serialize(&raw).unwrap()).expect("write cache");
-            }
+    let all = load(name, "benchmarks/c24_twohop", cache.as_deref());
+    // C25f: more generated episodes, training only (the test episodes stay C25's last 16).
+    let all = match std::env::var("C25_EXTRA") {
+        Ok(dir) => {
+            let extra = load(name, &dir, std::env::var("C25_EXTRA_CACHE").ok().as_deref());
+            let mut all = all;
+            let test = all.split_off(all.len() - 16);
+            all.extend(extra);
+            all.extend(test);
             all
         }
+        Err(_) => all,
     };
     let d = all[0].lines[0].rows.len() / all[0].lines[0].n;
     let n_dev = 16;
@@ -238,6 +251,8 @@ fn main() {
     println!("BM25x2  hop2 @1 {:5.1} @5 {:5.1}", pc(x1), pc(x5));
     println!("MAXSIM  hop2 @1 {:5.1} @5 {:5.1}", pc(m1s), pc(m5s));
 
+    let core: Vec<usize> = std::env::var("C25_CORE").unwrap_or_else(|_| "64,256,4,8,1".into()).split(',').map(|x| x.trim().parse().unwrap()).collect();
+    assert_eq!(core.len(), 5, "C25_CORE = d_in,d,m_s,nlm_hidden,syn_depth");
     let arms_s = std::env::var("C25_ARMS").unwrap_or_else(|_| "K1,REC,CHAIN".into());
     for arm in arms_s.split(',').map(|x| x.trim()) {
         let mut rng = SimpleRng::new(0xC25 + seed);
@@ -245,7 +260,8 @@ fn main() {
         let cfg = BrainConfig {
             d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: 4, pairs_per_slot: 16, slot_rank: 16,
             persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 32, ptr_temp: 1.0, ptr_keep: false,
-            core: CtmCoreConfig { d_in: 64, d: 256, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
+            // C25e: the core's size (C25_CORE = d_in,d,m_s,nlm_hidden,syn_depth).
+            core: CtmCoreConfig { d_in: core[0], d: core[1], m_s: core[2], nlm_hidden: core[3], n_sync: 8, out_dims: 1, syn_depth: core[4] },
         };
         let b = Brain::<CmmMemory>::build(cfg, &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store, &mut rng);
         let n_p = store.data.len();

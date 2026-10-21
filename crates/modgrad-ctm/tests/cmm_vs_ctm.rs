@@ -40,7 +40,7 @@ fn episode(rng: &mut SimpleRng, batch: usize, t_len: usize) -> (Vec<Vec<f32>>, V
 }
 
 fn core(d: usize) -> CtmCoreConfig {
-    CtmCoreConfig { d_in: N_SYM, d, m_s: 4, nlm_hidden: 4, n_sync: 2 * d, out_dims: N_SYM }
+    CtmCoreConfig { d_in: N_SYM, d, m_s: 4, nlm_hidden: 4, n_sync: 2 * d, out_dims: N_SYM, syn_depth: 1 }
 }
 
 fn train_eval<M: WorkingMemory>(cfg: CtmCoreConfig, mem: &M::Config, seed: u64, task: Task) -> (usize, f32) {

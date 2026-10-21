@@ -65,7 +65,7 @@ fn main() {
     let brain = BrainConfig {
         d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: 8, pairs_per_slot: 16, slot_rank: 16,
         persist: true, gate_bias: -2.0, pointer: true, ptr_dim: 32, ptr_temp: 0.0,
-        core: CtmCoreConfig { d_in: 64, d: 128, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
+        core: CtmCoreConfig { d_in: 64, d: 128, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1, syn_depth: 1 },
     };
     let mem = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
 

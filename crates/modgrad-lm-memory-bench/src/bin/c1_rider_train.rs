@@ -656,7 +656,7 @@ fn body<M: WorkingMemory>(mem_of: fn(usize) -> M::Config) {
     let brain = BrainConfig {
         d_lm: d, heads: 4, d_head: 32, n_action: 64, slots: n_slots, pairs_per_slot: 16, slot_rank: 16,
         persist: true, gate_bias: gate, pointer, ptr_dim: 32, ptr_temp: temp, ptr_keep: keep,
-        core: CtmCoreConfig { d_in: 64, d: core_d, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
+        core: CtmCoreConfig { d_in: 64, d: core_d, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1, syn_depth: 1 },
     };
     let nocmm = std::env::var("C1_NOCMM").map_or(false, |v| v == "1");
     let bank = if nocmm { 0 } else { bank };

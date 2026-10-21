@@ -38,7 +38,7 @@ pub fn chat_brain(d_lm: usize, slots: usize) -> BrainConfig {
     BrainConfig {
         d_lm, heads: 4, d_head: 32, n_action: 64, slots, pairs_per_slot: 16, slot_rank: 16,
         persist: true, gate_bias: -2.0, pointer: true, ptr_dim: 32, ptr_temp: 0.1, ptr_keep: false,
-        core: modgrad_ctm::cmm::CtmCoreConfig { d_in: 64, d: (8 * slots).max(128), m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1 },
+        core: modgrad_ctm::cmm::CtmCoreConfig { d_in: 64, d: (8 * slots).max(128), m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1, syn_depth: 1 },
     }
 }
 
@@ -205,7 +205,7 @@ mod tests {
         BrainConfig {
             d_lm, heads: 2, d_head: 4, n_action: 8, slots: 2, pairs_per_slot: 4, slot_rank: 3,
             persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 4, ptr_temp: 0.0, ptr_keep: false,
-            core: CtmCoreConfig { d_in: 6, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 2, out_dims: 1 },
+            core: CtmCoreConfig { d_in: 6, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 2, out_dims: 1, syn_depth: 1 },
         }
     }
 

@@ -410,7 +410,7 @@ pub(crate) mod tests {
     pub(crate) fn small_cfg(d_lm: usize) -> BrainConfig {
         BrainConfig {
             d_lm, heads: 2, d_head: 3, n_action: 6, slots: 2, pairs_per_slot: 4, slot_rank: 3, persist: false, gate_bias: 0.0, pointer: false, ptr_dim: 0, ptr_temp: 0.0, ptr_keep: false,
-            core: CtmCoreConfig { d_in: 5, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 2, out_dims: 1 },
+            core: CtmCoreConfig { d_in: 5, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 2, out_dims: 1, syn_depth: 1 },
         }
     }
 

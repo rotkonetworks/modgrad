@@ -168,7 +168,7 @@ impl Graph {
         spec.check()?;
         let blocks = spec.blocks.iter().enumerate().map(|(i, b)| {
             let out = if i == spec.readout { spec.out_dims } else { 1 };
-            let cfg = CtmCoreConfig { d_in: spec.block_in, d: b.d, m_s: b.m_s, nlm_hidden: b.nlm_hidden, n_sync: b.n_sync, out_dims: out };
+            let cfg = CtmCoreConfig { d_in: spec.block_in, d: b.d, m_s: b.m_s, nlm_hidden: b.nlm_hidden, n_sync: b.n_sync, out_dims: out, syn_depth: 1 };
             let prefix = format!("g.{i}.{}", b.name);
             match &b.kind {
                 BlockKind::Plain => Block::Plain(Ctm::build_prefixed(&prefix, cfg, &(), store, rng)),
