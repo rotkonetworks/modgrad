@@ -99,6 +99,27 @@
 //! - TICKS PAY ON TWO-HOP (C25's bar) if CHAIN at some K ≥ 2 ≥ this run's
 //!   K1 arm + 5 and ≥ BM25x2 + 5 (19.8).
 //! - Prediction: SEES yes (≈ 30), PAY no (CHAIN ≈ 24 vs K1 ≈ 20).
+//!
+//! PRE-REGISTERED C25f / C25g (2026-10-21, before running; written after
+//! C25d seed 0: its CHAIN arm's train loss 0.78 against ~20% test, i.e. 896
+//! questions are memorised, and after comparing our core with the CTM
+//! paper's: 256 neurons, a one-layer synapse, a 4-tick window, NLM hidden 8,
+//! against 1024–4096 neurons, an 8-deep U-Net synapse on mazes and ImageNet,
+//! a 25-tick window, NLM hidden 16–64). C25d's setup (C25_POOL=1,
+//! C25_QTICKS=2, arms K1 and CHAIN, the same 128 test questions), seeds 0
+//! and 1, two-seed means, hop-2 recall@1; plus C25_EXTRA =
+//! benchmarks/c25_twohop_more (48 more Haiku batches, ~384 episodes,
+//! training only).
+//!   C25f: C25d's core (64, 256, 4, 8, depth 1) on the larger training set.
+//!   C25g: a paper-shaped core, C25_CORE = 128,512,16,16,8 (512 neurons,
+//!         16-tick window, NLM hidden 16, 8-deep U-Net synapse), same data.
+//! - DATA HELPS if C25f's K1 arm at K1 ≥ C25d's + 5.
+//! - TICKS PAY ON TWO-HOP (C25's bar), per run: CHAIN at some K ≥ 2 ≥ that
+//!   run's K1 arm + 5 and ≥ BM25x2 + 5 (19.8).
+//! - DEPTH HELPS TICKS if C25g's (best CHAIN K ≥ 2 − K1 arm) ≥ C25f's + 5.
+//! - TICK 2 CHAINS (C25c's chain.py, its 15-point bar) on each.
+//! - Predictions: DATA HELPS yes; PAY no for C25f, yes for C25g at a
+//!   margin of ~5; DEPTH HELPS yes; CHAINS no / yes.
 
 use std::time::Instant;
 
