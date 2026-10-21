@@ -114,6 +114,19 @@
 //! fused. Cost: 2754 s on GPU for 192 questions (14 s each, 20 passes of
 //! the 3B). Prediction right. Aside: the 3B layer-25 rows, untrained,
 //! retrieve a little (COS 7.8 / 20.8, the 360M's 1.0 / 4.7).
+//!
+//! PRE-REGISTERED C19b (2026-10-21, before labelling or training): distil
+//! the judge. Labels (C16_LABEL_OUT): each of the 2208 training questions
+//! over a fixed pool (its episode and the next 7 training episodes), the
+//! judge's score for each line of BM25's top 20. Training on those fixed
+//! pools: target = ½ softmax(judge scores) + ½ one-hot gold over the 20
+//! (the gold replaces the 20th when BM25 missed it, with no judge share).
+//! Arms TICK1, ATTN, DUAL; rows from C18's winner (the 3B's if 3B ROWS
+//! HELP, else the 360M's); seeds 0 and 1; 20000 steps, lr 3e-4.
+//! - DISTILLED if the best arm alone reaches recall@1 ≥ JUDGE − 5 (62.7)
+//!   or fused ≥ BM25 + 10 (66.8), two-seed means: the judge's 14 s per
+//!   question bought by a learned recaller at about 0.01 s.
+//! - Prediction: NO (best alone ≈ 50, fused ≈ 61).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -360,6 +373,29 @@ fn main() {
         let jlm = FrozenLm { model, tok, name: jname.into() };
         let judge = LmJudge::new(&jlm, JUDGE_SHOTS);
         let tj = Instant::now();
+        // C19b labels (C16_LABEL_OUT=file): every training question over a
+        // fixed pool (its episode and the next 7 training episodes), the
+        // judge's score for each of BM25's top `rerank`, as JSON lines
+        // {episode, question, lines: [[pool episode, line, score], …]}.
+        if let Ok(out) = std::env::var("C16_LABEL_OUT") {
+            use std::io::Write;
+            let mut w = std::io::BufWriter::new(std::fs::File::create(&out).expect("label out"));
+            for e in 0..n_train {
+                let eps: Vec<usize> = (0..POOL).map(|i| (e + i) % n_train).collect();
+                let ids: Vec<(usize, usize)> = eps.iter().flat_map(|&p| (0..all[p].lines.len()).map(move |l| (p, l))).collect();
+                let (lines, _) = pool(&all, &eps, 0);
+                for (qi, q) in all[e].qs.iter().enumerate() {
+                    let cand = bm25_rank(&lines, &q.text);
+                    let k = rerank.min(cand.len());
+                    let js = judge.scores(&q.text, &cand[..k].iter().map(|&i| lines[i].text.clone()).collect::<Vec<_>>());
+                    let l: Vec<(usize, usize, f32)> = cand[..k].iter().zip(&js).map(|(&i, &v)| (ids[i].0, ids[i].1, v)).collect();
+                    writeln!(w, "{}", serde_json::json!({"episode": e, "question": qi, "lines": l})).unwrap();
+                }
+                w.flush().unwrap();
+                eprintln!("labelled episode {}/{n_train} ({:.0}s)", e + 1, tj.elapsed().as_secs_f32());
+            }
+            return;
+        }
         for fused in [false, true] {
             score_arm(if fused { "JUDGE+BM25" } else { "JUDGE" }, &mut |q, lines| {
                 let cand = bm25_rank(lines, &q.text);
