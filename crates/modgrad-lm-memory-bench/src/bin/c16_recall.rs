@@ -113,6 +113,14 @@
 //! - Prediction: NO (≈ +2): the store row is the line's own mean, read in
 //!   context, so the header is already in it or nowhere; a second hop has
 //!   nothing separate to attend to.
+//!
+//! PRE-REGISTERED C20 (2026-10-21, before running): is the training
+//! signal the limit? A learning curve: TICK1 (C17's settings, fused,
+//! 20000 steps, 360M rows), C16_TRAIN_EPS = 46, 92, 184 training episodes
+//! (≈ 550, 1100, 2208 questions), seeds 0 and 1; 184 repeats C17's TICK1.
+//! - DATA-LIMITED if the mean fused recall@1 at 184 ≥ at 92 + 4 (then more
+//!   episodes are the next lever; flat means the representation is).
+//! - Prediction: 52 / 57 / 61: YES, narrowly.
 //! RESULT C17 (fused recall@1, seed 0 / seed 1 / mean): ATTN 57.3 / 53.6 /
 //! 55.5; TICK1 64.1 / 57.8 / 61.0; TICK2 61.5 / 55.2 / 58.4; TICK4L 54.7 /
 //! 53.1 / 53.9; TICK4X 60.9 / 61.5 / 61.2. CTM CORE NEEDED: YES (+5.5 on
@@ -290,6 +298,9 @@ fn main() {
     let (steps, seed) = (env("C16_STEPS", 3000) as usize, env("C16_SEED", 0) as u64);
     let rerank = env("C16_RERANK", 0) as usize;
     let fuse = env("C16_FUSE", 0) == 1;
+    // C20: train on the first C16_TRAIN_EPS training episodes only (their
+    // questions and their lines as distractors); the test is unchanged.
+    let train_eps = env("C16_TRAIN_EPS", 0) as usize;
     let lr = std::env::var("C16_LR").ok().and_then(|s| s.parse().ok()).unwrap_or(1e-3f32);
     let bm25_rank = |lines: &[&Line], q: &str| -> Vec<usize> { Bm25::new(&lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>()).rank(q) };
     let dir = std::env::var("C16_DATA").unwrap_or_else(|_| "benchmarks/c13_sonnet".into());
@@ -336,6 +347,8 @@ fn main() {
     let d = all[0].lines[0].row.len();
     let n_dev = 16;
     let n_train = all.len() - n_dev;
+    let n_used = if train_eps > 0 { train_eps.min(n_train) } else { n_train };
+    assert!(n_used >= POOL, "C16_TRAIN_EPS below the pool size");
     println!("C16 recall, {name} block {layer}; {} episodes ({n_train} train, {n_dev} test), {} test questions; read in {:.0}s",
         all.len(), all[n_train..].iter().map(|e| e.qs.len()).sum::<usize>(), t0.elapsed().as_secs_f32());
     // Centring for COS: the mean line row over the training store.
@@ -548,11 +561,11 @@ fn main() {
                 let t: Vec<f32> = js.iter().enumerate().map(|(i, v)| 0.5 * v.map_or(0.0, |v| (v - mx).exp() / z) + if i == g { 0.5 } else { 0.0 }).collect();
                 (q, ids.iter().map(|&(p, l)| &all[p].lines[l]).collect(), g, Some(t))
             } else {
-            let e = rng.below(n_train);
+            let e = rng.below(n_used);
             if all[e].qs.is_empty() { continue; }
             let q = &all[e].qs[rng.below(all[e].qs.len())];
             let mut eps = vec![e];
-            while eps.len() < POOL { let j = rng.below(n_train); if !eps.contains(&j) { eps.push(j); } }
+            while eps.len() < POOL { let j = rng.below(n_used); if !eps.contains(&j) { eps.push(j); } }
             let (lines, gold) = pool(&all, &eps, q.gold);
             let (lines, gold) = if rerank > 0 {
                 let mut top: Vec<usize> = bm25_rank(&lines, &q.text).into_iter().take(rerank).collect();
