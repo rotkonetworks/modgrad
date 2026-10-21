@@ -102,6 +102,13 @@
 //!   the two-seed mean, and ≥ the same arm's 360M two-seed mean + 3.
 //! - Reported too: COS (does the 3B's untrained geometry retrieve?).
 //! - Prediction: COS ≈ 10, best fused ≈ 63 (YES, narrowly).
+//!
+//! PRE-REGISTERED C19a (2026-10-21, before running; C16_JUDGE=1
+//! C16_RERANK=20 C16_ARMS= ; GPU): R3's prompted 3B relevance judge over
+//! BM25's top 20, alone and fused. The reference a learned recaller would
+//! have to approach, and the teacher C19b would distil.
+//! - JUDGE BEATS BM25 if JUDGE or JUDGE+BM25 recall@1 ≥ BM25 + 5.
+//! - Prediction: JUDGE ≈ 70 @1, ≈ 85 @5 (YES).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -113,6 +120,7 @@ use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::brain::{Brain, BrainConfig};
 use modgrad_lm_memory::FrozenLm;
+use modgrad_lm_memory::rerank::{LmJudge, Rerank, JUDGE_SHOTS};
 use modgrad_lm_memory_bench::locomo::Bm25;
 use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 
@@ -331,7 +339,39 @@ fn main() {
     // suffix L (write-sync decay started at 3: the latest tick dominates)
     // or X (3× the steps).
     let arms_s = std::env::var("C16_ARMS").unwrap_or_else(|_| "DUAL,TICK1,TICK4".into());
-    let arm_names: Vec<String> = arms_s.split(',').map(|x| x.trim().to_string()).collect();
+    let arm_names: Vec<String> = arms_s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+    // C19a (C16_JUDGE=1, needs C16_RERANK): R3's prompted relevance judge
+    // (SmolLM3-3B, log P(yes) − log P(no) after JUDGE_SHOTS) reranks BM25's
+    // top `rerank`; alone and fused with BM25 as the learned arms are.
+    if env("C16_JUDGE", 0) == 1 {
+        assert!(rerank > 0, "C16_JUDGE needs C16_RERANK");
+        let jname = "HuggingFaceTB/SmolLM3-3B";
+        let snap = hf_cache_snapshot(jname).expect("snapshot");
+        let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
+        #[allow(unused_mut)]
+        let mut model = load_hf_llama_family_bf16(&snap, 4096, None).unwrap();
+        #[cfg(feature = "rocm")]
+        if env("C16_GPU", 0) == 1 { model.upload_weights_to_device().expect("upload"); }
+        let jlm = FrozenLm { model, tok, name: jname.into() };
+        let judge = LmJudge::new(&jlm, JUDGE_SHOTS);
+        let tj = Instant::now();
+        for fused in [false, true] {
+            score_arm(if fused { "JUDGE+BM25" } else { "JUDGE" }, &mut |q, lines| {
+                let cand = bm25_rank(lines, &q.text);
+                let k = rerank.min(cand.len());
+                let js = judge.scores(&q.text, &cand[..k].iter().map(|&i| lines[i].text.clone()).collect::<Vec<_>>());
+                let jr = argsort(&js);
+                let mut rr = vec![0usize; k];
+                for (pos, &r) in jr.iter().enumerate() { rr[r] = pos; }
+                let mut s = vec![0.0f32; lines.len()];
+                for (r, &i) in cand.iter().enumerate() {
+                    s[i] = if r >= k { -(r as f32) } else if fused { 1e3 + 1.0 / (60.0 + r as f32) + 1.0 / (60.0 + rr[r] as f32) } else { 1e3 + js[r] };
+                }
+                s
+            }, &mut table);
+        }
+        println!("judge: {:.0}s", tj.elapsed().as_secs_f32());
+    }
     for arm_name in arm_names.iter().map(|x| x.as_str()) {
         let arm_steps = if arm_name.ends_with('X') { 3 * steps } else { steps };
         let mut rng = SimpleRng::new(0xC16 + seed);
@@ -439,6 +479,7 @@ fn main() {
             s
         }, &mut table);
     }
+    if arm_names.is_empty() { return; }
     if arms_s != "DUAL,TICK1,TICK4" {
         // C17's verdicts (fused, recall@1).
         let at1 = |n: &str| table.iter().find(|t| t.0 == n).map(|t| t.1);
