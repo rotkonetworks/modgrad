@@ -101,6 +101,18 @@
 //! training, they don't buy recall. Weighting the latest tick (TICK4L) is
 //! the worst arm, so the tick average is not what hurts. Predictions: CORE
 //! NO (wrong, narrowly); TICKS NO (right).
+//!
+//! PRE-REGISTERED C19 (2026-10-21, before running): do ticks pay on
+//! two-hop questions? When / where questions are two-hop: the cited line,
+//! then its session's day or place, a header the line never repeats. C17's
+//! TICK1 and TICK4X arms, the same settings (deterministic: totals repeat
+//! C17), seeds 0 and 1, recall@1 split by kind (~64 two-hop questions a
+//! seed).
+//! - TICKS HELP ON TWO-HOP if TICK4X+BM25 two-hop recall@1 ≥ TICK1+BM25 +
+//!   8 on the two-seed mean.
+//! - Prediction: NO (≈ +2): the store row is the line's own mean, read in
+//!   context, so the header is already in it or nowhere; a second hop has
+//!   nothing separate to attend to.
 //! RESULT C17 (fused recall@1, seed 0 / seed 1 / mean): ATTN 57.3 / 53.6 /
 //! 55.5; TICK1 64.1 / 57.8 / 61.0; TICK2 61.5 / 55.2 / 58.4; TICK4L 54.7 /
 //! 53.1 / 53.9; TICK4X 60.9 / 61.5 / 61.2. CTM CORE NEEDED: YES (+5.5 on
@@ -331,18 +343,43 @@ fn main() {
         let eps: Vec<usize> = (0..POOL).map(|i| n_train + (e - n_train + i) % n_dev).collect();
         (0..all[e].qs.len()).map(move |q| (e, q, eps.clone()))
     }).collect();
+    // C19: each question's kind, from the episode files (the same filter as
+    // `episodes`, no LM): when / where are two-hop (the cited line, then its
+    // session's day or place), the rest one-hop.
+    let two_hop: Vec<Vec<bool>> = {
+        let mut files: Vec<_> = std::fs::read_dir(&dir).expect("data dir").filter_map(|e| e.ok()).map(|e| e.path())
+            .filter(|p| p.extension().map_or(false, |x| x == "json")).collect();
+        files.sort();
+        files.iter().flat_map(|f| {
+            let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f).unwrap()).unwrap();
+            raw["structured_output"]["episodes"].as_array().unwrap().iter().map(|e| {
+                let ss = e["sessions"].as_array().unwrap();
+                e["questions"].as_array().unwrap().iter().filter(|q| {
+                    let (Some(si), Some(li)) = (q["session"].as_u64(), q["line"].as_u64()) else { return false };
+                    ss.get(si as usize).map_or(false, |s| (li as usize) < s["lines"].as_array().unwrap().len()) && q["text"].as_str().is_some()
+                }).map(|q| matches!(q["kind"].as_str(), Some("when") | Some("where"))).collect::<Vec<bool>>()
+            }).collect::<Vec<_>>()
+        }).collect()
+    };
+    assert!(two_hop.len() == all.len() && two_hop.iter().zip(&all).all(|(k, e)| k.len() == e.qs.len()), "question kinds do not line up");
     let mut table: Vec<(String, f32, f32)> = Vec::new();
-    let score_arm = |name: &str, f: &mut dyn FnMut(&Q, &[&Line]) -> Vec<f32>, table: &mut Vec<(String, f32, f32)>| {
+    let mut hop_table: Vec<(String, f32, f32)> = Vec::new();
+    let mut score_arm = |name: &str, f: &mut dyn FnMut(&Q, &[&Line]) -> Vec<f32>, table: &mut Vec<(String, f32, f32)>| {
         let (mut r1, mut r5) = (0usize, 0usize);
-        for (e, q, eps) in &test {
-            let q = &all[*e].qs[*q];
+        let (mut h2, mut n2, mut h1, mut n1) = (0usize, 0usize, 0usize, 0usize);
+        for (e, qi, eps) in &test {
+            let q = &all[*e].qs[*qi];
             let (lines, gold) = pool(&all, eps, q.gold);
             let rank = argsort(&f(q, &lines));
-            r1 += recall(&rank, gold, 1) as usize;
+            let hit = recall(&rank, gold, 1) as usize;
+            r1 += hit;
             r5 += recall(&rank, gold, 5) as usize;
+            if two_hop[*e][*qi] { h2 += hit; n2 += 1; } else { h1 += hit; n1 += 1; }
         }
         let n = test.len() as f32;
-        println!("{name:6} recall@1 {:5.1}  recall@5 {:5.1}", 100.0 * r1 as f32 / n, 100.0 * r5 as f32 / n);
+        let (p2, p1) = (100.0 * h2 as f32 / n2.max(1) as f32, 100.0 * h1 as f32 / n1.max(1) as f32);
+        println!("{name:6} recall@1 {:5.1}  recall@5 {:5.1}   (@1 two-hop when/where {p2:.1} of {n2}, one-hop {p1:.1} of {n1})", 100.0 * r1 as f32 / n, 100.0 * r5 as f32 / n);
+        hop_table.push((name.to_string(), p2, p1));
         table.push((name.to_string(), 100.0 * r1 as f32 / n, 100.0 * r5 as f32 / n));
     };
     let n_pool = test.iter().map(|(_, _, eps)| eps.iter().map(|&e| all[e].lines.len()).sum::<usize>()).sum::<usize>() as f32 / test.len() as f32;
@@ -566,6 +603,10 @@ fn main() {
         }, &mut table);
     }
     if arm_names.is_empty() { return; }
+    let hop = |n: &str| hop_table.iter().find(|t| t.0 == n).map(|t| t.1);
+    if let (Some(t1), Some(t4)) = (hop("TICK1+BM25"), hop("TICK4X+BM25")) {
+        println!("C19 two-hop @1 (fused): TICK4X {t4:.1} vs TICK1 {t1:.1}");
+    }
     if arms_s != "DUAL,TICK1,TICK4" {
         // C17's verdicts (fused, recall@1).
         let at1 = |n: &str| table.iter().find(|t| t.0 == n).map(|t| t.1);
