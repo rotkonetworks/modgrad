@@ -35,6 +35,13 @@
 //! - Predictions: BM25 ≈ 15, BM25x2 ≈ 30, MAXSIM ≈ 15, K1 ≈ 25, REC ≈ 28,
 //!   CHAIN at K ≥ 2 ≈ 40 (YES, through CHAIN only).
 //!
+//! RESULT C25 (2026-10-21; result_seed{0,1}.txt): TICKS PAY ON TWO-HOP, NO.
+//! Over ~48 candidates (3 episodes) no learned arm reaches the floor:
+//! hop-2 recall@1 best at K ≥ 2, seeds 0 / 1: K1 arm 5.5 / 3.1, REC 5.5 /
+//! 2.3, CHAIN 3.1 / 8.6; BM25 17.2, BM25x2 10.2, MAXSIM 16.4. CHAIN's tick 1
+//! finds hop 1 3.9 / 3.9. The recallers don't learn on this candidate set
+//! in 20000 steps (train loss 2.6–3.2 vs ln 48 ≈ 3.9).
+//!
 //! PRE-REGISTERED C25b (2026-10-21, before any C25 verdict, written when
 //! C25 seed 0's K1 and REC arms read 3.1 and 5.5 hop-2 recall@1 against
 //! BM25's 17.2 over ~48 lines): C25 with C25_POOL=1, the candidates only
