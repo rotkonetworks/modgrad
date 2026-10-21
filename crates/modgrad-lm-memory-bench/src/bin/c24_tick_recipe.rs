@@ -28,11 +28,32 @@
 //! - Reported: C21's TOK1 (63.1 fused, 66.9 three-way, C22) for reference.
 //! - Prediction: NO, narrowly (K = 4 ≈ K = 1 + 2): the questions are one
 //!   look-up; the recipe should stop ticks from hurting, not make them pay.
+//! RESULT (seed 0 only; seed 1 cancelled): K1 fused 53.6 (alone 34.4), K2
+//! 42.2, K4 38.5, K8 37.0; EXIT never fired (8.00 ticks). Ticks hurt more
+//! than ever. Not a test of the recipe: the "ticks" were one `chunk_out`
+//! call each, and `chunk_out` restarts the sync accumulators every call,
+//! so every tick read only the latest z (found by a peer session). The
+//! loss also left all but two ticks unsupervised, and the standalone CTM's
+//! own run-longer recipe (brain-graph.md §1: answer tick random in [4, 32]
+//! plus `settle_penalty`) was missing.
+//!
+//! PRE-REGISTERED C24b (2026-10-21, before running; replaces C24's tick
+//! code; seeds 0 and 1, two-seed means, recall@1): the ticks are
+//! `Brain::chunk_ticks` (one loop, the sync carried; its last read equals
+//! `chunk_out`'s, tested). The tick count is drawn uniform 4–16 per
+//! question. Every tick gets the loss, weight ∝ t (normalised; Deep
+//! Improvement Supervision's rising weights), plus `settle_penalty` μ = 1
+//! on the last state change. Read at K = 1, 2, 4, 8, 16 and EXIT (≤ 16).
+//! - TICKS DON'T HURT if the best of K = 4, 8, 16 fused ≥ C21's TOK1+BM25
+//!   (63.1) − 2, and EXIT fires before 16 on average.
+//! - TICKS PAY if that best ≥ 63.1 + 3.
+//! - Prediction: DON'T HURT yes (≈ 62), PAY no (one-hop questions).
 
 use std::time::Instant;
 
 use modgrad_autograd::{Eager, Ops, Tape, Tensor};
 use modgrad_compute::neuron::SimpleRng;
+use modgrad_ctm::cmm::ctm::settle_penalty;
 use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig, ParamStore};
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
@@ -160,7 +181,7 @@ fn main() {
     let n_p = store.data.len();
     let (mut m1, mut m2) = (vec![0.0f32; n_p], vec![0.0f32; n_p]);
     let mut rng = SimpleRng::new(0xC24_00 + seed);
-    let (t0, mut lsum, mut ksum) = (Instant::now(), 0.0f32, 0usize);
+    let (t0, mut lsum, mut ksum, mut ssum) = (Instant::now(), 0.0f32, 0usize, 0.0f32);
     for step in 0..steps {
         let e = rng.below(n_train);
         if all[e].qs.is_empty() { continue; }
@@ -172,12 +193,16 @@ fn main() {
         if !top.contains(&q.gold) { *top.last_mut().unwrap() = q.gold; }
         let g = top.iter().position(|&i| i == q.gold).unwrap();
         let cand: Vec<&Line> = top.iter().map(|&i| lines[i]).collect();
-        let k = 1 + rng.below(8);
+        let k = 4 + rng.below(13);
         ksum += k;
         let mut tape = Tape::new();
         let leaves = store.lift_tape(&mut tape);
-        let (atts, spans, c) = ticks(&mut tape, &leaves, &b, q, &cand, k, d);
+        let (atts, zs, spans, c) = ticks(&mut tape, &leaves, &b, q, &cand, k, d);
         let all_att = tape.vcat(&atts);
+        let settle = settle_penalty(&mut tape, &zs[k - 2], &zs[k - 1], 1.0);
+        let n_att = tape.vals[all_att.0].data.len();
+        let flat = tape.reshape(all_att, 1, n_att);
+        let root = tape.hcat(flat, settle);
         let a = tape.vals[all_att.0].data.clone();
         let m = a.len() / (k * c);
         // Per tick: the candidates' normalised scores, the loss, the certainty.
@@ -190,32 +215,35 @@ fn main() {
             let ent = -p.iter().map(|x| if *x > 0.0 { x * x.ln() } else { 0.0 }).sum::<f32>() / (p.len() as f32).ln();
             (s, loss, 1.0 - ent)
         }).collect();
-        let t_min = (0..k).min_by(|&x, &y| per[x].1.total_cmp(&per[y].1)).unwrap();
-        let t_cer = (0..k).max_by(|&x, &y| per[x].2.total_cmp(&per[y].2)).unwrap();
-        lsum += 0.5 * (per[t_min].1 + per[t_cer].1);
-        let mut seed_g = vec![0.0f32; a.len()];
-        for &t in &[t_min, t_cer] {
+        // Every tick, weight ∝ t + 1; the settle penalty's seed is 1.
+        let wsum = (k * (k + 1) / 2) as f32;
+        let mut seed_g = vec![0.0f32; a.len() + 1];
+        for t in 0..k {
+            let w = (t + 1) as f32 / wsum;
+            lsum += w * per[t].1;
             let s = &per[t].0;
             let (sg, z) = (s[g].max(1e-12), s.iter().sum::<f32>().max(1e-12));
             for h in 0..m { for (j, &(lo, hi)) in spans.iter().enumerate() { for i in lo..hi {
-                seed_g[t * m * c + h * c + i] += 0.5 * (1.0 / m as f32) * (1.0 / z - if j == g { 1.0 / sg } else { 0.0 });
+                seed_g[t * m * c + h * c + i] += w * (1.0 / m as f32) * (1.0 / z - if j == g { 1.0 / sg } else { 0.0 });
             } } }
         }
-        let grads = tape.backward_seeded(all_att, &seed_g);
+        seed_g[a.len()] = 1.0;
+        ssum += tape.vals[settle.0].data[0];
+        let grads = tape.backward_seeded(root, &seed_g);
         let gr = store.collect_grads(&grads, &leaves);
         let (bc1, bc2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
         adamw_update(&mut store.data, &gr, &mut m1, &mut m2, lr, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
         if (step + 1) % 1000 == 0 {
-            eprintln!("step {}: loss {:.3} | mean ticks {:.1} | {:.3}s/step", step + 1, lsum / 1000.0, ksum as f32 / 1000.0, t0.elapsed().as_secs_f32() / (step + 1) as f32);
-            println!("step {}: loss {:.3}", step + 1, lsum / 1000.0);
-            lsum = 0.0; ksum = 0;
+            eprintln!("step {}: loss {:.3} | settle {:.4} | mean ticks {:.1} | {:.3}s/step", step + 1, lsum / 1000.0, ssum / 1000.0, ksum as f32 / 1000.0, t0.elapsed().as_secs_f32() / (step + 1) as f32);
+            println!("step {}: loss {:.3} settle {:.4}", step + 1, lsum / 1000.0, ssum / 1000.0);
+            lsum = 0.0; ksum = 0; ssum = 0.0;
         }
     }
 
     // Evaluation: 8 ticks per question, read after K = 1, 2, 4, 8 and EXIT.
     let mut ea = Eager;
     let p = store.lift(&mut ea);
-    let names = ["K1", "K2", "K4", "K8", "EXIT"];
+    let names = ["K1", "K2", "K4", "K8", "K16", "EXIT"];
     let mut hits = vec![[0usize; 6]; names.len()];
     let mut bm = [0usize; 2];
     let mut exit_ticks = 0usize;
@@ -229,16 +257,16 @@ fn main() {
         let hit = |order: &[usize], n: usize| order.iter().take(n).any(|&r| r == gold);
         let bmo: Vec<usize> = (0..k).collect();
         bm[0] += hit(&bmo, 1) as usize; bm[1] += hit(&bmo, 5) as usize;
-        let (atts, spans, c) = ticks(&mut ea, &p, &b, q, &top, 8, d);
+        let (atts, _, spans, c) = ticks(&mut ea, &p, &b, q, &top, 16, d);
         let reads: Vec<Vec<f32>> = atts.iter().map(|a| cand_scores(&a.data, &spans, c)).collect();
-        let mut exit = 7;
-        for t in 1..8 {
+        let mut exit = 15;
+        for t in 1..16 {
             let (za, zb) = (reads[t - 1].iter().sum::<f32>().max(1e-12), reads[t].iter().sum::<f32>().max(1e-12));
             if reads[t].iter().zip(&reads[t - 1]).all(|(x, y)| (x / zb - y / za).abs() < 0.01) { exit = t; break; }
         }
         exit_ticks += exit + 1;
         let mr = ranks(&top.iter().map(|l| maxsim(q, l)).collect::<Vec<_>>());
-        for (ni, &t) in [0usize, 1, 3, 7, exit].iter().enumerate() {
+        for (ni, &t) in [0usize, 1, 3, 7, 15, exit].iter().enumerate() {
             let own = argsort(&reads[t]);
             let rr = ranks(&reads[t]);
             let mut fused: Vec<usize> = (0..k).collect();
@@ -262,18 +290,18 @@ fn main() {
     println!("EXIT: {:.2} ticks on average", exit_ticks as f32 / n);
 }
 
-/// K ticks, one per call on the same percept [question rows; candidate
-/// rows], the brain's state carried: each tick's pointer attention, the
+/// K ticks over the percept [question rows; candidate rows] in one loop
+/// (`Brain::chunk_ticks`, the sync carried): each tick's pointer attention, the
 /// candidates' row spans in the percept, and the percept's row count.
-fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&Line], k: usize, d: usize) -> (Vec<O::Val>, Vec<(usize, usize)>, usize) {
+fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&Line], k: usize, d: usize) -> (Vec<O::Val>, Vec<O::Val>, Vec<(usize, usize)>, usize) {
     let mut rows = q.rows.clone();
     let mut spans = Vec::new();
     for l in cand { let a = rows.len() / d; rows.extend_from_slice(&l.rows); spans.push((a, rows.len() / d)); }
     let c = rows.len() / d;
     let x = o.constant(Tensor::from_slice(&rows, c, d));
     let mut st = b.init(o, p, 1);
-    let atts = (0..k).map(|_| b.chunk_out(o, p, &mut st, &x, 1, c, 1).ptr_att.expect("pointer")).collect();
-    (atts, spans, c)
+    let (atts, zs) = b.chunk_ticks(o, p, &mut st, &x, 1, c, k).into_iter().unzip();
+    (atts, zs, spans, c)
 }
 
 /// The candidates' scores from one tick's attention `[M × c]`: each line's
