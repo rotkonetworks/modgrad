@@ -356,6 +356,15 @@ fn main() {
     // C17: C16_ARMS picks the learned arms: DUAL, ATTN, TICK<n>, with
     // suffix L (write-sync decay started at 3: the latest tick dominates)
     // or X (3× the steps).
+    // C19b: C16_LABELS=file (C16_LABEL_OUT's) trains on the judge's labels.
+    let labels: Option<Vec<(usize, usize, Vec<(usize, usize, f32)>)>> = std::env::var("C16_LABELS").ok().map(|f| {
+        std::fs::read_to_string(&f).expect("labels").lines().map(|l| {
+            let v: serde_json::Value = serde_json::from_str(l).unwrap();
+            let ls = v["lines"].as_array().unwrap().iter().map(|x| (x[0].as_u64().unwrap() as usize, x[1].as_u64().unwrap() as usize, x[2].as_f64().unwrap() as f32)).collect();
+            (v["episode"].as_u64().unwrap() as usize, v["question"].as_u64().unwrap() as usize, ls)
+        }).collect()
+    });
+    if let Some(l) = &labels { println!("training on {} judge-labelled questions", l.len()); }
     let arms_s = std::env::var("C16_ARMS").unwrap_or_else(|_| "DUAL,TICK1,TICK4".into());
     let arm_names: Vec<String> = arms_s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
     // C19a (C16_JUDGE=1, needs C16_RERANK): R3's prompted relevance judge
@@ -454,6 +463,22 @@ fn main() {
         let t0 = Instant::now();
         let mut lsum = 0.0f32;
         for step in 0..arm_steps {
+            // C19b: a labelled question, its fixed pool's 20 lines, the target
+            // ½ softmax(judge) + ½ one-hot gold.
+            let (q, lines, gold, target): (&Q, Vec<&Line>, usize, Option<Vec<f32>>) = if let Some(lab) = &labels {
+                let (e, qi, ls) = &lab[rng.below(lab.len())];
+                let q = &all[*e].qs[*qi];
+                let mut ids: Vec<(usize, usize)> = ls.iter().map(|x| (x.0, x.1)).collect();
+                let mut js: Vec<Option<f32>> = ls.iter().map(|x| Some(x.2)).collect();
+                let g = match ids.iter().position(|&x| x == (*e, q.gold)) {
+                    Some(g) => g,
+                    None => { let n = ids.len() - 1; ids[n] = (*e, q.gold); js[n] = None; n }
+                };
+                let mx = js.iter().flatten().cloned().fold(f32::MIN, f32::max);
+                let z: f32 = js.iter().flatten().map(|v| (v - mx).exp()).sum();
+                let t: Vec<f32> = js.iter().enumerate().map(|(i, v)| 0.5 * v.map_or(0.0, |v| (v - mx).exp() / z) + if i == g { 0.5 } else { 0.0 }).collect();
+                (q, ids.iter().map(|&(p, l)| &all[p].lines[l]).collect(), g, Some(t))
+            } else {
             let e = rng.below(n_train);
             if all[e].qs.is_empty() { continue; }
             let q = &all[e].qs[rng.below(all[e].qs.len())];
@@ -466,6 +491,8 @@ fn main() {
                 let g = top.iter().position(|&i| i == gold).unwrap();
                 (top.iter().map(|&i| lines[i]).collect::<Vec<_>>(), g)
             } else { (lines, gold) };
+            (q, lines, gold, None)
+            };
             let c = lines.len();
             let rows: Vec<f32> = lines.iter().flat_map(|l| l.row.iter().copied()).collect();
             let mut tape = Tape::new();
@@ -473,10 +500,11 @@ fn main() {
             let att = scores(&mut tape, &leaves, &arm, q, &rows, c, d);
             let a = tape.vals[att.0].data.clone();
             let m = a.len() / c;
-            let pg: f32 = (0..m).map(|s| a[s * c + gold]).sum::<f32>() / m as f32;
-            lsum += -(pg.max(1e-9)).ln();
+            let pj: Vec<f32> = (0..c).map(|j| (0..m).map(|s| a[s * c + j]).sum::<f32>() / m as f32).collect();
+            let tgt = target.unwrap_or_else(|| (0..c).map(|j| (j == gold) as u8 as f32).collect());
+            lsum += -tgt.iter().zip(&pj).map(|(t, p)| t * p.max(1e-9).ln()).sum::<f32>();
             let mut seed_g = vec![0.0f32; a.len()];
-            for s in 0..m { seed_g[s * c + gold] = -1.0 / (m as f32 * pg.max(1e-9)); }
+            for s in 0..m { for j in 0..c { if tgt[j] > 0.0 { seed_g[s * c + j] = -tgt[j] / (m as f32 * pj[j].max(1e-9)); } } }
             let grads = tape.backward_seeded(att, &seed_g);
             let g = store.collect_grads(&grads, &leaves);
             let (bc1, bc2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
