@@ -100,6 +100,18 @@
 //!   K1 arm + 5 and ≥ BM25x2 + 5 (19.8).
 //! - Prediction: SEES yes (≈ 30), PAY no (CHAIN ≈ 24 vs K1 ≈ 20).
 //!
+//! RESULT C25d (2026-10-21; result_c25d_seed{0,1}.txt, result_c25d_chain.txt):
+//! TICK 1 SEES NO, TICKS PAY NO, TICK 2 CHAINS NO. Seeds 0 / 1 → mean:
+//!   K1 arm at K1     31.2 / 18.8 → 25.0 (C25b 19.2; BM25 21.1)
+//!   CHAIN tick-1 hop 1  14.1 / 11.7 → 12.9 (bar 24)
+//!   CHAIN best K≥2   21.1 / 21.9 → 21.5 (K8; bar 30.0)
+//!   chain.py: CHAIN gap 5.4, K1 gap −4.3, difference 9.8 (bar 15)
+//! Reading the question first moved tick 1 off position (candidate 0 on
+//! 21% / 21%, was 41% / 52%) but not onto hop 1, and it lifted the one-tick
+//! reader more than the chain (seed 0's 31.2 is the first learned recaller
+//! above BM25; seed 1 is 18.8, so not reliably). Train loss 0.78–1.37 vs
+//! ~20–30% test: 896 questions are memorised.
+//!
 //! PRE-REGISTERED C25f / C25g (2026-10-21, before running; written after
 //! C25d seed 0: its CHAIN arm's train loss 0.78 against ~20% test, i.e. 896
 //! questions are memorised, and after comparing our core with the CTM

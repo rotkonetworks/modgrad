@@ -1,0 +1,56 @@
+C25 two-hop recall, HuggingFaceTB/SmolLM2-360M block 22; 128 episodes (112 train, 16 test); 896 train / 128 test questions; seed 1; read in 0s
+BM25    hop2 @1  21.1 @5  73.4
+BM25x2  hop2 @1  14.8 @5  58.6
+MAXSIM  hop2 @1  18.0 @5  68.0
+K1 step 1000: loss 2.514
+K1 step 2000: loss 2.500
+K1 step 3000: loss 2.449
+K1 step 4000: loss 2.301
+K1 step 5000: loss 2.238
+K1 step 6000: loss 2.099
+K1 step 7000: loss 1.885
+K1 step 8000: loss 1.740
+K1 step 9000: loss 1.718
+K1 step 10000: loss 1.513
+K1 step 11000: loss 1.397
+K1 step 12000: loss 1.259
+K1 step 13000: loss 1.234
+K1 step 14000: loss 1.227
+K1 step 15000: loss 1.105
+K1 step 16000: loss 1.328
+K1 step 17000: loss 1.239
+K1 step 18000: loss 1.025
+K1 step 19000: loss 1.002
+K1 step 20000: loss 1.119
+K1    K1 hop2 @1  18.8 @5  66.4
+K1    K2 hop2 @1  19.5 @5  71.9
+K1    K4 hop2 @1  15.6 @5  65.6
+K1    K8 hop2 @1  14.1 @5  60.9
+K1    K16 hop2 @1  13.3 @5  60.9
+K1    tick 1 hop1 @1   6.2
+CHAIN step 1000: loss 2.531
+CHAIN step 2000: loss 2.468
+CHAIN step 3000: loss 2.381
+CHAIN step 4000: loss 2.270
+CHAIN step 5000: loss 2.155
+CHAIN step 6000: loss 2.024
+CHAIN step 7000: loss 1.932
+CHAIN step 8000: loss 2.295
+CHAIN step 9000: loss 2.166
+CHAIN step 10000: loss 2.022
+CHAIN step 11000: loss 1.952
+CHAIN step 12000: loss 1.865
+CHAIN step 13000: loss 1.970
+CHAIN step 14000: loss 1.717
+CHAIN step 15000: loss 1.616
+CHAIN step 16000: loss 1.475
+CHAIN step 17000: loss 1.464
+CHAIN step 18000: loss 1.433
+CHAIN step 19000: loss 1.343
+CHAIN step 20000: loss 1.370
+CHAIN K1 hop2 @1  14.1 @5  52.3
+CHAIN K2 hop2 @1  20.3 @5  59.4
+CHAIN K4 hop2 @1  22.7 @5  64.1
+CHAIN K8 hop2 @1  21.9 @5  65.6
+CHAIN K16 hop2 @1  19.5 @5  65.6
+CHAIN tick 1 hop1 @1  11.7
