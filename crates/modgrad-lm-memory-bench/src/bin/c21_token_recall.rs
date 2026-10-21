@@ -25,6 +25,16 @@
 //! - TOKENS HELP if TOK1+BM25 ≥ BM25 + 5 (61.8) and ≥ MEAN1+BM25 + 3.
 //! - Predictions: MAXSIM ≈ 30 alone; MEAN1+BM25 ≈ 61 (C17); TOK1+BM25 ≈ 64
 //!   (YES).
+//! RESULT (seed 0 / seed 1 / mean; recall@1 alone | fused): BM25 56.8;
+//! MAXSIM 58.3 | 60.9 (untrained, both seeds); MEAN1 44.8 / 46.4 / 45.6 |
+//! 57.8 / 59.4 / 58.6; TOK1 42.7 / 45.3 / 44.0 | 62.0 / 64.1 / 63.1.
+//! Recall@5 alone: TOK1 81.8 / 82.3, MEAN1 75.5 / 76.6, BM25 74.0. TOKENS
+//! HELP: YES (63.1 ≥ 61.8, +4.5 over MEAN1; both seeds, +4.2 and +4.7).
+//! Predictions right (MAXSIM well above: 58 alone, not 30). The untrained
+//! token geometry already retrieves (MAXSIM beats BM25 alone; mean-row
+//! cosine was at chance, C16): the mean row was what threw the signal
+//! away. Trained TOK1 leads untrained MAXSIM by only 2.2 fused; the 3B
+//! judge (C19a) is at 67.7.
 
 use std::time::Instant;
 
