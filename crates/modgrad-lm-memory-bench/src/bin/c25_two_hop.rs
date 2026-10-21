@@ -78,6 +78,14 @@
 //! - Prediction: NO (gaps alike, ~10 each); tick 1's query comes from the
 //!   initial, question-free state, so its read is mostly position.
 //!
+//! RESULT C25c (2026-10-21; result_c25c.txt, dump_c25c/): TICK 2 CHAINS,
+//! NO. Reproduces C25b exactly (same seeds). 36 / 256 tick-1 hop-1 hits.
+//! CHAIN hop2 @K2 30.6 on those vs 16.8 otherwise (gap 13.7); the K1
+//! arm's 25.0 vs 18.2 (gap 6.8); difference 6.9 (bar 15). Tick 1 picks
+//! candidate 0 on 40.6% / 52.3% of questions, and 9 of its 18 hits per
+//! seed are hop 1 = candidate 0: it reads position, not the question.
+//! A small conditional edge (~7 points, n = 36) is all that's left.
+//!
 //! PRE-REGISTERED C25d (2026-10-21, before running; written after C25c seed
 //! 0's dump: CHAIN's tick 1 picks candidate 0 on 52 / 128 questions, and 9
 //! of its 18 hop-1 hits are hop 1 = candidate 0): the first tick is blind,
