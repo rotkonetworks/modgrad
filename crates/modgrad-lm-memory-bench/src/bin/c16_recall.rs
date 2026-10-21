@@ -131,6 +131,14 @@
 //!   the two-seed mean, and ≥ the same arm's 360M two-seed mean + 3.
 //! - Reported too: COS (does the 3B's untrained geometry retrieve?).
 //! - Prediction: COS ≈ 10, best fused ≈ 63 (YES, narrowly).
+//! RESULT C18 (fused recall@1, seed 0 / 1 / mean): DUAL 55.7 / 58.3 / 57.0,
+//! TICK1 60.4 / 60.4 / 60.4, TICK4 56.8 / 57.3 / 57.1 (BM25 56.8; 360M
+//! means: TICK1 61.0, TICK4 59.9, DUAL 56.5). 3B ROWS HELP: NO (60.4, bar
+//! 61.8; −0.6 against the 360M). The 3B's untrained geometry does carry
+//! some retrieval signal (COS 7.8 / 20.8 against 1.0 / 4.7) and its TICK1 is
+//! steadier across seeds, but nothing reaches the bar. Fused recall@5 stays
+//! ≈ 80 for every learned arm on both readers. With one row per line and
+//! 2208 training questions, a bigger reader does not move recall.
 //! RESULT C18 (fused recall@1, seed 0 / seed 1 / mean; the 360M's mean
 //! from C16c/R3): DUAL 55.7 / 58.3 / 57.0 (360M 56.5); TICK1 60.4 / 60.4 /
 //! 60.4 (61.0); TICK4 56.8 / 57.3 / 57.1 (59.9). 3B ROWS HELP: NO (best
