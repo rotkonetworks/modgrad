@@ -53,10 +53,23 @@
 //!   CHAIN best K≥2 20.3 / 18.8 → 19.6 (K16), K2 18.8
 //! The bar needed 24.2 (K1 + 5) and 19.8 (BM25x2 + 5). CHAIN does use its
 //! ticks: tick 1 finds hop 1 (14 vs ~6 chance over ~16 lines), and hop 2
-//! jumps 4.3 → 18.8 at tick 2, the same on both seeds. That is a two-step
-//! lookup across ticks, but it lands where a one-tick read of hop 2
-//! already is, and plain BM25 (21.1) is above both. Hop 1 at 14% caps the
+//! jumps 4.3 → 18.8 at tick 2, the same on both seeds. That is consistent
+//! with a two-step lookup across ticks but doesn't show one (tick 2 may
+//! read hop 2 straight from the question; C25c tests it), and it lands
+//! where a one-tick read of hop 2 already is, and plain BM25 (21.1) is above both. Hop 1 at 14% caps the
 //! chain: the second step can only be as good as the first.
+//!
+//! PRE-REGISTERED C25c (2026-10-21, before running): does tick 2 use what
+//! tick 1 found? C25b's setup (C25_POOL=1), arms K1 and CHAIN, seeds 0 and
+//! 1, per test question pooled over seeds (256): h1 = CHAIN's tick-1 argmax
+//! is hop 1. CHAIN's gap = P(CHAIN hop2 ✓ at K2 | h1) − P(… | ¬h1); the
+//! control, K1's gap = P(K1 arm hop2 ✓ at K1 | h1) − P(… | ¬h1), the same
+//! split, catches questions that are just easy on both hops.
+//! - TICK 2 CHAINS if CHAIN's gap − K1's gap ≥ 15 points.
+//! - Also printed: the share of tick-1 argmaxes on the most common
+//!   candidate index (position bias; ~1/16 if tick 1 reads content).
+//! - Prediction: NO (gaps alike, ~10 each); tick 1's query comes from the
+//!   initial, question-free state, so its read is mostly position.
 
 use std::time::Instant;
 
@@ -265,6 +278,7 @@ fn main() {
         let ks = [1usize, 2, 4, 8, 16];
         let mut hits = vec![[0usize; 2]; ks.len()];
         let mut h1 = 0usize;
+        let mut perq = Vec::with_capacity(test.len());
         for &(e, qi) in &test {
             let q = &all[e].qs[qi];
             let c = cands(e, true);
@@ -274,7 +288,14 @@ fn main() {
                 hits[ki][0] += (o[0] == q.hop2) as usize;
                 hits[ki][1] += o.iter().take(5).any(|&i| i == q.hop2) as usize;
             }
-            h1 += (argsort(&cand_scores(&atts[0].data, &spans, cn))[0] == q.hop1) as usize;
+            let t1 = argsort(&cand_scores(&atts[0].data, &spans, cn))[0];
+            h1 += (t1 == q.hop1) as usize;
+            let top = |kk: usize| argsort(&cand_scores(&atts[kk - 1].data, &spans, cn))[0];
+            perq.push(serde_json::json!({"e": e, "q": qi, "tick1": t1, "hop1": q.hop1, "hop2": q.hop2, "k1": top(1), "k2": top(2)}));
+        }
+        if let Ok(dir) = std::env::var("C25_DUMP") {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(format!("{dir}/{arm}_seed{seed}.jsonl"), perq.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
         }
         for (ki, &kk) in ks.iter().enumerate() { println!("{arm:5} K{kk} hop2 @1 {:5.1} @5 {:5.1}", pc(hits[ki][0]), pc(hits[ki][1])); }
         println!("{arm:5} tick 1 hop1 @1 {:5.1}", pc(h1));
