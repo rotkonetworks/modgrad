@@ -109,6 +109,11 @@
 //! have to approach, and the teacher C19b would distil.
 //! - JUDGE BEATS BM25 if JUDGE or JUDGE+BM25 recall@1 ≥ BM25 + 5.
 //! - Prediction: JUDGE ≈ 70 @1, ≈ 85 @5 (YES).
+//! RESULT C19a: JUDGE 67.7 / 83.3, JUDGE+BM25 64.6 / 79.2 (BM25 56.8 /
+//! 74.0; ceiling 86.5). JUDGE BEATS BM25: YES (+10.9 @1), alone better than
+//! fused. Cost: 2754 s on GPU for 192 questions (14 s each, 20 passes of
+//! the 3B). Prediction right. Aside: the 3B layer-25 rows, untrained,
+//! retrieve a little (COS 7.8 / 20.8, the 360M's 1.0 / 4.7).
 
 use std::collections::HashMap;
 use std::time::Instant;
