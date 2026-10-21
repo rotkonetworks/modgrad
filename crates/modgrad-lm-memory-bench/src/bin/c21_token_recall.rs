@@ -196,6 +196,9 @@ fn main() {
         let (mut a1, mut a5, mut f1, mut f5) = (0usize, 0usize, 0usize, 0usize);
         // C22: also BM25 + MAXSIM + the arm.
         let (mut t1, mut t5) = (0usize, 0usize);
+        // C23 (C21_DUMP=dir): per test question, the top 5 lines of this arm
+        // alone, fused, and three-way, as JSON lines for the reader.
+        let mut dump = std::env::var("C21_DUMP").ok().map(|dir| std::io::BufWriter::new(std::fs::File::create(format!("{dir}/{name}.jsonl")).expect("dump")));
         for (e, qi, eps) in &test {
             let q = &all[*e].qs[*qi];
             let lines = pool(eps);
@@ -217,6 +220,11 @@ fn main() {
             let sc = |r: usize| 1.0 / (60.0 + r as f32) + 1.0 / (60.0 + rr[r] as f32) + 1.0 / (60.0 + mr[r] as f32);
             three.sort_by(|&a, &b| sc(b).total_cmp(&sc(a)));
             t1 += hit(&three, 1) as usize; t5 += hit(&three, 5) as usize;
+            if let Some(w) = dump.as_mut() {
+                use std::io::Write;
+                let texts = |o: &[usize]| o.iter().take(5).map(|&r| top[r].text.clone()).collect::<Vec<_>>();
+                writeln!(w, "{}", serde_json::json!({"question": q.text, "gold": all[*e].lines[q.gold].text, "alone": texts(&own), "fused": texts(&fused), "three": texts(&three)})).unwrap();
+            }
         }
         let n = test.len() as f32;
         println!("{name:7} alone recall@1 {:5.1} @5 {:5.1} | fused recall@1 {:5.1} @5 {:5.1} | +MAXSIM+BM25 recall@1 {:5.1} @5 {:5.1}", 100.0 * a1 as f32 / n, 100.0 * a5 as f32 / n, 100.0 * f1 as f32 / n, 100.0 * f5 as f32 / n, 100.0 * t1 as f32 / n, 100.0 * t5 as f32 / n);
