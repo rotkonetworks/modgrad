@@ -94,6 +94,15 @@
 //! seeds 0 and 1, judge both bars on the two-seed means.
 //! RESULT C17 (fused recall@1, seed 0 / seed 1 / mean): ATTN 57.3 / 53.6 /
 //! 55.5; TICK1 64.1 / 57.8 / 61.0; TICK2 61.5 / 55.2 / 58.4; TICK4L 54.7 /
+//! 53.1 / 53.9; TICK4X 60.9 / 61.5 / 61.2 (BM25 56.8). CTM CORE NEEDED: YES
+//! by the letter (+5.5 over ATTN on the mean, bar 5; seed 1 alone +4.2):
+//! marginal. TICKS CAN HELP: NO. Four ticks with 3× the steps reach one
+//! tick's level (and the most stable across seeds): extra ticks cost
+//! training, they don't buy recall. Weighting the latest tick (TICK4L) is
+//! the worst arm, so the tick average is not what hurts. Predictions: CORE
+//! NO (wrong, narrowly); TICKS NO (right).
+//! RESULT C17 (fused recall@1, seed 0 / seed 1 / mean): ATTN 57.3 / 53.6 /
+//! 55.5; TICK1 64.1 / 57.8 / 61.0; TICK2 61.5 / 55.2 / 58.4; TICK4L 54.7 /
 //! 53.1 / 53.9; TICK4X 60.9 / 61.5 / 61.2. CTM CORE NEEDED: YES (+5.5 on
 //! the mean, at the bar; both seeds favour TICK1 over ATTN). TICKS CAN
 //! HELP: NO (TICK4X +0.2). Favouring the latest tick hurts (TICK4L last);
