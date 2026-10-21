@@ -131,6 +131,13 @@
 //!   the two-seed mean, and ≥ the same arm's 360M two-seed mean + 3.
 //! - Reported too: COS (does the 3B's untrained geometry retrieve?).
 //! - Prediction: COS ≈ 10, best fused ≈ 63 (YES, narrowly).
+//! RESULT C18 (fused recall@1, seed 0 / seed 1 / mean; the 360M's mean
+//! from C16c/R3): DUAL 55.7 / 58.3 / 57.0 (360M 56.5); TICK1 60.4 / 60.4 /
+//! 60.4 (61.0); TICK4 56.8 / 57.3 / 57.1 (59.9). 3B ROWS HELP: NO (best
+//! 60.4 < 61.8, and below the 360M's TICK1). COS 7.8 / 20.8 (360M 1.0 /
+//! 4.7). Alone, the dual gains most (41.2 mean @1 vs the 360M's 25.8) but
+//! fused that is gone. Prediction wrong (63). The reader's rows are not
+//! what limits learned recall here; C19b uses the 360M's.
 //!
 //! PRE-REGISTERED C19a (2026-10-21, before running; C16_JUDGE=1
 //! C16_RERANK=20 C16_ARMS= ; GPU): R3's prompted 3B relevance judge over
