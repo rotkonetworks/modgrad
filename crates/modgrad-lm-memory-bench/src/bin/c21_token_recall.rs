@@ -44,6 +44,11 @@
 //! - THREE-WAY HELPS if TOK1+MAXSIM+BM25 ≥ TOK1+BM25 + 3.
 //! - TICKS HELP ON TOKENS if TOK4 (+BM25) ≥ TOK1 (+BM25) + 3.
 //! - Predictions: three-way ≈ 66 (YES); TOK4 ≈ TOK1 (NO, as C17).
+//! RESULT C22 (seed 0 / seed 1 / mean, recall@1): TOK1+MAXSIM+BM25 66.1 /
+//! 67.7 / 66.9 vs TOK1+BM25 62.0 / 64.1 / 63.1: THREE-WAY HELPS: YES
+//! (+3.9; the 3B judge, C19a, is at 67.7). TOK4+BM25 61.5 / 60.4 / 61.0,
+//! three-way 62.5 / 64.1 / 63.3: TICKS HELP ON TOKENS: NO (−2.1). Both
+//! predictions right.
 
 use std::time::Instant;
 
