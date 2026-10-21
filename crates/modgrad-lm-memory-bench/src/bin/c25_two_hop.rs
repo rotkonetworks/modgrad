@@ -34,6 +34,15 @@
 //!   recall@1 ≥ K1 + 5 and ≥ BM25x2 + 5.
 //! - Predictions: BM25 ≈ 15, BM25x2 ≈ 30, MAXSIM ≈ 15, K1 ≈ 25, REC ≈ 28,
 //!   CHAIN at K ≥ 2 ≈ 40 (YES, through CHAIN only).
+//!
+//! PRE-REGISTERED C25b (2026-10-21, before any C25 verdict, written when
+//! C25 seed 0's K1 and REC arms read 3.1 and 5.5 hop-2 recall@1 against
+//! BM25's 17.2 over ~48 lines): C25 with C25_POOL=1, the candidates only
+//! the question's own episode (~16 lines; both hops are one person's
+//! memories, which is how episodic recall is scoped). Same arms, seeds 0
+//! and 1, same bar (REC or CHAIN at some K ≥ 2 ≥ K1 + 5 and ≥ BM25x2 + 5).
+//! - Prediction: BM25 ≈ 35, K1 ≈ 25, CHAIN ≈ 35 (YES vs K1, NO vs BM25x2
+//!   if BM25x2 ≈ 35).
 
 use std::time::Instant;
 
@@ -49,7 +58,6 @@ use modgrad_lm_memory_bench::locomo::Bm25;
 use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 
 const LAYER: usize = 22;
-const POOL: usize = 3;
 
 struct Line { text: String, rows: Vec<f32>, n: usize }
 /// A question: its text and rows, the hop-1 and hop-2 lines (episode indices).
@@ -143,9 +151,11 @@ fn main() {
     println!("C25 two-hop recall, {name} block {LAYER}; {} episodes ({n_train} train, {n_dev} test); {} train / {} test questions; seed {seed}; read in {:.0}s",
         all.len(), all[..n_train].iter().map(|e| e.qs.len()).sum::<usize>(), all[n_train..].iter().map(|e| e.qs.len()).sum::<usize>(), t0.elapsed().as_secs_f32());
     // A question's candidates: its episode's lines first, then the next POOL − 1 episodes' (within its split).
+    // C25b: C25_POOL episodes per candidate set (3 in C25).
+    let pool_n = env("C25_POOL", 3) as usize;
     let cands = |e: usize, test: bool| -> Vec<&Line> {
         let (lo, n) = if test { (n_train, n_dev) } else { (0, n_train) };
-        (0..POOL).flat_map(|i| all[lo + (e - lo + i) % n].lines.iter()).collect()
+        (0..pool_n).flat_map(|i| all[lo + (e - lo + i) % n].lines.iter()).collect()
     };
     let test: Vec<(usize, usize)> = (n_train..all.len()).flat_map(|e| (0..all[e].qs.len()).map(move |q| (e, q))).collect();
     let n = test.len() as f32;
