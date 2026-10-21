@@ -43,6 +43,20 @@
 //! and 1, same bar (REC or CHAIN at some K ≥ 2 ≥ K1 + 5 and ≥ BM25x2 + 5).
 //! - Prediction: BM25 ≈ 35, K1 ≈ 25, CHAIN ≈ 35 (YES vs K1, NO vs BM25x2
 //!   if BM25x2 ≈ 35).
+//!
+//! RESULT C25b (2026-10-21; result_c25b_seed{0,1}.txt): TICKS PAY ON
+//! TWO-HOP, NO. Hop-2 recall@1, seeds 0 / 1 → mean:
+//!   BM25 21.1, BM25x2 14.8, MAXSIM 18.0 (seed-free)
+//!   K1 arm at K1   15.6 / 22.7 → 19.2 (more ticks only lose: K16 14.1 / 13.3)
+//!   REC best K≥2   12.5 / 14.8 → 13.7 (K2)
+//!   CHAIN K1        3.1 /  5.5 →  4.3; hop 1 at tick 1 14.1 / 14.1
+//!   CHAIN best K≥2 20.3 / 18.8 → 19.6 (K16), K2 18.8
+//! The bar needed 24.2 (K1 + 5) and 19.8 (BM25x2 + 5). CHAIN does use its
+//! ticks: tick 1 finds hop 1 (14 vs ~6 chance over ~16 lines), and hop 2
+//! jumps 4.3 → 18.8 at tick 2, the same on both seeds. That is a two-step
+//! lookup across ticks, but it lands where a one-tick read of hop 2
+//! already is, and plain BM25 (21.1) is above both. Hop 1 at 14% caps the
+//! chain: the second step can only be as good as the first.
 
 use std::time::Instant;
 
