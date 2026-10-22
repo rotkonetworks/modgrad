@@ -132,6 +132,29 @@
 //! - TICK 2 CHAINS (C25c's chain.py, its 15-point bar) on each.
 //! - Predictions: DATA HELPS yes; PAY no for C25f, yes for C25g at a
 //!   margin of ~5; DEPTH HELPS yes; CHAINS no / yes.
+//!
+//! PRE-REGISTERED C25h (2026-10-22, before running; written after reading
+//! why C25–C25d's CHAIN can't chain): (1) its tick 1 (the only hop-1
+//! target) had loss weight 1/(k(k+1)/2), ~3% on average over k = 4–16;
+//! (2) what the pointer finds at tick t never reaches tick t + 1, the input
+//! read being a separate attention (`Brain::chunk_ticks`); (3) 79 of the
+//! 128 test questions share a content word with the hop-2 line, a shortcut
+//! past hop 1. C25f's setup (C25_POOL=1, C25_QTICKS=2, C25_EXTRA, the small
+//! core), seeds 0 and 1, arms K1 and CHAIN, two runs:
+//!   W:  C25_TICK1W=0.5 (tick 1 gets half the loss, on hop 1)
+//!   WF: W plus C25_FEED=1 (`chunk_ticks_fed`: each tick's pointer read,
+//!       through the input read's wv / wo, is added to the next tick's input)
+//! Two-seed means, hop-2 recall@1; "no-shortcut" = the 49 test questions
+//! sharing no content word with their hop-2 line (`hard`).
+//! - TICK 1 SEES if W's CHAIN tick-1 hop 1 ≥ 24.
+//! - THE LOOP HELPS if WF's best CHAIN K ≥ 2 ≥ W's + 5.
+//! - TICKS PAY ON TWO-HOP (C25's bar) for WF: best CHAIN K ≥ 2 ≥ its K1
+//!   arm + 5 and ≥ BM25x2 + 5.
+//! - NO-SHORTCUT PAYS if WF's best CHAIN K ≥ 2 on the no-shortcut questions
+//!   ≥ its K1 arm's there + 10.
+//! - TICK 2 CHAINS (chain.py, 15 points) on WF.
+//! - Predictions: SEES yes (≈ 35), LOOP HELPS yes, PAY no (≈ +3),
+//!   NO-SHORTCUT yes, CHAINS yes.
 
 use std::time::Instant;
 
@@ -213,6 +236,18 @@ fn load(name: &str, dir: &str, cache: Option<&str>) -> Vec<Ep> {
         std::fs::write(f, bincode::serialize(&raw).unwrap()).expect("write cache");
     }
     all
+}
+
+/// True if `q` shares no content word (lowercase, > 2 letters, not a stop
+/// word) with `line`, the line's "On <day>, <place>." head excluded.
+fn hard(q: &str, line: &str) -> bool {
+    const STOP: &[&str] = &["the", "of", "to", "in", "on", "at", "my", "is", "was", "and", "for", "with", "what", "who", "where", "which",
+        "did", "does", "that", "this", "from", "about", "her", "his", "their", "your", "you", "when", "how", "had", "has", "have", "are", "were", "they", "she", "him", "them", "its", "our", "one"];
+    let words = |t: &str| -> std::collections::HashSet<String> {
+        t.to_lowercase().split(|ch: char| !(ch.is_alphabetic() || ch == '\'')).filter(|w| w.chars().count() > 2 && !STOP.contains(w)).map(String::from).collect()
+    };
+    let body = line.split_once(". ").map_or(line, |(_, b)| b);
+    words(q).is_disjoint(&words(body))
 }
 
 fn argsort(s: &[f32]) -> Vec<usize> { let mut i: Vec<usize> = (0..s.len()).collect(); i.sort_by(|a, b| s[*b].total_cmp(&s[*a])); i }
@@ -329,7 +364,13 @@ fn main() {
             }).collect();
             // Which ticks get the loss, with what weight.
             let wsum = (k * (k + 1) / 2) as f32;
-            let weights: Vec<(usize, f32)> = (0..k).map(|t| (t, (t + 1) as f32 / wsum)).collect();
+            // C25h: C25_TICK1W > 0 gives CHAIN's tick 1 (hop 1) that share of
+            // the loss, the later ticks the rest, rising ∝ t as before.
+            let w1 = std::env::var("C25_TICK1W").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+            let weights: Vec<(usize, f32)> = if arm == "CHAIN" && w1 > 0.0 {
+                let rest = (k * (k + 1) / 2 - 1) as f32;
+                (0..k).map(|t| (t, if t == 0 { w1 } else { (1.0 - w1) * (t + 1) as f32 / rest })).collect()
+            } else { (0..k).map(|t| (t, (t + 1) as f32 / wsum)).collect() };
             let mut seed_g = vec![0.0f32; a.len() + settle as usize];
             if settle { seed_g[a.len()] = 1.0; }
             for &(t, w) in &weights {
@@ -355,6 +396,9 @@ fn main() {
         let p = store.lift(&mut ea);
         let ks = [1usize, 2, 4, 8, 16];
         let mut hits = vec![[0usize; 2]; ks.len()];
+        // C25h: hop-2 @1 on the questions sharing no content word with the
+        // hop-2 line (no shortcut past hop 1).
+        let mut hard_hits = vec![0usize; ks.len()];
         let mut h1 = 0usize;
         let mut perq = Vec::with_capacity(test.len());
         for &(e, qi) in &test {
@@ -365,6 +409,7 @@ fn main() {
                 let o = argsort(&cand_scores(&atts[kk - 1].data, &spans, cn));
                 hits[ki][0] += (o[0] == q.hop2) as usize;
                 hits[ki][1] += o.iter().take(5).any(|&i| i == q.hop2) as usize;
+                if hard(&q.text, &c[q.hop2].text) { hard_hits[ki] += (o[0] == q.hop2) as usize; }
             }
             let t1 = argsort(&cand_scores(&atts[0].data, &spans, cn))[0];
             h1 += (t1 == q.hop1) as usize;
@@ -377,6 +422,8 @@ fn main() {
         }
         for (ki, &kk) in ks.iter().enumerate() { println!("{arm:5} K{kk} hop2 @1 {:5.1} @5 {:5.1}", pc(hits[ki][0]), pc(hits[ki][1])); }
         println!("{arm:5} tick 1 hop1 @1 {:5.1}", pc(h1));
+        let n_hard = test.iter().filter(|&&(e, qi)| hard(&all[e].qs[qi].text, &cands(e, true)[all[e].qs[qi].hop2].text)).count();
+        println!("{arm:5} no-shortcut ({n_hard} questions) hop2 @1: {}", ks.iter().zip(&hard_hits).map(|(kk, h)| format!("K{kk} {:.1}", 100.0 * *h as f32 / n_hard.max(1) as f32)).collect::<Vec<_>>().join("  "));
     }
 }
 
@@ -393,7 +440,9 @@ fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&
     let mut st = b.init(o, p, 1);
     // C25d: the state reads the question alone first.
     if qt > 0 { let xq = o.constant(Tensor::from_slice(&q.rows, q.n, d)); b.chunk_ticks(o, p, &mut st, &xq, 1, q.n, qt); }
-    let (atts, zs) = b.chunk_ticks(o, p, &mut st, &x, 1, c, k).into_iter().unzip();
+    // C25h: the pointer's read fed into the next tick (C25_FEED=1).
+    let feed = std::env::var("C25_FEED").map_or(false, |v| v == "1");
+    let (atts, zs) = b.chunk_ticks_fed(o, p, &mut st, &x, 1, c, k, feed).into_iter().unzip();
     (atts, zs, spans, c)
 }
 

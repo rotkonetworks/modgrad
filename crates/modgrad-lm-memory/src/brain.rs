@@ -339,6 +339,16 @@ impl<M: WorkingMemory> Brain<M> {
     /// `pointer`; writes no slots.
     pub fn chunk_ticks<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
                                batch: usize, c: usize, ticks: usize) -> Vec<(O::Val, O::Val)> {
+        self.chunk_ticks_fed(o, p, st, percept, batch, c, ticks, false)
+    }
+
+    /// [`Self::chunk_ticks`], and with `feed` the loop is closed: each tick's
+    /// pointer attention (mean over slots) reads the percept's values through
+    /// the input read's own `wv`/`wo`, and that read is added to the next
+    /// tick's input. Without it, what the pointer finds at tick t never
+    /// reaches tick t + 1 (the input read is a separate attention).
+    pub fn chunk_ticks_fed<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
+                                   batch: usize, c: usize, ticks: usize, feed: bool) -> Vec<(O::Val, O::Val)> {
         assert!(ticks >= 1);
         let (qw, qb, kw) = self.ptr.expect("chunk_ticks needs the pointer");
         let (nh, dh) = (self.cfg.heads, self.cfg.d_head);
@@ -351,6 +361,13 @@ impl<M: WorkingMemory> Brain<M> {
         let mut act = Sync { alpha: None, beta: None, r: o.exp_neg_clamp(&p[self.act_decay.0], 0.0, 15.0) };
         let mut wr = Sync { alpha: None, beta: None, r: o.exp_neg_clamp(&p[self.w_decay.0], 0.0, 15.0) };
         let mut out = Vec::with_capacity(ticks);
+        // [batch·heads, batch·M]: row (b, h) averages batch b's M slot rows.
+        let avg = feed.then(|| {
+            let mut a = vec![0.0f32; batch * nh * batch * m];
+            for b in 0..batch { for h in 0..nh { for j in 0..m { a[(b * nh + h) * batch * m + b * m + j] = 1.0 / m as f32; } } }
+            o.constant(Tensor::from_slice(&a, batch * nh, batch * m))
+        });
+        let mut fed: Option<O::Val> = None;
         for _ in 0..ticks {
             let s_a = sync_push(o, &mut act, &st.core.z, &self.act_l, &self.act_r);
             let s_a = o.layer_norm(&s_a, &p[self.q_ln_g.0], &p[self.q_ln_b.0], 1e-5);
@@ -362,13 +379,21 @@ impl<M: WorkingMemory> Brain<M> {
             let r = o.bmm(&att, &v, batch * nh, 1, c, dh, false);
             let r = o.reshape(&r, batch, nh * dh);
             let x = o.linear(&r, &p[self.wo.0], Some(&p[self.bo.0]));
+            let x = match fed.take() { Some(f) => o.add(&x, &f), None => x };
             self.ctm.tick(o, p, &mut st.core, &x, batch);
             let s_w = sync_push(o, &mut wr, &st.core.z, &self.w_l, &self.w_r);
             let s = self.write_sync(o, p, &s_w, batch);
             let pq = o.grouped_linear(&s, &p[qw.0], &p[qb.0], m, pp, dp);
             let pq = o.reshape(&pq, batch * m, dp);
             let sc = self.pointer_scores(o, p, &pq, &tok, kw, batch, c);
-            out.push((o.softmax_rows(&sc), st.core.z.clone()));
+            let att = o.softmax_rows(&sc);
+            if let Some(avg) = &avg {
+                let ph = o.bmm(avg, &att, 1, batch * nh, batch * m, c, false);
+                let r = o.bmm(&ph, &v, batch * nh, 1, c, dh, false);
+                let r = o.reshape(&r, batch, nh * dh);
+                fed = Some(o.linear(&r, &p[self.wo.0], Some(&p[self.bo.0])));
+            }
+            out.push((att, st.core.z.clone()));
         }
         out
     }
@@ -535,6 +560,36 @@ pub(crate) mod tests {
         assert!(diff(&reads[3].0, &att) < 1e-5, "last read {:?} vs chunk_out {:?}", reads[3].0.data, att.data);
         assert!(diff(&reads[0].0, &att) > 1e-4, "the first read should differ from the fourth");
         assert!(diff(&st2.core.z, &st.core.z) < 1e-5, "same state after the same ticks");
+    }
+
+    /// The closed loop: tick 1 is the open loop's (nothing fed yet), later
+    /// ticks differ, and with batch 2 each item is fed only its own read
+    /// (item 0 alone gives item 0's batched reads).
+    #[test]
+    fn chunk_ticks_fed_feeds_each_item_its_own_read() {
+        let mut rng = SimpleRng::new(23);
+        let mut store = ParamStore::new();
+        let b: Brain<NoMemory> = Brain::build(BrainConfig { persist: false, ..small_cfg_pointer(6) }, &(), &mut store, &mut rng);
+        liven(&mut store, 24);
+        let mut e = Eager;
+        let p = store.lift(&mut e);
+        let diff = |a: &[f32], c: &[f32]| a.iter().zip(c).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+        let x1 = e.constant(Tensor::from_slice(&percept(1, 5, 6, 3), 5, 6));
+        let mut st = b.init(&mut e, &p, 1);
+        let open = b.chunk_ticks(&mut e, &p, &mut st, &x1, 1, 5, 3);
+        let mut st = b.init(&mut e, &p, 1);
+        let fed = b.chunk_ticks_fed(&mut e, &p, &mut st, &x1, 1, 5, 3, true);
+        assert!(diff(&open[0].0.data, &fed[0].0.data) < 1e-6, "tick 1 has nothing fed");
+        assert!(diff(&open[2].0.data, &fed[2].0.data) > 1e-5, "tick 3 should see the fed read");
+        let x2 = e.constant(Tensor::from_slice(&percept(2, 5, 6, 3), 10, 6));
+        let mut st = b.init(&mut e, &p, 2);
+        let both = b.chunk_ticks_fed(&mut e, &p, &mut st, &x2, 2, 5, 3, true);
+        let m = both[2].0.data.len() / 2;
+        let first = &percept(2, 5, 6, 3)[..30];
+        let xa = e.constant(Tensor::from_slice(first, 5, 6));
+        let mut st = b.init(&mut e, &p, 1);
+        let alone = b.chunk_ticks_fed(&mut e, &p, &mut st, &xa, 1, 5, 3, true);
+        assert!(diff(&both[2].0.data[..m], &alone[2].0.data) < 1e-5, "item 0 got another item's read");
     }
 
     /// Pointer write at init: each slot is a convex blend of the chunk's
