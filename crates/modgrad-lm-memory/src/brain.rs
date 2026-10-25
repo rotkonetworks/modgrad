@@ -611,8 +611,9 @@ pub(crate) mod tests {
         let mut st = b.init(&mut e, &p, 1);
         let (same, _) = b.chunk_ticks_swap(&mut e, &p, &mut st, &x1, 1, 5, 3, true, Some(reads[0].clone()));
         assert!(diff(&own[1].0.data, &same[1].0.data) < 1e-6, "its own read swapped in");
+        let xo = e.constant(Tensor::from_slice(&percept(1, 5, 6, 7), 5, 6));
         let mut st = b.init(&mut e, &p, 1);
-        let (_, other) = b.chunk_ticks_swap(&mut e, &p, &mut st, &xa, 1, 5, 3, true, None);
+        let (_, other) = b.chunk_ticks_swap(&mut e, &p, &mut st, &xo, 1, 5, 3, true, None);
         let mut st = b.init(&mut e, &p, 1);
         let (swapped, _) = b.chunk_ticks_swap(&mut e, &p, &mut st, &x1, 1, 5, 3, true, Some(other[0].clone()));
         assert!(diff(&own[0].0.data, &swapped[0].0.data) < 1e-6, "tick 1 is before any swap");
