@@ -167,6 +167,18 @@
 //!   easy questions inflate): WF's CHAIN re-scored with tick 2 fed another
 //!   episode's tick-1 read (`Brain::chunk_ticks_swap`). THE LOOP CARRIES if
 //!   K2 hop-2 @1 own − swapped ≥ 5 (two-seed mean). Prediction: yes, ≈ 6.
+//!
+//! RESULT C25h (2026-10-25; benchmarks/c25_two_hop/result_c25h*): TICK 1
+//! SEES YES; LOOP HELPS NO; TICKS PAY NO; NO-SHORTCUT PAYS NO; TICK 2
+//! CHAINS NO; THE LOOP CARRIES NO.
+//! - W: CHAIN tick-1 hop 1 53.9 / 46.9 → 50.4 (C25f 12.9): half the loss
+//!   on tick 1 and it recalls hop 1. Best CHAIN K ≥ 2 28.1 / 30.5 → 29.3.
+//! - WF: tick-1 hop 1 58.6 / 53.1; best CHAIN K ≥ 2 29.7 / 32.0 → 30.9
+//!   (W + 1.6), K1 arm 34.4. No-shortcut: WF best 32.7 / 22.4 → 27.6 vs
+//!   K1 arm 33.7. chain.py: CHAIN gap 6.9 vs K1 gap −5.0 (11.9 < 15).
+//! - Shuffle: CHAIN K2 own 25.0 / 30.5, swapped 22.7 / 31.2: Δ 0.8. Tick 2
+//!   barely uses tick 1's read, though that read is on hop 1 over half the
+//!   time. The failure is the second step, not the first.
 
 use std::time::Instant;
 

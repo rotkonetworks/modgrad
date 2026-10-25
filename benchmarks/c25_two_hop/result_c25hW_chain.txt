@@ -1,0 +1,6 @@
+h1: 129 / 256
+CHAIN hop2@K2 | h1 22.5 | not h1 29.9 | gap -7.4
+K1    hop2@K1 | h1 34.1 | not h1 34.6 | gap -0.5
+seed 0: tick-1 argmax on its most common index 21.1% (index 0)
+seed 1: tick-1 argmax on its most common index 25.8% (index 0)
+TICK 2 CHAINS: NO (CHAIN gap - K1 gap = -6.9)
