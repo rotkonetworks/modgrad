@@ -289,6 +289,28 @@
 //! bm25 feed one line, uniform over its rows, at every tick; so the gate
 //! fails on the read's form, not on which questions it opens. Training on the noisier
 //! BM25 cue costs nothing at gold and gains nothing at bm25.
+//!
+//! PRE-REGISTERED C25k (2026-10-26, before running): can the brain's own
+//! recall be the cue, fed in the form that carries (one line, uniform over
+//! its rows, at every tick)? Two new evals from tick 2 on:
+//!   hard-own: tick 1's top line.
+//!   fused: the top line of BM25's ranking and tick 1's, reciprocal-rank
+//!     fused (k = 60); its hop-1 @1 printed as "fused cue".
+//! C25j jP's setup, seeds 0 and 1, three runs:
+//!   kP: jP retrained (gold-trained), with the new evals.
+//!   kO: C25_GOLD=own: trained on tick 1's top line from a one-tick pass
+//!       with the current weights.
+//!   kF: C25_GOLD=fused: trained on the fused cue's line.
+//! Two-seed means of hop-2 @1 at per-seed best K ≥ 2; K1 arm 34.4; jP own
+//! 31.6, bm25 40.6.
+//! - HARD OWN CARRIES if kP hard-own ≥ kP own + 5.
+//! - FUSION HELPS HOP 1 if kP's fused cue hop-1 @1 ≥ BM25's 71.9 + 3.
+//! - FUSED CARRIES if kP or kF fused ≥ jP bm25 + 3.
+//! - SELF-CUE TRAINING if kO hard-own ≥ kP hard-own + 3.
+//! - TICKS PAY (C25j's deployable bar) if, on some run, hard-own or fused ≥
+//!   K1 arm + 5 with rescue − break ≥ 6 in both seeds.
+//! - Predictions: HARD OWN yes (≈ 37, its cue right ~52%); FUSION no (≈ 74);
+//!   FUSED no; SELF-CUE no; TICKS PAY no.
 
 use std::time::Instant;
 
@@ -486,9 +508,20 @@ fn main() {
             let k = match arm { "K1" => 1, _ => 4 + rng.below(13) };
             let mut tape = Tape::new();
             let leaves = store.lift_tape(&mut tape);
+            // C25k: tick 1's own top line (C25_GOLD=own) or its fusion with
+            // BM25's ranking (C25_GOLD=fused), from a one-tick pass with the
+            // current weights.
+            let tick1 = |c: &[&Line]| {
+                let mut ea = Eager;
+                let p = store.lift(&mut ea);
+                let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, q, c, 1, d, Force::Own);
+                cand_scores(&atts[0].data, &spans, cn)
+            };
             let force = match gold_env.as_str() {
                 "1" => Force::Gold(q.hop1),
                 "bm25" => Force::Gold(Bm25::new(&texts(&c)).rank(&q.text)[0]),
+                "own" => Force::Gold(argsort(&tick1(&c))[0]),
+                "fused" => Force::Gold(fused_top(&Bm25::new(&texts(&c)).rank(&q.text), &tick1(&c))),
                 _ => Force::Own,
             };
             let (atts, zs, spans, cn, _) = ticks(&mut tape, &leaves, &b, q, &c, k, d, force);
@@ -559,6 +592,8 @@ fn main() {
         let mut own_hit: Vec<Vec<bool>> = Vec::with_capacity(test.len());
         // C25j: per question, tick 1's top line and its certainty.
         let mut t1s: Vec<(usize, f32)> = Vec::with_capacity(test.len());
+        // C25k: the fused cue's line (BM25's ranking and tick 1's, RRF).
+        let mut fus: Vec<usize> = Vec::with_capacity(test.len());
         for &(e, qi) in &test {
             let q = &all[e].qs[qi];
             let c = cands(e, true);
@@ -573,6 +608,7 @@ fn main() {
             let t1 = argsort(&cand_scores(&atts[0].data, &spans, cn))[0];
             h1 += (t1 == q.hop1) as usize;
             t1s.push((t1, certainty(&cand_scores(&atts[0].data, &spans, cn))));
+            fus.push(fused_top(&Bm25::new(&texts(&c)).rank(&q.text), &cand_scores(&atts[0].data, &spans, cn)));
             let top = |kk: usize| argsort(&cand_scores(&atts[kk - 1].data, &spans, cn))[0];
             perq.push(serde_json::json!({"e": e, "q": qi, "tick1": t1, "hop1": q.hop1, "hop2": q.hop2, "k1": top(1), "k2": top(2)}));
         }
@@ -593,7 +629,8 @@ fn main() {
             let mut cs: Vec<f32> = t1s.iter().map(|t| t.1).collect();
             cs.sort_by(|a, b| a.total_cmp(b));
             let thr = cs[cs.len() / 2];
-            for kind in ["swapped", "blank", "gold", "bm25", "oracle-gate", "cert-gate"] {
+            println!("{arm:5} fused cue hop1 @1 {:5.1}", pc(test.iter().zip(&fus).filter(|(t, f)| **f == all[t.0].qs[t.1].hop1).count()));
+            for kind in ["swapped", "blank", "gold", "bm25", "oracle-gate", "cert-gate", "hard-own", "fused"] {
                 let mut hv = Vec::with_capacity(nt);
                 for (i, &(e, qi)) in test.iter().enumerate() {
                     let q = &all[e].qs[qi];
@@ -612,6 +649,9 @@ fn main() {
                         "bm25" => Force::Gold(Bm25::new(&texts(&c)).rank(&q.text)[0]),
                         // C25j: its own read where tick 1 found hop 1, else blank.
                         "oracle-gate" => if t1s[i].0 == q.hop1 { Force::Own } else { Force::Blank },
+                        // C25k: tick 1's top line, fed as a line; the fused cue's line.
+                        "hard-own" => Force::Gold(t1s[i].0),
+                        "fused" => Force::Gold(fus[i]),
                         _ => if t1s[i].1 >= thr { Force::Own } else { Force::Blank },
                     };
                     let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, q, &c, 16, d, f);
@@ -673,6 +713,15 @@ fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&
     let (out, reads) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, feed, force);
     let (atts, zs) = out.into_iter().unzip();
     (atts, zs, spans, c, reads)
+}
+
+/// Reciprocal-rank fusion (k = 60) of BM25's ranking and tick 1's scores:
+/// the top line.
+fn fused_top(bm: &[usize], t1: &[f32]) -> usize {
+    let mut f = vec![0.0f32; t1.len()];
+    for (r, &i) in bm.iter().enumerate() { f[i] += 1.0 / (60.0 + r as f32); }
+    for (r, &i) in argsort(t1).iter().enumerate() { f[i] += 1.0 / (60.0 + r as f32); }
+    argsort(&f)[0]
 }
 
 /// 1 − the normalised entropy of a tick's candidate scores (the CTM paper's
