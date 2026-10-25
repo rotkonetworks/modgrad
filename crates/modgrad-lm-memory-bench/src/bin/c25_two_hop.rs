@@ -140,6 +140,16 @@
 //! 14.1. chain.py: CHAIN gap 9.0 vs K1 gap 23.2 (−14.1); position bias down
 //! to 17% / 14%. The one-tick reader takes 4× data; ticking still trails it.
 //!
+//! RESULT C25g (2026-10-25; benchmarks/c25_two_hop/result_c25g_*): DEPTH
+//! HELPS TICKS NO, TICKS PAY NO, TICK 2 CHAINS NO. K1 arm 30.5 / 39.8 →
+//! 35.2 (C25f 34.4). Best CHAIN K ≥ 2 26.6 (K4) / 39.1 (K4) → 32.9, still
+//! under the K1 arm (−3.9, −0.7); CHAIN − K1 −2.3 vs C25f's −3.9, +1.6 of
+//! the 5 needed. CHAIN tick-1 hop 1 16.4 / 18.0. chain.py: CHAIN gap 9.9 vs
+//! K1 gap 1.5 (+8.4 < 15). The paper-shaped core (512 neurons, 8-deep
+//! synapse, 16-tick window) is no better a two-hop ticker than the small
+//! one; my DEPTH prediction was wrong, as the paper's own memory tasks
+//! (depth 1) suggested.
+//!
 //! PRE-REGISTERED C25h (2026-10-22, before running; written after reading
 //! why C25–C25d's CHAIN can't chain): (1) its tick 1 (the only hop-1
 //! target) had loss weight 1/(k(k+1)/2), ~3% on average over k = 4–16;
