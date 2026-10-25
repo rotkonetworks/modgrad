@@ -179,6 +179,39 @@
 //! - Shuffle: CHAIN K2 own 25.0 / 30.5, swapped 22.7 / 31.2: Δ 0.8. Tick 2
 //!   barely uses tick 1's read, though that read is on hop 1 over half the
 //!   time. The failure is the second step, not the first.
+//!
+//! PRE-REGISTERED C25i (2026-10-25, before running): does tick 2 fail to use
+//! hop 1 because it can't (the mechanism), or because tick 1's read was
+//! wrong half the time in training (it learned to ignore a noisy channel)?
+//! C25h's shuffle was scored at K2 only, the tick with the least hop-2
+//! loss, so it is re-scored at every K with a blank-read control. C25h WF's
+//! setup (C25f's data and core, C25_FEED=1, C25_TICK1W=0.5) plus
+//! C25_LOSS=pick: tick 1 keeps half the loss on hop 1; the other half is
+//! split between the lowest-loss and the most certain of ticks 2..k, on hop
+//! 2 (the CTM paper's §3.5 loss, kept hybrid because tick-1 supervision is
+//! what moved tick-1 hop 1 from 12.9 to 50.4). Seeds 0 and 1, arms K1 and
+//! CHAIN, three runs:
+//!   iA: as above (CHAIN fed its own reads in training).
+//!   iG: iA plus C25_GOLD=1: CHAIN trained with the gold hop-1 line's read
+//!       (`Brain::read_with`, uniform over its rows) fed from tick 2 on.
+//!   iP: iG plus C25_FEEDPROJ=1 (`Brain::with_feed_proj`): the fed read gets
+//!       its own projection instead of sharing the input read's wo/bo.
+//! Every run is evaluated four ways from tick 2 on (`Force`): own reads,
+//! swapped (another episode's tick-1 read), blank, gold hop 1. Two-seed
+//! means of hop-2 @1 at each eval's best K ≥ 2. Rescue / break: against the
+//! K1 arm at K1, questions it misses that CHAIN gets, and the reverse.
+//! - PICK HELPS if iA own ≥ C25h WF's 30.9 + 5.
+//! - THE LOOP CARRIES if iA own − swapped ≥ 5 and own − blank ≥ 5.
+//! - CEILING if iG gold ≥ K1 arm + 10: tick 2 can use a right hop-1 read.
+//! - EXPOSURE PAYS if iG own ≥ iA own + 5.
+//! - OWN PROJECTION HELPS if iP gold ≥ iG gold + 5.
+//! - RESCUES, per run, own eval (and gold eval of iG): rescue − break ≥ 6.
+//! - Reading: CEILING no → the loop can't carry hop 1 even when right (the
+//!   mechanism; then the synthetic two-hop task with unlimited data
+//!   separates core from data). CEILING yes, iA LOOP no → it ignores a
+//!   noisy channel; fix tick 1, or train gold-then-own.
+//! - Predictions: PICK no; LOOP CARRIES no; CEILING yes (≈ 45); EXPOSURE
+//!   no; OWN PROJECTION yes; RESCUES no on own, yes on iG gold.
 
 use std::time::Instant;
 
@@ -323,7 +356,7 @@ fn main() {
     let pc = |x: usize| 100.0 * x as f32 / n;
     let texts = |c: &[&Line]| c.iter().map(|l| l.text.clone()).collect::<Vec<_>>();
     // Baselines.
-    let (mut b1, mut b5, mut x1, mut x5, mut m1s, mut m5s) = (0, 0, 0, 0, 0, 0);
+    let (mut b1, mut b5, mut x1, mut x5, mut m1s, mut m5s, mut bh1) = (0, 0, 0, 0, 0, 0, 0);
     let maxsim = |q: &Q, l: &Line| -> f32 {
         let nr = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
         (0..q.n).map(|a| { let qa = &q.rows[a * d..(a + 1) * d]; (0..l.n).map(|b| { let lb = &l.rows[b * d..(b + 1) * d]; qa.iter().zip(lb).map(|(x, y)| x * y).sum::<f32>() / (nr(qa) * nr(lb)) }).fold(f32::MIN, f32::max) }).sum::<f32>()
@@ -334,17 +367,20 @@ fn main() {
         let bm = Bm25::new(&texts(&c));
         let r1 = bm.rank(&q.text);
         b1 += (r1[0] == q.hop2) as usize; b5 += r1.iter().take(5).any(|&i| i == q.hop2) as usize;
+        bh1 += (r1[0] == q.hop1) as usize;
         let r2: Vec<usize> = bm.rank(&format!("{} {}", q.text, c[r1[0]].text)).into_iter().filter(|&i| i != r1[0]).collect();
         x1 += (r2[0] == q.hop2) as usize; x5 += r2.iter().take(5).any(|&i| i == q.hop2) as usize;
         let ms = argsort(&c.iter().map(|l| maxsim(q, l)).collect::<Vec<_>>());
         m1s += (ms[0] == q.hop2) as usize; m5s += ms.iter().take(5).any(|&i| i == q.hop2) as usize;
     }
     println!("BM25    hop2 @1 {:5.1} @5 {:5.1}", pc(b1), pc(b5));
+    println!("BM25    hop1 @1 {:5.1}", pc(bh1));
     println!("BM25x2  hop2 @1 {:5.1} @5 {:5.1}", pc(x1), pc(x5));
     println!("MAXSIM  hop2 @1 {:5.1} @5 {:5.1}", pc(m1s), pc(m5s));
 
     let core: Vec<usize> = std::env::var("C25_CORE").unwrap_or_else(|_| "64,256,4,8,1".into()).split(',').map(|x| x.trim().parse().unwrap()).collect();
     assert_eq!(core.len(), 5, "C25_CORE = d_in,d,m_s,nlm_hidden,syn_depth");
+    let mut k1_hit: Vec<bool> = Vec::new();
     let arms_s = std::env::var("C25_ARMS").unwrap_or_else(|_| "K1,REC,CHAIN".into());
     for arm in arms_s.split(',').map(|x| x.trim()) {
         let mut rng = SimpleRng::new(0xC25 + seed);
@@ -356,6 +392,10 @@ fn main() {
             core: CtmCoreConfig { d_in: core[0], d: core[1], m_s: core[2], nlm_hidden: core[3], n_sync: 8, out_dims: 1, syn_depth: core[4] },
         };
         let b = Brain::<CmmMemory>::build(cfg, &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store, &mut rng);
+        // C25i: the fed read through its own projection (C25_FEEDPROJ=1).
+        let b = if std::env::var("C25_FEEDPROJ").map_or(false, |v| v == "1") { b.with_feed_proj(&mut store, &mut rng) } else { b };
+        // C25i: CHAIN trained with the gold hop-1 line's read fed from tick 2 on (C25_GOLD=1).
+        let gold_train = arm == "CHAIN" && std::env::var("C25_GOLD").map_or(false, |v| v == "1");
         let n_p = store.data.len();
         let (mut am1, mut am2) = (vec![0.0f32; n_p], vec![0.0f32; n_p]);
         let mut rng = SimpleRng::new(0xC25_00 + seed);
@@ -368,7 +408,7 @@ fn main() {
             let k = match arm { "K1" => 1, _ => 4 + rng.below(13) };
             let mut tape = Tape::new();
             let leaves = store.lift_tape(&mut tape);
-            let (atts, zs, spans, cn, _) = ticks(&mut tape, &leaves, &b, q, &c, k, d, None);
+            let (atts, zs, spans, cn, _) = ticks(&mut tape, &leaves, &b, q, &c, k, d, if gold_train { Force::Gold(q.hop1) } else { Force::Own });
             let all_att = tape.vcat(&atts);
             let n_att = tape.vals[all_att.0].data.len();
             let flat = tape.reshape(all_att, 1, n_att);
@@ -391,7 +431,20 @@ fn main() {
             // C25h: C25_TICK1W > 0 gives CHAIN's tick 1 (hop 1) that share of
             // the loss, the later ticks the rest, rising ∝ t as before.
             let w1 = std::env::var("C25_TICK1W").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-            let weights: Vec<(usize, f32)> = if arm == "CHAIN" && w1 > 0.0 {
+            // C25i: C25_LOSS=pick keeps tick 1's share on hop 1 and splits the
+            // rest between the lowest-loss and the most certain of ticks 2..k
+            // (the CTM paper's loss, §3.5), on hop 2.
+            let pick = std::env::var("C25_LOSS").map_or(false, |v| v == "pick");
+            let weights: Vec<(usize, f32)> = if arm == "CHAIN" && w1 > 0.0 && pick && k > 1 {
+                let cert = |sc: &[f32]| {
+                    let z: f32 = sc.iter().sum::<f32>().max(1e-12);
+                    let h: f32 = sc.iter().map(|&x| { let p = (x / z).max(1e-12); -p * p.ln() }).sum();
+                    1.0 - h / (sc.len() as f32).ln()
+                };
+                let ta = (1..k).min_by(|&a, &b| per[a].1.total_cmp(&per[b].1)).unwrap();
+                let tb = (1..k).max_by(|&a, &b| cert(&per[a].0).total_cmp(&cert(&per[b].0))).unwrap();
+                vec![(0, w1), (ta, (1.0 - w1) / 2.0), (tb, (1.0 - w1) / 2.0)]
+            } else if arm == "CHAIN" && w1 > 0.0 {
                 let rest = (k * (k + 1) / 2 - 1) as f32;
                 (0..k).map(|t| (t, if t == 0 { w1 } else { (1.0 - w1) * (t + 1) as f32 / rest })).collect()
             } else { (0..k).map(|t| (t, (t + 1) as f32 / wsum)).collect() };
@@ -425,10 +478,12 @@ fn main() {
         let mut hard_hits = vec![0usize; ks.len()];
         let mut h1 = 0usize;
         let mut perq = Vec::with_capacity(test.len());
+        let mut own_hit: Vec<Vec<bool>> = Vec::with_capacity(test.len());
         for &(e, qi) in &test {
             let q = &all[e].qs[qi];
             let c = cands(e, true);
-            let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, q, &c, 16, d, None);
+            let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, q, &c, 16, d, Force::Own);
+            own_hit.push((0..ks.len()).map(|ki| argsort(&cand_scores(&atts[ks[ki] - 1].data, &spans, cn))[0] == q.hop2).collect::<Vec<_>>());
             for (ki, &kk) in ks.iter().enumerate() {
                 let o = argsort(&cand_scores(&atts[kk - 1].data, &spans, cn));
                 hits[ki][0] += (o[0] == q.hop2) as usize;
@@ -444,23 +499,50 @@ fn main() {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(format!("{dir}/{arm}_seed{seed}.jsonl"), perq.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
         }
-        // C25h shuffle test (C25_FEED=1): tick 2 fed another episode's
-        // tick-1 read (a test question 8 on, the next episode's) in place of
-        // its own; K2 hop-2 @1 own minus swapped is what the loop carries.
+        // C25h/C25i interventions on the fed read (C25_FEED=1), from tick 2
+        // on: another episode's tick-1 read (a test question 8 on, the next
+        // episode's), a blank read, the gold hop-1 line's read. Hop-2 @1 at
+        // every K, against the own-read run above.
+        let best = |hit: &[Vec<bool>]| (1..ks.len()).max_by_key(|&ki| hit.iter().filter(|h| h[ki]).count()).unwrap();
+        let mut runs: Vec<(&str, Vec<Vec<bool>>)> = vec![("own", own_hit.clone())];
         if std::env::var("C25_FEED").map_or(false, |v| v == "1") {
-            let n = test.len();
-            let mut sw = 0usize;
-            for (i, &(e, qi)) in test.iter().enumerate() {
-                let mut j = (i + 8) % n;
-                while test[j].0 == e { j = (j + 1) % n; }
-                let (de, dq) = test[j];
-                let (_, _, _, _, dr) = ticks(&mut ea, &p, &b, &all[de].qs[dq], &cands(de, true), 2, d, None);
-                let q = &all[e].qs[qi];
-                let c = cands(e, true);
-                let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, q, &c, 2, d, Some(dr[0].clone()));
-                sw += (argsort(&cand_scores(&atts[1].data, &spans, cn))[0] == q.hop2) as usize;
+            let nt = test.len();
+            for kind in ["swapped", "blank", "gold"] {
+                let mut hv = Vec::with_capacity(nt);
+                for (i, &(e, qi)) in test.iter().enumerate() {
+                    let q = &all[e].qs[qi];
+                    let c = cands(e, true);
+                    let f = match kind {
+                        "swapped" => {
+                            let mut j = (i + 8) % nt;
+                            while test[j].0 == e { j = (j + 1) % nt; }
+                            let (de, dq) = test[j];
+                            let (_, _, _, _, dr) = ticks(&mut ea, &p, &b, &all[de].qs[dq], &cands(de, true), 2, d, Force::Own);
+                            Force::Read(dr[0].clone())
+                        }
+                        "blank" => Force::Blank,
+                        _ => Force::Gold(q.hop1),
+                    };
+                    let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, q, &c, 16, d, f);
+                    hv.push((0..ks.len()).map(|ki| argsort(&cand_scores(&atts[ks[ki] - 1].data, &spans, cn))[0] == q.hop2).collect());
+                }
+                runs.push((kind, hv));
             }
-            println!("{arm:5} shuffle K2 hop2 @1: own {:5.1} swapped {:5.1}", pc(hits[1][0]), pc(sw));
+        }
+        for (kind, hv) in &runs {
+            println!("{arm:5} fed {kind:7} hop2 @1: {}", ks.iter().enumerate().map(|(ki, kk)| format!("K{kk} {:.1}", pc(hv.iter().filter(|h| h[ki]).count()))).collect::<Vec<_>>().join("  "));
+        }
+        // C25i: rescue / break against the one-tick reader (the K1 arm at K1,
+        // run first): at this arm's best K ≥ 2 (own read), questions the
+        // reader misses that this gets, and the reverse.
+        if arm == "K1" { k1_hit = own_hit.iter().map(|h| h[0]).collect(); }
+        else if !k1_hit.is_empty() {
+            for (kind, hv) in &runs {
+                let bk = best(hv);
+                let rescue = hv.iter().zip(&k1_hit).filter(|(h, r)| h[bk] && !**r).count();
+                let brk = hv.iter().zip(&k1_hit).filter(|(h, r)| !h[bk] && **r).count();
+                println!("{arm:5} fed {kind:7} at K{}: rescue {rescue} break {brk} net {}", ks[bk], rescue as i64 - brk as i64);
+            }
         }
         for (ki, &kk) in ks.iter().enumerate() { println!("{arm:5} K{kk} hop2 @1 {:5.1} @5 {:5.1}", pc(hits[ki][0]), pc(hits[ki][1])); }
         println!("{arm:5} tick 1 hop1 @1 {:5.1}", pc(h1));
@@ -469,12 +551,15 @@ fn main() {
     }
 }
 
+/// What the closed loop feeds from tick 2 on.
+enum Force<V> { Own, Read(V), Blank, Gold(usize) }
+
 /// K ticks over the percept [question rows; candidate rows] in one loop
 /// (`Brain::chunk_ticks`, the sync carried): each tick's pointer attention, the
 /// candidates' row spans in the percept, and the percept's row count.
-/// With C25_FEED=1, `swap1` replaces the read fed to tick 2 (the shuffle
-/// test); the last value is each tick's own fed read.
-fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&Line], k: usize, d: usize, swap1: Option<O::Val>)
+/// With C25_FEED=1, `force` replaces the read fed from tick 2 on; the last
+/// value is each tick's own read.
+fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&Line], k: usize, d: usize, force: Force<O::Val>)
                  -> (Vec<O::Val>, Vec<O::Val>, Vec<(usize, usize)>, usize, Vec<O::Val>) {
     let qt: usize = std::env::var("C25_QTICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut rows = q.rows.clone();
@@ -487,7 +572,14 @@ fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&
     if qt > 0 { let xq = o.constant(Tensor::from_slice(&q.rows, q.n, d)); b.chunk_ticks(o, p, &mut st, &xq, 1, q.n, qt); }
     // C25h: the pointer's read fed into the next tick (C25_FEED=1).
     let feed = std::env::var("C25_FEED").map_or(false, |v| v == "1");
-    let (out, reads) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, feed, swap1);
+    let force = match force {
+        Force::Own => None,
+        Force::Read(r) => Some(r),
+        Force::Blank => Some(o.constant(Tensor::zeros(1, b.cfg.heads * b.cfg.d_head))),
+        // The gold line's rows, uniformly.
+        Force::Gold(i) => { let (lo, hi) = spans[i]; let w: Vec<f32> = (0..c).map(|j| if j >= lo && j < hi { 1.0 / (hi - lo) as f32 } else { 0.0 }).collect(); Some(b.read_with(o, p, &x, 1, c, &w)) }
+    };
+    let (out, reads) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, feed, force);
     let (atts, zs) = out.into_iter().unzip();
     (atts, zs, spans, c, reads)
 }

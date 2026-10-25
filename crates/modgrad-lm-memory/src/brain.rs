@@ -134,6 +134,9 @@ pub struct Brain<M: WorkingMemory> {
     ptr: Option<(P, P, P)>,
     /// Keep score bias (`ptr_keep`), `[1 × M]`.
     keep_b: Option<P>,
+    /// Own projection of the fed read (`with_feed_proj`), `[d_in × heads·d_head]`
+    /// and `[1 × d_in]`; without it the fed read shares the input read's `wo`/`bo`.
+    feed_proj: Option<(P, P)>,
 }
 
 /// The state carried from chunk to chunk: the block's state and, with
@@ -190,7 +193,32 @@ impl<M: WorkingMemory> Brain<M> {
         let keep_b = (cfg.ptr_keep && cfg.pointer && cfg.persist).then(|| store.add("brain.write.keep.b", 1, m, Init::Zeros, rng));
         let ctm = Ctm::<M>::build(cfg.core.clone(), mem_cfg, store, rng);
         Brain { cfg, ctm, kv_ln_g, kv_ln_b, wk, wv, wq, bq, wo, bo, q_ln_g, q_ln_b, act_decay, act_l, act_r,
-            w_decay, w_l, w_r, w_ln_g, w_ln_b, rd_w, rd_b, out_w, out_b, gate, ptr, keep_b }
+            w_decay, w_l, w_r, w_ln_g, w_ln_b, rd_w, rd_b, out_w, out_b, gate, ptr, keep_b, feed_proj: None }
+    }
+
+    /// Give the closed loop's fed read its own projection (registered under
+    /// `brain.att.feed.*`), so the core can tell what it read from what the
+    /// pointer found.
+    pub fn with_feed_proj(mut self, store: &mut ParamStore, rng: &mut SimpleRng) -> Self {
+        let (hd, di) = (self.cfg.heads * self.cfg.d_head, self.cfg.core.d_in);
+        self.feed_proj = Some((store.add("brain.att.feed.w", di, hd, Init::Normal(1.0 / (hd as f32).sqrt()), rng),
+                               store.add("brain.att.feed.b", 1, di, Init::Zeros, rng)));
+        self
+    }
+
+    /// The percept read through the input read's values with a fixed
+    /// attention `w` (`batch·c`, each item's row shared by every head):
+    /// `[batch, heads·d_head]`, the shape of [`Self::chunk_ticks_swap`]'s reads.
+    pub fn read_with<O: Ops>(&self, o: &mut O, p: &[O::Val], percept: &O::Val, batch: usize, c: usize, w: &[f32]) -> O::Val {
+        assert_eq!(w.len(), batch * c);
+        let (nh, dh) = (self.cfg.heads, self.cfg.d_head);
+        let tok = o.layer_norm(percept, &p[self.kv_ln_g.0], &p[self.kv_ln_b.0], 1e-5);
+        let v = o.linear(&tok, &p[self.wv.0], None);
+        let v = o.permute4(&v, [batch, c, nh, dh], [0, 2, 1, 3]);
+        let att: Vec<f32> = (0..batch).flat_map(|b| (0..nh).flat_map(move |_| w[b * c..(b + 1) * c].iter().copied())).collect();
+        let att = o.constant(Tensor::from_slice(&att, batch * nh, c));
+        let r = o.bmm(&att, &v, batch * nh, 1, c, dh, false);
+        o.reshape(&r, batch, nh * dh)
     }
 
     /// Fresh state for `batch` documents.
@@ -352,15 +380,17 @@ impl<M: WorkingMemory> Brain<M> {
         self.chunk_ticks_swap(o, p, st, percept, batch, c, ticks, feed, None).0
     }
 
-    /// [`Self::chunk_ticks_fed`] with an intervention for causal tests: with
-    /// `feed` and `swap1`, tick 2 is fed `swap1` (`[batch, d_in]`, e.g.
-    /// another percept's tick-1 read) in place of tick 1's own read; later
-    /// ticks are fed their own. Also returns each tick's own fed read.
+    /// [`Self::chunk_ticks_fed`] with an intervention for causal tests and
+    /// teacher forcing: with `feed` and `force` (a read `[batch, heads·d_head]`:
+    /// another percept's read, a blank, or [`Self::read_with`] on the right
+    /// rows), every tick from 2 on is fed `force` in place of the previous
+    /// tick's own read. Also returns each tick's own read (before projection).
     pub fn chunk_ticks_swap<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
-                                    batch: usize, c: usize, ticks: usize, feed: bool, mut swap1: Option<O::Val>)
+                                    batch: usize, c: usize, ticks: usize, feed: bool, force: Option<O::Val>)
                                     -> (Vec<(O::Val, O::Val)>, Vec<O::Val>) {
         assert!(ticks >= 1);
-        assert!(swap1.is_none() || feed, "swap1 needs feed");
+        assert!(force.is_none() || feed, "force needs feed");
+        let (fw, fb) = self.feed_proj.unwrap_or((self.wo, self.bo));
         let mut reads = Vec::new();
         let (qw, qb, kw) = self.ptr.expect("chunk_ticks needs the pointer");
         let (nh, dh) = (self.cfg.heads, self.cfg.d_head);
@@ -403,9 +433,9 @@ impl<M: WorkingMemory> Brain<M> {
                 let ph = o.bmm(avg, &att, 1, batch * nh, batch * m, c, false);
                 let r = o.bmm(&ph, &v, batch * nh, 1, c, dh, false);
                 let r = o.reshape(&r, batch, nh * dh);
-                let f = o.linear(&r, &p[self.wo.0], Some(&p[self.bo.0]));
-                reads.push(f.clone());
-                fed = Some(swap1.take().unwrap_or(f));
+                let rf = force.clone().unwrap_or_else(|| r.clone());
+                reads.push(r);
+                fed = Some(o.linear(&rf, &p[fw.0], Some(&p[fb.0])));
             }
             out.push((att, st.core.z.clone()));
         }
@@ -618,6 +648,33 @@ pub(crate) mod tests {
         let (swapped, _) = b.chunk_ticks_swap(&mut e, &p, &mut st, &x1, 1, 5, 3, true, Some(other[0].clone()));
         assert!(diff(&own[0].0.data, &swapped[0].0.data) < 1e-6, "tick 1 is before any swap");
         assert!(diff(&own[1].0.data, &swapped[1].0.data) > 1e-5, "tick 2 should see the swapped read");
+        // read_with on the pointer's own tick-1 attention (mean over slots)
+        // is tick 1's read.
+        let wmean: Vec<f32> = (0..5).map(|j| (0..own[0].0.data.len() / 5).map(|h| own[0].0.data[h * 5 + j]).sum::<f32>() / (own[0].0.data.len() / 5) as f32).collect();
+        let rw = b.read_with(&mut e, &p, &x1, 1, 5, &wmean);
+        assert!(diff(&rw.data, &reads[0].data) < 1e-5, "read_with vs the loop's read");
+    }
+
+    /// The fed read's own projection: tick 1 unchanged, later ticks differ.
+    #[test]
+    fn feed_proj_changes_only_fed_ticks() {
+        let cfg = || BrainConfig { persist: false, ..small_cfg_pointer(6) };
+        let mut store = ParamStore::new();
+        let b: Brain<NoMemory> = Brain::build(cfg(), &(), &mut store, &mut SimpleRng::new(29));
+        let mut s2 = ParamStore::new();
+        let bf = Brain::<NoMemory>::build(cfg(), &(), &mut s2, &mut SimpleRng::new(29)).with_feed_proj(&mut s2, &mut SimpleRng::new(30));
+        liven(&mut store, 24);
+        liven(&mut s2, 24);
+        let mut e = Eager;
+        let (p, p2) = (store.lift(&mut e), s2.lift(&mut e));
+        let diff = |a: &[f32], c: &[f32]| a.iter().zip(c).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+        let x1 = e.constant(Tensor::from_slice(&percept(1, 5, 6, 3), 5, 6));
+        let mut st = b.init(&mut e, &p, 1);
+        let a = b.chunk_ticks_fed(&mut e, &p, &mut st, &x1, 1, 5, 3, true);
+        let mut st = bf.init(&mut e, &p2, 1);
+        let f = bf.chunk_ticks_fed(&mut e, &p2, &mut st, &x1, 1, 5, 3, true);
+        assert!(diff(&a[0].0.data, &f[0].0.data) < 1e-6, "tick 1 has nothing fed");
+        assert!(diff(&a[1].0.data, &f[1].0.data) > 1e-5, "tick 2 is fed through the new projection");
     }
 
     /// Pointer write at init: each slot is a convex blend of the chunk's
