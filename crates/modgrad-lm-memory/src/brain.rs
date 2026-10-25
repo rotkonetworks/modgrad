@@ -349,7 +349,19 @@ impl<M: WorkingMemory> Brain<M> {
     /// reaches tick t + 1 (the input read is a separate attention).
     pub fn chunk_ticks_fed<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
                                    batch: usize, c: usize, ticks: usize, feed: bool) -> Vec<(O::Val, O::Val)> {
+        self.chunk_ticks_swap(o, p, st, percept, batch, c, ticks, feed, None).0
+    }
+
+    /// [`Self::chunk_ticks_fed`] with an intervention for causal tests: with
+    /// `feed` and `swap1`, tick 2 is fed `swap1` (`[batch, d_in]`, e.g.
+    /// another percept's tick-1 read) in place of tick 1's own read; later
+    /// ticks are fed their own. Also returns each tick's own fed read.
+    pub fn chunk_ticks_swap<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
+                                    batch: usize, c: usize, ticks: usize, feed: bool, mut swap1: Option<O::Val>)
+                                    -> (Vec<(O::Val, O::Val)>, Vec<O::Val>) {
         assert!(ticks >= 1);
+        assert!(swap1.is_none() || feed, "swap1 needs feed");
+        let mut reads = Vec::new();
         let (qw, qb, kw) = self.ptr.expect("chunk_ticks needs the pointer");
         let (nh, dh) = (self.cfg.heads, self.cfg.d_head);
         let (m, pp, dp) = (self.cfg.slots, self.cfg.pairs_per_slot, self.cfg.ptr_dim.max(1));
@@ -391,11 +403,13 @@ impl<M: WorkingMemory> Brain<M> {
                 let ph = o.bmm(avg, &att, 1, batch * nh, batch * m, c, false);
                 let r = o.bmm(&ph, &v, batch * nh, 1, c, dh, false);
                 let r = o.reshape(&r, batch, nh * dh);
-                fed = Some(o.linear(&r, &p[self.wo.0], Some(&p[self.bo.0])));
+                let f = o.linear(&r, &p[self.wo.0], Some(&p[self.bo.0]));
+                reads.push(f.clone());
+                fed = Some(swap1.take().unwrap_or(f));
             }
             out.push((att, st.core.z.clone()));
         }
-        out
+        (out, reads)
     }
 
     /// Move a state off its backend (`f = to_tensor`) and back
@@ -590,6 +604,19 @@ pub(crate) mod tests {
         let mut st = b.init(&mut e, &p, 1);
         let alone = b.chunk_ticks_fed(&mut e, &p, &mut st, &xa, 1, 5, 3, true);
         assert!(diff(&both[2].0.data[..m], &alone[2].0.data) < 1e-5, "item 0 got another item's read");
+        // Swapping in another percept's tick-1 read changes tick 2, and
+        // swapping in its own read changes nothing.
+        let mut st = b.init(&mut e, &p, 1);
+        let (own, reads) = b.chunk_ticks_swap(&mut e, &p, &mut st, &x1, 1, 5, 3, true, None);
+        let mut st = b.init(&mut e, &p, 1);
+        let (same, _) = b.chunk_ticks_swap(&mut e, &p, &mut st, &x1, 1, 5, 3, true, Some(reads[0].clone()));
+        assert!(diff(&own[1].0.data, &same[1].0.data) < 1e-6, "its own read swapped in");
+        let mut st = b.init(&mut e, &p, 1);
+        let (_, other) = b.chunk_ticks_swap(&mut e, &p, &mut st, &xa, 1, 5, 3, true, None);
+        let mut st = b.init(&mut e, &p, 1);
+        let (swapped, _) = b.chunk_ticks_swap(&mut e, &p, &mut st, &x1, 1, 5, 3, true, Some(other[0].clone()));
+        assert!(diff(&own[0].0.data, &swapped[0].0.data) < 1e-6, "tick 1 is before any swap");
+        assert!(diff(&own[1].0.data, &swapped[1].0.data) > 1e-5, "tick 2 should see the swapped read");
     }
 
     /// Pointer write at init: each slot is a convex blend of the chunk's

@@ -155,6 +155,11 @@
 //! - TICK 2 CHAINS (chain.py, 15 points) on WF.
 //! - Predictions: SEES yes (≈ 35), LOOP HELPS yes, PAY no (≈ +3),
 //!   NO-SHORTCUT yes, CHAINS yes.
+//! - Added 2026-10-25, before running (the shuffle test of FlashMap,
+//!   arXiv:2610.24365 §6.2; chain.py's hit/miss gap is a correlation that
+//!   easy questions inflate): WF's CHAIN re-scored with tick 2 fed another
+//!   episode's tick-1 read (`Brain::chunk_ticks_swap`). THE LOOP CARRIES if
+//!   K2 hop-2 @1 own − swapped ≥ 5 (two-seed mean). Prediction: yes, ≈ 6.
 
 use std::time::Instant;
 
@@ -344,7 +349,7 @@ fn main() {
             let k = match arm { "K1" => 1, _ => 4 + rng.below(13) };
             let mut tape = Tape::new();
             let leaves = store.lift_tape(&mut tape);
-            let (atts, zs, spans, cn) = ticks(&mut tape, &leaves, &b, q, &c, k, d);
+            let (atts, zs, spans, cn, _) = ticks(&mut tape, &leaves, &b, q, &c, k, d, None);
             let all_att = tape.vcat(&atts);
             let n_att = tape.vals[all_att.0].data.len();
             let flat = tape.reshape(all_att, 1, n_att);
@@ -404,7 +409,7 @@ fn main() {
         for &(e, qi) in &test {
             let q = &all[e].qs[qi];
             let c = cands(e, true);
-            let (atts, _, spans, cn) = ticks(&mut ea, &p, &b, q, &c, 16, d);
+            let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, q, &c, 16, d, None);
             for (ki, &kk) in ks.iter().enumerate() {
                 let o = argsort(&cand_scores(&atts[kk - 1].data, &spans, cn));
                 hits[ki][0] += (o[0] == q.hop2) as usize;
@@ -420,6 +425,24 @@ fn main() {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(format!("{dir}/{arm}_seed{seed}.jsonl"), perq.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
         }
+        // C25h shuffle test (C25_FEED=1): tick 2 fed another episode's
+        // tick-1 read (a test question 8 on, the next episode's) in place of
+        // its own; K2 hop-2 @1 own minus swapped is what the loop carries.
+        if std::env::var("C25_FEED").map_or(false, |v| v == "1") {
+            let n = test.len();
+            let mut sw = 0usize;
+            for (i, &(e, qi)) in test.iter().enumerate() {
+                let mut j = (i + 8) % n;
+                while test[j].0 == e { j = (j + 1) % n; }
+                let (de, dq) = test[j];
+                let (_, _, _, _, dr) = ticks(&mut ea, &p, &b, &all[de].qs[dq], &cands(de, true), 2, d, None);
+                let q = &all[e].qs[qi];
+                let c = cands(e, true);
+                let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, q, &c, 2, d, Some(dr[0].clone()));
+                sw += (argsort(&cand_scores(&atts[1].data, &spans, cn))[0] == q.hop2) as usize;
+            }
+            println!("{arm:5} shuffle K2 hop2 @1: own {:5.1} swapped {:5.1}", pc(hits[1][0]), pc(sw));
+        }
         for (ki, &kk) in ks.iter().enumerate() { println!("{arm:5} K{kk} hop2 @1 {:5.1} @5 {:5.1}", pc(hits[ki][0]), pc(hits[ki][1])); }
         println!("{arm:5} tick 1 hop1 @1 {:5.1}", pc(h1));
         let n_hard = test.iter().filter(|&&(e, qi)| hard(&all[e].qs[qi].text, &cands(e, true)[all[e].qs[qi].hop2].text)).count();
@@ -430,7 +453,10 @@ fn main() {
 /// K ticks over the percept [question rows; candidate rows] in one loop
 /// (`Brain::chunk_ticks`, the sync carried): each tick's pointer attention, the
 /// candidates' row spans in the percept, and the percept's row count.
-fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&Line], k: usize, d: usize) -> (Vec<O::Val>, Vec<O::Val>, Vec<(usize, usize)>, usize) {
+/// With C25_FEED=1, `swap1` replaces the read fed to tick 2 (the shuffle
+/// test); the last value is each tick's own fed read.
+fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&Line], k: usize, d: usize, swap1: Option<O::Val>)
+                 -> (Vec<O::Val>, Vec<O::Val>, Vec<(usize, usize)>, usize, Vec<O::Val>) {
     let qt: usize = std::env::var("C25_QTICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut rows = q.rows.clone();
     let mut spans = Vec::new();
@@ -442,8 +468,9 @@ fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&
     if qt > 0 { let xq = o.constant(Tensor::from_slice(&q.rows, q.n, d)); b.chunk_ticks(o, p, &mut st, &xq, 1, q.n, qt); }
     // C25h: the pointer's read fed into the next tick (C25_FEED=1).
     let feed = std::env::var("C25_FEED").map_or(false, |v| v == "1");
-    let (atts, zs) = b.chunk_ticks_fed(o, p, &mut st, &x, 1, c, k, feed).into_iter().unzip();
-    (atts, zs, spans, c)
+    let (out, reads) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, feed, swap1);
+    let (atts, zs) = out.into_iter().unzip();
+    (atts, zs, spans, c, reads)
 }
 
 /// The candidates' scores from one tick's attention `[M × c]`: each line's
