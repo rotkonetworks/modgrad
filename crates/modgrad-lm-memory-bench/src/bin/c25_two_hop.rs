@@ -247,6 +247,30 @@
 //! blank (35.2): a wrong read misleads (iP: blank 27.0, the other way).
 //! The bottleneck is tick 1's hop-1 cue (~50%, below BM25's 71.9), not the
 //! carry.
+//!
+//! PRE-REGISTERED C25j (2026-10-25, before running): with a better cue,
+//! does the carry pay? C25i showed a loop trained on right hop-1 reads uses
+//! a right read (iP gold 45.7) but is misled by its own ~50% reads (31.6),
+//! and BM25 finds hop 1 at 71.9. C25i iP's setup (C25_GOLD=1 C25_FEEDPROJ=1),
+//! seeds 0 and 1, plus three more evals from tick 2 on:
+//!   bm25: BM25's top line's read (the question as query) as the cue.
+//!   oracle-gate: its own read where tick 1's top line is hop 1, else blank
+//!     (the ceiling for any gate).
+//!   cert-gate: its own read where tick 1's certainty (the paper's 1 − H/ln n
+//!     over the candidates) is at least the test questions' median, else
+//!     blank (label-free).
+//! Two runs: jP (iP retrained, with the new evals) and jB (iP with
+//! C25_GOLD=bm25: trained on BM25's top line's read, right ~72%, not gold).
+//! Two-seed means of hop-2 @1 at per-seed best K ≥ 2; K1 arm 34.4.
+//! - THE CUE CARRIES if jP bm25 ≥ K1 arm + 5.
+//! - TRAINED ON THE CUE if jB bm25 ≥ jP bm25 + 3.
+//! - GATE CEILING if jP oracle-gate ≥ K1 arm + 5.
+//! - CERT GATE if jP cert-gate ≥ max(jP own, jP blank) + 3.
+//! - TICKS PAY (deployable) if, on jP or jB, bm25 or cert-gate ≥ K1 arm + 5
+//!   with rescue − break ≥ 6 in both seeds.
+//! - Predictions: CUE ≈ 37 (no, linear between own 31.6 at ~52% and gold
+//!   45.7); TRAINED ON THE CUE yes; GATE CEILING yes (≈ 40); CERT GATE no;
+//!   TICKS PAY no.
 
 use std::time::Instant;
 
@@ -429,8 +453,9 @@ fn main() {
         let b = Brain::<CmmMemory>::build(cfg, &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store, &mut rng);
         // C25i: the fed read through its own projection (C25_FEEDPROJ=1).
         let b = if std::env::var("C25_FEEDPROJ").map_or(false, |v| v == "1") { b.with_feed_proj(&mut store, &mut rng) } else { b };
-        // C25i: CHAIN trained with the gold hop-1 line's read fed from tick 2 on (C25_GOLD=1).
-        let gold_train = arm == "CHAIN" && std::env::var("C25_GOLD").map_or(false, |v| v == "1");
+        // C25i: CHAIN trained with the gold hop-1 line's read fed from tick 2 on (C25_GOLD=1);
+        // C25j: or BM25's top line's (C25_GOLD=bm25).
+        let gold_env = if arm == "CHAIN" { std::env::var("C25_GOLD").unwrap_or_default() } else { String::new() };
         let n_p = store.data.len();
         let (mut am1, mut am2) = (vec![0.0f32; n_p], vec![0.0f32; n_p]);
         let mut rng = SimpleRng::new(0xC25_00 + seed);
@@ -443,7 +468,12 @@ fn main() {
             let k = match arm { "K1" => 1, _ => 4 + rng.below(13) };
             let mut tape = Tape::new();
             let leaves = store.lift_tape(&mut tape);
-            let (atts, zs, spans, cn, _) = ticks(&mut tape, &leaves, &b, q, &c, k, d, if gold_train { Force::Gold(q.hop1) } else { Force::Own });
+            let force = match gold_env.as_str() {
+                "1" => Force::Gold(q.hop1),
+                "bm25" => Force::Gold(Bm25::new(&texts(&c)).rank(&q.text)[0]),
+                _ => Force::Own,
+            };
+            let (atts, zs, spans, cn, _) = ticks(&mut tape, &leaves, &b, q, &c, k, d, force);
             let all_att = tape.vcat(&atts);
             let n_att = tape.vals[all_att.0].data.len();
             let flat = tape.reshape(all_att, 1, n_att);
@@ -471,13 +501,8 @@ fn main() {
             // (the CTM paper's loss, §3.5), on hop 2.
             let pick = std::env::var("C25_LOSS").map_or(false, |v| v == "pick");
             let weights: Vec<(usize, f32)> = if arm == "CHAIN" && w1 > 0.0 && pick && k > 1 {
-                let cert = |sc: &[f32]| {
-                    let z: f32 = sc.iter().sum::<f32>().max(1e-12);
-                    let h: f32 = sc.iter().map(|&x| { let p = (x / z).max(1e-12); -p * p.ln() }).sum();
-                    1.0 - h / (sc.len() as f32).ln()
-                };
                 let ta = (1..k).min_by(|&a, &b| per[a].1.total_cmp(&per[b].1)).unwrap();
-                let tb = (1..k).max_by(|&a, &b| cert(&per[a].0).total_cmp(&cert(&per[b].0))).unwrap();
+                let tb = (1..k).max_by(|&a, &b| certainty(&per[a].0).total_cmp(&certainty(&per[b].0))).unwrap();
                 vec![(0, w1), (ta, (1.0 - w1) / 2.0), (tb, (1.0 - w1) / 2.0)]
             } else if arm == "CHAIN" && w1 > 0.0 {
                 let rest = (k * (k + 1) / 2 - 1) as f32;
@@ -514,6 +539,8 @@ fn main() {
         let mut h1 = 0usize;
         let mut perq = Vec::with_capacity(test.len());
         let mut own_hit: Vec<Vec<bool>> = Vec::with_capacity(test.len());
+        // C25j: per question, tick 1's top line and its certainty.
+        let mut t1s: Vec<(usize, f32)> = Vec::with_capacity(test.len());
         for &(e, qi) in &test {
             let q = &all[e].qs[qi];
             let c = cands(e, true);
@@ -527,6 +554,7 @@ fn main() {
             }
             let t1 = argsort(&cand_scores(&atts[0].data, &spans, cn))[0];
             h1 += (t1 == q.hop1) as usize;
+            t1s.push((t1, certainty(&cand_scores(&atts[0].data, &spans, cn))));
             let top = |kk: usize| argsort(&cand_scores(&atts[kk - 1].data, &spans, cn))[0];
             perq.push(serde_json::json!({"e": e, "q": qi, "tick1": t1, "hop1": q.hop1, "hop2": q.hop2, "k1": top(1), "k2": top(2)}));
         }
@@ -542,7 +570,12 @@ fn main() {
         let mut runs: Vec<(&str, Vec<Vec<bool>>)> = vec![("own", own_hit.clone())];
         if std::env::var("C25_FEED").map_or(false, |v| v == "1") {
             let nt = test.len();
-            for kind in ["swapped", "blank", "gold"] {
+            // C25j: the certainty gate's threshold, the median tick-1
+            // certainty over the test questions (no labels).
+            let mut cs: Vec<f32> = t1s.iter().map(|t| t.1).collect();
+            cs.sort_by(|a, b| a.total_cmp(b));
+            let thr = cs[cs.len() / 2];
+            for kind in ["swapped", "blank", "gold", "bm25", "oracle-gate", "cert-gate"] {
                 let mut hv = Vec::with_capacity(nt);
                 for (i, &(e, qi)) in test.iter().enumerate() {
                     let q = &all[e].qs[qi];
@@ -556,7 +589,12 @@ fn main() {
                             Force::Read(dr[0].clone())
                         }
                         "blank" => Force::Blank,
-                        _ => Force::Gold(q.hop1),
+                        "gold" => Force::Gold(q.hop1),
+                        // C25j: BM25's top line as the hop-1 cue.
+                        "bm25" => Force::Gold(Bm25::new(&texts(&c)).rank(&q.text)[0]),
+                        // C25j: its own read where tick 1 found hop 1, else blank.
+                        "oracle-gate" => if t1s[i].0 == q.hop1 { Force::Own } else { Force::Blank },
+                        _ => if t1s[i].1 >= thr { Force::Own } else { Force::Blank },
                     };
                     let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, q, &c, 16, d, f);
                     hv.push((0..ks.len()).map(|ki| argsort(&cand_scores(&atts[ks[ki] - 1].data, &spans, cn))[0] == q.hop2).collect());
@@ -565,7 +603,7 @@ fn main() {
             }
         }
         for (kind, hv) in &runs {
-            println!("{arm:5} fed {kind:7} hop2 @1: {}", ks.iter().enumerate().map(|(ki, kk)| format!("K{kk} {:.1}", pc(hv.iter().filter(|h| h[ki]).count()))).collect::<Vec<_>>().join("  "));
+            println!("{arm:5} fed {kind:11} hop2 @1: {}", ks.iter().enumerate().map(|(ki, kk)| format!("K{kk} {:.1}", pc(hv.iter().filter(|h| h[ki]).count()))).collect::<Vec<_>>().join("  "));
         }
         // C25i: rescue / break against the one-tick reader (the K1 arm at K1,
         // run first): at this arm's best K ≥ 2 (own read), questions the
@@ -576,7 +614,7 @@ fn main() {
                 let bk = best(hv);
                 let rescue = hv.iter().zip(&k1_hit).filter(|(h, r)| h[bk] && !**r).count();
                 let brk = hv.iter().zip(&k1_hit).filter(|(h, r)| !h[bk] && **r).count();
-                println!("{arm:5} fed {kind:7} at K{}: rescue {rescue} break {brk} net {}", ks[bk], rescue as i64 - brk as i64);
+                println!("{arm:5} fed {kind:11} at K{}: rescue {rescue} break {brk} net {}", ks[bk], rescue as i64 - brk as i64);
             }
         }
         for (ki, &kk) in ks.iter().enumerate() { println!("{arm:5} K{kk} hop2 @1 {:5.1} @5 {:5.1}", pc(hits[ki][0]), pc(hits[ki][1])); }
@@ -617,6 +655,14 @@ fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, cand: &[&
     let (out, reads) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, feed, force);
     let (atts, zs) = out.into_iter().unzip();
     (atts, zs, spans, c, reads)
+}
+
+/// 1 − the normalised entropy of a tick's candidate scores (the CTM paper's
+/// certainty).
+fn certainty(sc: &[f32]) -> f32 {
+    let z: f32 = sc.iter().sum::<f32>().max(1e-12);
+    let h: f32 = sc.iter().map(|&x| { let p = (x / z).max(1e-12); -p * p.ln() }).sum();
+    1.0 - h / (sc.len() as f32).ln()
 }
 
 /// The candidates' scores from one tick's attention `[M × c]`: each line's
