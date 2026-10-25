@@ -271,6 +271,24 @@
 //! - Predictions: CUE ≈ 37 (no, linear between own 31.6 at ~52% and gold
 //!   45.7); TRAINED ON THE CUE yes; GATE CEILING yes (≈ 40); CERT GATE no;
 //!   TICKS PAY no.
+//!
+//! RESULT C25j (2026-10-26; benchmarks/c25_two_hop/result_c25j{P,B}_*):
+//! THE CUE CARRIES YES, TRAINED ON THE CUE NO, GATE CEILING NO, CERT GATE
+//! NO, TICKS PAY NO (the mean passes, rescue − break doesn't in seed 1).
+//! jP reproduces iP to the digit. Per-seed best K ≥ 2, seeds 0 / 1 → mean;
+//! K1 arm 34.4.
+//!   jP bm25 43.8 / 37.5 → 40.6 (+6.3); gold 45.7; own 31.6; blank 27.0;
+//!      oracle-gate 29.7 / 29.7 → 29.7; cert-gate 31.2 / 29.7 → 30.5.
+//!   jB bm25 43.8 / 38.3 → 41.0 (+0.4 over jP); gold 43.0 / 41.4 → 42.2;
+//!      own 30.5 / 32.8 → 31.6; oracle-gate 31.2 / 34.4 → 32.8.
+//!   Rescue − break, bm25: jP +14 / +2, jB +14 / +3.
+//! Reading: a 72%-right cue fed as a line (uniform over its rows) carries:
+//! two ticks beat the one-tick reader by 6. Its own read does not, even
+//! where tick 1's top line is hop 1 (oracle-gate below own): the fed own
+//! read is each tick's soft attention, changing tick to tick, where gold and
+//! bm25 feed one line, uniform over its rows, at every tick; so the gate
+//! fails on the read's form, not on which questions it opens. Training on the noisier
+//! BM25 cue costs nothing at gold and gains nothing at bm25.
 
 use std::time::Instant;
 
