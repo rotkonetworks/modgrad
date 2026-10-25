@@ -133,6 +133,13 @@
 //! - Predictions: DATA HELPS yes; PAY no for C25f, yes for C25g at a
 //!   margin of ~5; DEPTH HELPS yes; CHAINS no / yes.
 //!
+//! RESULT C25f (2026-10-25; benchmarks/c25_two_hop/result_c25f_*): DATA
+//! HELPS YES, TICKS PAY NO, TICK 2 CHAINS NO. K1 arm 32.8 / 35.9 → 34.4
+//! (C25d 25.0, +9.4). Best CHAIN K ≥ 2 26.6 (K16) / 34.4 (K16) → 30.5,
+//! below the K1 arm in both seeds (−6.2, −1.5). CHAIN tick-1 hop 1 11.7 /
+//! 14.1. chain.py: CHAIN gap 9.0 vs K1 gap 23.2 (−14.1); position bias down
+//! to 17% / 14%. The one-tick reader takes 4× data; ticking still trails it.
+//!
 //! PRE-REGISTERED C25h (2026-10-22, before running; written after reading
 //! why C25–C25d's CHAIN can't chain): (1) its tick 1 (the only hop-1
 //! target) had loss weight 1/(k(k+1)/2), ~3% on average over k = 4–16;
