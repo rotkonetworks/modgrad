@@ -222,6 +222,31 @@
 //!   noisy channel; fix tick 1, or train gold-then-own.
 //! - Predictions: PICK no; LOOP CARRIES no; CEILING yes (≈ 45); EXPOSURE
 //!   no; OWN PROJECTION yes; RESCUES no on own, yes on iG gold.
+//!
+//! RESULT C25i (2026-10-25; benchmarks/c25_two_hop/result_c25i{A,G,P}_*):
+//! PICK HELPS NO, THE LOOP CARRIES NO, CEILING NO (by 1.0), EXPOSURE PAYS
+//! NO, OWN PROJECTION HELPS NO, RESCUES yes on gold evals only. Per-seed
+//! best K ≥ 2, seeds 0 / 1 → mean; K1 arm 32.8 / 35.9 → 34.4.
+//!   iA own 35.2 / 26.6 → 30.9; swapped 29.7 / 28.9 → 29.3; blank 32.8 /
+//!      28.1 → 30.5; gold 32.0 / 28.9 → 30.5. Trained on its own reads, it
+//!      ignores the channel: even the right line doesn't help.
+//!   iG own 30.5 / 32.8 → 31.6; blank 34.4 / 35.9 → 35.2; gold 45.3 /
+//!      41.4 → 43.4 (K1 arm + 9.0, bar 10).
+//!   iP own 30.5 / 32.8 → 31.6; gold 49.2 / 42.2 → 45.7 (+2.3 over iG;
+//!      K1 arm + 11.3, past the CEILING bar, which was set on iG).
+//!   Rescue − break: own iA +3 / −12, iG −3 / −4, iP −3 / −4; gold iG +16 /
+//!   +7, iP +21 / +8. CHAIN tick-1 hop 1: iA 57.8 / 45.3, iG 46.1 / 54.7,
+//!   iP 51.6 / 51.6. BM25 hop 1 @1 71.9.
+//! Reading: by the letter, CEILING no → the synthetic two-hop task. Override
+//! (stated as one): that task was to diagnose a mechanism failure, and the
+//! carry works in all 4 gold runs, each beating its seed's K1 arm by 5.5 to
+//! 16.4, gold − blank +8.2 on iG, gold rescues 29–37 of the questions the
+//! one-tick reader misses against 16–24 breaks. Trained on its own
+//! half-right reads, the loop learns to ignore them. Trained on gold, it
+//! trusts the read, and on iG its own ~50% reads (31.6) do worse than a
+//! blank (35.2): a wrong read misleads (iP: blank 27.0, the other way).
+//! The bottleneck is tick 1's hop-1 cue (~50%, below BM25's 71.9), not the
+//! carry.
 
 use std::time::Instant;
 
