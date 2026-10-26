@@ -345,6 +345,14 @@
 //! - Below 60: the reader can't do hop 1 from these rows; the cue is
 //!   external (BM25) into the gold-trained loop.
 //! - Prediction: ≈ 58.
+//!
+//! RESULT C25l (2026-10-26; benchmarks/c25_two_hop/result_c25l_*):
+//! DEDICATED READER NO. H1 hop 1 @1 52.3 / 50.0 → 51.2, CHAIN's tick 1
+//! level (~52); train loss 0.87 / 1.09 at step 20000, so it fits the
+//! training questions and stops at ~51 on new ones. Sharing with hop 2
+//! costs tick 1 nothing; ~51% is the dense reader's hop 1 on this data,
+//! below BM25's 71.9. The cue is external: BM25's line, fixed, into the
+//! gold-trained loop (C25j jP, 40.6 vs the one-tick reader's 34.4).
 
 use std::time::Instant;
 

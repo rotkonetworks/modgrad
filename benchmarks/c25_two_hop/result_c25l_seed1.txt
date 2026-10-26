@@ -1,0 +1,33 @@
+C25 two-hop recall, HuggingFaceTB/SmolLM2-360M block 22; 512 episodes (496 train, 16 test); 3968 train / 128 test questions; seed 1; read in 4s
+BM25    hop2 @1  21.1 @5  73.4
+BM25    hop1 @1  71.9
+BM25x2  hop2 @1  14.8 @5  58.6
+MAXSIM  hop2 @1  18.0 @5  68.0
+H1 step 1000: loss 2.575
+H1 step 2000: loss 2.412
+H1 step 3000: loss 2.247
+H1 step 4000: loss 2.118
+H1 step 5000: loss 2.018
+H1 step 6000: loss 1.925
+H1 step 7000: loss 1.754
+H1 step 8000: loss 1.706
+H1 step 9000: loss 1.643
+H1 step 10000: loss 1.595
+H1 step 11000: loss 1.581
+H1 step 12000: loss 1.398
+H1 step 13000: loss 1.338
+H1 step 14000: loss 1.296
+H1 step 15000: loss 1.257
+H1 step 16000: loss 1.192
+H1 step 17000: loss 1.117
+H1 step 18000: loss 1.110
+H1 step 19000: loss 1.074
+H1 step 20000: loss 1.085
+H1    fed own         hop2 @1: K1 11.7  K2 10.9  K4 6.2  K8 5.5  K16 6.2
+H1    K1 hop2 @1  11.7 @5  50.8
+H1    K2 hop2 @1  10.9 @5  44.5
+H1    K4 hop2 @1   6.2 @5  32.8
+H1    K8 hop2 @1   5.5 @5  30.5
+H1    K16 hop2 @1   6.2 @5  26.6
+H1    tick 1 hop1 @1  50.0
+H1    no-shortcut (49 questions) hop2 @1: K1 8.2  K2 8.2  K4 4.1  K8 4.1  K16 2.0
