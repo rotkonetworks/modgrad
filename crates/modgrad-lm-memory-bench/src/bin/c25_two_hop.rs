@@ -652,7 +652,11 @@ fn main() {
             t1s.push((t1, certainty(&cand_scores(&atts[0].data, &spans, cn))));
             fus.push(fused_top(&Bm25::new(&texts(&c)).rank(&q.text), &cand_scores(&atts[0].data, &spans, cn)));
             let top = |kk: usize| argsort(&cand_scores(&atts[kk - 1].data, &spans, cn))[0];
-            perq.push(serde_json::json!({"e": e, "q": qi, "tick1": t1, "hop1": q.hop1, "hop2": q.hop2, "k1": top(1), "k2": top(2)}));
+            // C26: the top 5 lines' text at K1 and K4, BM25's, the gold pair.
+            let top5 = |kk: usize| argsort(&cand_scores(&atts[kk - 1].data, &spans, cn)).iter().take(5).map(|&i| c[i].text.clone()).collect::<Vec<_>>();
+            let bm5: Vec<String> = Bm25::new(&texts(&c)).rank(&q.text).iter().take(5).map(|&i| c[i].text.clone()).collect();
+            perq.push(serde_json::json!({"e": e, "q": qi, "tick1": t1, "hop1": q.hop1, "hop2": q.hop2, "k1": top(1), "k2": top(2),
+                "question": q.text, "top5_k1": top5(1), "top5_k4": top5(4), "bm25": bm5, "gold": [c[q.hop1].text, c[q.hop2].text]}));
         }
         if let Ok(dir) = std::env::var("C25_DUMP") {
             std::fs::create_dir_all(&dir).unwrap();
@@ -672,6 +676,7 @@ fn main() {
             cs.sort_by(|a, b| a.total_cmp(b));
             let thr = cs[cs.len() / 2];
             println!("{arm:5} fused cue hop1 @1 {:5.1}", pc(test.iter().zip(&fus).filter(|(t, f)| **f == all[t.0].qs[t.1].hop1).count()));
+            let mut fed5 = Vec::new();
             for kind in ["swapped", "blank", "gold", "bm25", "oracle-gate", "cert-gate", "hard-own", "fused"] {
                 let mut hv = Vec::with_capacity(nt);
                 for (i, &(e, qi)) in test.iter().enumerate() {
@@ -697,9 +702,14 @@ fn main() {
                         _ => if t1s[i].1 >= thr { Force::Own } else { Force::Blank },
                     };
                     let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, q, &c, 16, d, f);
+                    // C26: the fed run's top 5 at K4.
+                    if kind == "bm25" { fed5.push(serde_json::json!({"question": q.text, "top5_k4": argsort(&cand_scores(&atts[3].data, &spans, cn)).iter().take(5).map(|&i| c[i].text.clone()).collect::<Vec<_>>()})); }
                     hv.push((0..ks.len()).map(|ki| argsort(&cand_scores(&atts[ks[ki] - 1].data, &spans, cn))[0] == q.hop2).collect());
                 }
                 runs.push((kind, hv));
+            }
+            if let Ok(dir) = std::env::var("C25_DUMP") {
+                std::fs::write(format!("{dir}/{arm}_bm25_seed{seed}.jsonl"), fed5.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
             }
         }
         for (kind, hv) in &runs {
