@@ -1,0 +1,88 @@
+C25 two-hop recall, HuggingFaceTB/SmolLM2-360M block 22; 512 episodes (496 train, 16 test); 3968 train / 128 test questions; seed 1; read in 1s
+BM25    hop2 @1  21.1 @5  73.4
+BM25    hop1 @1  71.9
+BM25x2  hop2 @1  14.8 @5  58.6
+MAXSIM  hop2 @1  18.0 @5  68.0
+K1 step 1000: loss 2.618
+K1 step 2000: loss 2.612
+K1 step 3000: loss 2.560
+K1 step 4000: loss 2.490
+K1 step 5000: loss 2.404
+K1 step 6000: loss 2.266
+K1 step 7000: loss 2.204
+K1 step 8000: loss 2.138
+K1 step 9000: loss 2.104
+K1 step 10000: loss 2.065
+K1 step 11000: loss 1.951
+K1 step 12000: loss 1.870
+K1 step 13000: loss 1.852
+K1 step 14000: loss 1.731
+K1 step 15000: loss 1.793
+K1 step 16000: loss 1.610
+K1 step 17000: loss 1.549
+K1 step 18000: loss 1.560
+K1 step 19000: loss 1.478
+K1 step 20000: loss 1.349
+K1    fused cue hop1 @1  20.3
+K1    fed own         hop2 @1: K1 35.9  K2 37.5  K4 28.1  K8 21.9  K16 14.1
+K1    fed swapped     hop2 @1: K1 35.9  K2 37.5  K4 26.6  K8 20.3  K16 14.1
+K1    fed blank       hop2 @1: K1 35.9  K2 35.9  K4 29.7  K8 21.1  K16 13.3
+K1    fed gold        hop2 @1: K1 35.9  K2 36.7  K4 28.9  K8 21.1  K16 14.8
+K1    fed bm25        hop2 @1: K1 35.9  K2 37.5  K4 28.1  K8 21.9  K16 15.6
+K1    fed oracle-gate hop2 @1: K1 35.9  K2 35.9  K4 29.7  K8 20.3  K16 13.3
+K1    fed cert-gate   hop2 @1: K1 35.9  K2 37.5  K4 28.9  K8 22.7  K16 13.3
+K1    fed hard-own    hop2 @1: K1 35.9  K2 35.9  K4 27.3  K8 22.7  K16 14.1
+K1    fed fused       hop2 @1: K1 35.9  K2 36.7  K4 27.3  K8 22.7  K16 15.6
+K1    K1 hop2 @1  35.9 @5  82.8
+K1    K2 hop2 @1  37.5 @5  78.9
+K1    K4 hop2 @1  28.1 @5  75.8
+K1    K8 hop2 @1  21.9 @5  66.4
+K1    K16 hop2 @1  14.1 @5  58.6
+K1    tick 1 hop1 @1   7.8
+K1    no-shortcut (49 questions) hop2 @1: K1 30.6  K2 28.6  K4 22.4  K8 14.3  K16 10.2
+CHAIN step 1000: loss 2.559
+CHAIN step 2000: loss 2.374
+CHAIN step 3000: loss 2.230
+CHAIN step 4000: loss 2.052
+CHAIN step 5000: loss 1.968
+CHAIN step 6000: loss 1.882
+CHAIN step 7000: loss 1.798
+CHAIN step 8000: loss 1.774
+CHAIN step 9000: loss 1.654
+CHAIN step 10000: loss 1.585
+CHAIN step 11000: loss 1.492
+CHAIN step 12000: loss 1.425
+CHAIN step 13000: loss 1.414
+CHAIN step 14000: loss 1.380
+CHAIN step 15000: loss 1.299
+CHAIN step 16000: loss 1.232
+CHAIN step 17000: loss 1.226
+CHAIN step 18000: loss 1.201
+CHAIN step 19000: loss 1.188
+CHAIN step 20000: loss 1.147
+CHAIN fused cue hop1 @1  72.7
+CHAIN fed own         hop2 @1: K1 8.6  K2 27.3  K4 28.9  K8 19.5  K16 12.5
+CHAIN fed swapped     hop2 @1: K1 8.6  K2 26.6  K4 25.0  K8 17.2  K16 12.5
+CHAIN fed blank       hop2 @1: K1 8.6  K2 26.6  K4 25.8  K8 19.5  K16 13.3
+CHAIN fed gold        hop2 @1: K1 8.6  K2 27.3  K4 26.6  K8 21.9  K16 10.9
+CHAIN fed bm25        hop2 @1: K1 8.6  K2 27.3  K4 26.6  K8 22.7  K16 10.2
+CHAIN fed oracle-gate hop2 @1: K1 8.6  K2 27.3  K4 29.7  K8 18.0  K16 13.3
+CHAIN fed cert-gate   hop2 @1: K1 8.6  K2 28.1  K4 27.3  K8 17.2  K16 13.3
+CHAIN fed hard-own    hop2 @1: K1 8.6  K2 26.6  K4 27.3  K8 18.8  K16 10.2
+CHAIN fed fused       hop2 @1: K1 8.6  K2 27.3  K4 26.6  K8 21.1  K16 12.5
+CHAIN fed own         at K4: rescue 21 break 30 net -9
+CHAIN fed swapped     at K2: rescue 20 break 32 net -12
+CHAIN fed blank       at K2: rescue 19 break 31 net -12
+CHAIN fed gold        at K2: rescue 20 break 31 net -11
+CHAIN fed bm25        at K2: rescue 20 break 31 net -11
+CHAIN fed oracle-gate at K4: rescue 21 break 29 net -8
+CHAIN fed cert-gate   at K2: rescue 21 break 31 net -10
+CHAIN fed hard-own    at K4: rescue 19 break 30 net -11
+CHAIN fed fused       at K2: rescue 20 break 31 net -11
+CHAIN K1 hop2 @1   8.6 @5  50.0
+CHAIN K2 hop2 @1  27.3 @5  79.7
+CHAIN K4 hop2 @1  28.9 @5  83.6
+CHAIN K8 hop2 @1  19.5 @5  68.8
+CHAIN K16 hop2 @1  12.5 @5  51.6
+CHAIN tick 1 hop1 @1  54.7
+CHAIN no-shortcut (49 questions) hop2 @1: K1 4.1  K2 28.6  K4 28.6  K8 16.3  K16 8.2

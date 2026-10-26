@@ -311,6 +311,28 @@
 //!   K1 arm + 5 with rescue − break ≥ 6 in both seeds.
 //! - Predictions: HARD OWN yes (≈ 37, its cue right ~52%); FUSION no (≈ 74);
 //!   FUSED no; SELF-CUE no; TICKS PAY no.
+//!
+//! RESULT C25k (2026-10-26; benchmarks/c25_two_hop/result_c25k{P,O,F}_*):
+//! HARD OWN CARRIES NO (+4.4 of 5), FUSION HELPS HOP 1 NO, FUSED CARRIES
+//! NO, SELF-CUE TRAINING NO, TICKS PAY NO. kP reproduces jP. Per-seed best
+//! K ≥ 2, seeds 0 / 1 → mean; K1 arm 34.4.
+//!   kP hard-own 38.3 / 33.6 → 36.0 (own 31.6); fused 44.5 / 37.5 → 41.0,
+//!      rescue − break +15 / +2; fused cue hop 1 74.2 / 69.5 → 71.9 (BM25
+//!      71.9).
+//!   kO (trained on tick 1's top line): own 30.5 / 28.9, gold 31.2 / 27.3,
+//!      hard-own 32.0 / 27.3 → 29.7; tick-1 hop 1 53.9 / 54.7.
+//!   kF (trained on the fused cue): fused 38.3 / 29.7 → 34.0, gold 42.2 /
+//!      33.6; tick-1 hop 1 49.2 / 38.3.
+//! Reading: on the gold-trained loop, hop 2 rises with the fixed cue's
+//! hop-1 accuracy: tick 1's line (~52%) 36.0, BM25's (72%) 40.6, gold
+//! (100%) 45.7, about 26 + 20 × accuracy. A loop trained on its own ~50%
+//! cue ignores the channel again (kO: gold no better than own), as in
+//! C25i iA, whatever the read's form. jB's fixed external cue, as noisy
+//! (72%), was fine; kO's and kF's cues come from the current weights, a
+//! target that moves with training, and kF seed 1's tick 1 fell to 38.3.
+//! The carry is trained on right or fixed cues and gated by cue accuracy;
+//! tick 1's ~52% is the limit. Rescue − break on 128 questions has SD ≈ 8,
+//! so the both-seeds ≥ 6 bar is underpowered.
 
 use std::time::Instant;
 
