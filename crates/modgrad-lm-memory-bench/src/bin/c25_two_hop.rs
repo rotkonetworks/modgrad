@@ -333,6 +333,18 @@
 //! The carry is trained on right or fixed cues and gated by cue accuracy;
 //! tick 1's ~52% is the limit. Rescue − break on 128 questions has SD ≈ 8,
 //! so the both-seeds ≥ 6 bar is underpowered.
+//!
+//! PRE-REGISTERED C25l (2026-10-26, before running): is tick 1's ~52% hop 1
+//! the dense reader's ceiling, or is CHAIN's tick 1 starved by sharing the
+//! brain with hop 2? A new arm H1: one tick, loss on hop 1 only (K1's
+//! recipe, hop 1 the target). C25k's data and core (C25_POOL=1,
+//! C25_QTICKS=2, no feed), seeds 0 and 1; its tick-1 hop-1 @1, two-seed
+//! mean.
+//! - DEDICATED READER if H1 hop 1 ≥ 65: then two stages (a hop-1 reader's
+//!   line, fixed, into a gold-trained hop-2 loop).
+//! - Below 60: the reader can't do hop 1 from these rows; the cue is
+//!   external (BM25) into the gold-trained loop.
+//! - Prediction: ≈ 58.
 
 use std::time::Instant;
 
@@ -527,7 +539,7 @@ fn main() {
             if all[e].qs.is_empty() { continue; }
             let q = &all[e].qs[rng.below(all[e].qs.len())];
             let c = cands(e, false);
-            let k = match arm { "K1" => 1, _ => 4 + rng.below(13) };
+            let k = match arm { "K1" | "H1" => 1, _ => 4 + rng.below(13) };
             let mut tape = Tape::new();
             let leaves = store.lift_tape(&mut tape);
             // C25k: tick 1's own top line (C25_GOLD=own) or its fusion with
@@ -559,7 +571,7 @@ fn main() {
             // Per tick: normalised candidate scores, and that tick's target.
             let per: Vec<(Vec<f32>, f32)> = (0..k).map(|t| {
                 let s = cand_scores(&a[t * m * cn..(t + 1) * m * cn], &spans, cn);
-                let tg = if arm == "CHAIN" && t == 0 { q.hop1 } else { q.hop2 };
+                let tg = if arm == "H1" || (arm == "CHAIN" && t == 0) { q.hop1 } else { q.hop2 };
                 let z: f32 = s.iter().sum::<f32>().max(1e-12);
                 let l = -(s[tg] / z).max(1e-9).ln();
                 (s, l)
@@ -585,7 +597,7 @@ fn main() {
             if settle { seed_g[a.len()] = 1.0; }
             for &(t, w) in &weights {
                 lsum += w * per[t].1;
-                let tg = if arm == "CHAIN" && t == 0 { q.hop1 } else { q.hop2 };
+                let tg = if arm == "H1" || (arm == "CHAIN" && t == 0) { q.hop1 } else { q.hop2 };
                 let s = &per[t].0;
                 let (sg, z) = (s[tg].max(1e-12), s.iter().sum::<f32>().max(1e-12));
                 for h in 0..m { for (j, &(lo, hi)) in spans.iter().enumerate() { for i in lo..hi {
