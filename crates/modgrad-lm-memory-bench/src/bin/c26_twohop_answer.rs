@@ -42,6 +42,15 @@
 //! - TICKS PAY IN ANSWERS (C26's bar) if PIPE ≥ max(BM25, ONE, CUE+ONE) + 3.
 //! - Predictions: NONE ≈ 35, GOLD ≈ 80, BM25 ≈ 55, ONE ≈ 57, CUE+ONE ≈ 58,
 //!   PIPE ≈ 60 (NO).
+//!
+//! RESULT C26b (2026-10-27; benchmarks/c26_twohop_answer/result_c26b.txt):
+//! READER OK YES, TICKS PAY IN ANSWERS NO. NONE 31.2, GOLD 74.2. PIPE 56.2
+//! / 63.3 → 59.8; BM25 58.6 (both seeds); ONE 60.2 / 53.1 → 56.6; CUE+ONE
+//! 57.8 / 55.5 → 56.6. PIPE leads by 1.2 of the 3 needed, and its better
+//! seed is the one with the weaker hop-2 @1 (37.5 vs 43.8): at 128
+//! questions (SD ≈ 4.4 per arm) the answers don't separate the recallers.
+//! The reader leaves 14–18 points between any recaller's 5 lines and the
+//! gold pair. (Open generation's GOLD at 24 tokens, gold_show.tsv: 77/128.)
 
 use std::collections::HashMap;
 

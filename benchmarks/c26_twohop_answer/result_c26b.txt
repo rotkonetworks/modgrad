@@ -1,0 +1,13 @@
+C26b two-hop answers, reader HuggingFaceTB/SmolLM3-3B; multiple choice (answer + 3 distractors, mean log-prob)
+NONE       31.2
+GOLD       74.2
+BM25       58.6   (benchmarks/c26_twohop_answer/dump_seed0)
+ONE        60.2   (benchmarks/c26_twohop_answer/dump_seed0)
+CUE+ONE    57.8   (benchmarks/c26_twohop_answer/dump_seed0)
+PIPE       56.2   (benchmarks/c26_twohop_answer/dump_seed0)
+BM25       58.6   (benchmarks/c26_twohop_answer/dump_seed1)
+ONE        53.1   (benchmarks/c26_twohop_answer/dump_seed1)
+CUE+ONE    55.5   (benchmarks/c26_twohop_answer/dump_seed1)
+PIPE       63.3   (benchmarks/c26_twohop_answer/dump_seed1)
+means: BM25 58.6, ONE 56.6, CUE+ONE 56.6, PIPE 59.8
+TICKS PAY IN ANSWERS: NO (PIPE 59.8 vs best other 58.6)
