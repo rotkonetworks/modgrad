@@ -1,0 +1,45 @@
+C25 two-hop recall, HuggingFaceTB/SmolLM2-360M block 22; 512 episodes (496 train, 16 test); 3968 train / 128 test questions; seed 0; read in 2s
+BM25    hop2 @1  21.1 @5  73.4
+BM25    hop1 @1  71.9
+BM25x2  hop2 @1  14.8 @5  58.6
+MAXSIM  hop2 @1  18.0 @5  68.0
+CHAIN step 1000: loss 2.575
+CHAIN step 2000: loss 2.487
+CHAIN step 3000: loss 2.250
+CHAIN step 4000: loss 2.093
+CHAIN step 5000: loss 1.940
+CHAIN step 6000: loss 1.860
+CHAIN step 7000: loss 1.792
+CHAIN step 8000: loss 1.663
+CHAIN step 9000: loss 1.629
+CHAIN step 10000: loss 1.586
+CHAIN step 11000: loss 1.545
+CHAIN step 12000: loss 1.481
+CHAIN step 13000: loss 1.436
+CHAIN step 14000: loss 1.378
+CHAIN step 15000: loss 1.319
+CHAIN step 16000: loss 1.280
+CHAIN step 17000: loss 1.232
+CHAIN step 18000: loss 1.218
+CHAIN step 19000: loss 1.179
+CHAIN step 20000: loss 1.130
+CHAIN fused cue hop1 @1  74.2
+CHAIN fed own         hop2 @1: K1 10.2  K2 25.8  K4 30.5  K8 27.3  K16 19.5
+CHAIN fed swapped     hop2 @1: K1 10.2  K2 24.2  K4 23.4  K8 20.3  K16 16.4
+CHAIN fed blank       hop2 @1: K1 10.2  K2 19.5  K4 28.1  K8 20.3  K16 14.8
+CHAIN fed gold        hop2 @1: K1 10.2  K2 29.7  K4 49.2  K8 39.1  K16 31.2
+CHAIN fed gold-mask   hop2 @1: K1 19.5  K2 37.5  K4 50.0  K8 39.8  K16 32.8
+CHAIN fed bm25        hop2 @1: K1 10.2  K2 27.3  K4 43.8  K8 35.9  K16 27.3
+CHAIN fed bm25-mask   hop2 @1: K1 14.1  K2 31.2  K4 38.3  K8 28.9  K16 20.3
+CHAIN fed oracle-gate hop2 @1: K1 10.2  K2 22.7  K4 29.7  K8 26.6  K16 19.5
+CHAIN fed cert-gate   hop2 @1: K1 10.2  K2 23.4  K4 31.2  K8 29.7  K16 21.1
+CHAIN fed hard-own    hop2 @1: K1 10.2  K2 23.4  K4 38.3  K8 32.0  K16 26.6
+CHAIN fed hard-own-mask hop2 @1: K1 13.3  K2 25.0  K4 35.9  K8 30.5  K16 26.6
+CHAIN fed fused       hop2 @1: K1 10.2  K2 27.3  K4 44.5  K8 39.1  K16 30.5
+CHAIN K1 hop2 @1  10.2 @5  55.5
+CHAIN K2 hop2 @1  25.8 @5  71.9
+CHAIN K4 hop2 @1  30.5 @5  77.3
+CHAIN K8 hop2 @1  27.3 @5  70.3
+CHAIN K16 hop2 @1  19.5 @5  66.4
+CHAIN tick 1 hop1 @1  51.6
+CHAIN no-shortcut (49 questions) hop2 @1: K1 4.1  K2 24.5  K4 28.6  K8 24.5  K16 16.3

@@ -376,6 +376,23 @@
 //! - Predictions: gold ≈ 50, bm25 ≈ 43, hard-own ≈ 37, mask +1; all NO
 //!   (the real follow runs through descriptions and coreference, and the
 //!   loop already reaches 45.7 without the path).
+//!
+//! RESULT C25m (2026-10-27; benchmarks/c25_two_hop/result_c25{mR,mN}_*):
+//! RQ KEYS NO, RQ CARRIES THE CUE NO, OWN LINE PAYS NO, MASK HELPS YES (by
+//! 0.1). Per-seed best K ≥ 2, seeds 0 / 1 → mean. mN reproduces kP to the
+//! digit (gold 49.2 / 42.2).
+//!   mR gold 45.3 / 43.0 → 44.2 (kP 45.7); gold-mask 48.4 / 46.1 → 47.3
+//!      (+3.1); bm25 41.4 / 35.9 → 38.7 (jP 40.6); bm25-mask 36.7 / 34.4
+//!      → 35.6; hard-own 34.4 / 32.8 → 33.6; hard-own-mask 32.8; own 30.5 /
+//!      34.4 → 32.5; tick 1 hop 1 54.7 / 52.3.
+//!   mN gold-mask 50.0 / 42.2 → 46.1 (gold 45.7, +0.4); bm25-mask 35.6.
+//! The path that took synthetic hop 2 from chance to 31 (85 masked) adds
+//! nothing on the real lines: CHAIN+RQ's train loss falls further (0.86–0.87
+//! vs 1.11–1.13) and test hop 2 doesn't move; 4k questions are memorised
+//! through it. Masking the fed line helps only with the path and only when
+//! the fed line is right (gold); with BM25's or its own line it costs, since
+//! those lines are hop 2 itself as often as they trap. My predictions: gold
+//! high by 6, the rest within 5; all four NO predicted, mask came in YES.
 
 use std::time::Instant;
 
