@@ -436,6 +436,22 @@
 //! without the path are undertrained (K1 arm −3.1, CHAIN gold −5 vs kP);
 //! the path fit train further in both C25m and C25n, so "the path learns
 //! faster and the gap closes at convergence" is not ruled out.
+//!
+//! PRE-REGISTERED C25o (2026-10-28, before running): C25n at convergence,
+//! on a test set big enough to see +3. C25n's setup and 4x data, 60000
+//! steps (~3 epochs), and C25_NDEV2=64: the extra set's last 64 episodes
+//! (512 questions, out of training) as a second test group, its candidate
+//! pools drawn within itself; C25's 128 kept and reported apart ([orig]).
+//! C25_DUMP writes per question: group, tick 1 right, each fed kind's hits
+//! per K. Seeds 0 and 1, per-seed best K ≥ 2, two-seed means, bars on the
+//! 512 ([new]):
+//!   oP: kP's setup, arms K1 and CHAIN.
+//!   oR: oP plus C25_RQ=1, CHAIN only.
+//! - THE PATH HOLDS AT CONVERGENCE if oR gold ≥ oP gold + 3.
+//! - DATA LIFTS HOP 1 if oP CHAIN tick 1 hop 1 ≥ 59.
+//! - OWN LINE PAYS if oR hard-own or hard-own-mask ≥ oP's K1 arm + 5.
+//! - Predictions: the path +2 (NO), hop 1 ≈ 62 (YES), own line +4 (NO).
+//! About 7–8 CPU hours.
 
 use std::time::Instant;
 
@@ -542,19 +558,24 @@ fn main() {
     let t0 = Instant::now();
     let all = load(name, "benchmarks/c24_twohop", cache.as_deref());
     // C25f: more generated episodes, training only (the test episodes stay C25's last 16).
+    // C25o: C25_NDEV2 more test episodes, the extra set's last, after C25's
+    // 16 (each group draws its candidate pools from itself).
+    let nd2 = env("C25_NDEV2", 0) as usize;
     let all = match std::env::var("C25_EXTRA") {
         Ok(dir) => {
-            let extra = load(name, &dir, std::env::var("C25_EXTRA_CACHE").ok().as_deref());
+            let mut extra = load(name, &dir, std::env::var("C25_EXTRA_CACHE").ok().as_deref());
+            let held = extra.split_off(extra.len() - nd2);
             let mut all = all;
             let test = all.split_off(all.len() - 16);
             all.extend(extra);
             all.extend(test);
+            all.extend(held);
             all
         }
-        Err(_) => all,
+        Err(_) => { assert_eq!(nd2, 0, "C25_NDEV2 needs C25_EXTRA"); all }
     };
     let d = all[0].lines[0].rows.len() / all[0].lines[0].n;
-    let n_dev = 16;
+    let n_dev = 16 + nd2;
     let n_train = all.len() - n_dev;
     let mut mu = vec![0.0f32; d];
     let mut nt = 0usize;
@@ -572,7 +593,7 @@ fn main() {
     // C25b: C25_POOL episodes per candidate set (3 in C25).
     let pool_n = env("C25_POOL", 3) as usize;
     let cands = |e: usize, test: bool| -> Vec<&Line> {
-        let (lo, n) = if test { (n_train, n_dev) } else { (0, n_train) };
+        let (lo, n) = if !test { (0, n_train) } else if e < n_train + 16 { (n_train, 16) } else { (n_train + 16, nd2) };
         (0..pool_n).flat_map(|i| all[lo + (e - lo + i) % n].lines.iter()).collect()
     };
     let test: Vec<(usize, usize)> = (n_train..all.len()).flat_map(|e| (0..all[e].qs.len()).map(move |q| (e, q))).collect();
@@ -806,6 +827,30 @@ fn main() {
         }
         for (kind, hv) in &runs {
             println!("{arm:5} fed {kind:11} hop2 @1: {}", ks.iter().enumerate().map(|(ki, kk)| format!("K{kk} {:.1}", pc(hv.iter().filter(|h| h[ki]).count()))).collect::<Vec<_>>().join("  "));
+        }
+        // C25o: the two test groups apart (C25's 128, then the new held-out),
+        // and per question: group, tick 1 right, each kind's hits per K.
+        let n_orig = test.iter().filter(|t| t.0 < n_train + 16).count();
+        if nd2 > 0 {
+            let grp = |name: &str, r: std::ops::Range<usize>| {
+                let m = r.len() as f32;
+                let t1 = test[r.clone()].iter().zip(&t1s[r.clone()]).filter(|((e, qi), t)| t.0 == all[*e].qs[*qi].hop1).count();
+                println!("{arm:5} [{name}] tick 1 hop1 @1 {:5.1}", 100.0 * t1 as f32 / m);
+                for (kind, hv) in &runs {
+                    println!("{arm:5} [{name}] fed {kind:11} hop2 @1: {}", ks.iter().enumerate().map(|(ki, kk)| format!("K{kk} {:.1}", 100.0 * hv[r.clone()].iter().filter(|h| h[ki]).count() as f32 / m)).collect::<Vec<_>>().join("  "));
+                }
+            };
+            grp("orig", 0..n_orig);
+            grp("new", n_orig..test.len());
+        }
+        if let Ok(dir) = std::env::var("C25_DUMP") {
+            std::fs::create_dir_all(&dir).unwrap();
+            let rows: String = test.iter().enumerate().map(|(i, &(e, qi))| {
+                let mut o = serde_json::json!({"new": i >= n_orig, "t1_right": t1s[i].0 == all[e].qs[qi].hop1});
+                for (kind, hv) in &runs { o[*kind] = serde_json::json!(hv[i]); }
+                format!("{o}\n")
+            }).collect();
+            std::fs::write(format!("{dir}/{arm}_runs_seed{seed}.jsonl"), rows).unwrap();
         }
         // C25i: rescue / break against the one-tick reader (the K1 arm at K1,
         // run first): at this arm's best K ≥ 2 (own read), questions the
