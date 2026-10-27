@@ -1,0 +1,238 @@
+//! C27 (ctm-lm.md §16): synthetic two-hop recall, unlimited data, no LM.
+//! C25l left the brain's own hop 1 at ~51% on 4k generated questions with
+//! train loss well under test; is that data, or the reader? Here every
+//! training step is a fresh episode.
+//!   cargo run --release -p modgrad-lm-memory-bench --bin c27_synth_two_hop
+//!
+//! World (fixed per run): a vocabulary of random token vectors, N(0, 1) in
+//! d = 128: 200 names, 400 attributes, 50 fillers, 4 question words. Every
+//! occurrence of a token adds N(0, 0.3²) noise (no exact matches).
+//! Episode: 6 names, each in exactly 2 of its 12 lines, each line [name,
+//! attr, attr, filler] with its own 2 attributes (24 distinct per episode),
+//! lines shuffled. Question: [qword, the hop-1 line's 2 attributes]; the
+//! target (hop 2) is the other line with the hop-1 line's name, sharing no
+//! token with the question. Candidates: the episode's 12 lines. Test: 512
+//! questions from 512 held-out episodes.
+//!
+//! The brain is C25's (same config and core, C25_QTICKS=2's question
+//! ticks, the fed read with its own projection). 20000 steps, lr 3e-4,
+//! batch 1. Arms:
+//! - K1: one tick, loss on hop 2. H1: one tick, loss on hop 1.
+//! - CHAIN: 4–16 ticks, tick 1 half the loss on hop 1, the rest the
+//!   paper's pick over ticks 2..k on hop 2 (C25i's recipe), its own read
+//!   fed.
+//! - CHAING: CHAIN trained with the gold hop-1 line fed from tick 2 on
+//!   (C25i iG/iP).
+//! Each is read at K = 1, 2, 4, 8, 16; CHAIN and CHAING fed four ways from
+//! tick 2 on: own (soft), hard-own (tick 1's top line), gold, blank.
+//!
+//! PRE-REGISTERED (2026-10-27, before running; seeds 0 and 1, two-seed
+//! means, @1, best K ≥ 2 for the loops; chance 1/12 = 8.3):
+//! - DATA LIFTS HOP 1 if H1's hop 1 ≥ 90.
+//! - ONE TICK CAN'T if K1's hop 2 ≤ 20.
+//! - TICKS CHAIN (own) if CHAIN own ≥ K1 + 20.
+//! - HARD-OWN CHAINS if CHAING hard-own ≥ K1 + 20.
+//! - Predictions: H1 ≈ 95 (yes), K1 ≈ 15 (yes), CHAIN own ≈ 30 (no),
+//!   CHAING hard-own ≈ 70 (yes).
+
+use std::time::Instant;
+
+use modgrad_autograd::{Eager, Ops, Tape, Tensor};
+use modgrad_compute::neuron::SimpleRng;
+use modgrad_ctm::cmm::ctm::settle_penalty;
+use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig, ParamStore};
+use modgrad_lm_memory::brain::{Brain, BrainConfig};
+use modgrad_traits::optim::{adam_bias_correction, adamw_update};
+
+const D: usize = 128;
+const NAMES: usize = 200;
+const ATTRS: usize = 400;
+const FILLERS: usize = 50;
+const QWORDS: usize = 4;
+const PER_EP: usize = 6;
+const NOISE: f32 = 0.3;
+
+/// The vocabulary's vectors: names, then attributes, fillers, question words.
+struct World { vocab: Vec<Vec<f32>> }
+/// A question's rows, its candidates' rows (12 lines × 4), hop 1 and hop 2.
+struct Item { q: Vec<f32>, lines: Vec<Vec<f32>>, hop1: usize, hop2: usize }
+
+fn gauss(rng: &mut SimpleRng) -> f32 {
+    let (u1, u2) = (rng.next_f32().max(1e-7), rng.next_f32());
+    (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
+}
+
+impl World {
+    fn new(seed: u64) -> Self {
+        let mut rng = SimpleRng::new(seed);
+        let vocab = (0..NAMES + ATTRS + FILLERS + QWORDS).map(|_| (0..D).map(|_| gauss(&mut rng)).collect()).collect();
+        Self { vocab }
+    }
+    fn row(&self, id: usize, rng: &mut SimpleRng, out: &mut Vec<f32>) {
+        out.extend(self.vocab[id].iter().map(|&v| v + NOISE * gauss(rng)));
+    }
+    /// One episode and one question on it.
+    fn item(&self, rng: &mut SimpleRng) -> Item {
+        let pick = |rng: &mut SimpleRng, n: usize, k: usize| -> Vec<usize> {
+            let mut v: Vec<usize> = (0..n).collect();
+            for i in 0..k { let j = i + rng.below(n - i); v.swap(i, j); }
+            v.truncate(k);
+            v
+        };
+        let names = pick(rng, NAMES, PER_EP);
+        let attrs = pick(rng, ATTRS, 4 * PER_EP);
+        // Line l: name l / 2, attributes 2l and 2l + 1; then shuffled.
+        let order = pick(rng, 2 * PER_EP, 2 * PER_EP);
+        let mut lines = vec![Vec::new(); 2 * PER_EP];
+        for (l, &slot) in order.iter().enumerate() {
+            let mut r = Vec::with_capacity(4 * D);
+            self.row(names[l / 2], rng, &mut r);
+            self.row(NAMES + attrs[2 * l], rng, &mut r);
+            self.row(NAMES + attrs[2 * l + 1], rng, &mut r);
+            self.row(NAMES + ATTRS + rng.below(FILLERS), rng, &mut r);
+            lines[slot] = r;
+        }
+        let l1 = rng.below(2 * PER_EP);
+        let l2 = l1 ^ 1;
+        let mut q = Vec::with_capacity(3 * D);
+        self.row(NAMES + ATTRS + FILLERS + rng.below(QWORDS), rng, &mut q);
+        self.row(NAMES + attrs[2 * l1], rng, &mut q);
+        self.row(NAMES + attrs[2 * l1 + 1], rng, &mut q);
+        Item { q, lines, hop1: order[l1], hop2: order[l2] }
+    }
+}
+
+enum Force { Own, Blank, Line(usize) }
+
+/// K ticks over [question; lines], after 2 ticks on the question alone; the
+/// fed read replaced from tick 2 on per `force`.
+fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, k: usize, force: Force)
+                 -> (Vec<O::Val>, Vec<O::Val>, Vec<(usize, usize)>, usize) {
+    let mut rows = it.q.clone();
+    let mut spans = Vec::new();
+    for l in &it.lines { let a = rows.len() / D; rows.extend_from_slice(l); spans.push((a, rows.len() / D)); }
+    let c = rows.len() / D;
+    let x = o.constant(Tensor::from_slice(&rows, c, D));
+    let mut st = b.init(o, p, 1);
+    let xq = o.constant(Tensor::from_slice(&it.q, it.q.len() / D, D));
+    b.chunk_ticks(o, p, &mut st, &xq, 1, it.q.len() / D, 2);
+    let force = match force {
+        Force::Own => None,
+        Force::Blank => Some(o.constant(Tensor::zeros(1, b.cfg.heads * b.cfg.d_head))),
+        Force::Line(i) => { let (lo, hi) = spans[i]; let w: Vec<f32> = (0..c).map(|j| if j >= lo && j < hi { 1.0 / (hi - lo) as f32 } else { 0.0 }).collect(); Some(b.read_with(o, p, &x, 1, c, &w)) }
+    };
+    let (out, _) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, true, force);
+    let (atts, zs) = out.into_iter().unzip();
+    (atts, zs, spans, c)
+}
+
+fn cand_scores(a: &[f32], spans: &[(usize, usize)], c: usize) -> Vec<f32> {
+    let m = a.len() / c;
+    spans.iter().map(|&(s, e)| (0..m).map(|h| (s..e).map(|j| a[h * c + j]).sum::<f32>()).sum::<f32>() / m as f32).collect()
+}
+
+fn certainty(sc: &[f32]) -> f32 {
+    let z: f32 = sc.iter().sum::<f32>().max(1e-12);
+    let h: f32 = sc.iter().map(|&x| { let p = (x / z).max(1e-12); -p * p.ln() }).sum();
+    1.0 - h / (sc.len() as f32).ln()
+}
+
+fn top(s: &[f32]) -> usize { (0..s.len()).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap() }
+
+fn main() {
+    let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let seed = env("C27_SEED", 0);
+    let steps = env("C27_STEPS", 20000) as usize;
+    let n_test = env("C27_TEST", 512) as usize;
+    let lr = 3e-4f32;
+    let world = World::new(0xC27);
+    let mut trng = SimpleRng::new(0xC27_7E57);
+    let test: Vec<Item> = (0..n_test).map(|_| world.item(&mut trng)).collect();
+    let pc = |x: usize| 100.0 * x as f32 / n_test as f32;
+    println!("C27 synthetic two-hop; d {D}, 12 lines/episode, {n_test} test questions; seed {seed}; {steps} steps");
+    let arms = std::env::var("C27_ARMS").unwrap_or_else(|_| "H1,K1,CHAIN,CHAING".into());
+    for arm in arms.split(',').map(|x| x.trim()) {
+        let mut rng = SimpleRng::new(0xC27 + seed);
+        let mut store = ParamStore::new();
+        let cfg = BrainConfig {
+            d_lm: D, heads: 4, d_head: 32, n_action: 64, slots: 4, pairs_per_slot: 16, slot_rank: 16,
+            persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 32, ptr_temp: 1.0, ptr_keep: false,
+            core: CtmCoreConfig { d_in: 64, d: 256, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1, syn_depth: 1 },
+        };
+        let b = Brain::<CmmMemory>::build(cfg, &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store, &mut rng)
+            .with_feed_proj(&mut store, &mut rng);
+        let chain = arm.starts_with("CHAIN");
+        let n_p = store.data.len();
+        let (mut am1, mut am2) = (vec![0.0f32; n_p], vec![0.0f32; n_p]);
+        let mut rng = SimpleRng::new(0xC27_00 + seed);
+        let (t0, mut lsum) = (Instant::now(), 0.0f32);
+        for step in 0..steps {
+            let it = world.item(&mut rng);
+            let k = if chain { 4 + rng.below(13) } else { 1 };
+            let mut tape = Tape::new();
+            let leaves = store.lift_tape(&mut tape);
+            let force = if arm == "CHAING" { Force::Line(it.hop1) } else { Force::Own };
+            let (atts, zs, spans, cn) = ticks(&mut tape, &leaves, &b, &it, k, force);
+            let all_att = tape.vcat(&atts);
+            let n_att = tape.vals[all_att.0].data.len();
+            let flat = tape.reshape(all_att, 1, n_att);
+            let (root, settle) = if k > 1 { let st = settle_penalty(&mut tape, &zs[k - 2], &zs[k - 1], 1.0); (tape.hcat(flat, st), true) } else { (flat, false) };
+            let a = tape.vals[all_att.0].data.clone();
+            let m = a.len() / (k * cn);
+            let target = |t: usize| if arm == "H1" || (chain && t == 0) { it.hop1 } else { it.hop2 };
+            let per: Vec<(Vec<f32>, f32)> = (0..k).map(|t| {
+                let s = cand_scores(&a[t * m * cn..(t + 1) * m * cn], &spans, cn);
+                let z: f32 = s.iter().sum::<f32>().max(1e-12);
+                let l = -(s[target(t)] / z).max(1e-9).ln();
+                (s, l)
+            }).collect();
+            let weights: Vec<(usize, f32)> = if chain {
+                let ta = (1..k).min_by(|&a, &b| per[a].1.total_cmp(&per[b].1)).unwrap();
+                let tb = (1..k).max_by(|&a, &b| certainty(&per[a].0).total_cmp(&certainty(&per[b].0))).unwrap();
+                vec![(0, 0.5), (ta, 0.25), (tb, 0.25)]
+            } else { vec![(0, 1.0)] };
+            let mut seed_g = vec![0.0f32; a.len() + settle as usize];
+            if settle { seed_g[a.len()] = 1.0; }
+            for &(t, w) in &weights {
+                lsum += w * per[t].1;
+                let tg = target(t);
+                let s = &per[t].0;
+                let (sg, z) = (s[tg].max(1e-12), s.iter().sum::<f32>().max(1e-12));
+                for h in 0..m { for (j, &(lo, hi)) in spans.iter().enumerate() { for i in lo..hi {
+                    seed_g[t * m * cn + h * cn + i] += w * (1.0 / m as f32) * (1.0 / z - if j == tg { 1.0 / sg } else { 0.0 });
+                } } }
+            }
+            let grads = tape.backward_seeded(root, &seed_g);
+            let gr = store.collect_grads(&grads, &leaves);
+            let (bc1, bc2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
+            adamw_update(&mut store.data, &gr, &mut am1, &mut am2, lr, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
+            if (step + 1) % 1000 == 0 {
+                eprintln!("{arm} step {}: loss {:.3} | {:.3}s/step", step + 1, lsum / 1000.0, t0.elapsed().as_secs_f32() / (step + 1) as f32);
+                println!("{arm} step {}: loss {:.3}", step + 1, lsum / 1000.0);
+                lsum = 0.0;
+            }
+        }
+        let mut ea = Eager;
+        let p = store.lift(&mut ea);
+        let ks = [1usize, 2, 4, 8, 16];
+        let kinds: &[&str] = if chain { &["own", "hard-own", "gold", "blank"] } else { &["own"] };
+        let mut h1 = 0usize;
+        let mut t1s = Vec::with_capacity(n_test);
+        for it in &test {
+            let (atts, _, spans, cn) = ticks(&mut ea, &p, &b, it, 1, Force::Own);
+            let t1 = top(&cand_scores(&atts[0].data, &spans, cn));
+            h1 += (t1 == it.hop1) as usize;
+            t1s.push(t1);
+        }
+        println!("{arm:6} tick 1 hop1 @1 {:5.1}", pc(h1));
+        for &kind in kinds {
+            let mut hits = vec![0usize; ks.len()];
+            for (i, it) in test.iter().enumerate() {
+                let f = match kind { "own" => Force::Own, "hard-own" => Force::Line(t1s[i]), "gold" => Force::Line(it.hop1), _ => Force::Blank };
+                let (atts, _, spans, cn) = ticks(&mut ea, &p, &b, it, 16, f);
+                for (ki, &kk) in ks.iter().enumerate() { hits[ki] += (top(&cand_scores(&atts[kk - 1].data, &spans, cn)) == it.hop2) as usize; }
+            }
+            println!("{arm:6} fed {kind:8} hop2 @1: {}", ks.iter().zip(&hits).map(|(kk, h)| format!("K{kk} {:.1}", pc(*h))).collect::<Vec<_>>().join("  "));
+        }
+    }
+}
