@@ -1,0 +1,51 @@
+C27 synthetic two-hop; d 128, 12 lines/episode, 512 test questions; seed 1; 20000 steps
+CHAIN step 1000: loss 2.474
+CHAIN step 2000: loss 2.396
+CHAIN step 3000: loss 2.220
+CHAIN step 4000: loss 2.029
+CHAIN step 5000: loss 1.810
+CHAIN step 6000: loss 1.667
+CHAIN step 7000: loss 1.565
+CHAIN step 8000: loss 1.484
+CHAIN step 9000: loss 1.430
+CHAIN step 10000: loss 1.376
+CHAIN step 11000: loss 1.364
+CHAIN step 12000: loss 1.325
+CHAIN step 13000: loss 1.321
+CHAIN step 14000: loss 1.299
+CHAIN step 15000: loss 1.279
+CHAIN step 16000: loss 1.293
+CHAIN step 17000: loss 1.265
+CHAIN step 18000: loss 1.285
+CHAIN step 19000: loss 1.251
+CHAIN step 20000: loss 1.235
+CHAIN  tick 1 hop1 @1  97.7
+CHAIN  fed own      hop2 @1: K1 0.0  K2 6.8  K4 9.4  K8 7.2  K16 5.5
+CHAIN  fed hard-own hop2 @1: K1 0.0  K2 5.5  K4 8.0  K8 6.6  K16 6.1
+CHAIN  fed gold     hop2 @1: K1 0.0  K2 5.5  K4 8.0  K8 5.9  K16 5.9
+CHAIN  fed blank    hop2 @1: K1 0.0  K2 7.8  K4 7.2  K8 6.4  K16 6.8
+CHAING step 1000: loss 2.455
+CHAING step 2000: loss 2.378
+CHAING step 3000: loss 2.215
+CHAING step 4000: loss 2.005
+CHAING step 5000: loss 1.784
+CHAING step 6000: loss 1.583
+CHAING step 7000: loss 1.434
+CHAING step 8000: loss 1.319
+CHAING step 9000: loss 1.200
+CHAING step 10000: loss 1.104
+CHAING step 11000: loss 1.060
+CHAING step 12000: loss 0.960
+CHAING step 13000: loss 0.887
+CHAING step 14000: loss 0.843
+CHAING step 15000: loss 0.812
+CHAING step 16000: loss 0.747
+CHAING step 17000: loss 0.742
+CHAING step 18000: loss 0.712
+CHAING step 19000: loss 0.689
+CHAING step 20000: loss 0.668
+CHAING tick 1 hop1 @1  98.2
+CHAING fed own      hop2 @1: K1 0.4  K2 2.1  K4 5.7  K8 7.4  K16 8.4
+CHAING fed hard-own hop2 @1: K1 0.4  K2 30.1  K4 25.2  K8 28.3  K16 25.8
+CHAING fed gold     hop2 @1: K1 0.4  K2 30.3  K4 25.2  K8 28.5  K16 25.8
+CHAING fed blank    hop2 @1: K1 0.4  K2 8.8  K4 10.7  K8 10.0  K16 6.1

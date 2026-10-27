@@ -59,6 +59,21 @@
 //! - TICKS CHAIN (own) if CHAIN+RQ own ≥ K1 + 20.
 //! - Predictions: gold ≈ 50 (the hop-1 line holds the name too, a tie the
 //!   core must break), hard-own ≈ 48, CHAIN own ≈ 40; all yes.
+//!
+//! RESULT C27b (2026-10-27; result_rq_seed{0,1}.txt; per-seed best K ≥ 2,
+//! as C27): THE READ KEYS HOP 2 YES, HARD-OWN CHAINS YES, TICKS CHAIN (own)
+//! NO. CHAING+RQ gold 31.4 (K8) / 30.3 (K2) → 30.9; hard-own 30.5 / 30.1
+//! → 30.3; both clear 29.7 by under a point (at one fixed K, K8: 30.0 and
+//! 29.4). Without the path (C27) the same arm was at chance (11–12): the
+//! direct read→query path is what lets a fixed hop-1 line key hop 2, and
+//! the brain's own tick-1 top line (97% right) does as well as the gold
+//! line. CHAING's hop-2 loss fell to ~1.3 (total 0.66). But fed its own
+//! soft read it drops below blank (4.5 / 8.4 vs 9.6 / 10.7): it learned on
+//! one clean line. CHAIN+RQ (trained on its own soft read) stays at chance
+//! (10.9 / 9.4 → 10.2; loss 1.29 ≈ 0.5 × ~0 + 0.5 × ln 12): from a moving
+//! soft read nothing reaches hop 2, as C25k. All three predictions high
+//! (gold 50, hard-own 48, own 40). What ~30 is short of isn't measured:
+//! the misses may sit on the fed hop-1 line, which shares the name.
 
 use std::time::Instant;
 
