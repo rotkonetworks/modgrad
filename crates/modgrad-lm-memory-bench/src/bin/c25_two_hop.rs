@@ -393,6 +393,25 @@
 //! the fed line is right (gold); with BM25's or its own line it costs, since
 //! those lines are hop 2 itself as often as they trap. My predictions: gold
 //! high by 6, the rest within 5; all four NO predicted, mask came in YES.
+//!
+//! PRE-REGISTERED C25n (2026-10-27, before running): is data the limit on
+//! the real lines too? C27 took the brain's own hop 1 from ~51 to 97 with
+//! unlimited synthetic episodes, and C25m's read→query path lowered train
+//! loss without moving test. benchmarks/c25_twohop_more grows from 48 to
+//! up to 240 Haiku batches (same prompt, gen2hop_more.sh rounds 6–29;
+//! ~4k → ~16k training questions; the 128 test questions unchanged),
+//! everything else as before, 20000 steps (so data is the only change),
+//! seeds 0 and 1, per-seed best K ≥ 2, two-seed means:
+//!   nH: the H1 arm (C25l: hop 1 51.2).
+//!   nP: C25k kP's setup, arms K1 and CHAIN (kP: gold 45.7, hard-own
+//!       36.0; K1 arm 34.4).
+//!   nR: nP plus C25_RQ=1, CHAIN only (C25m mR: gold 44.2).
+//! - DATA LIFTS REAL HOP 1 if nH hop 1 ≥ 59 (C25l + 8).
+//! - DATA LIFTS THE LOOP if nP CHAIN gold ≥ 50.7 (kP + 5).
+//! - OWN LINE PAYS if nP CHAIN hard-own ≥ nP's K1 arm + 5.
+//! - THE PATH NEEDED DATA if nR gold ≥ nP gold + 3.
+//! - Predictions: hop 1 ≈ 58 (NO, near); gold ≈ 48 (NO); hard-own ≈ K1 + 3
+//!   (NO); the path +1 (NO).
 
 use std::time::Instant;
 
