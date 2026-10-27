@@ -432,6 +432,10 @@
 //! line (hard-own) is still capped by its hop 1 (~58): 37.5, under every
 //! bar that counts against the 34.4 reader. My predictions: hop 1 2 low,
 //! gold 7 high, the path 7 low.
+//! Caveat on THE PATH NEEDED DATA: nR vs nP is at ~1 epoch, where the arms
+//! without the path are undertrained (K1 arm −3.1, CHAIN gold −5 vs kP);
+//! the path fit train further in both C25m and C25n, so "the path learns
+//! faster and the gap closes at convergence" is not ruled out.
 
 use std::time::Instant;
 
