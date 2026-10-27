@@ -412,6 +412,26 @@
 //! - THE PATH NEEDED DATA if nR gold ≥ nP gold + 3.
 //! - Predictions: hop 1 ≈ 58 (NO, near); gold ≈ 48 (NO); hard-own ≈ K1 + 3
 //!   (NO); the path +1 (NO).
+//!
+//! RESULT C25n (2026-10-28; result_c25{nH,nP,nR}_*; 1920 new episodes,
+//! 15360 questions, none of the test's questions or lines): DATA LIFTS
+//! REAL HOP 1 NO, DATA LIFTS THE LOOP NO, OWN LINE PAYS NO, THE PATH
+//! NEEDED DATA YES. Per-seed best K ≥ 2, seeds 0 / 1 → mean.
+//!   nH hop 1 47.7 / 64.8 → 56.3 (train loss 1.66 / 0.97: seed 0 stalled);
+//!      the CHAIN arms' tick 1 56–61 (C25k 52–55).
+//!   nP K1 arm 29.7 / 32.8 → 31.3 (was 34.4); CHAIN gold 37.5 / 43.8 →
+//!      40.7 (kP 45.7); bm25 36.8; hard-own 32.8 / 32.8 → 32.8; train
+//!      loss 1.35 / 1.49 (kP 1.13): at 20000 steps the larger set is seen
+//!      ~1.2 times, and the arms without the path fall back.
+//!   nR (+ read→query) gold 46.9 / 50.0 → 48.5 (+7.8 over nP); gold-mask
+//!      51.6 / 52.3 → 52.0; bm25 39.8 / 46.1 → 43.0; hard-own 35.9 / 39.1
+//!      → 37.5 (nP's K1 arm + 6.2, C25k's + 3.1); hard-own-mask 37.5.
+//! With 4x the data the path stops memorising: C25m's mR had it 1.5 under
+//! the loop without it, here it is 7.8 over, and the gold-fed, masked loop
+//! reaches 52.0, the first real-data hop 2 past kP + 5. The brain's own
+//! line (hard-own) is still capped by its hop 1 (~58): 37.5, under every
+//! bar that counts against the 34.4 reader. My predictions: hop 1 2 low,
+//! gold 7 high, the path 7 low.
 
 use std::time::Instant;
 
