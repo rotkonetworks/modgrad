@@ -1,0 +1,71 @@
+C27 synthetic two-hop; d 128, 12 lines/episode, 512 test questions; seed 1; 20000 steps
+CHAING step 1000: loss 2.455
+CHAING step 2000: loss 2.378
+CHAING step 3000: loss 2.215
+CHAING step 4000: loss 2.005
+CHAING step 5000: loss 1.784
+CHAING step 6000: loss 1.583
+CHAING step 7000: loss 1.434
+CHAING step 8000: loss 1.319
+CHAING step 9000: loss 1.200
+CHAING step 10000: loss 1.104
+CHAING step 11000: loss 1.060
+CHAING step 12000: loss 0.960
+CHAING step 13000: loss 0.887
+CHAING step 14000: loss 0.843
+CHAING step 15000: loss 0.812
+CHAING step 16000: loss 0.747
+CHAING step 17000: loss 0.742
+CHAING step 18000: loss 0.712
+CHAING step 19000: loss 0.689
+CHAING step 20000: loss 0.668
+CHAING tick 1 hop1 @1  98.2
+CHAING fed own      hop2 @1: K1 0.4  K2 2.1  K4 5.7  K8 7.4  K16 8.4
+CHAING fed hard-own hop2 @1: K1 0.4  K2 30.1  K4 25.2  K8 28.3  K16 25.8
+CHAING fed hard-own top=fed: K1 100.0  K2 58.6  K4 63.9  K8 64.1  K16 65.8
+CHAING fed hard-own top=partner: K1 0.0  K2 30.7  K4 25.8  K8 28.9  K16 26.4
+CHAING fed hard-own hop2 @1 excl fed: K1 10.0  K2 69.9  K4 70.7  K8 80.1  K16 73.2
+CHAING fed gold     hop2 @1: K1 0.4  K2 30.3  K4 25.2  K8 28.5  K16 25.8
+CHAING fed gold     top=fed: K1 98.2  K2 59.0  K4 64.3  K8 64.3  K16 66.4
+CHAING fed gold     top=partner: K1 0.4  K2 30.3  K4 25.2  K8 28.5  K16 25.8
+CHAING fed gold     hop2 @1 excl fed: K1 10.4  K2 70.9  K4 72.3  K8 81.6  K16 74.4
+CHAING fed blank    hop2 @1: K1 0.4  K2 8.8  K4 10.7  K8 10.0  K16 6.1
+CHAING fed wrong    hop2 @1: K1 0.4  K2 2.0  K4 1.6  K8 1.6  K16 1.6
+CHAING fed wrong    top=fed: K1 0.0  K2 61.3  K4 64.5  K8 68.2  K16 66.8
+CHAING fed wrong    top=partner: K1 0.2  K2 24.4  K4 24.6  K8 22.7  K16 22.3
+CHAING fed wrong    hop2 @1 excl fed: K1 0.4  K2 3.3  K4 4.1  K8 2.9  K16 3.1
+CHAINH step 1000: loss 2.470
+CHAINH step 2000: loss 2.393
+CHAINH step 3000: loss 2.267
+CHAINH step 4000: loss 2.083
+CHAINH step 5000: loss 1.884
+CHAINH step 6000: loss 1.687
+CHAINH step 7000: loss 1.556
+CHAINH step 8000: loss 1.463
+CHAINH step 9000: loss 1.397
+CHAINH step 10000: loss 1.323
+CHAINH step 11000: loss 1.256
+CHAINH step 12000: loss 1.229
+CHAINH step 13000: loss 1.179
+CHAINH step 14000: loss 1.136
+CHAINH step 15000: loss 1.100
+CHAINH step 16000: loss 1.033
+CHAINH step 17000: loss 0.967
+CHAINH step 18000: loss 0.947
+CHAINH step 19000: loss 0.898
+CHAINH step 20000: loss 0.876
+CHAINH tick 1 hop1 @1  97.5
+CHAINH fed own      hop2 @1: K1 0.4  K2 2.7  K4 6.8  K8 8.4  K16 8.8
+CHAINH fed hard-own hop2 @1: K1 0.4  K2 22.9  K4 22.9  K8 20.9  K16 20.5
+CHAINH fed hard-own top=fed: K1 100.0  K2 54.9  K4 50.2  K8 56.2  K16 51.8
+CHAINH fed hard-own top=partner: K1 0.0  K2 22.9  K4 22.3  K8 20.7  K16 20.3
+CHAINH fed hard-own hop2 @1 excl fed: K1 9.8  K2 53.7  K4 44.5  K8 49.4  K16 46.5
+CHAINH fed gold     hop2 @1: K1 0.4  K2 22.9  K4 22.5  K8 20.9  K16 20.5
+CHAINH fed gold     top=fed: K1 97.5  K2 54.7  K4 50.4  K8 56.1  K16 51.8
+CHAINH fed gold     top=partner: K1 0.4  K2 22.9  K4 22.5  K8 20.9  K16 20.5
+CHAINH fed gold     hop2 @1 excl fed: K1 10.2  K2 54.9  K4 45.5  K8 50.6  K16 47.3
+CHAINH fed blank    hop2 @1: K1 0.4  K2 7.8  K4 7.4  K8 6.1  K16 8.0
+CHAINH fed wrong    hop2 @1: K1 0.4  K2 1.8  K4 2.7  K8 2.3  K16 2.1
+CHAINH fed wrong    top=fed: K1 0.0  K2 58.2  K4 57.6  K8 60.9  K16 53.7
+CHAINH fed wrong    top=partner: K1 0.2  K2 20.5  K4 19.9  K8 19.9  K16 19.3
+CHAINH fed wrong    hop2 @1 excl fed: K1 0.4  K2 4.7  K4 6.4  K8 4.7  K16 4.1

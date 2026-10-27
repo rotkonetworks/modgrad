@@ -91,6 +91,21 @@
 //! - Predictions: excl fed ≈ 55 (NO, near); CHAINH ≈ 29 (a coin flip at
 //!   97% hop 1 its feed is nearly gold); wrong hop 2 ≈ 5, partner ≈ 25
 //!   (YES).
+//!
+//! RESULT C27c (2026-10-27; result_c27c_seed{0,1}.txt, dump_c27c/): TIE IS
+//! THE GAP YES, NO TEACHER NO, FOLLOWS WHAT IT'S FED YES. CHAING (the same
+//! weights as C27b, seeds reproduce to the digit): fed gold, the top line
+//! stays on the fed line 59–70% of the time and goes to its name partner
+//! (= hop 2) the rest; with the fed line masked, hop 2 @1 87.5 / 81.6 →
+//! 84.6 (hard-own 84.8 / 80.1 → 82.5). Fed a wrong line, it goes to that
+//! line's partner (24.1) and hop 2 falls to 1.6, below blank (10.5): it
+//! follows the name of whatever it is fed. CHAINH (own tick-1 top line,
+//! no gold, tick 1 97%) hard-own 21.7 / 22.9 → 22.3, under 29.7; masked
+//! 60.0 / 53.7 → 56.9; train loss 0.83–0.88 vs CHAING's 0.66 (likely its
+//! first few thousand steps fed lines from a tick 1 still at chance). My
+//! mask prediction was low (55 vs 85), the rest right in direction. The
+//! read→query path chains: what's missing is letting go of the line it
+//! was fed (inhibition of return), not following the name.
 
 use std::time::Instant;
 
