@@ -34,6 +34,20 @@
 //! - HARD-OWN CHAINS if CHAING hard-own ≥ K1 + 20.
 //! - Predictions: H1 ≈ 95 (yes), K1 ≈ 15 (yes), CHAIN own ≈ 30 (no),
 //!   CHAING hard-own ≈ 70 (yes).
+//!
+//! RESULT (2026-10-27; benchmarks/c27_synth_two_hop/result_seed{0,1}.txt):
+//! DATA LIFTS HOP 1 YES, ONE TICK CAN'T YES, TICKS CHAIN NO, HARD-OWN
+//! CHAINS NO. H1 hop 1 97.7 / 96.7 → 97.2 (train loss 0.08); CHAIN's and
+//! CHAING's tick 1 also 96–98. K1 hop 2 at chance, best 9.4 / 10.0 → 9.7
+//! (loss 2.49 = ln 12). But every loop is at chance on hop 2 at every K,
+//! fed anything: CHAIN own 9.8 / 9.8, CHAING hard-own 12.1 / 10.5, CHAING
+//! gold 12.3 / 10.4, blank 10.2 / 10.0; their hop-2 loss never left ln 12
+//! (total 1.19–1.23 = 0.5 × ~0 + 0.5 × 2.48). Unlimited data takes the
+//! brain's own hop 1 from ~51 to 97: on C25's lines, data was the limit.
+//! But with a right hop-1 line fed, the loop can't find the other line
+//! sharing its name: the fed read reaches the next pointer query only
+//! through the CTM core and its sync, and here (no overlap in meaning to
+//! lean on, unlike C25's gold +9) that path learns nothing in 20000 steps.
 
 use std::time::Instant;
 
