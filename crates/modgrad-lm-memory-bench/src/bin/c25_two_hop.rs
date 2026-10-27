@@ -353,6 +353,29 @@
 //! costs tick 1 nothing; ~51% is the dense reader's hop 1 on this data,
 //! below BM25's 71.9. The cue is external: BM25's line, fixed, into the
 //! gold-trained loop (C25j jP, 40.6 vs the one-tick reader's 34.4).
+//!
+//! PRE-REGISTERED C25m (2026-10-27, before running): C27b/c's mechanism on
+//! the real lines. On synthetic two-hop, a direct path from the fed read
+//! into the next pointer query (`Brain::with_read_query`, C25_RQ=1) let a
+//! fixed hop-1 line key hop 2 (chance → 30.9), and masking the fed line
+//! lifted it to 84.6. Here, offline on C26's dumps (kP-equivalent, bm25
+//! fed, K4), the top line is the cue only 12.5% of the time and masking it
+//! lowers hop 2 (40.6 → 34.8: BM25's top is sometimes hop 2 itself); and a
+//! hop-1 line's names recur in 2–4+ other lines (81% of hop-2 lines share
+//! one), so name-following is a many-way tie here, not two. C25k kP's setup
+//! (C25_GOLD=1 C25_FEEDPROJ=1, gold-trained), seeds 0 and 1:
+//!   mR: plus C25_RQ=1, arms K1 and CHAIN.
+//!   mN: kP retrained, CHAIN only (the mask without the path).
+//! New evals: gold-mask, bm25-mask, hard-own-mask (hop 2 @1 with the fed
+//! line left out). Per-seed best K ≥ 2, two-seed means; K1 arm 34.4, kP
+//! gold 45.7, jP bm25 40.6.
+//! - RQ KEYS (real) if mR gold ≥ 50.7 (kP gold + 5).
+//! - RQ CARRIES THE CUE if mR bm25 ≥ 45.6 (jP bm25 + 5).
+//! - OWN LINE PAYS if mR hard-own or hard-own-mask ≥ 39.4 (K1 + 5).
+//! - MASK HELPS if, in mR, gold-mask ≥ gold + 3.
+//! - Predictions: gold ≈ 50, bm25 ≈ 43, hard-own ≈ 37, mask +1; all NO
+//!   (the real follow runs through descriptions and coreference, and the
+//!   loop already reaches 45.7 without the path).
 
 use std::time::Instant;
 
@@ -535,6 +558,8 @@ fn main() {
         let b = Brain::<CmmMemory>::build(cfg, &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store, &mut rng);
         // C25i: the fed read through its own projection (C25_FEEDPROJ=1).
         let b = if std::env::var("C25_FEEDPROJ").map_or(false, |v| v == "1") { b.with_feed_proj(&mut store, &mut rng) } else { b };
+        // C25m: the fed read straight into the next pointer query (C25_RQ=1).
+        let b = if std::env::var("C25_RQ").is_ok() { b.with_read_query(&mut store, &mut rng) } else { b };
         // C25i: CHAIN trained with the gold hop-1 line's read fed from tick 2 on (C25_GOLD=1);
         // C25j: or BM25's top line's (C25_GOLD=bm25).
         let gold_env = if arm == "CHAIN" { std::env::var("C25_GOLD").unwrap_or_default() } else { String::new() };
@@ -679,6 +704,8 @@ fn main() {
             let mut fed5 = Vec::new();
             for kind in ["swapped", "blank", "gold", "bm25", "oracle-gate", "cert-gate", "hard-own", "fused"] {
                 let mut hv = Vec::with_capacity(nt);
+                // C25m: hop 2 @1 with the fed line left out (gold, bm25, hard-own).
+                let mut hx: Vec<Vec<bool>> = Vec::with_capacity(nt);
                 for (i, &(e, qi)) in test.iter().enumerate() {
                     let q = &all[e].qs[qi];
                     let c = cands(e, true);
@@ -705,8 +732,13 @@ fn main() {
                     // C26: the fed run's top 5 at K4.
                     if kind == "bm25" { fed5.push(serde_json::json!({"question": q.text, "top5_k4": argsort(&cand_scores(&atts[3].data, &spans, cn)).iter().take(5).map(|&i| c[i].text.clone()).collect::<Vec<_>>()})); }
                     hv.push((0..ks.len()).map(|ki| argsort(&cand_scores(&atts[ks[ki] - 1].data, &spans, cn))[0] == q.hop2).collect());
+                    let fed = match kind { "gold" => Some(q.hop1), "bm25" => Some(Bm25::new(&texts(&c)).rank(&q.text)[0]), "hard-own" => Some(t1s[i].0), _ => None };
+                    if let Some(l) = fed {
+                        hx.push((0..ks.len()).map(|ki| argsort(&cand_scores(&atts[ks[ki] - 1].data, &spans, cn)).into_iter().find(|&j| j != l) == Some(q.hop2)).collect());
+                    }
                 }
                 runs.push((kind, hv));
+                if !hx.is_empty() { runs.push((match kind { "gold" => "gold-mask", "bm25" => "bm25-mask", _ => "hard-own-mask" }, hx)); }
             }
             if let Ok(dir) = std::env::var("C25_DUMP") {
                 std::fs::write(format!("{dir}/{arm}_bm25_seed{seed}.jsonl"), fed5.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
