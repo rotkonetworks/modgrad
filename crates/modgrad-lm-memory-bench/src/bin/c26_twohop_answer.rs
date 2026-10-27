@@ -21,6 +21,14 @@
 //!   CUE+ONE) + 3.
 //! - Predictions: NONE ≈ 3, GOLD ≈ 60, BM25 ≈ 35, ONE ≈ 38, CUE+ONE ≈ 40,
 //!   PIPE ≈ 42 (NO, the margin over CUE+ONE under 3).
+//!
+//! RESULT (2026-10-27; benchmarks/c26_twohop_answer/result.txt): TICKS PAY
+//! IN ANSWERS, NO. PIPE 21.1 / 23.4 → 22.3; CUE+ONE 24.2 / 19.5 → 21.9;
+//! BM25 21.1; ONE 23.4 / 18.0 → 20.7. NONE 0.0, GOLD 33.6. All my
+//! predictions were high: the reader is the cap. Handed the hop-1 and hop-2
+//! lines, the 3B answers a third of the two-hop questions (C23's one-hop
+//! GOLD 55.2), and every recaller sits within 2 points of the rest, so
+//! PIPE's hop-2 @1 gain (C25j 40.6 vs 34.4) doesn't reach the answers.
 
 use std::collections::HashMap;
 
