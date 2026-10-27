@@ -29,6 +29,19 @@
 //! lines, the 3B answers a third of the two-hop questions (C23's one-hop
 //! GOLD 55.2), and every recaller sits within 2 points of the rest, so
 //! PIPE's hop-2 @1 gain (C25j 40.6 vs 34.4) doesn't reach the answers.
+//!
+//! PRE-REGISTERED C26b (2026-10-27, before running; written after reading
+//! the GOLD arm's generations, C26_SHOW=1 → gold_show.tsv: at 24 tokens it
+//! answers 65 of the first 104, who 22/26, where 14/26, when 3/16, the
+//! "when" misses mostly "May 2" for "2026-05-02" or cut off; so open
+//! generation at 12 tokens with substring match scores format, not
+//! reading). Same dumps and arms, C26_MC=1: each question's answer and its
+//! 3 distractors (from the episode) scored as the reply, mean log-prob per
+//! token; right if the answer is the most likely (chance 25).
+//! - READER OK if GOLD ≥ 70.
+//! - TICKS PAY IN ANSWERS (C26's bar) if PIPE ≥ max(BM25, ONE, CUE+ONE) + 3.
+//! - Predictions: NONE ≈ 35, GOLD ≈ 80, BM25 ≈ 55, ONE ≈ 57, CUE+ONE ≈ 58,
+//!   PIPE ≈ 60 (NO).
 
 use std::collections::HashMap;
 
@@ -41,12 +54,16 @@ fn main() {
     assert!(!dirs.is_empty(), "dump dirs");
     // Question text → answer, from every two-hop batch (C25_EXTRA's too).
     let mut answer: HashMap<String, String> = HashMap::new();
+    // C26b: the answer then its 3 distractors, as written.
+    let mut choices: HashMap<String, Vec<String>> = HashMap::new();
     for f in ["benchmarks/c24_twohop", "benchmarks/c25_twohop_more"].iter().flat_map(|d| std::fs::read_dir(d).unwrap().filter_map(|e| e.ok()).map(|e| e.path())) {
         if f.extension().map_or(true, |x| x != "json") { continue; }
         let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
         for e in raw["structured_output"]["episodes"].as_array().unwrap() {
             for q in e["questions"].as_array().unwrap() {
                 answer.insert(q["text"].as_str().unwrap().to_string(), q["answer"].as_str().unwrap().trim().to_lowercase());
+                choices.insert(q["text"].as_str().unwrap().to_string(), std::iter::once(&q["answer"]).chain(q["distractors"].as_array().unwrap())
+                    .map(|x| x.as_str().unwrap().trim().to_string()).collect());
             }
         }
     }
@@ -59,9 +76,18 @@ fn main() {
     { model.upload_weights_to_device().expect("upload"); }
     let lm = FrozenLm { model, tok, name: name.into() };
     let stop = lm.encode("\nUser:");
+    // C26b (C26_MC=1): multiple choice, the answer and its 3 distractors
+    // scored as the reply (mean log-prob per token); right if the answer is
+    // the most likely.
+    let mc = std::env::var("C26_MC").is_ok();
     let ask = |notes: &[String], q: &str, gold: &str| -> bool {
         let n: String = notes.iter().map(|l| format!("{l}\n")).collect();
         let p = lm.encode(&format!("{n}User: {q}\nAssistant:"));
+        if mc {
+            let conts: Vec<Vec<u32>> = choices[q].iter().map(|c| lm.encode(&format!(" {c}"))).collect();
+            let sc = lm.score(&p, &conts, &LmInputs::default());
+            return (1..sc.len()).all(|i| sc[0] > sc[i]);
+        }
         lm.generate(&p, &LmInputs::default(), 12, &stop).to_lowercase().contains(gold)
     };
     let strs = |v: &serde_json::Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect() };
@@ -69,7 +95,20 @@ fn main() {
     let cued = |cue: &str, rest: &[String]| -> Vec<String> {
         std::iter::once(cue.to_string()).chain(rest.iter().filter(|l| *l != cue).take(4).cloned()).collect()
     };
-    println!("C26 two-hop answers, reader {name}; open generation (gold in 12 tokens)");
+    // C26_SHOW=1: the GOLD arm's generations on the first dump, and stop.
+    if std::env::var("C26_SHOW").is_ok() {
+        let path = format!("{}/K1_seed0.jsonl", dirs[0]);
+        for l in std::fs::read_to_string(path).unwrap().lines() {
+            let o: serde_json::Value = serde_json::from_str(l).unwrap();
+            let q = o["question"].as_str().unwrap();
+            let n: String = strs(&o["gold"]).iter().map(|l| format!("{l}\n")).collect();
+            let g = lm.generate(&lm.encode(&format!("{n}User: {q}\nAssistant:")), &LmInputs::default(), 24, &stop);
+            println!("{}\t{q}\t{}\t{}", g.to_lowercase().contains(&answer[q]) as u8, answer[q], g.replace('\n', " "));
+        }
+        return;
+    }
+    if mc { println!("C26b two-hop answers, reader {name}; multiple choice (answer + 3 distractors, mean log-prob)"); }
+    else { println!("C26 two-hop answers, reader {name}; open generation (gold in 12 tokens)"); }
     let mut seed_free_done = false;
     let mut by_arm: HashMap<&str, Vec<f32>> = HashMap::new();
     for dir in &dirs {
