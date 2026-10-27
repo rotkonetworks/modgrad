@@ -68,12 +68,29 @@
 //! direct read→query path is what lets a fixed hop-1 line key hop 2, and
 //! the brain's own tick-1 top line (97% right) does as well as the gold
 //! line. CHAING's hop-2 loss fell to ~1.3 (total 0.66). But fed its own
-//! soft read it drops below blank (4.5 / 8.4 vs 9.6 / 10.7): it learned on
+//! soft read it drops below blank (4.9 / 8.4 vs 10.2 / 10.7): it learned on
 //! one clean line. CHAIN+RQ (trained on its own soft read) stays at chance
 //! (10.9 / 9.4 → 10.2; loss 1.29 ≈ 0.5 × ~0 + 0.5 × ln 12): from a moving
 //! soft read nothing reaches hop 2, as C25k. All three predictions high
 //! (gold 50, hard-own 48, own 40). What ~30 is short of isn't measured:
 //! the misses may sit on the fed hop-1 line, which shares the name.
+//!
+//! PRE-REGISTERED C27c (2026-10-27, before running): where C27b's misses
+//! go, what a wrong fed line does, and a loop with no teacher. C27_RQ=1,
+//! arms CHAING and CHAINH (new: trained fed its own tick-1 top line, from
+//! a one-tick Eager pass with the current weights, held fixed; no gold),
+//! seeds 0 and 1, per-seed best K ≥ 2, two-seed means. New eval kind
+//! "wrong" (fed a line neither hop 1 nor hop 2); for each fed kind also
+//! top = fed line, top = the fed line's name partner, and hop 2 @1 with
+//! the fed line left out (an eval-time mask). C27_DUMP writes every
+//! question's scores at each K.
+//! - TIE IS THE GAP if CHAING gold hop 2 @1 excl fed ≥ 60.
+//! - NO TEACHER if CHAINH hard-own hop 2 @1 ≥ 29.7 (K1 + 20).
+//! - FOLLOWS WHAT IT'S FED if CHAING wrong hop 2 @1 ≤ its blank and
+//!   top = partner under wrong ≥ 20.
+//! - Predictions: excl fed ≈ 55 (NO, near); CHAINH ≈ 29 (a coin flip at
+//!   97% hop 1 its feed is nearly gold); wrong hop 2 ≈ 5, partner ≈ 25
+//!   (YES).
 
 use std::time::Instant;
 
@@ -95,7 +112,8 @@ const NOISE: f32 = 0.3;
 /// The vocabulary's vectors: names, then attributes, fillers, question words.
 struct World { vocab: Vec<Vec<f32>> }
 /// A question's rows, its candidates' rows (12 lines × 4), hop 1 and hop 2.
-struct Item { q: Vec<f32>, lines: Vec<Vec<f32>>, hop1: usize, hop2: usize }
+/// `partner[i]`: the other line with line i's name.
+struct Item { q: Vec<f32>, lines: Vec<Vec<f32>>, hop1: usize, hop2: usize, partner: Vec<usize> }
 
 fn gauss(rng: &mut SimpleRng) -> f32 {
     let (u1, u2) = (rng.next_f32().max(1e-7), rng.next_f32());
@@ -138,7 +156,9 @@ impl World {
         self.row(NAMES + ATTRS + FILLERS + rng.below(QWORDS), rng, &mut q);
         self.row(NAMES + attrs[2 * l1], rng, &mut q);
         self.row(NAMES + attrs[2 * l1 + 1], rng, &mut q);
-        Item { q, lines, hop1: order[l1], hop2: order[l2] }
+        let mut partner = vec![0; 2 * PER_EP];
+        for l in 0..2 * PER_EP { partner[order[l]] = order[l ^ 1]; }
+        Item { q, lines, hop1: order[l1], hop2: order[l2], partner }
     }
 }
 
@@ -213,7 +233,12 @@ fn main() {
             let k = if chain { 4 + rng.below(13) } else { 1 };
             let mut tape = Tape::new();
             let leaves = store.lift_tape(&mut tape);
-            let force = if arm == "CHAING" { Force::Line(it.hop1) } else { Force::Own };
+            // CHAINH (C27c): fed its own tick-1 top line, held fixed; no gold.
+            let force = match arm {
+                "CHAING" => Force::Line(it.hop1),
+                "CHAINH" => { let mut ea = Eager; let p = store.lift(&mut ea); let (a1, _, sp, cn) = ticks(&mut ea, &p, &b, &it, 1, Force::Own); Force::Line(top(&cand_scores(&a1[0].data, &sp, cn))) }
+                _ => Force::Own,
+            };
             let (atts, zs, spans, cn) = ticks(&mut tape, &leaves, &b, &it, k, force);
             let all_att = tape.vcat(&atts);
             let n_att = tape.vals[all_att.0].data.len();
@@ -257,7 +282,9 @@ fn main() {
         let mut ea = Eager;
         let p = store.lift(&mut ea);
         let ks = [1usize, 2, 4, 8, 16];
-        let kinds: &[&str] = if chain { &["own", "hard-own", "gold", "blank"] } else { &["own"] };
+        let kinds: &[&str] = if chain { &["own", "hard-own", "gold", "blank", "wrong"] } else { &["own"] };
+        // C27c: per-question candidate scores at each K, per kind.
+        let mut dump = String::new();
         let mut h1 = 0usize;
         let mut t1s = Vec::with_capacity(n_test);
         for it in &test {
@@ -268,13 +295,42 @@ fn main() {
         }
         println!("{arm:6} tick 1 hop1 @1 {:5.1}", pc(h1));
         for &kind in kinds {
-            let mut hits = vec![0usize; ks.len()];
+            // hop 2 @1; top on the fed line; top on the fed line's partner;
+            // hop 2 @1 with the fed line left out.
+            let (mut hits, mut on_fed, mut on_partner, mut excl) = (vec![0usize; ks.len()], vec![0usize; ks.len()], vec![0usize; ks.len()], vec![0usize; ks.len()]);
             for (i, it) in test.iter().enumerate() {
-                let f = match kind { "own" => Force::Own, "hard-own" => Force::Line(t1s[i]), "gold" => Force::Line(it.hop1), _ => Force::Blank };
+                // "wrong": a line that is neither hop 1 nor hop 2.
+                let wrong = (0..2 * PER_EP).map(|j| (it.hop1 + 1 + (i + j) % (2 * PER_EP - 1)) % (2 * PER_EP)).find(|&j| j != it.hop1 && j != it.hop2).unwrap();
+                let fed = match kind { "hard-own" => Some(t1s[i]), "gold" => Some(it.hop1), "wrong" => Some(wrong), _ => None };
+                let f = match (kind, fed) { ("own", _) => Force::Own, (_, Some(l)) => Force::Line(l), _ => Force::Blank };
                 let (atts, _, spans, cn) = ticks(&mut ea, &p, &b, it, 16, f);
-                for (ki, &kk) in ks.iter().enumerate() { hits[ki] += (top(&cand_scores(&atts[kk - 1].data, &spans, cn)) == it.hop2) as usize; }
+                let mut row = Vec::new();
+                for (ki, &kk) in ks.iter().enumerate() {
+                    let s = cand_scores(&atts[kk - 1].data, &spans, cn);
+                    let t = top(&s);
+                    hits[ki] += (t == it.hop2) as usize;
+                    if let Some(l) = fed {
+                        on_fed[ki] += (t == l) as usize;
+                        on_partner[ki] += (t == it.partner[l]) as usize;
+                        let te = (0..s.len()).filter(|&j| j != l).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap();
+                        excl[ki] += (te == it.hop2) as usize;
+                    }
+                    row.push(s);
+                }
+                dump.push_str(&format!("{{\"kind\":\"{kind}\",\"q\":{i},\"hop1\":{},\"hop2\":{},\"fed\":{},\"scores\":{:?}}}\n",
+                    it.hop1, it.hop2, fed.map_or(-1, |l| l as i64), row));
             }
-            println!("{arm:6} fed {kind:8} hop2 @1: {}", ks.iter().zip(&hits).map(|(kk, h)| format!("K{kk} {:.1}", pc(*h))).collect::<Vec<_>>().join("  "));
+            let line = |v: &[usize]| ks.iter().zip(v).map(|(kk, h)| format!("K{kk} {:.1}", pc(*h))).collect::<Vec<_>>().join("  ");
+            println!("{arm:6} fed {kind:8} hop2 @1: {}", line(&hits));
+            if kind != "own" && kind != "blank" {
+                println!("{arm:6} fed {kind:8} top=fed: {}", line(&on_fed));
+                println!("{arm:6} fed {kind:8} top=partner: {}", line(&on_partner));
+                println!("{arm:6} fed {kind:8} hop2 @1 excl fed: {}", line(&excl));
+            }
+        }
+        if let Ok(d) = std::env::var("C27_DUMP") {
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(format!("{d}/{arm}_seed{seed}.jsonl"), dump).unwrap();
         }
     }
 }
