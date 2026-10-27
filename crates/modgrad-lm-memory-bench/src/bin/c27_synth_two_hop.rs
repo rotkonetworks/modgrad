@@ -48,6 +48,17 @@
 //! sharing its name: the fed read reaches the next pointer query only
 //! through the CTM core and its sync, and here (no overlap in meaning to
 //! lean on, unlike C25's gold +9) that path learns nothing in 20000 steps.
+//!
+//! PRE-REGISTERED C27b (2026-10-27, before running): a direct path from the
+//! fed read into the next tick's pointer query (`Brain::with_read_query`,
+//! C27_RQ=1), past the core: hop 2 keyed by what hop 1 found. Arms CHAIN
+//! and CHAING as above, seeds 0 and 1, two-seed means at best K ≥ 2; K1
+//! is C27's 9.7.
+//! - THE READ KEYS HOP 2 if CHAING+RQ gold ≥ K1 + 20.
+//! - HARD-OWN CHAINS if CHAING+RQ hard-own ≥ K1 + 20.
+//! - TICKS CHAIN (own) if CHAIN+RQ own ≥ K1 + 20.
+//! - Predictions: gold ≈ 50 (the hop-1 line holds the name too, a tie the
+//!   core must break), hard-own ≈ 48, CHAIN own ≈ 40; all yes.
 
 use std::time::Instant;
 
@@ -175,6 +186,8 @@ fn main() {
         };
         let b = Brain::<CmmMemory>::build(cfg, &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store, &mut rng)
             .with_feed_proj(&mut store, &mut rng);
+        // C27b: the fed read into the next pointer query (C27_RQ=1).
+        let b = if std::env::var("C27_RQ").is_ok() { b.with_read_query(&mut store, &mut rng) } else { b };
         let chain = arm.starts_with("CHAIN");
         let n_p = store.data.len();
         let (mut am1, mut am2) = (vec![0.0f32; n_p], vec![0.0f32; n_p]);
