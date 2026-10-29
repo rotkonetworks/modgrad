@@ -452,6 +452,29 @@
 //! - OWN LINE PAYS if oR hard-own or hard-own-mask ≥ oP's K1 arm + 5.
 //! - Predictions: the path +2 (NO), hop 1 ≈ 62 (YES), own line +4 (NO).
 //! About 7–8 CPU hours.
+//!
+//! RESULT C25o (2026-10-29; result_c25o{P,R}_*, dump_c25o{P,R}): THE PATH
+//! HOLDS NO (it reverses), DATA LIFTS HOP 1 YES, OWN LINE PAYS NO. [new]
+//! 512, per-seed best K ≥ 2, seeds 0 / 1 → mean.
+//!   oP CHAIN tick 1 hop 1 76.0 / 77.1 → 76.6; K1 arm (at K1) 58.0 / 56.6
+//!      → 57.3; CHAIN gold 65.2 / 65.0 → 65.1; gold-mask 67.4 / 67.8 →
+//!      67.6; hard-own 62.3 / 63.1 → 62.7; hard-own-mask 61.3 / 64.8 →
+//!      63.1; bm25 63.3 / 63.1; blank 61.9 / 61.1. Train loss CHAIN 0.63 /
+//!      0.72, K1 1.07 / 1.04.
+//!   oR (+ read→query) tick 1 hop 1 76.8 / 74.4 (no loss); gold 45.7 /
+//!      41.6 → 43.7 (oP − 21.4); gold-mask 45.9; hard-own 39.3 / 36.1 →
+//!      37.7 (oP's K1 arm − 19.6); hard-own-mask 39.9; blank 15.6 / 17.4;
+//!      train loss 0.79 / 0.92, above oP's: a worse fit, not overfitting.
+//!   [orig] 128 agrees: oP CHAIN gold 63.3 / 69.5, oR 47.7 / 46.9.
+//! The C25n caveat held and then some: at ~3 epochs the loop without the
+//! path passes C25n's nR by 17 on gold, and the path costs 21. With it,
+//! hop 2 leans on the read (blank falls to ~16; oP's blank stays ~61),
+//! and a wrong tick-1 read sinks the answer (hard-own on tick-1-wrong
+//! questions 12.6 / 16.8; oP 59.3 / 53.8). Without it the
+//! chained loop's own line reaches 62.7, +5.4 over the one-tick reader
+//! at its best K: the brain's own two-tick chain now pays on real data,
+//! on the arm the bar did not name. My predictions: path sign wrong, hop
+//! 1 15 low, own line NO right but for the wrong arm.
 
 use std::time::Instant;
 
