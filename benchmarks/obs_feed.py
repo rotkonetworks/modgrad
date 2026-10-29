@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Feed bench result files (benchmarks/<bench>/result_*.txt) into a modgrad-obs server.
+
+Each result file becomes one run, id "<bench>/<stem>" (stem = file name less
+"result_" and ".txt"). Training lines ("[ARM] step N: loss X [link Y] | Zs/step")
+become rows keyed "<arm>/<name>"; eval lines ("ARM label: K1 a  K2 b ...",
+"ARM label  value | label  value") go to the run summary keyed
+"<arm>/<label>/<name>". Only lines not yet sent are posted (offsets kept in
+~/.cache/modgrad-obs-feed.json), so re-running is cheap and safe.
+
+  obs_feed.py import <result files...>
+  obs_feed.py follow <ssh host> <remote benchmarks dir> [--every 60]
+      pulls new lines from a remote box over ssh, e.g.
+      follow bkk07 "pct exec 977 -- sh -c 'cd /root/modgrad-runs/benchmarks && {cmd}'"
+
+Server: $MODGRAD_URL (default http://127.0.0.1:8790), token $MODGRAD_TOKEN if set.
+"""
+import json, os, re, subprocess, sys, time, urllib.request
+
+URL = os.environ.get("MODGRAD_URL", "http://127.0.0.1:8790").rstrip("/")
+TOKEN = os.environ.get("MODGRAD_TOKEN")
+STATE = os.path.expanduser("~/.cache/modgrad-obs-feed.json")
+
+TRAIN = re.compile(r"^(?:(\S+)\s+)?step (\d+):\s*(.*)$")
+PAIR = re.compile(r"(\S.*?)\s+(-?\d+\.\d+|-?\d+(?:\.\d+)?e-?\d+)(?=\s|$)")
+
+
+def snake(s):
+    s = s.replace("@", "at").replace("λ", "lambda").replace("=", "_")
+    return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
+
+
+def post(run, body):
+    req = urllib.request.Request(f"{URL}/api/v1/runs/{run}/log", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    if TOKEN:
+        req.add_header("Authorization", f"Bearer {TOKEN}")
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def parse(lines):
+    """-> (rows, summary, events) for these lines."""
+    rows, summary, events = {}, {}, []
+    for line in lines:
+        line = line.rstrip("\n")
+        if not line.strip():
+            continue
+        m = TRAIN.match(line)
+        if m:
+            arm, step, rest = m.group(1), int(m.group(2)), m.group(3)
+            row = rows.setdefault(step, {"step": step})
+            pre = f"{snake(arm)}/" if arm else ""
+            for seg in rest.split("|"):
+                seg = seg.strip()
+                if seg.endswith("s/step"):
+                    row[f"{pre}s_per_step"] = float(seg[:-len("s/step")])
+                    continue
+                for k, v in re.findall(r"([A-Za-z_][\w]*)\s+(-?[\d.]+(?:e-?\d+)?)", seg):
+                    row[f"{pre}{snake(k)}"] = float(v)
+            continue
+        head, _, rest = line.partition(" ")
+        pairs = []
+        if ":" in rest and re.search(r"\bK\d+ ", rest.split(":", 1)[1]):
+            label, vals = rest.split(":", 1)
+            pairs = [(f"{label}/{k}", v) for k, v in PAIR.findall(vals.strip())]
+        else:
+            for seg in rest.split("|"):
+                pairs += PAIR.findall(seg.strip())
+            # "top=hop1 all 8.0 | hop1 first 8.7": later labels share the
+            # first label's stem ("top=hop1"), or keys from two lines collide.
+            stem = pairs[0][0].rsplit(" ", 1)[0] if pairs and " " in pairs[0][0] else ""
+            pairs = [(k if i == 0 or not stem else f"{stem} {k}", v) for i, (k, v) in enumerate(pairs)]
+        if pairs and re.match(r"^[A-Za-z]\w*$", head):
+            for k, v in pairs:
+                summary["/".join(snake(p) for p in [head, *k.split("/")])] = float(v)
+        else:
+            events.append(line)
+    return [rows[s] for s in sorted(rows)], summary, events
+
+
+def config_of(bench, stem):
+    cfg = {"bench": bench, "experiment": stem.split("_")[0]}
+    for k, pat in [("seed", r"seed(\d+)"), ("wticks", r"wt(\d+)"), ("aux", r"aux([\d.]+)")]:
+        m = re.search(pat, stem)
+        if m:
+            cfg[k] = float(m.group(1))
+    m = re.search(r"_(raw|iso|seq|frozen|ctx)_", f"_{stem}_")
+    if m:
+        cfg["store"] = m.group(1)
+    return cfg
+
+
+def feed(bench, name, text, state):
+    stem = name[len("result_"):-len(".txt")]
+    run = f"{bench}/{stem}"
+    lines = text.splitlines()
+    done = state.get(run, 0)
+    if len(lines) <= done:
+        return 0
+    rows, summary, events = parse(lines[done:])
+    body = {"rows": rows, "summary": summary, "events": events}
+    if done == 0:
+        body["config"] = config_of(bench, stem)
+    post(run, body)
+    state[run] = len(lines)
+    return len(lines) - done
+
+
+def load_state():
+    try:
+        return json.load(open(STATE))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    json.dump(state, open(STATE, "w"), indent=0)
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    state = load_state()
+    if sys.argv[1] == "import":
+        for path in sys.argv[2:]:
+            path = os.path.abspath(path)
+            n = feed(os.path.basename(os.path.dirname(path)), os.path.basename(path), open(path).read(), state)
+            print(f"{path}: {n} new lines")
+        save_state(state)
+    elif sys.argv[1] == "follow":
+        host, wrap = sys.argv[2], sys.argv[3]
+        every = int(sys.argv[sys.argv.index("--every") + 1]) if "--every" in sys.argv else 60
+        # One tar of every result file per poll; result files are small.
+        cmd = wrap.format(cmd="tar cf - */result_*.txt")
+        while True:
+            try:
+                tar = subprocess.run(["ssh", host, cmd], capture_output=True, timeout=120).stdout
+                import io, tarfile
+                with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
+                    for m in tf.getmembers():
+                        bench, name = m.name.split("/", 1)
+                        n = feed(bench, name, tf.extractfile(m).read().decode(errors="replace"), state)
+                        if n:
+                            print(f"{time.strftime('%H:%M')} {bench}/{name}: +{n}", flush=True)
+                save_state(state)
+            except Exception as e:  # keep following through ssh/network hiccups
+                print(f"{time.strftime('%H:%M')} poll failed: {e}", flush=True)
+            time.sleep(every)
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()
