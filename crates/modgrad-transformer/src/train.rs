@@ -149,6 +149,9 @@ pub struct ModelOptimizer {
     /// AdamW for smear gate.
     #[allow(dead_code)] // reserved: norm/smear param updates land in a follow-up
     smear_opt: AdamW,
+    /// Base learning rates (AdamW, Muon) that `set_lr_mul` scales.
+    base_lr: f32,
+    base_muon_lr: f32,
 }
 
 impl ModelOptimizer {
@@ -175,6 +178,23 @@ impl ModelOptimizer {
             lm_head_opt: AdamW::new(vocab * md, lr),
             norm_opt: AdamW::new(md, lr).with_weight_decay(0.0),
             smear_opt: AdamW::new(md * config.smear.gate_channels, lr),
+            base_lr: lr,
+            base_muon_lr: muon_lr,
+        }
+    }
+
+    /// Scale every group's learning rate to `mul ×` its base (for a
+    /// scheduler such as `WarmupStableDecay::multiplier`).
+    pub fn set_lr_mul(&mut self, mul: f32) {
+        assert!(mul >= 0.0 && mul.is_finite(), "lr multiplier must be finite and ≥ 0");
+        let (lr, muon_lr) = (self.base_lr * mul, self.base_muon_lr * mul);
+        for o in [&mut self.embed_opt, &mut self.lm_head_opt, &mut self.norm_opt, &mut self.smear_opt] {
+            o.lr = lr;
+        }
+        for l in &mut self.layers {
+            for m in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.mlp_fc, &mut l.mlp_proj] {
+                m.lr = muon_lr;
+            }
         }
     }
 
@@ -584,6 +604,12 @@ impl Trainer {
         }
     }
 
+    /// Scale both learning rates to `mul ×` their configured values from
+    /// the next step on.
+    pub fn set_lr_mul(&mut self, mul: f32) {
+        self.optimizer.set_lr_mul(mul);
+    }
+
     /// Run one full forward + backward + optimizer step.
     ///
     /// `token_ids`: input sequence `[seq_len]`.
@@ -604,23 +630,47 @@ impl Trainer {
         norm_scale: &[f32],
         backend: &dyn TransformerOps,
     ) -> f32 {
+        self.step_batch(&[(token_ids, targets)], offloader, config, rope, norm_scale, backend)
+    }
+
+    /// One optimizer step over several micro-batches: gradients of each
+    /// `(token_ids, targets)` pair are accumulated and averaged before the
+    /// clip and update. Sequences may differ in length, so a batch-size /
+    /// sequence-length schedule (`modgrad_training::optim::StageSchedule`)
+    /// maps directly onto this call. Returns the mean loss.
+    pub fn step_batch(
+        &mut self,
+        micro: &[(&[i64], &[i64])],
+        offloader: &mut WeightOffloader,
+        config: &super::config::GptConfig,
+        rope: &RotaryEmbedding,
+        norm_scale: &[f32],
+        backend: &dyn TransformerOps,
+    ) -> f32 {
+        assert!(!micro.is_empty(), "step_batch: no micro-batches");
         let vocab = config.vocab_size.get();
 
-        // Forward pass (saves activations)
-        let (logits, saved) = forward_train(
-            token_ids, offloader, config, rope, norm_scale, backend,
-        );
-
-        // Loss
-        let (loss, d_logits) = crate::loss::cross_entropy(&logits, targets, vocab);
-
-        // Full backward pass
         self.grads.zero();
-        backward_train_with(
-            &d_logits, token_ids, &saved, offloader, &mut self.grads,
-            config, rope, norm_scale, backend, self.config.act_l1,
-        );
-        self.last_mlp_stats = saved.mlp_act_stats();
+        let mut loss = 0.0f32;
+        for &(token_ids, targets) in micro {
+            // Forward pass (saves activations)
+            let (logits, saved) = forward_train(
+                token_ids, offloader, config, rope, norm_scale, backend,
+            );
+            let (l, d_logits) = crate::loss::cross_entropy(&logits, targets, vocab);
+            loss += l;
+            // Backward accumulates into self.grads.
+            backward_train_with(
+                &d_logits, token_ids, &saved, offloader, &mut self.grads,
+                config, rope, norm_scale, backend, self.config.act_l1,
+            );
+            self.last_mlp_stats = saved.mlp_act_stats();
+        }
+        let n = micro.len() as f32;
+        loss /= n;
+        if micro.len() > 1 {
+            self.grads.scale(1.0 / n);
+        }
 
         // Clip and step
         let _norm = clip_grad_norm(&mut self.grads, self.config.max_grad_norm);
@@ -1320,6 +1370,33 @@ mod tests {
         let off = WeightOffloader::from_weights(weights, &config, 0);
         let rope = RotaryEmbedding::new(config.head_dim, config.max_seq_len, config.rope_base);
         (config, off, rope, vec![1.0; md])
+    }
+
+    /// Two identical micro-batches average to the single-batch gradient,
+    /// so `step_batch` lands on the same weights as `step` — catches any
+    /// gradient buffer that is overwritten instead of accumulated.
+    #[test]
+    fn step_batch_of_duplicates_matches_step() {
+        let (config, _, rope, ns) = tiny();
+        let be = CpuBackend::new();
+        let toks: Vec<i64> = vec![1, 4, 2, 5, 0, 3];
+        let tgts: Vec<i64> = vec![4, 2, 5, 0, 3, 1];
+        let run = |batch: usize| {
+            let (_, mut off, _, _) = tiny(); // deterministic: same init each call
+            let mut tr = Trainer::new(&config, TrainConfig { max_grad_norm: 1e9, ..TrainConfig::default() });
+            let micro: Vec<(&[i64], &[i64])> = (0..batch).map(|_| (&toks[..], &tgts[..])).collect();
+            let loss = tr.step_batch(&micro, &mut off, &config, &rope, &ns, &be);
+            (loss, off)
+        };
+        let (l1, a) = run(1);
+        let (l2, b) = run(2);
+        assert!((l1 - l2).abs() < 1e-6);
+        let diff = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(p, q)| (p - q).abs()).fold(0.0f32, f32::max);
+        assert!(diff(&a.embed, &b.embed) < 1e-5, "embed {}", diff(&a.embed, &b.embed));
+        assert!(diff(&a.lm_head, &b.lm_head) < 1e-5, "lm_head");
+        for (la, lb) in a.layers.iter().zip(&b.layers) {
+            assert!(diff(&la.data, &lb.data) < 1e-4, "layer {}", diff(&la.data, &lb.data));
+        }
     }
 
     /// The L1 term's gradient, isolated as `grad(c) − grad(0)`, matches a

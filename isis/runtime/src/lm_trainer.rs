@@ -275,6 +275,9 @@ pub struct LmTrainer<M: LanguageModel> {
     /// Loss values from completed `train_step` calls, in order.
     loss_history: Vec<f32>,
     config: LmTrainerConfig,
+    /// Multiplier on `config.lr` for the next step (a scheduler's
+    /// output, e.g. `WarmupStableDecay::multiplier`). Default 1.
+    lr_mul: f32,
 }
 
 #[cfg(feature = "rocm")]
@@ -304,6 +307,7 @@ impl<M: LanguageModel> LmTrainer<M> {
             bwd_state: None,
             loss_history: Vec::new(),
             config,
+            lr_mul: 1.0,
         })
     }
 
@@ -325,6 +329,12 @@ impl<M: LanguageModel> LmTrainer<M> {
 
     /// Configuration view.
     pub fn config(&self) -> &LmTrainerConfig { &self.config }
+
+    /// Train subsequent steps at `mul × config.lr`.
+    pub fn set_lr_mul(&mut self, mul: f32) {
+        assert!(mul >= 0.0 && mul.is_finite(), "lr multiplier must be finite and ≥ 0");
+        self.lr_mul = mul;
+    }
 
     /// Apply a global gradient norm clip to a flat list of grad
     /// slices, in place. Standard clip-by-global-norm.
@@ -553,6 +563,7 @@ impl LmTrainer<GptModelResident> {
             Self::clip_grads(&mut slices, self.config.grad_clip);
         }
 
+        let step_cfg = LmTrainerConfig { lr: self.config.lr * self.lr_mul, ..self.config.clone() };
         for k in &keys {
             let grad = grad_acc.get(k)
                 .expect("grad accumulator populated above");
@@ -563,7 +574,7 @@ impl LmTrainer<GptModelResident> {
             let weight_dev = Self::weight_dev_for_key(&self.model, k, n_layers);
             let buf = self.adamw.get_mut(k)
                 .expect("AdamW state populated by lazy_init");
-            buf.step_resident(weight_dev, grad.as_slice(), &self.config)?;
+            buf.step_resident(weight_dev, grad.as_slice(), &step_cfg)?;
         }
         let _ = d_model;
 

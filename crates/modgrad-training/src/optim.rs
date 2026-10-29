@@ -228,6 +228,94 @@ impl Scheduler for WarmupCosine {
     }
 }
 
+/// Warmup → stable → linear cooldown ("WSD", the modded-nanogpt shape):
+/// linear warmup over `warmup_steps`, flat at `base_lr`, then over the last
+/// `cooldown_frac` of `total_steps` a linear decay to `floor_frac · base_lr`.
+/// Steps past `total_steps` stay at the floor.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct WarmupStableDecay {
+    pub base_lr: f32,
+    pub warmup_steps: usize,
+    pub total_steps: usize,
+    /// Fraction of `total_steps` spent cooling down, in [0, 1].
+    pub cooldown_frac: f32,
+    /// Final lr as a fraction of `base_lr` (modded-nanogpt: 0.3).
+    pub floor_frac: f32,
+}
+
+impl WarmupStableDecay {
+    /// Multiplier on `base_lr` at `step`, in [floor_frac, 1].
+    pub fn multiplier(&self, step: usize) -> f32 {
+        assert!((0.0..=1.0).contains(&self.cooldown_frac), "cooldown_frac in [0,1]");
+        if step < self.warmup_steps {
+            return (step + 1) as f32 / self.warmup_steps as f32;
+        }
+        let cd = ((1.0 - self.cooldown_frac) * self.total_steps as f32) as usize;
+        let cd = cd.max(self.warmup_steps);
+        if step < cd || self.total_steps <= cd {
+            return 1.0;
+        }
+        let t = ((step - cd) as f32 / (self.total_steps - cd) as f32).min(1.0);
+        1.0 - t * (1.0 - self.floor_frac)
+    }
+}
+
+impl Scheduler for WarmupStableDecay {
+    fn get_lr(&self, step: usize) -> f32 {
+        self.base_lr * self.multiplier(step)
+    }
+}
+
+/// One training stage: from the previous stage's `until_step` up to (not
+/// including) this one's, train at this sequence length and batch.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Stage {
+    pub until_step: usize,
+    /// Tokens per sequence.
+    pub seq_len: usize,
+    /// Micro-batches accumulated per optimizer step (the batch size).
+    pub grad_accum: usize,
+    /// Learning-rate multiplier for this stage, applied on top of the
+    /// scheduler (modded-nanogpt scales it as (batch / batch₀)^0.5–0.6).
+    pub lr_mul: f32,
+}
+
+/// Batch-size / sequence-length warmup: a step → `Stage` lookup. The last
+/// stage holds for every step past its `until_step`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StageSchedule {
+    stages: Vec<Stage>,
+}
+
+impl StageSchedule {
+    /// `stages` must be non-empty with strictly increasing `until_step`,
+    /// non-zero `seq_len` / `grad_accum`, and positive `lr_mul`.
+    pub fn new(stages: Vec<Stage>) -> Self {
+        assert!(!stages.is_empty(), "StageSchedule: no stages");
+        for w in stages.windows(2) {
+            assert!(w[0].until_step < w[1].until_step, "StageSchedule: until_step must increase");
+        }
+        for s in &stages {
+            assert!(s.seq_len > 0 && s.grad_accum > 0, "StageSchedule: zero seq_len or grad_accum");
+            assert!(s.lr_mul > 0.0 && s.lr_mul.is_finite(), "StageSchedule: lr_mul must be positive");
+        }
+        Self { stages }
+    }
+
+    /// A single stage that never changes.
+    pub fn constant(seq_len: usize, grad_accum: usize) -> Self {
+        Self::new(vec![Stage { until_step: usize::MAX, seq_len, grad_accum, lr_mul: 1.0 }])
+    }
+
+    pub fn at(&self, step: usize) -> &Stage {
+        self.stages.iter().find(|s| step < s.until_step).unwrap_or_else(|| self.stages.last().unwrap())
+    }
+
+    pub fn stages(&self) -> &[Stage] {
+        &self.stages
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,5 +359,48 @@ mod tests {
         assert!((sched.get_lr(100) - 1e-3).abs() < 1e-5);
         assert!(sched.get_lr(500) < 1e-3);
         assert!(sched.get_lr(999) < sched.get_lr(500));
+    }
+
+    #[test]
+    fn wsd_shape() {
+        let s = WarmupStableDecay { base_lr: 1.0, warmup_steps: 10, total_steps: 100, cooldown_frac: 0.5, floor_frac: 0.3 };
+        assert!((s.get_lr(0) - 0.1).abs() < 1e-6);
+        assert!((s.get_lr(9) - 1.0).abs() < 1e-6);
+        assert_eq!(s.get_lr(30), 1.0);
+        assert_eq!(s.get_lr(49), 1.0);
+        assert!((s.get_lr(75) - 0.65).abs() < 1e-6);
+        assert!((s.get_lr(100) - 0.3).abs() < 1e-6);
+        assert!((s.get_lr(500) - 0.3).abs() < 1e-6);
+        // Monotone non-increasing after warmup.
+        for t in 10..200 { assert!(s.get_lr(t + 1) <= s.get_lr(t) + 1e-7); }
+    }
+
+    #[test]
+    fn wsd_without_cooldown_is_flat() {
+        let s = WarmupStableDecay { base_lr: 2.0, warmup_steps: 0, total_steps: 10, cooldown_frac: 0.0, floor_frac: 0.0 };
+        for t in 0..20 { assert_eq!(s.get_lr(t), 2.0); }
+    }
+
+    #[test]
+    fn stage_lookup() {
+        let s = StageSchedule::new(vec![
+            Stage { until_step: 100, seq_len: 256, grad_accum: 1, lr_mul: 1.0 },
+            Stage { until_step: 300, seq_len: 512, grad_accum: 2, lr_mul: 1.52 },
+            Stage { until_step: 400, seq_len: 1024, grad_accum: 3, lr_mul: 1.73 },
+        ]);
+        assert_eq!(s.at(0).seq_len, 256);
+        assert_eq!(s.at(99).seq_len, 256);
+        assert_eq!(s.at(100).grad_accum, 2);
+        assert_eq!(s.at(399).seq_len, 1024);
+        assert_eq!(s.at(10_000).seq_len, 1024);
+    }
+
+    #[test]
+    #[should_panic(expected = "until_step must increase")]
+    fn stage_schedule_rejects_unordered() {
+        StageSchedule::new(vec![
+            Stage { until_step: 10, seq_len: 1, grad_accum: 1, lr_mul: 1.0 },
+            Stage { until_step: 10, seq_len: 1, grad_accum: 1, lr_mul: 1.0 },
+        ]);
     }
 }
