@@ -475,6 +475,18 @@
 //! at its best K: the brain's own two-tick chain now pays on real data,
 //! on the arm the bar did not name. My predictions: path sign wrong, hop
 //! 1 15 low, own line NO right but for the wrong arm.
+//!
+//! PRE-REGISTERED C25p (2026-10-29, before running): confirm C25o's
+//! unregistered finding on fresh seeds. oP exactly (same binary, same
+//! data, arms K1 and CHAIN), seeds 2 and 3, [new] 512, two-seed means.
+//! K fixed in advance, no pick on the test set: CHAIN at K2 (the hop
+//! count it trains on), the K1 arm at K1.
+//! - THE LOOP'S OWN LINE PAYS if CHAIN hard-own at K2 ≥ K1 arm + 5.
+//! - Holds on both seeds if each seed's gap ≥ +3.
+//! - Reported too: best K ≥ 2, hard-own-mask, and the four-seed means
+//!   (0–3) of the gap.
+//! - Prediction: +5.0 at K2 (borderline YES), both seeds YES.
+//! About 4 CPU hours, nice 19.
 
 use std::time::Instant;
 
