@@ -38,8 +38,9 @@ pub trait TransformerOps: Send + Sync {
     /// Input: arbitrary matrix X (flattened row-major, [rows × cols]).
     /// Output: orthogonal approximation in-place.
     ///
-    /// 5 iterations with pre-defined coefficient tuples.
-    /// Caller must pre-scale X so spectral norm ≈ 1.
+    /// Normalises X by its Frobenius norm itself, then applies
+    /// `cpu::POLAR_MAPS`. Singular vectors are kept; singular values
+    /// ≥ 0.01·‖X‖_F come out ≈ 1, smaller ones are shrunk less.
     fn polar_express(&self, x: &mut [f32], rows: usize, cols: usize);
 }
 
@@ -109,61 +110,89 @@ pub(crate) mod cpu {
         }
     }
 
+    /// Quintic maps `x ← a·x + b·x³ + c·x⁵` applied to the singular
+    /// values, from modded-nanogpt's ANVIL cascade (record #360). Starting
+    /// from any σ ∈ [0.01, 1] they land within 1e-3 of 1 (see the
+    /// `maps_drive_singular_values_to_one` test); σ > 1 diverges, hence the
+    /// Frobenius normalisation below.
+    pub const POLAR_MAPS: [(f32, f32, f32); 6] = [
+        (3.923798, -6.095027, 3.905235),
+        (3.278127, -3.328923, 0.989127),
+        (3.505298, -5.137359, 1.968326),
+        (2.815059, -3.685181, 1.417196),
+        (2.245504, -2.443827, 0.963092),
+        (2.256537, -2.166840, 0.929501),
+    ];
+
+    /// Divisor margin on ‖X‖_F: keeps σ_max strictly below 1 under
+    /// rounding (ANVIL uses the same 1.05).
+    pub const FROBENIUS_MARGIN: f32 = 1.05;
+
     pub fn polar_express(x: &mut [f32], rows: usize, cols: usize) {
         debug_assert_eq!(x.len(), rows * cols);
 
-        const COEFFS: [(f32, f32, f32); 5] = [
-            (3.4445, -2.8025, 0.8025),
-            (3.5042, -2.8893, 0.8493),
-            (3.7616, -3.2362, 1.0562),
-            (5.3542, -5.8003, 2.2803),
-            (14.7328, -20.3658, 7.5658),
-        ];
+        // σ_max ≤ ‖X‖_F, so dividing by the Frobenius norm puts every
+        // singular value in the maps' convergent range.
+        let frob = x.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if !(frob > 1e-12) || !frob.is_finite() { return; }
+        let inv = 1.0 / (frob * FROBENIUS_MARGIN + 1e-6);
+        for v in x.iter_mut() { *v *= inv; }
 
-        let use_transpose = rows > cols;
-        let (m, n) = if use_transpose { (cols, rows) } else { (rows, cols) };
+        // Gram on the short side: tall X uses A = XᵀX [cols×cols] and
+        // X ← aX + XB; wide X uses A = XXᵀ [rows×rows] and X ← aX + BX.
+        let tall = rows > cols;
+        let n = if tall { cols } else { rows };
+        let mut a_mat = vec![0.0f32; n * n];
+        let mut b_mat = vec![0.0f32; n * n];
+        let mut out = vec![0.0f32; rows * cols];
 
-        let mut xtx = vec![0.0f32; n * n];
-        let mut b = vec![0.0f32; n * n];
-        let mut xb = vec![0.0f32; m * n];
-
-        for &(a, bcoeff, c) in &COEFFS {
-            // X^T X → [n × n]
+        for &(a, b, c) in &POLAR_MAPS {
             for i in 0..n {
                 for j in i..n {
-                    let mut s = 0.0f32;
-                    for k in 0..m {
-                        s += x[k * n + i] * x[k * n + j];
-                    }
-                    xtx[i * n + j] = s;
-                    xtx[j * n + i] = s;
+                    let s = if tall {
+                        (0..rows).map(|k| x[k * cols + i] * x[k * cols + j]).sum::<f32>()
+                    } else {
+                        dot(&x[i * cols..(i + 1) * cols], &x[j * cols..(j + 1) * cols])
+                    };
+                    a_mat[i * n + j] = s;
+                    a_mat[j * n + i] = s;
                 }
             }
-
-            // B = bcoeff * A + c * A²
+            // B = b·A + c·A² (A symmetric, so A² row i · col j = A_i · A_j).
             for i in 0..n {
-                for j in 0..n {
-                    let mut s = 0.0f32;
-                    for k in 0..n {
-                        s += xtx[i * n + k] * xtx[k * n + j];
-                    }
-                    b[i * n + j] = bcoeff * xtx[i * n + j] + c * s;
+                for j in i..n {
+                    let s = dot(&a_mat[i * n..(i + 1) * n], &a_mat[j * n..(j + 1) * n]);
+                    let v = b * a_mat[i * n + j] + c * s;
+                    b_mat[i * n + j] = v;
+                    b_mat[j * n + i] = v;
                 }
             }
-
-            // X = a * X + X @ B
-            for i in 0..m {
-                for j in 0..n {
-                    let mut s = 0.0f32;
-                    for k in 0..n {
-                        s += x[i * n + k] * b[k * n + j];
+            if tall {
+                // out[r] = Σ_k x[r,k] B[k,·]
+                for r in 0..rows {
+                    let o = &mut out[r * cols..(r + 1) * cols];
+                    o.fill(0.0);
+                    for k in 0..cols {
+                        let xv = x[r * cols + k];
+                        for (oj, bj) in o.iter_mut().zip(&b_mat[k * n..(k + 1) * n]) {
+                            *oj += xv * bj;
+                        }
                     }
-                    xb[i * n + j] = s;
+                }
+            } else {
+                // out[i] = Σ_k B[i,k] x[k,·]
+                for i in 0..rows {
+                    let o = &mut out[i * cols..(i + 1) * cols];
+                    o.fill(0.0);
+                    for k in 0..rows {
+                        let bv = b_mat[i * n + k];
+                        for (oj, xj) in o.iter_mut().zip(&x[k * cols..(k + 1) * cols]) {
+                            *oj += bv * xj;
+                        }
+                    }
                 }
             }
-            for i in 0..m * n {
-                x[i] = a * x[i] + xb[i];
-            }
+            for (xi, oi) in x.iter_mut().zip(&out) { *xi = a * *xi + oi; }
         }
     }
 }
