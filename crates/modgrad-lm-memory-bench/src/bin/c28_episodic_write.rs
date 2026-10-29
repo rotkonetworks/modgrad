@@ -126,6 +126,43 @@
 //!   and likewise reported for raw (C28a 62.0) and for own-loop hop 2.
 //! - Prediction: +2 (NO): on C25's real lines the loop already lets go by
 //!   K4 (hard-own peaks there), unlike C27's synthetic world.
+//!
+//! RESULT C28c (2026-10-30; result_c28c_*; bkk07): C28a's verdicts survive
+//! four seeds, C28b's stay failed. [new] 512, seeds 0 / 1 / 2 / 3 → mean
+//! of the differences; "n/4" = seeds clearing the bar alone.
+//!   STORE WRITES (iso − raw, CHAIN hard-own K2 ≥ −3): +8.2 / −0.4 / +6.7 /
+//!     +1.4 → +4.0, 4/4: HOLDS.
+//!   THINKING BINDS (seq − raw, K1 arm ≥ +5): +4.5 / +2.7 / +4.1 / −4.3 →
+//!     +1.7, 0/4: FAILS.
+//!   TRAINING THE WRITE MATTERS (seq − frozen, CHAIN K2 ≥ +3): +6.4 / +5.6
+//!     / +0.9 / +7.2 → +5.0, 3/4: HOLDS.
+//!   C28b BINDS (ctx − iso, K1 hop-1-first ≥ +5): −0.8 / −3.6 / +0.9 /
+//!     −2.3 → −1.4, 0/4: FAILS. Order gap (≥ +3): +3.7 / +0.3 / −1.7 /
+//!     +5.7 → +2.0, 2/4: FAILS.
+//!   C28b STILL WRITES (ctx − iso, CHAIN K2 ≥ −3): −2.4 / −8.0 / −2.8 /
+//!     −8.8 → −5.5, 2/4: FAILS.
+//!   Not registered: iso − raw on the K1 arm +6.6 / +6.3 / +5.1 / −1.1 →
+//!     +4.2 (3/4 positive); on CHAIN hard-own K4 +4.0 / +8.4 / +10.0 /
+//!     +10.7 → +8.3 (4/4). Four-seed means: K1 arm raw 66.9, iso 71.1, seq
+//!     68.6, frozen 64.0, ctx 69.0; CHAIN K4 raw 59.0, iso 67.3, seq 67.2,
+//!     frozen 61.1, ctx 66.7.
+//! The trained write is the one stable gain: at the reader's best K it is
+//! +8 over the raw rows on every seed. Nothing that would bind lines at
+//! write time (seq's carried state, ctx's copied entries) beats writing
+//! each line alone.
+//!
+//! RESULT C28d (2026-10-30; result_c28d_*; bkk07; 8 ticks still running):
+//! MORE WRITE TICKS HELP NO. [new] 512, seeds 0 / 1 → mean; 2 ticks is
+//! C28a/b's run.
+//!   iso K1 arm: 1 tick 70.5 / 74.0 → 72.2; 2: 72.8; 4: 73.6 / 70.9 →
+//!     72.2. 4 − 1 = 0.0 (bar +3).
+//!   ctx K1 arm: 1: 70.3; 2: 69.9; 4: 70.8.
+//!   CHAIN hard-own K2, iso: 63.2 / 58.6 / 63.5; ctx: 60.2 / 53.4 / 63.1.
+//!     K4, iso: 66.7 / 68.2 / 69.2; ctx: 67.1 / 67.8 / 68.6.
+//! Flat, as predicted: a line's entry is as good after one writer tick as
+//! after four. The CHAIN K2 dip at 2 ticks (iso 59.0 over all four C28c
+//! seeds) is not a trend in ticks; at K4 the curve rises +2.5 from 1 to 4
+//! ticks for iso, under the bar's size and not registered.
 
 use std::time::Instant;
 

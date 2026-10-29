@@ -1,0 +1,97 @@
+C28 episodic write, store ctx, writer ticks 2; 2048 episodes (1968 train, 80 test); seed 2; read in 9s
+K1 step 250: loss 2.562
+K1 step 500: loss 2.233
+K1 step 750: loss 2.020
+K1 step 1000: loss 1.819
+K1 step 1250: loss 1.660
+K1 step 1500: loss 1.466
+K1 step 1750: loss 1.332
+K1 step 2000: loss 1.301
+K1 step 2250: loss 1.227
+K1 step 2500: loss 1.152
+K1 step 2750: loss 1.044
+K1 step 3000: loss 0.993
+K1 step 3250: loss 0.960
+K1 step 3500: loss 0.971
+K1 step 3750: loss 0.897
+K1 step 4000: loss 0.845
+K1 step 4250: loss 0.790
+K1 step 4500: loss 0.779
+K1 step 4750: loss 0.722
+K1 step 5000: loss 0.701
+K1 step 5250: loss 0.730
+K1 step 5500: loss 0.698
+K1 step 5750: loss 0.648
+K1 step 6000: loss 0.612
+K1 step 6250: loss 0.588
+K1 step 6500: loss 0.573
+K1 step 6750: loss 0.589
+K1 step 7000: loss 0.539
+K1 step 7250: loss 0.521
+K1 step 7500: loss 0.495
+K1    [orig] 128 questions, tick 1 hop1 @1   6.2
+K1    [orig] own      hop2 @1: K1 73.4  K2 70.3  K4 51.6  K8 34.4  K16 20.3
+K1    [orig] own      hop2 @1 (hop1 first, 104): K1 76.0  K2 73.1  K4 52.9  K8 34.6  K16 20.2
+K1    [orig] hard-own hop2 @1: K1 73.4  K2 71.1  K4 57.0  K8 38.3  K16 22.7
+K1    [orig] hard-own hop2 @1 (hop1 first, 104): K1 76.0  K2 74.0  K4 57.7  K8 38.5  K16 24.0
+K1    [orig] gold     hop2 @1: K1 73.4  K2 71.1  K4 54.7  K8 32.0  K16 21.1
+K1    [orig] gold     hop2 @1 (hop1 first, 104): K1 76.0  K2 74.0  K4 55.8  K8 32.7  K16 22.1
+K1    [orig] blank    hop2 @1: K1 73.4  K2 69.5  K4 53.1  K8 31.2  K16 21.9
+K1    [orig] blank    hop2 @1 (hop1 first, 104): K1 76.0  K2 72.1  K4 55.8  K8 33.7  K16 22.1
+K1    [new] 512 questions, tick 1 hop1 @1   4.9
+K1    [new] own      hop2 @1: K1 71.5  K2 66.2  K4 49.8  K8 35.7  K16 27.0
+K1    [new] own      hop2 @1 (hop1 first, 359): K1 75.8  K2 71.6  K4 54.0  K8 38.7  K16 30.9
+K1    [new] hard-own hop2 @1: K1 71.5  K2 66.2  K4 51.0  K8 38.9  K16 25.6
+K1    [new] hard-own hop2 @1 (hop1 first, 359): K1 75.8  K2 71.0  K4 55.4  K8 42.6  K16 30.1
+K1    [new] gold     hop2 @1: K1 71.5  K2 66.2  K4 50.2  K8 31.2  K16 21.5
+K1    [new] gold     hop2 @1 (hop1 first, 359): K1 75.8  K2 71.3  K4 54.9  K8 35.4  K16 25.6
+K1    [new] blank    hop2 @1: K1 71.5  K2 66.2  K4 50.4  K8 33.8  K16 24.8
+K1    [new] blank    hop2 @1 (hop1 first, 359): K1 75.8  K2 71.0  K4 54.6  K8 38.2  K16 29.2
+CHAIN step 250: loss 2.537
+CHAIN step 500: loss 2.165
+CHAIN step 750: loss 1.876
+CHAIN step 1000: loss 1.668
+CHAIN step 1250: loss 1.505
+CHAIN step 1500: loss 1.322
+CHAIN step 1750: loss 1.249
+CHAIN step 2000: loss 1.084
+CHAIN step 2250: loss 1.026
+CHAIN step 2500: loss 0.952
+CHAIN step 2750: loss 0.921
+CHAIN step 3000: loss 0.851
+CHAIN step 3250: loss 0.809
+CHAIN step 3500: loss 0.745
+CHAIN step 3750: loss 0.702
+CHAIN step 4000: loss 0.702
+CHAIN step 4250: loss 0.674
+CHAIN step 4500: loss 0.667
+CHAIN step 4750: loss 0.666
+CHAIN step 5000: loss 0.618
+CHAIN step 5250: loss 0.611
+CHAIN step 5500: loss 0.545
+CHAIN step 5750: loss 0.584
+CHAIN step 6000: loss 0.535
+CHAIN step 6250: loss 0.511
+CHAIN step 6500: loss 0.513
+CHAIN step 6750: loss 0.491
+CHAIN step 7000: loss 0.507
+CHAIN step 7250: loss 0.451
+CHAIN step 7500: loss 0.420
+CHAIN [orig] 128 questions, tick 1 hop1 @1  77.3
+CHAIN [orig] own      hop2 @1: K1 2.3  K2 46.9  K4 63.3  K8 60.9  K16 54.7
+CHAIN [orig] own      hop2 @1 (hop1 first, 104): K1 1.0  K2 43.3  K4 60.6  K8 59.6  K16 54.8
+CHAIN [orig] hard-own hop2 @1: K1 2.3  K2 48.4  K4 75.0  K8 67.2  K16 65.6
+CHAIN [orig] hard-own hop2 @1 (hop1 first, 104): K1 1.0  K2 47.1  K4 76.0  K8 68.3  K16 65.4
+CHAIN [orig] gold     hop2 @1: K1 2.3  K2 49.2  K4 77.3  K8 69.5  K16 67.2
+CHAIN [orig] gold     hop2 @1 (hop1 first, 104): K1 1.0  K2 48.1  K4 78.8  K8 72.1  K16 69.2
+CHAIN [orig] blank    hop2 @1: K1 2.3  K2 36.7  K4 58.6  K8 48.4  K16 42.2
+CHAIN [orig] blank    hop2 @1 (hop1 first, 104): K1 1.0  K2 31.7  K4 52.9  K8 44.2  K16 37.5
+CHAIN [new] 512 questions, tick 1 hop1 @1  75.6
+CHAIN [new] own      hop2 @1: K1 3.5  K2 50.4  K4 67.4  K8 62.3  K16 56.1
+CHAIN [new] own      hop2 @1 (hop1 first, 359): K1 1.9  K2 50.7  K4 67.4  K8 62.1  K16 53.8
+CHAIN [new] hard-own hop2 @1: K1 3.5  K2 57.0  K4 67.8  K8 67.2  K16 67.0
+CHAIN [new] hard-own hop2 @1 (hop1 first, 359): K1 1.9  K2 58.8  K4 72.4  K8 71.0  K16 71.3
+CHAIN [new] gold     hop2 @1: K1 3.5  K2 57.2  K4 69.1  K8 70.3  K16 69.9
+CHAIN [new] gold     hop2 @1 (hop1 first, 359): K1 1.9  K2 57.7  K4 73.0  K8 74.1  K16 73.8
+CHAIN [new] blank    hop2 @1: K1 3.5  K2 42.6  K4 59.2  K8 51.6  K16 48.6
+CHAIN [new] blank    hop2 @1 (hop1 first, 359): K1 1.9  K2 39.6  K4 58.5  K8 48.7  K16 46.5
