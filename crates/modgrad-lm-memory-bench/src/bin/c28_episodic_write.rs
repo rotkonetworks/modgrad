@@ -50,6 +50,25 @@
 //! about 1–1.5 hours per store and seed on bkk07 build-node-07, 8 runs in
 //! two lanes. raw here is not C25o oP: one episode per step, 7500 steps.
 //!
+//! RESULT C28a (2026-10-30; result_c28a_*, dump_c28a; bkk07; raw seed 1
+//! rerun alone after the first was OOM-killed sharing 16 GB): STORE WRITES
+//! YES, THINKING BINDS NO, TRAINING THE WRITE MATTERS YES. [new] 512,
+//! seeds 0 / 1 → mean.
+//!   K1 arm at K1: raw 66.4 / 66.2 → 66.3; iso 73.0 / 72.5 → 72.8; seq
+//!     70.9 / 68.9 → 69.9; frozen 62.7 / 62.3 → 62.5.
+//!   CHAIN hard-own at K2: raw 51.4 / 58.0 → 54.7; iso 59.6 / 57.6 → 58.6;
+//!     seq 57.6 / 64.6 → 61.1; frozen 51.2 / 59.0 → 55.1.
+//!   Hop-1-first (359), K1 arm: raw 70.2 / 69.9 → 70.1; iso 76.6 / 76.3 →
+//!     76.5; seq 73.5 / 72.1 → 72.8.
+//!   [orig] 128, K1 arm: raw 71.1 / 65.6, iso 74.2 / 75.0, seq 70.3 / 70.3.
+//! The brain's own write is a better store than the raw rows: iso's K1
+//! reader +6.5 over raw, its CHAIN +3.9, and an untrained writer is worse
+//! than raw (−3.8). Carrying state across lines does not bind: seq is
+//! +3.6 over raw (bar +5) and below iso everywhere on the one-tick reader,
+//! hop-1-first questions included. What the write adds is a cleaner entry,
+//! not a link between lines. My predictions: iso −2 (it was +3.9), seq K1
+//! NO right, seq vs frozen +6 right.
+//!
 //! PRE-REGISTERED C28b (2026-10-30, before running; C28a's raw seed 1 still
 //! rerunning, its other seven runs seen): in C28a the trained write beat
 //! the raw rows (K1 reader iso 72.8, seq 69.9, raw seed 0 66.4) but seq did
