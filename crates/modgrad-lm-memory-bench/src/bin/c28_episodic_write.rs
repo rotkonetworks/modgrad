@@ -63,6 +63,15 @@
 //! - STILL WRITES if ctx CHAIN hard-own at K2 ≥ iso's − 3.
 //! - Predictions: hop-1-first +3 (NO), order gap +3 (borderline), STILL
 //!   WRITES YES.
+//!
+//! PRE-REGISTERED C28c (2026-10-30, before running; nothing of C28b seen):
+//! seeds 2 and 3 of every store (raw, iso, seq, frozen, ctx), because C25p
+//! showed two seeds can carry a +5 that a second pair reverses. The C28a
+//! and C28b bars stay as registered on seeds 0 and 1; C28c reports each
+//! bar's four-seed mean and how many of the four seeds clear it alone.
+//! A bar HOLDS only if its four-seed mean clears it and ≥ 3 of 4 seeds
+//! do. Same binary as C28b; bkk07 build-node-07 widened to 64 cores and
+//! 128 GB (CPU weight 10), watchdog pausing at Tctl ≥ 85 °C.
 
 use std::time::Instant;
 
