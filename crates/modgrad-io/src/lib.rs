@@ -14,6 +14,7 @@ pub mod control;
 pub mod backend;
 pub mod safetensors;
 pub mod tokenizer;
+pub mod byte_logits;
 pub mod hf_llama;
 
 #[cfg(feature = "onnx")]
