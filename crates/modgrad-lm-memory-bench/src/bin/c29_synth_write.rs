@@ -1,0 +1,249 @@
+//! C29: can writing bind two lines, in a world where only binding works?
+//!
+//! C28 wrote an episodic store from the brain's own ticks and found the
+//! written store beat the raw rows, but carried state (seq) and copying
+//! earlier entries (ctx) never beat writing each line alone (iso): on C25's
+//! real lines the question shares meaning with the hop-2 line, so a
+//! one-tick reader needs no binding. Here C27's world: the hop-2 line
+//! shares no token with the question and is reached only through the
+//! hop-1 line's name. C27: a one-tick reader over the raw lines is at
+//! chance (9.7; 1/12 = 8.3).
+//!
+//! World and episodes are C27's (d 128, 12 lines of [name, attr, attr,
+//! filler], each name in 2 lines, lines shuffled; question = [qword, the
+//! hop-1 line's 2 attributes]; one question per episode, every step a
+//! fresh episode, 512 held-out test questions). A writer brain (C28's
+//! write, `Brain::chunk`, 4 slot rows per line, 2 ticks) writes the
+//! episode's 12 lines in their order before the question; the reader (C27's
+//! brain, one tick, loss on hop 2) reads [question; entries]. Stores
+//! (C29_STORE): raw (the line rows), iso (each line alone), seq (writer
+//! state carried in order), ctx (the writer's percept is [line; entries
+//! already written], state fresh per line). Only seq and ctx can bind, and
+//! only when the hop-1 line comes first (~50%): then the hop-2 line's
+//! entry can take in the hop-1 line's attributes, which the question asks
+//! for.
+//!
+//! PRE-REGISTERED C29 (2026-10-30, before running): seeds 0 and 1, 20000
+//! steps, K1 reader hop 2 @1 on the 512, two-seed means, split by order
+//! (hop 1 first / hop 2 first).
+//! - CONTROL HOLDS if raw and iso hop 2 ≤ 12 on both orders.
+//! - WRITING BINDS if ctx (or seq) hop 2 on hop-1-first ≥ 25 and ≥ iso's +
+//!   15, while on hop-2-first it stays ≤ 15.
+//! - Predictions: raw ≈ iso ≈ 9 (YES); ctx hop-1-first ≈ 20 (NO; the
+//!   hop-1 entry holds the same attributes, a tie as C27c found); seq ≈ 10.
+
+use std::time::Instant;
+
+use modgrad_autograd::{Eager, Ops, Tape, Tensor};
+use modgrad_compute::neuron::SimpleRng;
+use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig, ParamStore};
+use modgrad_lm_memory::brain::{Brain, BrainConfig};
+use modgrad_traits::optim::{adam_bias_correction, adamw_update};
+
+const D: usize = 128;
+const NAMES: usize = 200;
+const ATTRS: usize = 400;
+const FILLERS: usize = 50;
+const QWORDS: usize = 4;
+const PER_EP: usize = 6;
+const NOISE: f32 = 0.3;
+const LINE_ROWS: usize = 4;
+
+/// The vocabulary's vectors: names, then attributes, fillers, question words.
+struct World { vocab: Vec<Vec<f32>> }
+/// A question's rows, its episode's lines (12 × 4 rows) in presentation
+/// order, hop 1 and hop 2.
+struct Item { q: Vec<f32>, lines: Vec<Vec<f32>>, hop1: usize, hop2: usize }
+
+fn gauss(rng: &mut SimpleRng) -> f32 {
+    let (u1, u2) = (rng.next_f32().max(1e-7), rng.next_f32());
+    (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
+}
+
+impl World {
+    fn new(seed: u64) -> Self {
+        let mut rng = SimpleRng::new(seed);
+        let vocab = (0..NAMES + ATTRS + FILLERS + QWORDS).map(|_| (0..D).map(|_| gauss(&mut rng)).collect()).collect();
+        Self { vocab }
+    }
+    fn row(&self, id: usize, rng: &mut SimpleRng, out: &mut Vec<f32>) {
+        out.extend(self.vocab[id].iter().map(|&v| v + NOISE * gauss(rng)));
+    }
+    /// One episode and one question on it (C27's generator).
+    fn item(&self, rng: &mut SimpleRng) -> Item {
+        let pick = |rng: &mut SimpleRng, n: usize, k: usize| -> Vec<usize> {
+            let mut v: Vec<usize> = (0..n).collect();
+            for i in 0..k { let j = i + rng.below(n - i); v.swap(i, j); }
+            v.truncate(k);
+            v
+        };
+        let names = pick(rng, NAMES, PER_EP);
+        let attrs = pick(rng, ATTRS, 4 * PER_EP);
+        let order = pick(rng, 2 * PER_EP, 2 * PER_EP);
+        let mut lines = vec![Vec::new(); 2 * PER_EP];
+        for (l, &slot) in order.iter().enumerate() {
+            let mut r = Vec::with_capacity(LINE_ROWS * D);
+            self.row(names[l / 2], rng, &mut r);
+            self.row(NAMES + attrs[2 * l], rng, &mut r);
+            self.row(NAMES + attrs[2 * l + 1], rng, &mut r);
+            self.row(NAMES + ATTRS + rng.below(FILLERS), rng, &mut r);
+            lines[slot] = r;
+        }
+        let l1 = rng.below(2 * PER_EP);
+        let l2 = l1 ^ 1;
+        let mut q = Vec::with_capacity(3 * D);
+        self.row(NAMES + ATTRS + FILLERS + rng.below(QWORDS), rng, &mut q);
+        self.row(NAMES + attrs[2 * l1], rng, &mut q);
+        self.row(NAMES + attrs[2 * l1 + 1], rng, &mut q);
+        Item { q, lines, hop1: order[l1], hop2: order[l2] }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Store { Raw, Iso, Seq, Ctx }
+
+/// The episode's store, one entry per line in presentation order (C28's
+/// write; the writer never sees the question).
+fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, it: &Item, wticks: usize, store: Store) -> Vec<O::Val> {
+    if store == Store::Raw {
+        return it.lines.iter().map(|l| o.constant(Tensor::from_slice(l, LINE_ROWS, D))).collect();
+    }
+    let mut st = w.init(o, pw, 1);
+    let mut out: Vec<O::Val> = Vec::with_capacity(it.lines.len());
+    for l in &it.lines {
+        if matches!(store, Store::Iso | Store::Ctx) { st = w.init(o, pw, 1); }
+        let line = o.constant(Tensor::from_slice(l, LINE_ROWS, D));
+        let (x, c) = if store == Store::Ctx && !out.is_empty() {
+            let mut parts = vec![line];
+            parts.extend(out.iter().cloned());
+            let c = LINE_ROWS + out.iter().map(|e| o.shape(e).0).sum::<usize>();
+            (o.vcat(&parts), c)
+        } else { (line, LINE_ROWS) };
+        out.push(w.chunk(o, pw, &mut st, &x, 1, c, wticks));
+    }
+    out
+}
+
+/// One tick over [question; entries], after 2 ticks on the question alone
+/// (C27's reader): the pointer attention and the entries' spans.
+fn tick1<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, entries: &[O::Val]) -> (O::Val, Vec<(usize, usize)>, usize) {
+    let nq = it.q.len() / D;
+    let mut parts = vec![o.constant(Tensor::from_slice(&it.q, nq, D))];
+    let mut spans = Vec::with_capacity(entries.len());
+    let mut c = nq;
+    for e in entries {
+        let r = o.shape(e).0;
+        spans.push((c, c + r));
+        c += r;
+        parts.push(e.clone());
+    }
+    let x = o.vcat(&parts);
+    let mut st = b.init(o, p, 1);
+    let xq = o.constant(Tensor::from_slice(&it.q, nq, D));
+    b.chunk_ticks(o, p, &mut st, &xq, 1, nq, 2);
+    let (mut out, _) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, 1, true, None);
+    (out.remove(0).0, spans, c)
+}
+
+fn cand_scores(a: &[f32], spans: &[(usize, usize)], c: usize) -> Vec<f32> {
+    let m = a.len() / c;
+    spans.iter().map(|&(s, e)| (0..m).map(|h| (s..e).map(|j| a[h * c + j]).sum::<f32>()).sum::<f32>() / m as f32).collect()
+}
+
+fn top(s: &[f32]) -> usize { (0..s.len()).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap() }
+
+fn brain_cfg() -> BrainConfig {
+    BrainConfig {
+        d_lm: D, heads: 4, d_head: 32, n_action: 64, slots: 4, pairs_per_slot: 16, slot_rank: 16,
+        persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 32, ptr_temp: 1.0, ptr_keep: false,
+        core: CtmCoreConfig { d_in: 64, d: 256, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1, syn_depth: 1 },
+    }
+}
+
+fn main() {
+    let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let seed = env("C29_SEED", 0);
+    let steps = env("C29_STEPS", 20000) as usize;
+    let n_test = env("C29_TEST", 512) as usize;
+    let wticks = env("C29_WTICKS", 2) as usize;
+    let store_s = std::env::var("C29_STORE").unwrap_or_else(|_| "raw".into());
+    let store = match store_s.as_str() {
+        "raw" => Store::Raw, "iso" => Store::Iso, "seq" => Store::Seq, "ctx" => Store::Ctx,
+        s => panic!("C29_STORE: raw|iso|seq|ctx, got {s}"),
+    };
+    let lr = 3e-4f32;
+    let world = World::new(0xC27);
+    let mut trng = SimpleRng::new(0xC27_7E57);
+    let test: Vec<Item> = (0..n_test).map(|_| world.item(&mut trng)).collect();
+    println!("C29 synthetic two-hop, written store {store_s}, writer ticks {wticks}; {n_test} test questions; seed {seed}; {steps} steps");
+
+    let mut rng = SimpleRng::new(0xC29 + seed);
+    let mut store_r = ParamStore::new();
+    let b = Brain::<CmmMemory>::build(brain_cfg(), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store_r, &mut rng)
+        .with_feed_proj(&mut store_r, &mut rng);
+    let mut store_w = ParamStore::new();
+    let w = Brain::<CmmMemory>::build(brain_cfg(), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store_w, &mut rng);
+    let train_w = store != Store::Raw;
+    let (n_r, n_w) = (store_r.data.len(), store_w.data.len());
+    let (mut ar1, mut ar2) = (vec![0.0f32; n_r], vec![0.0f32; n_r]);
+    let (mut aw1, mut aw2) = (vec![0.0f32; n_w], vec![0.0f32; n_w]);
+    let mut rng = SimpleRng::new(0xC29_00 + seed);
+    let (t0, mut lsum) = (Instant::now(), 0.0f32);
+    for step in 0..steps {
+        let it = world.item(&mut rng);
+        let mut tape = Tape::new();
+        let lr_leaves = store_r.lift_tape(&mut tape);
+        let lw_leaves = store_w.lift_tape(&mut tape);
+        let entries = write(&mut tape, &lw_leaves, &w, &it, wticks, store);
+        let (att, spans, cn) = tick1(&mut tape, &lr_leaves, &b, &it, &entries);
+        let a = tape.vals[att.0].data.clone();
+        let m = a.len() / cn;
+        let s = cand_scores(&a, &spans, cn);
+        let (sg, z) = (s[it.hop2].max(1e-12), s.iter().sum::<f32>().max(1e-12));
+        lsum += -(sg / z).max(1e-9).ln();
+        let mut seed_g = vec![0.0f32; a.len()];
+        for h in 0..m { for (j, &(lo, hi)) in spans.iter().enumerate() { for i in lo..hi {
+            seed_g[h * cn + i] += (1.0 / m as f32) * (1.0 / z - if j == it.hop2 { 1.0 / sg } else { 0.0 });
+        } } }
+        let grads = tape.backward_seeded(att, &seed_g);
+        let (bc1, bc2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
+        let gr = store_r.collect_grads(&grads, &lr_leaves);
+        adamw_update(&mut store_r.data, &gr, &mut ar1, &mut ar2, lr, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
+        if train_w {
+            let gw = store_w.collect_grads(&grads, &lw_leaves);
+            adamw_update(&mut store_w.data, &gw, &mut aw1, &mut aw2, lr, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
+        }
+        if (step + 1) % 1000 == 0 {
+            eprintln!("step {}: loss {:.3} | {:.3}s/step", step + 1, lsum / 1000.0, t0.elapsed().as_secs_f32() / (step + 1) as f32);
+            println!("step {}: loss {:.3}", step + 1, lsum / 1000.0);
+            lsum = 0.0;
+        }
+    }
+
+    let mut ea = Eager;
+    let p = store_r.lift(&mut ea);
+    let pw = store_w.lift(&mut ea);
+    // Hop 2 @1 and where the top lands (hop 1, hop 2), split by order.
+    let (mut n, mut h2, mut on1) = ([0usize; 2], [0usize; 2], [0usize; 2]);
+    let mut dump = String::new();
+    for (i, it) in test.iter().enumerate() {
+        let entries = write(&mut ea, &pw, &w, it, wticks, store);
+        let (att, spans, cn) = tick1(&mut ea, &p, &b, it, &entries);
+        let s = cand_scores(&att.data, &spans, cn);
+        let t = top(&s);
+        let o = (it.hop1 > it.hop2) as usize; // 0: hop 1 first
+        n[o] += 1;
+        h2[o] += (t == it.hop2) as usize;
+        on1[o] += (t == it.hop1) as usize;
+        dump.push_str(&format!("{{\"q\":{i},\"hop1\":{},\"hop2\":{},\"top\":{t},\"scores\":{:?}}}\n", it.hop1, it.hop2, s));
+    }
+    let pc = |x: usize, n: usize| 100.0 * x as f32 / n.max(1) as f32;
+    println!("{store_s:4} hop2 @1 all {:5.1} | hop1 first ({}) {:5.1}  hop2 first ({}) {:5.1}",
+        pc(h2[0] + h2[1], n_test), n[0], pc(h2[0], n[0]), n[1], pc(h2[1], n[1]));
+    println!("{store_s:4} top=hop1   all {:5.1} | hop1 first {:5.1}  hop2 first {:5.1}",
+        pc(on1[0] + on1[1], n_test), pc(on1[0], n[0]), pc(on1[1], n[1]));
+    if let Ok(d) = std::env::var("C29_DUMP") {
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(format!("{d}/{store_s}_seed{seed}.jsonl"), dump).unwrap();
+    }
+}
