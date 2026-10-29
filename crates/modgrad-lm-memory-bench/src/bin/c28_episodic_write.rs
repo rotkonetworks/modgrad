@@ -116,6 +116,16 @@
 //!   likewise reported for ctx and for CHAIN hard-own at K2).
 //! - Reported: each store's curve over 1, 2, 4, 8 ticks.
 //! - Prediction: flat within ±2 (NO); a rise, if any, saturating by 4.
+//!
+//! PRE-REGISTERED C28e (2026-10-30, before running; nothing of C28c/d
+//! seen): inhibition of return in the reader (C28_INHIBIT=1, λ learned,
+//! zero at init, its own RNG so the writer's init is C28a's). CHAIN only,
+//! stores iso and raw, seeds 0 and 1, against C28a's CHAIN on the same
+//! store and seeds, [new] 512, two-seed means, fixed K4.
+//! - INHIBITION HELPS if iso's CHAIN hard-own at K4 ≥ C28a iso's (68.2) + 3,
+//!   and likewise reported for raw (C28a 62.0) and for own-loop hop 2.
+//! - Prediction: +2 (NO): on C25's real lines the loop already lets go by
+//!   K4 (hard-own peaks there), unlike C27's synthetic world.
 
 use std::time::Instant;
 

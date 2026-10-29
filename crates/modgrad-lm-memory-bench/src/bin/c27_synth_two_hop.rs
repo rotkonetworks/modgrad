@@ -106,6 +106,19 @@
 //! mask prediction was low (55 vs 85), the rest right in direction. The
 //! read→query path chains: what's missing is letting go of the line it
 //! was fed (inhibition of return), not following the name.
+//!
+//! PRE-REGISTERED C27d (2026-10-30, before running): inhibition of return
+//! (`Brain::with_return_inhibition`, C27_INHIBIT=1; learned λ, zero at
+//! init) on top of C27_RQ=1. Arms CHAIN (own soft read, no teacher) and
+//! CHAING (gold hop-1 line fed in training), seeds 0 and 1, 20000 steps,
+//! two-seed means, at fixed K4 (no K picked; C27b's numbers were best-K).
+//! K1 is C27's 9.7.
+//! - TAUGHT LOOP LETS GO if CHAING hard-own hop 2 @1 at K4 ≥ 50 (C27b best-K
+//!   30.3; the masked ceiling C27c 82.5).
+//! - THE LOOP CHAINS ON ITS OWN if CHAIN own hop 2 @1 at K4 ≥ 29.7 (K1 +
+//!   20): the brain's own two-hop thinking, no teacher, no mask.
+//! - Reported: learned λ, top=fed and top=partner at K4.
+//! - Predictions: CHAING hard-own ≈ 60 (YES); CHAIN own ≈ 18 (NO).
 
 use std::time::Instant;
 
