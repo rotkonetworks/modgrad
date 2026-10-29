@@ -23,6 +23,17 @@
 //!   85% / 50%. INFORMATIVE no (near, at 32); GROW yes. Note a byte LM
 //!   at ~1.2 bits per byte already gets ~70% of next bytes right, so a
 //!   hint below that precision tells it little.
+//!
+//! RESULT (2026-10-29; benchmarks/h1_hint_coverage/result.txt): HINTS
+//! INFORMATIVE NO, HINTS GROW YES. At 48 MB (coverage / precision): order 8
+//! 85.5% / 64.1%; 16: 22.4% / 68.9%; 32: 0.7% / 81.5%; 64: 0.05% / 96.6%;
+//! longest-match 85.5% / 64.6%. Longest-match coverage × precision 42.0 →
+//! 50.4 → 55.3 over 4 → 16 → 48 MB; order 16's coverage roughly +7 points
+//! per 3–4× data, order 32's +0.3. Leakage (64-byte matches) 0.05%. Long
+//! matches, where the article's precision is, are nearly absent at our
+//! scale (my order-32 prediction 8% was 11× high; precision ran higher than
+//! predicted at every order). What we can build is mostly 8–16-byte hints
+//! at ~65% precision, below what a byte LM already gets right on its own.
 
 use modgrad_memory::ngram_hints::{HintConfig, HintTable};
 

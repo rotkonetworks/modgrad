@@ -1,0 +1,25 @@
+H1 hint coverage; orders [8, 16, 32, 64] bytes; val 2097152 bytes
+== train 4 MB (7s; n-grams per order [4164359, 4102123, 3729864, 1544351])
+  order  64: coverage   0.0%  precision  86.5%
+  order  32: coverage   0.2%  precision  82.0%
+  order  16: coverage   7.9%  precision  67.5%
+  order   8: coverage  67.8%  precision  61.8%
+  longest  : coverage  67.8%  precision  62.0%  (cov×prec 42.0)
+  by count bucket (edges [2, 3, 5, 9, 17, 65]): 12.1%@60  6.5%@61  7.7%@62  8.3%@63  8.2%@63  14.2%@63  11.0%@61
+  leakage (order 64 matches): 0.00%   (next byte is a space: 15.8%)
+== train 16 MB (22s; n-grams per order [16690598, 16462185, 14304214, 4343276])
+  order  64: coverage   0.0%  precision  97.1%
+  order  32: coverage   0.4%  precision  82.8%
+  order  16: coverage  14.9%  precision  68.2%
+  order   8: coverage  79.4%  precision  63.3%
+  longest  : coverage  79.4%  precision  63.6%  (cov×prec 50.4)
+  by count bucket (edges [2, 3, 5, 9, 17, 65]): 11.7%@62  6.1%@62  7.3%@64  8.1%@65  8.4%@65  16.2%@65  21.6%@63
+  leakage (order 64 matches): 0.04%   (next byte is a space: 15.8%)
+== train 48 MB (58s; n-grams per order [50080133, 49321085, 40074054, 9419857])
+  order  64: coverage   0.0%  precision  96.6%
+  order  32: coverage   0.7%  precision  81.5%
+  order  16: coverage  22.4%  precision  68.9%
+  order   8: coverage  85.5%  precision  64.1%
+  longest  : coverage  85.5%  precision  64.6%  (cov×prec 55.3)
+  by count bucket (edges [2, 3, 5, 9, 17, 65]): 11.5%@63  6.0%@63  7.0%@65  7.6%@66  8.0%@66  15.9%@66  29.5%@64
+  leakage (order 64 matches): 0.05%   (next byte is a space: 15.8%)
