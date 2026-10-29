@@ -141,6 +141,11 @@ pub struct Brain<M: WorkingMemory> {
     /// `[slots·ptr_dim × heads·d_head]`: a second hop keyed by what the first
     /// found, past the core and its sync.
     read_query: Option<P>,
+    /// Inhibition of return (`with_return_inhibition`), `[1 × 1]`: from tick
+    /// 2 on, the pointer logits lose `λ · c · Σ_{s<t} att_s` (attention so
+    /// far, in units of uniform), so a row already looked at must win by
+    /// more to be looked at again. Zero at init (no change).
+    inhibit: Option<P>,
 }
 
 /// The state carried from chunk to chunk: the block's state and, with
@@ -197,7 +202,7 @@ impl<M: WorkingMemory> Brain<M> {
         let keep_b = (cfg.ptr_keep && cfg.pointer && cfg.persist).then(|| store.add("brain.write.keep.b", 1, m, Init::Zeros, rng));
         let ctm = Ctm::<M>::build(cfg.core.clone(), mem_cfg, store, rng);
         Brain { cfg, ctm, kv_ln_g, kv_ln_b, wk, wv, wq, bq, wo, bo, q_ln_g, q_ln_b, act_decay, act_l, act_r,
-            w_decay, w_l, w_r, w_ln_g, w_ln_b, rd_w, rd_b, out_w, out_b, gate, ptr, keep_b, feed_proj: None, read_query: None }
+            w_decay, w_l, w_r, w_ln_g, w_ln_b, rd_w, rd_b, out_w, out_b, gate, ptr, keep_b, feed_proj: None, read_query: None, inhibit: None }
     }
 
     /// Give the closed loop's fed read its own projection (registered under
@@ -209,6 +214,14 @@ impl<M: WorkingMemory> Brain<M> {
         let hd = self.cfg.heads * self.cfg.d_head;
         let out = self.cfg.slots * self.cfg.ptr_dim.max(1);
         self.read_query = Some(store.add("brain.ptr.read_q", out, hd, Init::Normal(1.0 / (hd as f32).sqrt()), rng));
+        self
+    }
+
+    /// Add inhibition of return to the tick loop's pointer (see `inhibit`).
+    /// C27c: fed the right hop-1 line, the loop followed its name but kept
+    /// returning to it; with that line masked hop 2 went from ~30 to 85.
+    pub fn with_return_inhibition(mut self, store: &mut ParamStore, rng: &mut SimpleRng) -> Self {
+        self.inhibit = Some(store.add("brain.ptr.inhibit", 1, 1, Init::Zeros, rng));
         self
     }
 
@@ -425,6 +438,8 @@ impl<M: WorkingMemory> Brain<M> {
         let mut fed: Option<O::Val> = None;
         // The previous tick's fed read (before projection), for `read_query`.
         let mut prev: Option<O::Val> = None;
+        // Pointer attention so far × c, for `inhibit`.
+        let mut seen: Option<O::Val> = None;
         for _ in 0..ticks {
             let s_a = sync_push(o, &mut act, &st.core.z, &self.act_l, &self.act_r);
             let s_a = o.layer_norm(&s_a, &p[self.q_ln_g.0], &p[self.q_ln_b.0], 1e-5);
@@ -447,7 +462,20 @@ impl<M: WorkingMemory> Brain<M> {
             };
             let pq = o.reshape(&pq, batch * m, dp);
             let sc = self.pointer_scores(o, p, &pq, &tok, kw, batch, c);
+            let sc = match (self.inhibit, &seen) {
+                (Some(l), Some(h)) => {
+                    let ones = o.constant(Tensor::from_slice(&vec![1.0; c], 1, c));
+                    let lam = o.matmul(&p[l.0], &ones);
+                    let d = o.mul_row(h, &lam);
+                    o.sub(&sc, &d)
+                }
+                _ => sc,
+            };
             let att = o.softmax_rows(&sc);
+            if self.inhibit.is_some() {
+                let a = o.scalar_mul(&att, c as f32);
+                seen = Some(match seen.take() { Some(h) => o.add(&h, &a), None => a });
+            }
             if let Some(avg) = &avg {
                 let ph = o.bmm(avg, &att, 1, batch * nh, batch * m, c, false);
                 let r = o.bmm(&ph, &v, batch * nh, 1, c, dh, false);
@@ -721,6 +749,103 @@ pub(crate) mod tests {
         let mut st = b.init(&mut e, &p, 1);
         let h = b.chunk_ticks_fed(&mut e, &p, &mut st, &x1, 1, 5, 3, false);
         assert!(diff(&h[1].0.data, &g[1].0.data) < 1e-6, "without feed the path is off");
+    }
+
+    /// Inhibition of return: at λ = 0 the loop is unchanged; at λ > 0 tick 1
+    /// is unchanged and tick 2 looks less at the row tick 1 looked at most.
+    #[test]
+    fn return_inhibition_is_zero_at_init_and_lowers_return() {
+        let cfg = || BrainConfig { persist: false, ..small_cfg_pointer(6) };
+        let mut store = ParamStore::new();
+        let b: Brain<NoMemory> = Brain::build(cfg(), &(), &mut store, &mut SimpleRng::new(41));
+        let mut s2 = ParamStore::new();
+        let bi = Brain::<NoMemory>::build(cfg(), &(), &mut s2, &mut SimpleRng::new(41)).with_return_inhibition(&mut s2, &mut SimpleRng::new(42));
+        liven(&mut store, 24);
+        liven(&mut s2, 24);
+        let mut e = Eager;
+        let diff = |a: &[f32], c: &[f32]| a.iter().zip(c).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+        let c = 5;
+        let x1 = e.constant(Tensor::from_slice(&percept(1, c, 6, 3), c, 6));
+        let run = |br: &Brain<NoMemory>, st: &ParamStore, e: &mut Eager| {
+            let p = st.lift(e);
+            let mut s = br.init(e, &p, 1);
+            br.chunk_ticks_fed(e, &p, &mut s, &x1, 1, c, 3, true)
+        };
+        let a = run(&b, &store, &mut e);
+        let z = run(&bi, &s2, &mut e);
+        for t in 0..3 { assert!(diff(&a[t].0.data, &z[t].0.data) < 1e-6, "λ = 0 changes tick {}", t + 1); }
+        let li = s2.entries.iter().find(|en| en.name == "brain.ptr.inhibit").unwrap().offset;
+        s2.data[li] = 2.0;
+        let f = run(&bi, &s2, &mut e);
+        assert!(diff(&a[0].0.data, &f[0].0.data) < 1e-6, "tick 1 has nothing to inhibit");
+        // Row tick 1 attended most (mean over slots), and its share at tick 2.
+        let m = a[0].0.data.len() / c;
+        let mean = |v: &[f32], j: usize| (0..m).map(|h| v[h * c + j]).sum::<f32>() / m as f32;
+        let r = (0..c).max_by(|&i, &j| mean(&a[0].0.data, i).total_cmp(&mean(&a[0].0.data, j))).unwrap();
+        assert!(mean(&f[1].0.data, r) < mean(&a[1].0.data, r) - 1e-3,
+            "tick 2 on tick 1's top row: {} with inhibition vs {} without", mean(&f[1].0.data, r), mean(&a[1].0.data, r));
+    }
+
+    /// FD through the fed tick loop with inhibition of return: loss = Σ w ⊙
+    /// every tick's pointer attention; λ and a sample of every other tensor.
+    #[test]
+    fn return_inhibition_gradients_match_finite_differences() {
+        let cfg = BrainConfig { persist: false, ..small_cfg_pointer(6) };
+        let (c, dl, ticks) = (5, 6, 3);
+        let mut store = ParamStore::new();
+        let b = Brain::<NoMemory>::build(cfg, &(), &mut store, &mut SimpleRng::new(43)).with_return_inhibition(&mut store, &mut SimpleRng::new(44));
+        liven(&mut store, 25);
+        let li = store.entries.iter().find(|en| en.name == "brain.ptr.inhibit").unwrap().offset;
+        store.data[li] = 0.7;
+        let x = percept(1, c, dl, 4);
+        let loss_and_grads = |store: &ParamStore| -> (f32, Vec<f32>) {
+            let mut t = Tape::new();
+            let leaves = store.lift_tape(&mut t);
+            let mut st = b.init(&mut t, &leaves, 1);
+            let xv = t.constant(Tensor::from_slice(&x, c, dl));
+            let out = b.chunk_ticks_fed(&mut t, &leaves, &mut st, &xv, 1, c, ticks, true);
+            let mut total = None;
+            for (k, (att, _)) in out.iter().enumerate() {
+                let n = t.vals[att.0].data.len();
+                let w: Vec<f32> = (0..n).map(|i| ((i * 7 + k * 3) as f32 * 0.37).cos()).collect();
+                let w = t.constant(Tensor::from_slice(&w, n / c, c));
+                let l = t.mul(*att, w);
+                let l = t.sum(l);
+                total = Some(match total { None => l, Some(a) => t.add(a, l) });
+            }
+            let root = total.unwrap();
+            let loss = t.vals[root.0].data[0];
+            let g = t.backward(root);
+            (loss, store.collect_grads(&g, &leaves))
+        };
+        let (_, g) = loss_and_grads(&store);
+        let mut probe = SimpleRng::new(6);
+        let mut idxs = vec![li];
+        for e in &store.entries { idxs.push(e.offset + probe.below(e.rows * e.cols)); }
+        let mut worst = 0.0f32;
+        let mut s2 = store.clone();
+        for i in idxs {
+            let orig = s2.data[i];
+            let mut err = f32::INFINITY;
+            let mut fd = 0.0;
+            for eps in [1e-3f32, 3e-3] {
+                s2.data[i] = orig + eps;
+                let (lp, _) = loss_and_grads(&s2);
+                s2.data[i] = orig - eps;
+                let (lm, _) = loss_and_grads(&s2);
+                s2.data[i] = orig;
+                let f = (lp - lm) / (2.0 * eps);
+                let e = (f - g[i]).abs() / f.abs().max(g[i].abs()).max(2e-2);
+                if e < err { err = e; fd = f; }
+            }
+            if err > 5e-2 {
+                let e = store.entries.iter().find(|e| i >= e.offset && i < e.offset + e.rows * e.cols).unwrap();
+                eprintln!("FD MISMATCH {} [{}]: analytic {} fd {}", e.name, i - e.offset, g[i], fd);
+            }
+            worst = worst.max(err);
+        }
+        assert!(worst < 5e-2, "worst relative FD error {worst}");
+        assert!(g[li].abs() > 1e-4, "λ gets gradient: {}", g[li]);
     }
 
     /// Pointer write at init: each slot is a convex blend of the chunk's
