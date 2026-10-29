@@ -4841,6 +4841,7 @@ dependencies = [
  "modgrad-mouth",
  "modgrad-traits",
  "modgrad-transformer",
+ "rayon",
  "serde",
  "serde_json",
 ]

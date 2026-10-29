@@ -201,6 +201,100 @@ impl HintTable {
     }
 }
 
+/// A frozen hint store built in one pass over a token array, 8 bytes per
+/// distinct n-gram per order: what a corpus-sized table needs (the hash-map
+/// [`HintTable`] costs ~50 bytes per n-gram and grows by observation).
+///
+/// Counts are exact (all `(n-gram, next)` pairs are sorted per order), then
+/// each n-gram keeps one open-addressed 64-bit slot: a 40-bit fingerprint of
+/// its key, the top continuation (16 bits, so vocabularies up to 65536),
+/// and the count and purity buckets (4 bits each). A lookup can match a
+/// different n-gram with the same fingerprint, probability ~probes / 2⁴⁰.
+/// [`Hint::count`] and [`Hint::top_count`] are 0: only the bucket is kept.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompactHints {
+    pub cfg: HintConfig,
+    orders: Vec<usize>,
+    tables: Vec<Vec<u64>>,
+}
+
+const FP_BITS: u32 = 40;
+
+impl CompactHints {
+    /// Build from `tokens` (one stream; n-grams may cross document
+    /// separators, which are ordinary tokens here).
+    pub fn build(cfg: HintConfig, tokens: &[u32]) -> Self {
+        assert!(cfg.n_count() <= 16 && cfg.n_purity() <= 16, "buckets must fit 4 bits");
+        assert!(tokens.iter().all(|&t| t < 1 << 16), "token ids must fit 16 bits");
+        let shape = HintTable::new(cfg.clone());
+        let orders = shape.orders.clone();
+        let mut tables = Vec::with_capacity(orders.len());
+        for (oi, &n) in orders.iter().enumerate() {
+            if tokens.len() <= n { tables.push(vec![0; 1]); continue; }
+            let mut pairs: Vec<u128> = (n..tokens.len()).map(|j| ((key(&tokens[j - n..j]) as u128) << 32) | tokens[j] as u128).collect();
+            #[cfg(not(target_arch = "wasm32"))]
+            { use rayon::slice::ParallelSliceMut; pairs.par_sort_unstable(); }
+            #[cfg(target_arch = "wasm32")]
+            pairs.sort_unstable();
+            let distinct = 1 + pairs.windows(2).filter(|w| w[0] >> 32 != w[1] >> 32).count();
+            let slots = ((distinct as f64 / 0.7) as usize).next_power_of_two().max(2);
+            let mut t = vec![0u64; slots];
+            let mut i = 0;
+            while i < pairs.len() {
+                let k = (pairs[i] >> 32) as u64;
+                let (mut total, mut top, mut top_n) = (0u32, 0u32, 0u32);
+                while i < pairs.len() && (pairs[i] >> 32) as u64 == k {
+                    let tok = pairs[i] as u32;
+                    let mut c = 0u32;
+                    while i < pairs.len() && pairs[i] == ((k as u128) << 32 | tok as u128) { c += 1; i += 1; }
+                    total = total.saturating_add(c);
+                    if c > top_n { top = tok; top_n = c; }
+                }
+                if total < cfg.min_count { continue; }
+                let b = shape.bucket(oi, total, top_n);
+                let (cb, pb) = ((b / cfg.n_purity()) % cfg.n_count(), b % cfg.n_purity());
+                let slot = Self::fp(k) << 24 | (top as u64) << 8 | (cb as u64) << 4 | pb as u64;
+                let mut h = k as usize & (slots - 1);
+                while t[h] != 0 { h = (h + 1) & (slots - 1); }
+                t[h] = slot;
+            }
+            tables.push(t);
+        }
+        CompactHints { cfg, orders, tables }
+    }
+
+    fn fp(k: u64) -> u64 { ((k >> 24) & ((1 << FP_BITS) - 1)) | 1 }
+
+    pub fn orders(&self) -> &[usize] { &self.orders }
+    /// Bytes held by the slot tables.
+    pub fn bytes(&self) -> usize { self.tables.iter().map(|t| t.len() * 8).sum() }
+
+    /// The hint from order index `oi` alone.
+    pub fn lookup_at(&self, context: &[u32], oi: usize) -> Option<Hint> {
+        let n = self.orders[oi];
+        if context.len() < n { return None; }
+        let t = &self.tables[oi];
+        let k = key(&context[context.len() - n..]);
+        let f = Self::fp(k);
+        let mut h = k as usize & (t.len() - 1);
+        loop {
+            let s = t[h];
+            if s == 0 { return None; }
+            if s >> 24 == f {
+                let (cb, pb) = (((s >> 4) & 15) as usize, (s & 15) as usize);
+                let bucket = (oi * self.cfg.n_count() + cb) * self.cfg.n_purity() + pb;
+                return Some(Hint { token: ((s >> 8) & 0xFFFF) as u32, order: oi, count: 0, top_count: 0, bucket });
+            }
+            h = (h + 1) & (t.len() - 1);
+        }
+    }
+
+    /// The longest order's hint.
+    pub fn lookup(&self, context: &[u32]) -> Option<Hint> {
+        (0..self.orders.len()).find_map(|oi| self.lookup_at(context, oi))
+    }
+}
+
 /// The learned trust: per insertion site a scale `alpha`, per bucket a
 /// scale `sigma` and a vector `beta`. Fields are the structure: a value
 /// type `V` per tensor (`Tensor` eagerly, `Var` on a tape).
@@ -411,6 +505,22 @@ mod tests {
         // The embedding rows get gradient only where there is a hint.
         let ge = g.get(ev);
         assert!(ge.data[d..2 * d].iter().all(|&x| x == 0.0) && ge.data[..d].iter().any(|&x| x != 0.0));
+    }
+
+    #[test]
+    fn compact_matches_the_map() {
+        let s: Vec<u32> = (0..5000u32).map(|i| (i * i % 97 + i / 50) % 41).collect();
+        let cfg = HintConfig::new(vec![2, 3, 5]);
+        let mut m = HintTable::new(cfg.clone());
+        m.observe(&s);
+        let c = CompactHints::build(cfg, &s);
+        let q: Vec<u32> = (0..3000u32).map(|i| (i * 7 % 41 + i % 3) % 41).collect();
+        for t in 0..q.len() {
+            let (a, b) = (m.lookup(&q[..=t]), c.lookup(&q[..=t]));
+            assert_eq!(a.map(|h| (h.order, h.bucket)), b.map(|h| (h.order, h.bucket)), "at {t}");
+            // Ties in the top continuation may break differently; counts never.
+            if let (Some(a), Some(b)) = (a, b) { if a.top_count * 2 > a.count { assert_eq!(a.token, b.token); } }
+        }
     }
 
     #[test]
