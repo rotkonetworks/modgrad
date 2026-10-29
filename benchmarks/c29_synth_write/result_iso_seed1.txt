@@ -1,0 +1,23 @@
+C29 synthetic two-hop, written store iso, writer ticks 2; 512 test questions; seed 1; 20000 steps
+step 1000: loss 2.553
+step 2000: loss 2.541
+step 3000: loss 2.518
+step 4000: loss 2.516
+step 5000: loss 2.505
+step 6000: loss 2.515
+step 7000: loss 2.511
+step 8000: loss 2.501
+step 9000: loss 2.502
+step 10000: loss 2.505
+step 11000: loss 2.506
+step 12000: loss 2.503
+step 13000: loss 2.487
+step 14000: loss 2.496
+step 15000: loss 2.493
+step 16000: loss 2.493
+step 17000: loss 2.495
+step 18000: loss 2.489
+step 19000: loss 2.493
+step 20000: loss 2.489
+iso  hop2 @1 all   7.8 | hop1 first (264)   8.3  hop2 first (248)   7.3
+iso  top=hop1   all   8.6 | hop1 first   8.0  hop2 first   9.3

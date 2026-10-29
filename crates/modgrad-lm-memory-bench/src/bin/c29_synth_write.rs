@@ -31,6 +31,20 @@
 //!   15, while on hop-2-first it stays ≤ 15.
 //! - Predictions: raw ≈ iso ≈ 9 (YES); ctx hop-1-first ≈ 20 (NO; the
 //!   hop-1 entry holds the same attributes, a tie as C27c found); seq ≈ 10.
+//!
+//! RESULT C29 (2026-10-30; benchmarks/c29_synth_write/result_*; bkk07):
+//! CONTROL HOLDS YES, WRITING BINDS NO. Hop 2 @1, hop-1-first / hop-2-first,
+//! seeds 0 / 1 → mean (chance 8.3):
+//!   raw 13.3 / 9.5 → 11.4 | 8.9 / 7.3 → 8.1;  iso 9.1 / 8.3 → 8.7 | 9.3 /
+//!   7.3 → 8.3;  seq 9.5 / 8.0 → 8.8 | 9.3 / 7.7 → 8.5;  ctx 8.3 / 4.9 →
+//!   6.6 | 6.9 / 6.5 → 6.7.
+//!   Train loss 2.487–2.493 for every store at 20000 steps: ln 12 = 2.485,
+//!   so the reader never moved off chance.
+//! No store binds, and nothing was learned at all: the reader's hop-2 loss
+//! gives the writer a gradient toward binding only once the hop-2 entry
+//! already holds something the question matches, and before that every
+//! entry is equally wrong. C27 hit the same wall from the read side. My
+//! prediction for ctx (20) was high; the verdict right.
 
 use std::time::Instant;
 

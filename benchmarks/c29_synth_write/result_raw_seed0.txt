@@ -1,0 +1,23 @@
+C29 synthetic two-hop, written store raw, writer ticks 2; 512 test questions; seed 0; 20000 steps
+step 1000: loss 2.515
+step 2000: loss 2.509
+step 3000: loss 2.505
+step 4000: loss 2.501
+step 5000: loss 2.495
+step 6000: loss 2.496
+step 7000: loss 2.495
+step 8000: loss 2.492
+step 9000: loss 2.494
+step 10000: loss 2.492
+step 11000: loss 2.489
+step 12000: loss 2.493
+step 13000: loss 2.484
+step 14000: loss 2.488
+step 15000: loss 2.488
+step 16000: loss 2.498
+step 17000: loss 2.495
+step 18000: loss 2.498
+step 19000: loss 2.495
+step 20000: loss 2.493
+raw  hop2 @1 all  11.1 | hop1 first (264)  13.3  hop2 first (248)   8.9
+raw  top=hop1   all   7.2 | hop1 first   7.6  hop2 first   6.9
