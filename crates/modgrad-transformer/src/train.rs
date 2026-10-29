@@ -518,59 +518,6 @@ pub fn backward_attention_head(
     }
 }
 
-/// Backward through full single-token attention for all heads.
-///
-/// Accumulates into d_wq, d_wk, d_wv, d_wo gradient buffers.
-/// `d_hidden`: gradient flowing back to the hidden state `[model_dim]`.
-pub fn backward_attention_layer(
-    d_attn_out: &[f32],       // [model_dim] from residual backward
-    // Saved forward state:
-    normed_input: &[f32],     // [model_dim] pre-attention norm output
-    _q_proj: &[f32],           // [model_dim] raw Q projection
-    _k_proj: &[f32],           // [kv_dim] raw K projection
-    _v_proj: &[f32],           // [kv_dim] raw V projection
-    concat_heads: &[f32],     // [model_dim] concatenated attention heads
-    // Weights:
-    wq: &[f32], wk: &[f32], wv: &[f32], wo: &[f32],
-    // Dims:
-    model_dim: usize,
-    kv_dim: usize,
-    _num_heads: usize,
-    _head_dim: usize,
-    // Gradient outputs (accumulated):
-    d_normed: &mut [f32],     // [model_dim]
-    d_wq: &mut [f32],
-    d_wk: &mut [f32],
-    d_wv: &mut [f32],
-    d_wo: &mut [f32],
-) {
-    // ─── Backward through output projection ─────────────
-    // attn_out = wo @ concat_heads
-    let mut d_concat = vec![0.0f32; model_dim];
-    backward_linear(d_attn_out, concat_heads, wo, &mut d_concat, d_wo, model_dim, model_dim);
-
-    // d_concat distributes to per-head gradients
-    // Each head's output slice gets its gradient — these feed into
-    // backward_attention_head for each head.
-
-    // ─── Backward through Q projection ──────────────────
-    // q = wq @ normed_input
-    let _d_q = vec![0.0f32; model_dim];
-    backward_linear(&d_concat, normed_input, wq, d_normed, d_wq, model_dim, model_dim);
-
-    // ─── Backward through K projection ──────────────────
-    let mut d_normed_k = vec![0.0f32; model_dim];
-    let d_k_placeholder = vec![0.0f32; kv_dim]; // from attention head backward
-    backward_linear(&d_k_placeholder, normed_input, wk, &mut d_normed_k, d_wk, kv_dim, model_dim);
-    for i in 0..model_dim { d_normed[i] += d_normed_k[i]; }
-
-    // ─── Backward through V projection ──────────────────
-    let mut d_normed_v = vec![0.0f32; model_dim];
-    let d_v_placeholder = vec![0.0f32; kv_dim]; // from attention head backward
-    backward_linear(&d_v_placeholder, normed_input, wv, &mut d_normed_v, d_wv, kv_dim, model_dim);
-    for i in 0..model_dim { d_normed[i] += d_normed_v[i]; }
-}
-
 /// Training configuration.
 pub struct TrainConfig {
     /// Learning rate for embeddings/scalars (AdamW).
