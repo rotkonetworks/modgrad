@@ -26,6 +26,7 @@ pub mod episodic;
 // is the `Tensor<D>` port with a hand-derived BPTT backward, on the same
 // substrate as the CTM tick loop (Phase 2). See LEARNED_WRITE_DESIGN.md.
 pub mod gated_delta;
+pub mod routed_slots;
 pub mod gated_delta_device;
 
 // Conditional memory (Engram): O(1) hashed n-gram lookup fused into a
