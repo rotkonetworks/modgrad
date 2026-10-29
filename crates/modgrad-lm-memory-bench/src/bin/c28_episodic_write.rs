@@ -83,6 +83,22 @@
 //! - Predictions: hop-1-first +3 (NO), order gap +3 (borderline), STILL
 //!   WRITES YES.
 //!
+//! RESULT C28b (2026-10-30; result_c28b_ctx_*, dump_c28b; bkk07): BINDS NO,
+//! STILL WRITES NO. [new] 512, seeds 0 / 1 → mean; hop-2-first is the full
+//! score less the hop-1-first subset.
+//!   K1 arm, hop-1-first: ctx 75.8 / 72.7 → 74.3 (iso 76.5): −2.2.
+//!   K1 arm, hop-2-first: ctx 60.1 / 59.7 → 59.9 (iso 64.1): −4.2.
+//!   Order gap +2.0 (bar ≥ 3, and the forward gain is negative).
+//!   K1 arm, all: ctx 71.1 / 68.8 → 70.0 (iso 72.8).
+//!   CHAIN hard-own at K2: ctx 57.2 / 49.6 → 53.4 (iso 58.6): −5.2. At K4
+//!     (not registered) ctx 67.9, iso 68.2.
+//! Letting the writer copy earlier entries into the current one makes the
+//! store worse, less on questions whose hop 1 comes first than on the
+//! rest: a hint of direction (+2) under an overall cost. The pointer's
+//! blend now spends weight on other lines' rows, which blurs the entry the
+//! reader must match. My predictions: forward +3 (it was −2.2), order gap
+//! +3 (+2.0), STILL WRITES YES (NO).
+//!
 //! PRE-REGISTERED C28c (2026-10-30, before running; nothing of C28b seen):
 //! seeds 2 and 3 of every store (raw, iso, seq, frozen, ctx), because C25p
 //! showed two seeds can carry a +5 that a second pair reverses. The C28a
