@@ -17,6 +17,10 @@
 //!           entry i is written after lines 1..i, so a binding of hop 1 to
 //!           hop 2 can form at write time.
 //!   frozen  seq with the writer never trained (untrained pooling).
+//!   ctx     (C28b) each line written with the entries already written in
+//!           its percept, [line rows; entries 1..i−1], the writer's state
+//!           fresh per line: the pointer can copy an earlier line's rows
+//!           into this entry.
 //! Readers (C28_ARMS): K1 (one tick, hop 2 at tick 1) and CHAIN, both with
 //! C25 oP's recipe fixed here: the question read for 2 ticks first, the
 //! read fed forward through its own projection; CHAIN trained with the gold
@@ -45,6 +49,20 @@
 //! Smoke (250 steps, 4 threads): 0.11 s/step K1, 0.29–0.31 s/step CHAIN;
 //! about 1–1.5 hours per store and seed on bkk07 build-node-07, 8 runs in
 //! two lanes. raw here is not C25o oP: one episode per step, 7500 steps.
+//!
+//! PRE-REGISTERED C28b (2026-10-30, before running; C28a's raw seed 1 still
+//! rerunning, its other seven runs seen): in C28a the trained write beat
+//! the raw rows (K1 reader iso 72.8, seq 69.9, raw seed 0 66.4) but seq did
+//! not beat iso, not even when hop 1 comes first: an entry was only its own
+//! line's rows plus a small learned readout, so nothing let a later line's
+//! entry take in an earlier line. C28b: store ctx, seeds 0 and 1, against
+//! C28a's iso (same code path otherwise), [new] 512, two-seed means.
+//! - BINDS if ctx's K1 arm on hop-1-first questions (359) ≥ iso's + 5, and
+//!   that gain exceeds the gain on hop-2-first questions (153; a forward
+//!   write cannot bind those) by ≥ 3.
+//! - STILL WRITES if ctx CHAIN hard-own at K2 ≥ iso's − 3.
+//! - Predictions: hop-1-first +3 (NO), order gap +3 (borderline), STILL
+//!   WRITES YES.
 
 use std::time::Instant;
 
@@ -70,7 +88,7 @@ fn load(cache: &str) -> Vec<Ep> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Store { Raw, Iso, Seq, Frozen }
+enum Store { Raw, Iso, Seq, Frozen, Ctx }
 
 fn argsort(s: &[f32]) -> Vec<usize> { let mut i: Vec<usize> = (0..s.len()).collect(); i.sort_by(|a, b| s[*b].total_cmp(&s[*a])); i }
 
@@ -92,13 +110,23 @@ fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, ep: &Ep, d: usi
         return ep.lines.iter().map(|l| o.constant(Tensor::from_slice(&l.rows, l.n, d))).collect();
     }
     let mut st = w.init(o, pw, 1);
-    ep.lines.iter().map(|l| {
-        if store == Store::Iso { st = w.init(o, pw, 1); }
-        // The writer's percept is the line's rows and nothing else (no question).
+    let mut out: Vec<O::Val> = Vec::with_capacity(ep.lines.len());
+    for l in &ep.lines {
+        if matches!(store, Store::Iso | Store::Ctx) { st = w.init(o, pw, 1); }
+        // The writer's percept is the line's rows (no question) and, for
+        // ctx, the entries already written: [line rows; entries 1..i−1],
+        // so the pointer can blend an earlier line's rows into this entry.
         assert_eq!(l.rows.len(), l.n * d);
-        let x = o.constant(Tensor::from_slice(&l.rows, l.n, d));
-        w.chunk(o, pw, &mut st, &x, 1, l.n, wticks)
-    }).collect()
+        let line = o.constant(Tensor::from_slice(&l.rows, l.n, d));
+        let (x, c) = if store == Store::Ctx && !out.is_empty() {
+            let mut parts = vec![line];
+            parts.extend(out.iter().cloned());
+            let c = l.n + out.iter().map(|e| o.shape(e).0).sum::<usize>();
+            (o.vcat(&parts), c)
+        } else { (line, l.n) };
+        out.push(w.chunk(o, pw, &mut st, &x, 1, c, wticks));
+    }
+    out
 }
 
 enum Force { Own, Blank, Gold(usize) }
@@ -148,8 +176,8 @@ fn main() {
     let (steps, seed) = (env("C28_STEPS", 7500) as usize, env("C28_SEED", 0) as u64);
     let wticks = env("C28_WTICKS", 2) as usize;
     let store = match std::env::var("C28_STORE").unwrap_or_else(|_| "raw".into()).as_str() {
-        "raw" => Store::Raw, "iso" => Store::Iso, "seq" => Store::Seq, "frozen" => Store::Frozen,
-        s => panic!("C28_STORE: raw|iso|seq|frozen, got {s}"),
+        "raw" => Store::Raw, "iso" => Store::Iso, "seq" => Store::Seq, "frozen" => Store::Frozen, "ctx" => Store::Ctx,
+        s => panic!("C28_STORE: raw|iso|seq|frozen|ctx, got {s}"),
     };
     let store_s = std::env::var("C28_STORE").unwrap_or_else(|_| "raw".into());
     let lr = 3e-4f32;
@@ -190,7 +218,7 @@ fn main() {
             .with_feed_proj(&mut store_r, &mut rng);
         let mut store_w = ParamStore::new();
         let w = Brain::<CmmMemory>::build(brain_cfg(d), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store_w, &mut rng);
-        let train_w = matches!(store, Store::Iso | Store::Seq);
+        let train_w = matches!(store, Store::Iso | Store::Seq | Store::Ctx);
         let (n_r, n_w) = (store_r.data.len(), store_w.data.len());
         let (mut ar1, mut ar2) = (vec![0.0f32; n_r], vec![0.0f32; n_r]);
         let (mut aw1, mut aw2) = (vec![0.0f32; n_w], vec![0.0f32; n_w]);
