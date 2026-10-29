@@ -993,6 +993,103 @@ fn encoder_layer0_gradient_flows_with_two_layers() {
     }
 }
 
+/// 2-layer encoder and 2-layer decoder: every bridge layer is live.
+fn tiny_config_enc2_dec2() -> BltConfig {
+    let mut cfg = tiny_config_enc2();
+    cfg.decoder.n_layers = 2;
+    cfg
+}
+
+/// Bridge-residual regression (2026-10-29). Before the fix every encoder
+/// cross-attn layer overwrote `patch_reps_out`, so only the deepest
+/// layer's bridge reached the output and `encoder.cross_attn.0.*` got an
+/// exactly-zero gradient; and the decoder cross-attn overwrote
+/// `byte_reps`, dropping the paper's §3.3.1 byte residual. Now the patch
+/// side is P = Σ_l CA_l(H_l) and the decoder adds its cross-attn output.
+/// Part 1: layer-0 encoder bridge gradients are non-zero. Part 2: the
+/// same sign-and-~2× FD guard as the bug-4 test on the paths the fix
+/// changed (the encoder side carries the residual documented there).
+#[test]
+#[ignore = "bridge-residual regression; HIP-gated like the other gradcheck \
+            tests — run with --features rocm on the GPU host"]
+fn bridge_residuals_two_layers() {
+    let _guard = modgrad_device::test_lock::hip_test_lock();
+    if std::env::var("MODGRAD_SKIP_HIP_TESTS").is_ok() {
+        eprintln!("gradcheck: MODGRAD_SKIP_HIP_TESTS set, skipping");
+        return;
+    }
+    if !runtime_available() {
+        eprintln!("gradcheck: HIP unavailable, skipping");
+        return;
+    }
+
+    let config = tiny_config_enc2_dec2();
+    let mut model = BltModel::new(config.clone()).expect("BltModel::new");
+    let mut scratch = BltScratch::new(&config).expect("BltScratch::new");
+    let mut state = BltBackwardState::new(&model).expect("BltBackwardState::new");
+
+    let bytes: Vec<u8> = (0..32u8).collect();
+    let boundaries: Vec<usize> = (0..=8).map(|p| p * 4).collect();
+    let target: u8 = 17;
+
+    run_forward_backward(
+        &mut model, &mut scratch, &mut state, &bytes, &boundaries, target,
+    );
+
+    let l2 = |state: &BltBackwardState, key: &str| -> f32 {
+        let buf = grad_dev_for_key(state, key);
+        let mut h = vec![0.0f32; buf.len()];
+        buf.copy_to_host(&mut h);
+        (h.iter().map(|x| x * x).sum::<f32>()).sqrt()
+    };
+    let mut zero_buffers = Vec::new();
+    for key in [
+        "encoder.cross_attn.0.wq", "encoder.cross_attn.0.wk",
+        "encoder.cross_attn.0.wv", "encoder.cross_attn.0.wo",
+    ] {
+        let norm = l2(&state, key);
+        eprintln!("bridge-residual: {key} grad_norm={norm:.3e}");
+        if norm <= 1e-9 { zero_buffers.push(key); }
+    }
+    assert!(
+        zero_buffers.is_empty(),
+        "bridge-residual: layer-0 encoder bridge gradients are all-zero \
+         (its output is not reaching the patches): {zero_buffers:?}",
+    );
+
+    const EPS_CANDIDATES: [f32; 4] = [1e-2, 3e-3, 1e-3, 3e-4];
+    for key in [
+        "encoder.cross_attn.0.wo",
+        "encoder.cross_attn.1.wo",
+        "decoder.cross_attn.0.wq",
+        "decoder.cross_attn.1.wo",
+        "decoder.block.0.wq",
+    ] {
+        let grad_buf_len = grad_dev_for_key(&state, key).len();
+        let weight_buf_len = weight_dev_for_key(&model, key).len_f32();
+        let n = grad_buf_len.min(weight_buf_len);
+        let idx = pick_index(n);
+        let analytic = read_grad_at(grad_dev_for_key(&state, key), idx);
+        let (chosen_eps, num, fd_floor, _all) = pick_eps_and_num(
+            &mut model, &mut scratch, key, idx,
+            &bytes, &boundaries, target, &EPS_CANDIDATES,
+        );
+        let denom = num.abs().max(analytic.abs()).max(1e-6);
+        let rel_err = (num - analytic).abs() / denom;
+        eprintln!(
+            "bridge-residual: {key}[{idx}] num={num:+.6e} analytic={analytic:+.6e} \
+             rel_err={rel_err:.3e} (EPS={chosen_eps:.0e}, fd_floor={fd_floor:.3e})",
+        );
+        let same_sign = analytic == 0.0 || analytic.signum() == num.signum();
+        let ratio = analytic.abs() / num.abs().max(1e-12);
+        assert!(
+            same_sign && ratio > 0.33 && ratio < 3.0,
+            "bridge-residual: {key}[{idx}] num={num:+e} analytic={analytic:+e} \
+             ratio={ratio:.3} rel_err={rel_err:.3e}",
+        );
+    }
+}
+
 /// Pick three indices spanning a weight buffer: first, mid, last. Used
 /// by `blt_backward_multi_idx` to characterize whether per-key failures
 /// are uniform across the buffer or position-dependent.

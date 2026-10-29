@@ -332,10 +332,10 @@ impl LocalDecoder {
                 &mut scratch.cross_scratch,
                 &mut scratch.cross_out,
             )?;
-            // The cross-attn output is the residual update; for now we
-            // overwrite byte_reps with it (real impl from noah will add
-            // residually inside `forward_decoder`).
-            copy_byte_reps_d2d(&scratch.cross_out, &mut scratch.byte_reps, n_bytes * byte_dim)?;
+            // Residual: byte_reps += cross_out (paper §3.3.1; the
+            // cross-attn module adds no residual itself).
+            add_byte_reps_d2d(&scratch.cross_out, &mut scratch.byte_reps, n_bytes * byte_dim)?;
+            batch.note_dispatch()?;
 
             // Per-byte transformer block forward.
             for t in 0..n_bytes {
@@ -488,9 +488,10 @@ impl LocalDecoder {
                 &mut cache.cross_caches[li],
                 &mut scratch.cross_out,
             )?;
-            copy_byte_reps_d2d(
+            add_byte_reps_d2d(
                 &scratch.cross_out, &mut scratch.byte_reps, n_bytes * byte_dim,
             )?;
+            batch.note_dispatch()?;
 
             // Per-byte transformer block forward-for-backward.
             let window = self.byte_windows[li];
@@ -736,8 +737,8 @@ impl LocalDecoder {
         // Forward at layer li:
         //   q_in  = byte_reps_q_per_layer[li]  (cross-attn Q source, captured)
         //   kv_in = patch_reps                  (decoder K/V is patches)
-        //   cross_out = cross_attn(q_in, patches)   ← overwrites byte_reps
-        //   for t: byte_reps[t] = block(cross_out[t])
+        //   post = q_in + cross_attn(q_in, patches)   (residual)
+        //   for t: byte_reps[t] = block(post[t])
         //
         // Backward at layer li:
         //   d_byte_reps  = upstream gradient on block's *output* per byte
@@ -909,9 +910,10 @@ impl LocalDecoder {
 
             // Cross-attn backward: produces d_q_in (additive into
             // d_byte_reps_q_layer) and d_patch_reps (additive into
-            // d_patch_reps_out). We zero d_byte_reps_q_layer first; the
-            // backward call accumulates onto it.
-            zero_gpuvec(&mut d_byte_reps_q_layer, n_bytes * byte_dim)?;
+            // d_patch_reps_out). The residual's identity path seeds
+            // d_byte_reps_q_layer with d_post; the backward call
+            // accumulates the cross-attn's d_q_in onto it.
+            copy_byte_reps_d2d(&d_byte_reps, &mut d_byte_reps_q_layer, n_bytes * byte_dim)?;
 
             // CONTRACT(cross_attn): `cross_attn_decoder_backward` per the
             // task brief — additive into d_byte_reps_q_out and
@@ -1259,6 +1261,23 @@ fn hip_buf_mut<'a>(g: &'a mut GpuVec) -> Result<&'a mut modgrad_device::backend:
             expected: "Hip", got: other.variant_name(),
         }),
     }
+}
+
+/// `dst[..n] += src[..n]` on device. Both must be `Hip`.
+fn add_byte_reps_d2d(src: &GpuVec, dst: &mut GpuVec, n: usize)
+    -> Result<(), ResidencyError>
+{
+    debug_assert!(src.len() >= n && dst.len() >= n);
+    unsafe {
+        op_tensor_resident(
+            hip_buf(dst)?.device_ptr() as *const f32,
+            hip_buf(src)?.device_ptr() as *const f32,
+            hip_buf_mut(dst)?.device_ptr() as *mut f32,
+            n,
+            1.0, 1.0, 0.0, BinaryOpKind::Add,
+        )?;
+    }
+    Ok(())
 }
 
 /// D2D copy `n` floats from `src` into `dst`. Both must be `Hip`.

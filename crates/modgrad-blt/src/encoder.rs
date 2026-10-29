@@ -399,6 +399,7 @@ impl LocalEncoder {
 
         // Initial byte_reps = augmented embeddings.
         upload_byte_reps(&augmented, n_bytes, byte_dim, &mut scratch.byte_reps)?;
+        let mut layer_patch: Option<GpuVec> = None;
 
         for (li, (block, cross)) in self.byte_layers.iter().zip(self.cross_attns.iter()).enumerate() {
             let window = self.byte_windows[li];
@@ -431,15 +432,31 @@ impl LocalEncoder {
             }
 
             // Encoder cross-attn: pool byte reps within each patch and
-            // project to `patch_dim`. The bridge writes its full output
-            // into `patch_reps_out`.
-            cross.forward_encoder(
-                batch,
-                &scratch.byte_reps,
-                boundaries,
-                &mut scratch.cross_scratch,
-                patch_reps_out,
-            )?;
+            // project to `patch_dim`. The patch side is a residual
+            // stream, P_l = P_{l-1} + CA_l(H_l) with P_0 = 0: layer 0
+            // writes `patch_reps_out`, later layers add onto it.
+            if li == 0 {
+                cross.forward_encoder(
+                    batch,
+                    &scratch.byte_reps,
+                    boundaries,
+                    &mut scratch.cross_scratch,
+                    patch_reps_out,
+                )?;
+            } else {
+                if layer_patch.is_none() {
+                    layer_patch = Some(GpuVec::try_hip(patch_reps_out.len())?);
+                }
+                let layer_patch = layer_patch.as_mut().expect("allocated above");
+                cross.forward_encoder(
+                    batch,
+                    &scratch.byte_reps,
+                    boundaries,
+                    &mut scratch.cross_scratch,
+                    layer_patch,
+                )?;
+                accumulate_pair(batch, layer_patch, patch_reps_out)?;
+            }
         }
 
         let _ = patch_dim;
@@ -784,6 +801,7 @@ impl LocalEncoder {
         let mut hidden_dev = GpuVec::try_hip(byte_dim)?;
         let x0_dev = GpuVec::try_hip(byte_dim)?;
         upload_byte_reps(&augmented, n_bytes, byte_dim, &mut scratch.byte_reps)?;
+        let mut layer_patch: Option<GpuVec> = None;
 
         for (li, (block, cross)) in self.byte_layers.iter()
             .zip(self.cross_attns.iter()).enumerate() {
@@ -819,14 +837,31 @@ impl LocalEncoder {
             let layer_out = &mut cache.layer_outputs_host[li][..n_bytes * byte_dim];
             scratch.byte_reps.copy_to_host(layer_out);
 
-            cross.forward_encoder_for_backward(
-                batch,
-                &scratch.byte_reps,
-                boundaries,
-                &mut scratch.cross_scratch,
-                &mut cache.cross_caches[li],
-                patch_reps_out,
-            )?;
+            // Patch-side residual stream, as in `forward`.
+            if li == 0 {
+                cross.forward_encoder_for_backward(
+                    batch,
+                    &scratch.byte_reps,
+                    boundaries,
+                    &mut scratch.cross_scratch,
+                    &mut cache.cross_caches[li],
+                    patch_reps_out,
+                )?;
+            } else {
+                if layer_patch.is_none() {
+                    layer_patch = Some(GpuVec::try_hip(patch_reps_out.len())?);
+                }
+                let layer_patch = layer_patch.as_mut().expect("allocated above");
+                cross.forward_encoder_for_backward(
+                    batch,
+                    &scratch.byte_reps,
+                    boundaries,
+                    &mut scratch.cross_scratch,
+                    &mut cache.cross_caches[li],
+                    layer_patch,
+                )?;
+                accumulate_pair(batch, layer_patch, patch_reps_out)?;
+            }
         }
         Ok(())
     }
@@ -881,23 +916,15 @@ impl LocalEncoder {
         // layer.
         let n_layers = self.byte_layers.len();
         let mut d_layer_input = GpuVec::try_hip(n_bytes * byte_dim)?;
-        // Initial upstream into the deepest layer's cross-attn output:
-        // d_patch_reps. The cross-attn at every layer writes into the
-        // *same* `patch_reps_out` (no residual chain across layers in
-        // the current encoder); only the deepest layer's gradient flows
-        // back through its cross-attn. Earlier layers' cross-attn
-        // outputs were overwritten by later layers, so their gradient
-        // is zero at the cross-attn level. This matches the
-        // `LocalEncoder::forward` pattern where every layer overwrites
-        // patch_reps_out and the final write is the only one observed.
-        // TODO(blt-bwd): if a future revision adds per-layer skip
-        // connections from cross-attn to model output, this needs to
-        // accumulate across all `li`.
+        // The patch side is a residual stream (P = Σ_l CA_l(H_l)), so
+        // every layer's cross-attn sees the same upstream d_patch_reps,
+        // and its byte-side gradient adds onto that layer's block-output
+        // gradient.
         // Gradient on the current layer's block *output*, carried across
-        // the reverse layer walk. The deepest layer seeds it from the
-        // cross-attn gradient (+ optional decoder→encoder seed); every
-        // shallower layer inherits the `d/d(block-input)` the layer above
-        // left here, unchanged.
+        // the reverse layer walk. The deepest layer starts from the
+        // optional decoder→encoder seed; every shallower layer inherits
+        // the `d/d(block-input)` the layer above left here; each layer
+        // then adds its own cross-attn's byte-side gradient.
         //
         // bug-4 fix: this buffer used to be re-zeroed at the top of every
         // iteration (and the real carry written into a `d_byte_carry` field
@@ -907,40 +934,35 @@ impl LocalEncoder {
         // config runs a 1-layer encoder) but a correctness landmine the
         // instant the encoder goes multi-layer.
         let mut d_layer_input_host = vec![0.0f32; n_bytes * byte_dim];
+        let mut d_cross_host = vec![0.0f32; n_bytes * byte_dim];
         for li in (0..n_layers).rev() {
             let last_layer = li == n_layers - 1;
             if last_layer {
-                // Only the deepest layer's cross-attn output survives in
-                // `patch_reps_out` (each layer overwrites it in forward), so
-                // only the deepest layer seeds from the cross-attn gradient.
-                // Earlier layers carry purely through the block chain.
-                d_layer_input.copy_from(&zero_byte_reps);
-                cross_attn_encoder_backward(
-                    batch,
-                    &self.cross_attns[li],
-                    /* byte_reps */ &scratch.byte_reps, // unused: cache holds the values
-                    boundaries,
-                    &cache.cross_caches[li],
-                    d_patch_reps,
-                    &mut grads.cross_attn_grads[li],
-                    &mut d_layer_input,
-                    &mut scratch.cross_scratch,
-                )?;
-                d_layer_input.copy_to_host(&mut d_layer_input_host);
-
-                if let Some(d_seed) = d_seed_byte_reps_extra {
-                    // Both d_patch_reps→cross_attn_bwd and d_seed contribute
-                    // to the same byte_reps[last_layer] activation, so they sum.
-                    let mut d_seed_host = vec![0.0f32; n_bytes * byte_dim];
-                    d_seed.copy_to_host(&mut d_seed_host);
-                    for i in 0..n_bytes * byte_dim {
-                        d_layer_input_host[i] += d_seed_host[i];
-                    }
+                // Nothing carried from above the deepest layer; the
+                // decoder→encoder seed lands on its byte output.
+                match d_seed_byte_reps_extra {
+                    Some(d_seed) => d_seed.copy_to_host(&mut d_layer_input_host),
+                    None => d_layer_input_host.fill(0.0),
                 }
             }
-            // For li < n_layers - 1, `d_layer_input_host` already holds the
-            // upstream gradient on this layer's block output, carried from
-            // the layer above — nothing to seed. The per-byte block backward
+            d_layer_input.copy_from(&zero_byte_reps);
+            cross_attn_encoder_backward(
+                batch,
+                &self.cross_attns[li],
+                /* byte_reps */ &scratch.byte_reps, // unused: cache holds the values
+                boundaries,
+                &cache.cross_caches[li],
+                d_patch_reps,
+                &mut grads.cross_attn_grads[li],
+                &mut d_layer_input,
+                &mut scratch.cross_scratch,
+            )?;
+            d_layer_input.copy_to_host(&mut d_cross_host);
+            for (acc, g) in d_layer_input_host.iter_mut().zip(&d_cross_host) {
+                *acc += g;
+            }
+            // `d_layer_input_host` now holds the full upstream gradient on
+            // this layer's block output. The per-byte block backward
             // below reads it as `dy` and overwrites it in place with `dx`.
 
             // ── bug-A fix: cross-step KV gradient accumulation. ──
