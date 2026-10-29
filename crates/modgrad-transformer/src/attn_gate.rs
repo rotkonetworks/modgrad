@@ -67,6 +67,8 @@ impl AttnOutGate {
         let mut g = vec![0.0f32; self.num_heads];
         self.gates(x, &mut g);
         let hd = pre.len() / self.num_heads;
+        assert_eq!(hd * self.num_heads, pre.len(), "AttnOutGate: concat not divisible by heads");
+        assert!(x.len() >= self.channels && d_x.len() >= self.channels, "AttnOutGate: input shorter than channels");
         let c = self.channels;
         for h in 0..self.num_heads {
             let span = h * hd..(h + 1) * hd;

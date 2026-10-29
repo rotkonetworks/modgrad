@@ -282,6 +282,18 @@ pub struct Stage {
 
 /// Batch-size / sequence-length warmup: a step → `Stage` lookup. The last
 /// stage holds for every step past its `until_step`.
+///
+/// Composed with an lr schedule, one optimizer step of the transformer
+/// `Trainer` looks like:
+///
+/// ```text
+/// let st = stages.at(step);
+/// trainer.set_lr_mul(wsd.multiplier(step) * st.lr_mul);
+/// let micro: Vec<(&[i64], &[i64])> = (0..st.grad_accum)
+///     .map(|_| loader.next_pair(st.seq_len))
+///     .collect();
+/// trainer.step_batch(&micro, &mut offloader, &config, &rope, &norm_scale, &backend);
+/// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StageSchedule {
     stages: Vec<Stage>,
