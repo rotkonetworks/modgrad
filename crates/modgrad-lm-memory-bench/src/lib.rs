@@ -10,3 +10,4 @@ pub mod contextual;
 pub mod salience;
 pub mod moment_read;
 pub mod locomo;
+pub mod pointer;

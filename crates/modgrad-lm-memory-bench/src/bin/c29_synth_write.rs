@@ -38,6 +38,7 @@ use modgrad_autograd::{Eager, Ops, Tape, Tensor};
 use modgrad_compute::neuron::SimpleRng;
 use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig, ParamStore};
 use modgrad_lm_memory::brain::{Brain, BrainConfig};
+use modgrad_lm_memory_bench::pointer::{cand_scores, pointer_loss, pointer_seed, top};
 use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 
 const D: usize = 128;
@@ -145,13 +146,6 @@ fn tick1<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, entri
     (out.remove(0).0, spans, c)
 }
 
-fn cand_scores(a: &[f32], spans: &[(usize, usize)], c: usize) -> Vec<f32> {
-    let m = a.len() / c;
-    spans.iter().map(|&(s, e)| (0..m).map(|h| (s..e).map(|j| a[h * c + j]).sum::<f32>()).sum::<f32>() / m as f32).collect()
-}
-
-fn top(s: &[f32]) -> usize { (0..s.len()).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap() }
-
 fn brain_cfg() -> BrainConfig {
     BrainConfig {
         d_lm: D, heads: 4, d_head: 32, n_action: 64, slots: 4, pairs_per_slot: 16, slot_rank: 16,
@@ -197,14 +191,10 @@ fn main() {
         let entries = write(&mut tape, &lw_leaves, &w, &it, wticks, store);
         let (att, spans, cn) = tick1(&mut tape, &lr_leaves, &b, &it, &entries);
         let a = tape.vals[att.0].data.clone();
-        let m = a.len() / cn;
         let s = cand_scores(&a, &spans, cn);
-        let (sg, z) = (s[it.hop2].max(1e-12), s.iter().sum::<f32>().max(1e-12));
-        lsum += -(sg / z).max(1e-9).ln();
+        lsum += pointer_loss(&s, it.hop2);
         let mut seed_g = vec![0.0f32; a.len()];
-        for h in 0..m { for (j, &(lo, hi)) in spans.iter().enumerate() { for i in lo..hi {
-            seed_g[h * cn + i] += (1.0 / m as f32) * (1.0 / z - if j == it.hop2 { 1.0 / sg } else { 0.0 });
-        } } }
+        pointer_seed(&mut seed_g, &s, &spans, cn, it.hop2, 1.0);
         let grads = tape.backward_seeded(att, &seed_g);
         let (bc1, bc2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
         let gr = store_r.collect_grads(&grads, &lr_leaves);

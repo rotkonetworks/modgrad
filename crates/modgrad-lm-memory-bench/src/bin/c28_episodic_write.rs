@@ -124,6 +124,7 @@ use modgrad_compute::neuron::SimpleRng;
 use modgrad_ctm::cmm::ctm::settle_penalty;
 use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig, ParamStore};
 use modgrad_lm_memory::brain::{Brain, BrainConfig};
+use modgrad_lm_memory_bench::pointer::{argsort, cand_scores, certainty, pointer_seed};
 use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 
 struct Line { rows: Vec<f32>, n: usize }
@@ -142,20 +143,6 @@ fn load(cache: &str) -> Vec<Ep> {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Store { Raw, Iso, Seq, Frozen, Ctx }
-
-fn argsort(s: &[f32]) -> Vec<usize> { let mut i: Vec<usize> = (0..s.len()).collect(); i.sort_by(|a, b| s[*b].total_cmp(&s[*a])); i }
-
-fn certainty(sc: &[f32]) -> f32 {
-    let z: f32 = sc.iter().sum::<f32>().max(1e-12);
-    let h: f32 = sc.iter().map(|&x| { let p = (x / z).max(1e-12); -p * p.ln() }).sum();
-    1.0 - h / (sc.len() as f32).ln()
-}
-
-/// Each entry's share of one tick's pointer attention `[M × c]`, mean over slots.
-fn cand_scores(a: &[f32], spans: &[(usize, usize)], c: usize) -> Vec<f32> {
-    let m = a.len() / c;
-    spans.iter().map(|&(s, e)| (0..m).map(|h| (s..e).map(|j| a[h * c + j]).sum::<f32>()).sum::<f32>() / m as f32).collect()
-}
 
 /// The episode's store: one entry per line, `[rows × d]` each.
 fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, ep: &Ep, d: usize, wticks: usize, store: Store) -> Vec<O::Val> {
@@ -269,6 +256,8 @@ fn main() {
         let mut store_r = ParamStore::new();
         let b = Brain::<CmmMemory>::build(brain_cfg(d), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store_r, &mut rng)
             .with_feed_proj(&mut store_r, &mut rng);
+        // C28e: inhibition of return in the reader's tick loop (C28_INHIBIT=1).
+        let b = if std::env::var("C28_INHIBIT").is_ok() { b.with_return_inhibition(&mut store_r, &mut SimpleRng::new(0xC28E)) } else { b };
         let mut store_w = ParamStore::new();
         let w = Brain::<CmmMemory>::build(brain_cfg(d), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store_w, &mut rng);
         let train_w = matches!(store, Store::Iso | Store::Seq | Store::Ctx);
@@ -317,12 +306,8 @@ fn main() {
                 if settle { seed_g[base + a.len()] = 1.0; }
                 for &(t, wt) in &weights {
                     lsum += wt * per[t].1;
-                    let tg = target(t);
-                    let s = &per[t].0;
-                    let (sg, z) = (s[tg].max(1e-12), s.iter().sum::<f32>().max(1e-12));
-                    for h in 0..m { for (j, &(lo, hi)) in spans.iter().enumerate() { for i in lo..hi {
-                        seed_g[base + t * m * cn + h * cn + i] += wt * (1.0 / m as f32) * (1.0 / z - if j == tg { 1.0 / sg } else { 0.0 });
-                    } } }
+                    let at = base + t * m * cn;
+                    pointer_seed(&mut seed_g[at..at + m * cn], &per[t].0, &spans, cn, target(t), wt);
                 }
                 lcount += 1;
                 root = Some(match root { None => r, Some(acc) => tape.hcat(acc, r) });

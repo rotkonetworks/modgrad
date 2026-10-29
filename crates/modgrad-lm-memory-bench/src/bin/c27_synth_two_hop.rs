@@ -114,6 +114,7 @@ use modgrad_compute::neuron::SimpleRng;
 use modgrad_ctm::cmm::ctm::settle_penalty;
 use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig, ParamStore};
 use modgrad_lm_memory::brain::{Brain, BrainConfig};
+use modgrad_lm_memory_bench::pointer::{cand_scores, certainty, pointer_seed, top};
 use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 
 const D: usize = 128;
@@ -201,19 +202,6 @@ fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, k: us
     (atts, zs, spans, c)
 }
 
-fn cand_scores(a: &[f32], spans: &[(usize, usize)], c: usize) -> Vec<f32> {
-    let m = a.len() / c;
-    spans.iter().map(|&(s, e)| (0..m).map(|h| (s..e).map(|j| a[h * c + j]).sum::<f32>()).sum::<f32>() / m as f32).collect()
-}
-
-fn certainty(sc: &[f32]) -> f32 {
-    let z: f32 = sc.iter().sum::<f32>().max(1e-12);
-    let h: f32 = sc.iter().map(|&x| { let p = (x / z).max(1e-12); -p * p.ln() }).sum();
-    1.0 - h / (sc.len() as f32).ln()
-}
-
-fn top(s: &[f32]) -> usize { (0..s.len()).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap() }
-
 fn main() {
     let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     let seed = env("C27_SEED", 0);
@@ -238,6 +226,8 @@ fn main() {
             .with_feed_proj(&mut store, &mut rng);
         // C27b: the fed read into the next pointer query (C27_RQ=1).
         let b = if std::env::var("C27_RQ").is_ok() { b.with_read_query(&mut store, &mut rng) } else { b };
+        // C27d: inhibition of return in the tick loop (C27_INHIBIT=1).
+        let b = if std::env::var("C27_INHIBIT").is_ok() { b.with_return_inhibition(&mut store, &mut rng) } else { b };
         let chain = arm.starts_with("CHAIN");
         let n_p = store.data.len();
         let (mut am1, mut am2) = (vec![0.0f32; n_p], vec![0.0f32; n_p]);
@@ -277,12 +267,7 @@ fn main() {
             if settle { seed_g[a.len()] = 1.0; }
             for &(t, w) in &weights {
                 lsum += w * per[t].1;
-                let tg = target(t);
-                let s = &per[t].0;
-                let (sg, z) = (s[tg].max(1e-12), s.iter().sum::<f32>().max(1e-12));
-                for h in 0..m { for (j, &(lo, hi)) in spans.iter().enumerate() { for i in lo..hi {
-                    seed_g[t * m * cn + h * cn + i] += w * (1.0 / m as f32) * (1.0 / z - if j == tg { 1.0 / sg } else { 0.0 });
-                } } }
+                pointer_seed(&mut seed_g[t * m * cn..(t + 1) * m * cn], &per[t].0, &spans, cn, target(t), w);
             }
             let grads = tape.backward_seeded(root, &seed_g);
             let gr = store.collect_grads(&grads, &leaves);
