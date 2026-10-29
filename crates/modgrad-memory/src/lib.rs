@@ -10,6 +10,8 @@
 //! - `gated_delta`, `gated_delta_device`: fast weights (gated delta rule)
 //! - `engram`: conditional memory, hashed n-gram tables read by a backbone
 //!   layer (static, parametric; trained with the model)
+//! - `ngram_hints`: exact n-gram → next-token counts (non-parametric), read
+//!   as hints through the backbone's embedding with learned trust
 
 // Threading prelude shim: rayon on native, serial fallback on wasm32.
 pub mod rayon_shim;
@@ -29,3 +31,7 @@ pub mod gated_delta_device;
 // Conditional memory (Engram): O(1) hashed n-gram lookup fused into a
 // backbone layer; tables stay off the tape and update sparsely.
 pub mod engram;
+
+// N-gram hints: an exact count-based next-token store (not trained), read by
+// a backbone through its own embedding with a learned per-bucket trust.
+pub mod ngram_hints;
