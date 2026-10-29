@@ -72,6 +72,15 @@
 //! A bar HOLDS only if its four-seed mean clears it and ≥ 3 of 4 seeds
 //! do. Same binary as C28b; bkk07 build-node-07 widened to 64 cores and
 //! 128 GB (CPU weight 10), watchdog pausing at Tctl ≥ 85 °C.
+//!
+//! PRE-REGISTERED C28d (2026-10-30, before running; nothing of C28b/c
+//! seen): does thinking longer while writing make a better memory? Writer
+//! ticks C28_WTICKS ∈ {1, 4, 8} for iso and ctx, seeds 0 and 1, against
+//! C28a/b's 2; [new] 512, two-seed means.
+//! - MORE WRITE TICKS HELP if iso's K1 arm at 4 ticks ≥ at 1 tick + 3 (and
+//!   likewise reported for ctx and for CHAIN hard-own at K2).
+//! - Reported: each store's curve over 1, 2, 4, 8 ticks.
+//! - Prediction: flat within ±2 (NO); a rise, if any, saturating by 4.
 
 use std::time::Instant;
 
