@@ -339,6 +339,9 @@ fn main() {
         }
 
         // Test: each episode written once, then its questions.
+        if let Some(e) = store_r.entries.iter().find(|e| e.name == "brain.ptr.inhibit") {
+            println!("{arm:5} learned inhibition λ {:.3}", store_r.data[e.offset]);
+        }
         let mut ea = Eager;
         let p = store_r.lift(&mut ea);
         let pw = store_w.lift(&mut ea);

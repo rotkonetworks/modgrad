@@ -292,6 +292,9 @@ fn main() {
                 lsum = 0.0;
             }
         }
+        if let Some(e) = store.entries.iter().find(|e| e.name == "brain.ptr.inhibit") {
+            println!("{arm:6} learned inhibition λ {:.3}", store.data[e.offset]);
+        }
         let mut ea = Eager;
         let p = store.lift(&mut ea);
         let ks = [1usize, 2, 4, 8, 16];
