@@ -487,6 +487,23 @@
 //!   (0–3) of the gap.
 //! - Prediction: +5.0 at K2 (borderline YES), both seeds YES.
 //! About 4 CPU hours, nice 19.
+//!
+//! RESULT C25p (2026-10-30; result_c25pP_seed{2,3}, dump_c25pP; seed 2 run
+//! here, seed 3 on bkk07 build-node-07, same code, cross-built): THE LOOP'S
+//! OWN LINE PAYS NO, on both seeds; the C25o finding does not replicate.
+//!   K1 arm at K1 47.9 / 42.8 → 45.4 (seeds 0/1: 58.0 / 56.6); CHAIN
+//!   hard-own at K2 38.7 / 35.7 → 37.2; gap −9.2 / −7.1 → −8.2.
+//!   Best K ≥ 2 (not registered): hard-own 66.2 (K8) / 38.3 (K4); gap
+//!   +18.3 / −4.5. hard-own-mask at K2 40.8 / 39.6. Tick-1 hop 1 72.9 / 69.9.
+//!   Four-seed (0–3) gap at K2: +4.3, +6.1, −9.2, −7.1 → −1.5.
+//!   Train loss K1 1.25 / 1.51, CHAIN 0.68 / 1.00 (seeds 0/1: ~1.05, 0.63 /
+//!   0.72): seed 3 trained worse on both arms.
+//! Seed spread swamps the effect: the one-tick reader ranges 42.8–58.0 over
+//! four seeds, and the K where CHAIN peaks moves (K2, K4, K8, K4). Seed 2's
+//! CHAIN reaches 66.2 at K8 but is 38.7 at K2. The C25o +5.4 was a
+//! best-K-per-seed pick on two lucky seeds. My prediction (YES, +5) was
+//! wrong. C28a's one-episode-per-step training gives a steadier reader (raw
+//! K1 66.4 at 7500 steps), so the chaining question moves there.
 
 use std::time::Instant;
 
