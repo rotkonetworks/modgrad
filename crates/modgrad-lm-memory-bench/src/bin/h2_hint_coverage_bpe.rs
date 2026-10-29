@@ -21,6 +21,17 @@
 //!   1.5% / 90%, longest 20% / 55%; INFORMATIVE NO (near, the 10-gram),
 //!   GROW YES. (A small LM gets ~35–40% of next BPE tokens right, so a hint
 //!   at ≥ 50% carries information H1's byte hints did not.)
+//!
+//! RESULT (2026-10-29; benchmarks/h2_hint_coverage_bpe/result.txt; train
+//! 166.4M tokens, table 6.44 GB): HINTS INFORMATIVE (BPE) NO, HINTS GROW
+//! YES. Full size, coverage / precision: 20-gram 0.5% / 95.8%; 10-gram
+//! 1.5% / 72.3%; 6-gram 9.0% / 40.3%; longest 9.0% / 40.5%. Longest-match
+//! coverage × precision 1.2 → 2.1 → 3.7 over 12 → 48 → 166M tokens: 6-gram
+//! coverage ×1.6–1.7 per ~4× data, so the article's 35.5% needs ~4 more
+//! doublings-of-four (~10B tokens, a ~400 GB table at 8 bytes per n-gram;
+//! this host has 93 GB). Precision matches the article's shape (long
+//! hints near-certain, 6-grams ~40–54%) but coverage is 20× under it. My
+//! predictions: coverage 2–3× high at every order, precision close.
 
 use modgrad_io::hf_llama::hf_cache_snapshot;
 use modgrad_io::tokenizer::HfTokenizer;
