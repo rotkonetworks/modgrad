@@ -12,7 +12,9 @@ modgrad-traits = { path = "../modgrad-traits" }
 modgrad-autograd = { path = "../modgrad-autograd" }
 modgrad-transformer = { path = "../modgrad-transformer" }
 modgrad-memory = { path = "../modgrad-memory" }
-modgrad-mouth = { path = "../modgrad-mouth" }
+# GPU-only (its bridge is BLT resident cross-attn); behind `rocm` so CPU
+# builds of this crate do not link ROCm through feature unification.
+modgrad-mouth = { path = "../modgrad-mouth", optional = true }
 modgrad-io = { path = "../modgrad-io" }
 modgrad-compute = { path = "../modgrad-compute" }
 serde = { version = "1", features = ["derive"] }
@@ -21,4 +23,4 @@ rayon = "1"
 bincode = "1"
 
 [features]
-rocm = ["modgrad-lm-memory/rocm", "modgrad-transformer/rocm", "modgrad-compute/rocm"]
+rocm = ["modgrad-lm-memory/rocm", "modgrad-transformer/rocm", "modgrad-compute/rocm", "dep:modgrad-mouth"]
