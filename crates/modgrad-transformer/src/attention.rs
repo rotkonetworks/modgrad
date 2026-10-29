@@ -9,6 +9,7 @@ use super::norm::RmsNorm;
 use super::rope::RotaryEmbedding;
 use super::tensor::WeightMatrix;
 use super::ops::TransformerOps;
+use super::attn_gate::AttnOutGate;
 
 /// Per-layer attention weights (bias-free).
 pub struct AttentionWeights {
@@ -46,6 +47,9 @@ pub struct CausalSelfAttention {
     /// Apply RoPE to Q/K. False on NoPE layers (`LayerOverride::no_rope`).
     /// `TransformerBlock::new` sets this from the config's layer index.
     pub use_rope: bool,
+    /// Optional per-head output gate applied to the head outputs before
+    /// `wo` (see `attn_gate`). Default `None`.
+    pub out_gate: Option<AttnOutGate>,
 }
 
 impl CausalSelfAttention {
@@ -61,6 +65,7 @@ impl CausalSelfAttention {
             sink_bias: None,
             use_qk_norm: config.use_qk_norm,
             use_rope: true,
+            out_gate: None,
         }
     }
 
@@ -104,6 +109,14 @@ impl CausalSelfAttention {
         debug_assert_eq!(bias.len(), self.num_heads,
             "sink_bias length must equal num_heads");
         self.sink_bias = Some(bias);
+        self
+    }
+
+    /// Install a per-head output gate (`num_heads` must match). Returns
+    /// `Self` for builder-style chaining.
+    pub fn with_out_gate(mut self, gate: AttnOutGate) -> Self {
+        assert_eq!(gate.num_heads, self.num_heads, "out_gate heads must equal num_heads");
+        self.out_gate = Some(gate);
         self
     }
 
@@ -242,6 +255,10 @@ impl CausalSelfAttention {
             output[h * d..(h + 1) * d].copy_from_slice(&head_out);
         }
 
+        if let Some(g) = &self.out_gate {
+            g.apply(x, &mut output[..model_dim]);
+        }
+
         // Output projection: [model_dim] → [model_dim]
         let concat = output.to_vec();
         backend.matvec_nobias(self.weights.wo.as_slice(), &concat, output, model_dim, model_dim);
@@ -352,6 +369,10 @@ impl CausalSelfAttention {
                 }
 
                 concat[h * d..(h + 1) * d].copy_from_slice(&head_out);
+            }
+
+            if let Some(g) = &self.out_gate {
+                g.apply(&xs[t * model_dim..(t + 1) * model_dim], &mut concat);
             }
 
             // Output projection

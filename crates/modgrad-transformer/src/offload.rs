@@ -144,6 +144,8 @@ pub struct WeightOffloader {
     pub offsets: LayerOffsets,
     /// Budget/strategy.
     pub budget: OffloadBudget,
+    /// Per-layer attention output gates; empty = no gates.
+    pub attn_gates: Vec<super::attn_gate::AttnOutGate>,
 }
 
 impl WeightOffloader {
@@ -180,7 +182,17 @@ impl WeightOffloader {
             lm_head: weights.lm_head,
             offsets,
             budget,
+            attn_gates: Vec::new(),
         }
+    }
+
+    /// Give every layer a zero-initialised attention output gate
+    /// (`AttnOutGate::zeros`), trained alongside the other weights.
+    pub fn with_attn_gates(mut self, num_heads: usize, channels: usize, range: f32) -> Self {
+        self.attn_gates = (0..self.layers.len())
+            .map(|_| super::attn_gate::AttnOutGate::zeros(num_heads, channels, range))
+            .collect();
+        self
     }
 
     /// Get weight slice for a given layer and tensor.

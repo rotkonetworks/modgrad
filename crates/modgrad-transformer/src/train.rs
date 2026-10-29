@@ -80,6 +80,9 @@ pub struct ModelGradients {
     pub norm_scale: Vec<f32>,
     /// Smear gate gradients.
     pub smear_gate: Vec<f32>,
+    /// Per-layer attention output gate gradients; sized to the
+    /// offloader's gates on the first backward (empty = no gates).
+    pub attn_gate: Vec<Vec<f32>>,
 }
 
 impl ModelGradients {
@@ -98,6 +101,16 @@ impl ModelGradients {
             lm_head: vec![0.0; vocab * md],
             norm_scale: vec![0.0; md],
             smear_gate: vec![0.0; md * config.smear.gate_channels],
+            attn_gate: Vec::new(),
+        }
+    }
+
+    /// Match `attn_gate` buffers to `gates` (allocating zeros on mismatch).
+    fn fit_attn_gates(&mut self, gates: &[crate::attn_gate::AttnOutGate]) {
+        let fits = self.attn_gate.len() == gates.len()
+            && self.attn_gate.iter().zip(gates).all(|(g, w)| g.len() == w.weight.len());
+        if !fits {
+            self.attn_gate = gates.iter().map(|w| vec![0.0; w.weight.len()]).collect();
         }
     }
 
@@ -110,6 +123,7 @@ impl ModelGradients {
         self.lm_head.fill(0.0);
         self.norm_scale.fill(0.0);
         self.smear_gate.fill(0.0);
+        for g in &mut self.attn_gate { g.fill(0.0); }
     }
 
     /// Scale all gradients (for gradient averaging over micro-batches).
@@ -121,6 +135,7 @@ impl ModelGradients {
         for v in &mut self.lm_head { *v *= factor; }
         for v in &mut self.norm_scale { *v *= factor; }
         for v in &mut self.smear_gate { *v *= factor; }
+        for v in self.attn_gate.iter_mut().flatten() { *v *= factor; }
     }
 }
 
@@ -149,9 +164,13 @@ pub struct ModelOptimizer {
     /// AdamW for smear gate.
     #[allow(dead_code)] // reserved: norm/smear param updates land in a follow-up
     smear_opt: AdamW,
+    /// AdamW per attention output gate; created on the first step that
+    /// sees gates.
+    attn_gate_opt: Vec<AdamW>,
     /// Base learning rates (AdamW, Muon) that `set_lr_mul` scales.
     base_lr: f32,
     base_muon_lr: f32,
+    lr_mul: f32,
 }
 
 impl ModelOptimizer {
@@ -178,8 +197,10 @@ impl ModelOptimizer {
             lm_head_opt: AdamW::new(vocab * md, lr),
             norm_opt: AdamW::new(md, lr).with_weight_decay(0.0),
             smear_opt: AdamW::new(md * config.smear.gate_channels, lr),
+            attn_gate_opt: Vec::new(),
             base_lr: lr,
             base_muon_lr: muon_lr,
+            lr_mul: 1.0,
         }
     }
 
@@ -187,10 +208,12 @@ impl ModelOptimizer {
     /// scheduler such as `WarmupStableDecay::multiplier`).
     pub fn set_lr_mul(&mut self, mul: f32) {
         assert!(mul >= 0.0 && mul.is_finite(), "lr multiplier must be finite and ≥ 0");
+        self.lr_mul = mul;
         let (lr, muon_lr) = (self.base_lr * mul, self.base_muon_lr * mul);
         for o in [&mut self.embed_opt, &mut self.lm_head_opt, &mut self.norm_opt, &mut self.smear_opt] {
             o.lr = lr;
         }
+        for o in &mut self.attn_gate_opt { o.lr = lr; }
         for l in &mut self.layers {
             for m in [&mut l.wq, &mut l.wk, &mut l.wv, &mut l.wo, &mut l.mlp_fc, &mut l.mlp_proj] {
                 m.lr = muon_lr;
@@ -208,6 +231,21 @@ impl ModelOptimizer {
         // Embeddings (AdamW)
         self.embed_opt.step(&mut offloader.embed, &grads.embed);
         self.lm_head_opt.step(&mut offloader.lm_head, &grads.lm_head);
+
+        // Attention output gates (AdamW, no weight decay: zero is identity-ish)
+        if !offloader.attn_gates.is_empty() {
+            assert_eq!(grads.attn_gate.len(), offloader.attn_gates.len(),
+                "attn gate grads missing: run backward with the same offloader");
+            if self.attn_gate_opt.len() != offloader.attn_gates.len() {
+                let lr = self.base_lr * self.lr_mul;
+                self.attn_gate_opt = offloader.attn_gates.iter()
+                    .map(|g| AdamW::new(g.weight.len(), lr).with_weight_decay(0.0))
+                    .collect();
+            }
+            for ((g, o), d) in offloader.attn_gates.iter_mut().zip(&mut self.attn_gate_opt).zip(&grads.attn_gate) {
+                o.step(&mut g.weight, d);
+            }
+        }
 
         // Per-layer weight matrices (Muon)
         for (i, (lg, lo)) in grads.layers.iter().zip(self.layers.iter_mut()).enumerate() {
@@ -703,8 +741,11 @@ pub struct LayerSaved {
     q_proj: Vec<f32>,  // [seq_len * md]
     k_proj: Vec<f32>,  // [seq_len * kv_dim]
     v_proj: Vec<f32>,  // [seq_len * kv_dim]
-    /// Concatenated attention head outputs [seq_len * md].
+    /// Concatenated attention head outputs, as fed to `wo` [seq_len * md].
     concat_heads: Vec<f32>,
+    /// Head outputs before the output gate [seq_len * md]; empty when the
+    /// layer has no gate.
+    concat_pre_gate: Vec<f32>,
     /// Post-attention residual hidden [seq_len * md].
     post_attn: Vec<f32>,
     /// MLP normed input [seq_len * md].
@@ -876,6 +917,18 @@ pub fn forward_train(
             }
         }
 
+        // ── Output gate ─────────────────────────────────────
+        let concat_pre_gate = match offloader.attn_gates.get(layer) {
+            Some(g) => {
+                let pre = concat_heads.clone();
+                for t in 0..seq_len {
+                    g.apply(&attn_normed[t * md..(t + 1) * md], &mut concat_heads[t * md..(t + 1) * md]);
+                }
+                pre
+            }
+            None => Vec::new(),
+        };
+
         // ── Output projection ───────────────────────────────
         let mut attn_out = vec![0.0f32; seq_len * md];
         for t in 0..seq_len {
@@ -943,6 +996,7 @@ pub fn forward_train(
             k_proj,
             v_proj,
             concat_heads,
+            concat_pre_gate,
             post_attn,
             mlp_normed,
             mlp_up,
@@ -1052,6 +1106,8 @@ pub fn backward_train_with(
     }
     d_hidden = d_pre_norm;
 
+    grads.fit_attn_gates(&offloader.attn_gates);
+
     // ─── Backward: blocks (reverse order) ───────────────────
     for layer in (0..config.num_layers.get()).rev() {
         let ls = &saved.layers[layer];
@@ -1139,6 +1195,21 @@ pub fn backward_train_with(
                 lg.wo_mut(),
                 md, md,
             );
+        }
+
+        // ── Attention backward: output gate ─────────────────
+        // d_concat becomes the gradient w.r.t. the pre-gate head outputs;
+        // the gate's input-path gradient joins d_attn_normed below.
+        let mut d_gate_x = Vec::new();
+        if let Some(g) = offloader.attn_gates.get(layer) {
+            d_gate_x = vec![0.0f32; seq_len * md];
+            for t in 0..seq_len {
+                let row = t * md..(t + 1) * md;
+                g.backward(
+                    &ls.attn_normed[row.clone()], &ls.concat_pre_gate[row.clone()],
+                    &mut d_concat[row.clone()], &mut grads.attn_gate[layer], &mut d_gate_x[row],
+                );
+            }
         }
 
         // ── Attention backward: per-head ────────────────────
@@ -1255,6 +1326,8 @@ pub fn backward_train_with(
             }
         }
 
+        for (d, g) in d_attn_normed.iter_mut().zip(&d_gate_x) { *d += g; }
+
         // ── Attention backward: norm ────────────────────────
         let mut d_layer_input = vec![0.0f32; seq_len * md];
         for t in 0..seq_len {
@@ -1303,6 +1376,7 @@ pub fn clip_grad_norm(grads: &mut ModelGradients, max_norm: f32) -> f32 {
     total_sq += grads.lm_head.iter().map(|v| v * v).sum::<f32>();
     total_sq += grads.norm_scale.iter().map(|v| v * v).sum::<f32>();
     total_sq += grads.smear_gate.iter().map(|v| v * v).sum::<f32>();
+    total_sq += grads.attn_gate.iter().flatten().map(|v| v * v).sum::<f32>();
 
     let norm = total_sq.sqrt();
     if norm > max_norm {
@@ -1370,6 +1444,67 @@ mod tests {
         let off = WeightOffloader::from_weights(weights, &config, 0);
         let rope = RotaryEmbedding::new(config.head_dim, config.max_seq_len, config.rope_base);
         (config, off, rope, vec![1.0; md])
+    }
+
+    /// With non-zero attention output gates, analytic gradients of the
+    /// cross-entropy match central differences on the gate weights (the
+    /// gate's own path), on wq (gradient through the gated head outputs)
+    /// and on the token embeddings (the gate's input path via the norm).
+    #[test]
+    fn attn_gate_gradients_match_finite_difference() {
+        let (config, off, rope, ns) = tiny();
+        let nh = config.num_heads.get();
+        let mut off = off.with_attn_gates(nh, 4, 2.0);
+        let mut rng = SimpleRng::new(23);
+        for g in &mut off.attn_gates {
+            for w in &mut g.weight { *w = rng.next_normal() * 0.8; }
+        }
+        let be = CpuBackend::new();
+        let toks: Vec<i64> = vec![1, 4, 2, 5, 0];
+        let tgts: Vec<i64> = vec![4, 2, 5, 0, 3];
+        let vocab = config.vocab_size.get();
+        let md = config.model_dim.get();
+        let loss_of = |off: &WeightOffloader| -> f64 {
+            let (logits, _) = forward_train(&toks, off, &config, &rope, &ns, &be);
+            crate::loss::cross_entropy(&logits, &tgts, vocab).0 as f64
+        };
+
+        let (logits, saved) = forward_train(&toks, &off, &config, &rope, &ns, &be);
+        let (_l, dl) = crate::loss::cross_entropy(&logits, &tgts, vocab);
+        let mut g = ModelGradients::new(&config);
+        backward_train_with(&dl, &toks, &saved, &off, &mut g, &config, &rope, &ns, &be, 0.0);
+
+        let eps = 1e-3f32;
+        let check = |ana: f32, num: f64, what: &str| {
+            let err = (num - ana as f64).abs() / (1e-3 + 2e-2 * num.abs().max(ana.abs() as f64));
+            assert!(err < 1.0, "{what}: analytic {ana:.6} vs numeric {num:.6}");
+        };
+        let fd = |off: &mut WeightOffloader, set: &dyn Fn(&mut WeightOffloader, f32)| {
+            set(off, eps);
+            let lp = loss_of(off);
+            set(off, -2.0 * eps);
+            let lm = loss_of(off);
+            set(off, eps);
+            (lp - lm) / (2.0 * eps as f64)
+        };
+        for layer in 0..2 {
+            for k in 0..off.attn_gates[layer].weight.len() {
+                let num = fd(&mut off, &|o, d| o.attn_gates[layer].weight[k] += d);
+                check(g.attn_gate[layer][k], num, &format!("gate L{layer}[{k}]"));
+            }
+            let o = off.offsets;
+            for k in (o.wq..o.wk).step_by(5) {
+                let num = fd(&mut off, &|of, d| of.layers[layer].data[k] += d);
+                check(g.layers[layer].data[k], num, &format!("wq L{layer}[{k}]"));
+            }
+        }
+        for &tok in &[1usize, 4] {
+            for i in 0..md {
+                let k = tok * md + i;
+                let num = fd(&mut off, &|o, d| o.embed[k] += d);
+                check(g.embed[k], num, &format!("embed[{tok},{i}]"));
+            }
+        }
     }
 
     /// Two identical micro-batches average to the single-batch gradient,

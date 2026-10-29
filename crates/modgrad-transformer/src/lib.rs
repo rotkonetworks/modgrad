@@ -13,6 +13,7 @@ pub mod rope;
 pub mod attention;
 pub mod kv_cache;
 pub mod value_embed;
+pub mod attn_gate;
 pub mod smear;
 pub mod residual;
 pub mod mlp;
