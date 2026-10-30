@@ -43,6 +43,18 @@
 //! compare the rows with C25's cache (the rows the brains were trained
 //! on), then stop.
 //!
+//! Data dir: the branch tracks 48 of benchmarks/c25_twohop_more's batch
+//! files (384 episodes); C28's extra cache (twohop_big_rows.bin) is 1920
+//! episodes = the main checkout's 240 files. A real run needs those 240.
+//!
+//! Smoke (2026-10-30, CPU, 2 threads, smoke-trained 150-step brains, the
+//! branch's 48 files with E1_ALLOW_DATA_MISMATCH): plumbing only. Observe
+//! 0.84 s per line (the transcript re-run per line); recall 0.13 s per
+//! question; answering all 7 arms (identical line lists answered once)
+//! 34 s per question with SmolLM2-360M, 311 s with SmolLM3-3B. So the
+//! [new] 512 on the 3B is ~44 h on this CPU per brain seed: GPU or bkk07.
+//! E1_PARITY on C24 episode 0: rows within 1.6e-5 of C25's cache.
+//!
 //! DRAFT PRE-REGISTRATION (2026-10-30; NOT FINAL — for the user's review
 //! before anything is run; numbers below are proposals, not commitments):
 //! - Brains: four C28g arm-A checkpoints (iso, CHAINN, snap entry, visited,
