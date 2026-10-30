@@ -208,6 +208,54 @@
 //! YES (right), CHAING rl-line@0.5 ≈ 22 (12.97, wrong), name vs line NO
 //! (right), CHAINN ≈ 32 YES (right, 33.4). Next per the draft: CHAINN with
 //! inhibition of return (it still returns to the shared name's line).
+//!
+//! PRE-REGISTRATION C27f — DRAFT for the lead (2026-10-30; not yet
+//! reviewed, nothing run at scale): a hard, structural visited-set mask in
+//! place of C27d's learned inhibition (C27_VISITED=1;
+//! `Brain::chunk_ticks_masked`). From tick 2 on, at train and test, the
+//! rows of the lines already visited get −1e4 on the pointer logits before
+//! the softmax: exactly zero attention, exactly zero gradient; a constant,
+//! no parameter. Visited = tick 1's own top line (from the Eager one-tick
+//! pass; the tape's tick 1 is the same, checked every step) and the fed
+//! line: for CHAINN and hard-own one line, for CHAING gold hop 1 and tick
+//! 1's pick, for own/blank tick 1's pick, for wrong both. Not the
+//! cumulative set (each tick's top masked for every later tick): in the
+//! fixed-read kinds scored here every tick from 2 on is fed the same read,
+//! so each is "hop 2" again, and a
+//! cumulative mask would forbid hop 2 at K4 whenever tick 2 or 3 found it;
+//! hop 2 @1 at fixed K4 would be unscoreable. In this world the hop-2 line
+//! is always the visited hop-1 line's name partner (reported: visited
+//! partner = hop 2, 100 under gold; and hop 2 visited, where tick 1 picked
+//! it). Arms CHAINN (C27_RQ=1, C27_REALIGN=name, C27_ALPHAS=1, as C27e;
+//! scored cell rl-name@1) and CHAING (C27_RQ=1; scored cell hard-own),
+//! both C27_VISITED=1, seeds 0–3, 20000 steps, fixed K4 (K2 reported). A
+//! bar holds only if the four-seed mean clears it and at least 3 of 4
+//! seeds do. top=fed at K ≥ 2 is 0 by construction (a check, not a result).
+//! - THE RULE FREES HOP 2: CHAINN masked rl-name@1 hop 2 @1 at K4 ≥ 53.4
+//!   (C27e's 33.4 + 20).
+//! - Reported, no bar: CHAING masked hard-own hop 2 @1 at K4; the gap from
+//!   each to the masked-eval ceiling (C27c/C27d's eval-time "excl fed":
+//!   CHAING 65–88, CHAINH 56.9); the rule-vs-learned gap (CHAING masked
+//!   hard-own K4 − C27d's learned-λ hard-own K4 16.4); and the gap to the
+//!   unmasked arms' own excl-fed, which says whether training under the
+//!   mask (vs masking only at eval) changes what the loop learns.
+//! - Predictions: CHAINN ≈ 58 (YES, near). Its tick 2 already goes to the
+//!   fed line's name partner whenever it leaves the fed line (C27e: own
+//!   loop 33 with the name shared by two lines, a coin flip at ~97% tick 1
+//!   gives ≈ 48 at best); with the hop-1 line gone the name route has one
+//!   line left, so the ceiling is CHAING's masked eval (≈ 80) times the
+//!   rate the name read keys the right name; trained under the mask, K4
+//!   no longer drifts back to the fed line (C27b–d's K2 → K4 fall). CHAING
+//!   hard-own ≈ 75 (at its C27c masked-eval ceiling, 82.5; it was trained
+//!   on gold, so the mask in training adds little). Rule − learned ≈ +58.
+//! - Smoke (not the registered run; the predictions above were written
+//!   before it): seed 0, 7000 steps, 256 test, local CPU. CHAINN masked
+//!   rl-name@1 K2 79.7, K4 83.2 (tick 1 89.8; top=partner K4 92.6) vs
+//!   unmasked at matched steps K4 23.0 (its eval-only excl fed 48.4).
+//!   CHAING masked hard-own K4 54.7 (gold 60.5; tick 1 87.5) vs unmasked
+//!   16.0 (excl fed 27.0). top=fed 0.0 at every K ≥ 2 in all masked kinds;
+//!   tape tick-1 top = pre-pass in every step. Training under the mask,
+//!   not just masking at eval, is most of the gain.
 
 use std::time::Instant;
 
@@ -284,8 +332,9 @@ impl World {
 enum Force { Own, Blank, Line(usize), Read(Vec<f32>) }
 
 /// K ticks over [question; lines], after 2 ticks on the question alone; the
-/// fed read replaced from tick 2 on per `force`. Also each tick's own read.
-fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, k: usize, force: Force)
+/// fed read replaced from tick 2 on per `force`; with `visited` (C27f) those
+/// lines masked out of the pointer from tick 2 on. Also each tick's own read.
+fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, k: usize, force: Force, visited: Option<&[usize]>)
                  -> (Vec<O::Val>, Vec<O::Val>, Vec<(usize, usize)>, usize, Vec<O::Val>) {
     let mut rows = it.q.clone();
     let mut spans = Vec::new();
@@ -301,9 +350,31 @@ fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, k: us
         Force::Line(i) => { let (lo, hi) = spans[i]; let w: Vec<f32> = (0..c).map(|j| if j >= lo && j < hi { 1.0 / (hi - lo) as f32 } else { 0.0 }).collect(); Some(b.read_with(o, p, &x, 1, c, &w)) }
         Force::Read(r) => { let n = r.len(); Some(o.constant(Tensor::from_slice(&r, 1, n))) }
     };
-    let (out, reads) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, true, force);
+    let (out, reads) = match visited {
+        None => b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, true, force),
+        Some(v) => {
+            let mk = o.constant(Tensor::from_slice(&visited_mask(v, &spans, c, b.cfg.slots), b.cfg.slots, c));
+            b.chunk_ticks_masked(o, p, &mut st, &x, 1, c, k, true, force, Some(&mk))
+        }
+    };
     let (atts, zs) = out.into_iter().unzip();
     (atts, zs, spans, c, reads)
+}
+
+/// C27f: the visited set's additive pointer mask, `[M × c]`: −1e4 (exp
+/// underflows to exactly 0) on every row of each visited line, 0 elsewhere.
+/// A constant, no parameter; applied from tick 2 on.
+fn visited_mask(visited: &[usize], spans: &[(usize, usize)], c: usize, m: usize) -> Vec<f32> {
+    let mut row = vec![0.0f32; c];
+    for &l in visited { let (lo, hi) = spans[l]; for x in &mut row[lo..hi] { *x = -1e4; } }
+    row.repeat(m)
+}
+
+/// C27f: the lines this question's loop has visited by tick 2, the rule's
+/// set: tick 1's own top line and the fed line (the same line for CHAINN
+/// and hard-own; gold hop 1 for CHAING; none for own and blank).
+fn visited_set(t1: usize, fed: Option<usize>) -> Vec<usize> {
+    match fed { Some(l) if l != t1 => vec![t1, l], _ => vec![t1] }
 }
 
 /// C27e: what tick 1 decodes as the bridge (DiscoLoop's b_max), at three
@@ -358,7 +429,7 @@ fn realign(r1: &[f32], e: &[f32], alpha: f32, raw: bool) -> (Vec<f32>, f32) {
 /// Tick 1 with the current weights, then Eq. 3: the read to feed from tick 2
 /// on, the decoded line, the picked row's place in it (0 = name), cos(r₁, e).
 fn realigned(ea: &mut Eager, p: &[Tensor], b: &Brain<CmmMemory>, it: &Item, bridge: Bridge, alpha: f32, raw: bool) -> (Vec<f32>, usize, usize, f32) {
-    let (a1, _, spans, c, r1) = ticks(ea, p, b, it, 1, Force::Own);
+    let (a1, _, spans, c, r1) = ticks(ea, p, b, it, 1, Force::Own, None);
     let (line, row, w) = bridge_weights(&a1[0].data, &spans, c, bridge);
     let mut rows = it.q.clone();
     for l in &it.lines { rows.extend_from_slice(l); }
@@ -386,6 +457,8 @@ fn main() {
     let bridges: Vec<Bridge> = std::env::var("C27_REALIGN").ok().map(|v| v.split(',').map(|x| Bridge::parse(x.trim())).collect()).unwrap_or_default();
     let alphas: Vec<f32> = std::env::var("C27_ALPHAS").unwrap_or_else(|_| "0.1,0.5,1".into()).split(',').map(|x| x.trim().parse().expect("C27_ALPHAS")).collect();
     let raw = std::env::var("C27_REALIGN_RAW").is_ok();
+    // C27f: the visited-set mask in every loop's tick loop, train and test.
+    let visited_on = std::env::var("C27_VISITED").is_ok();
     for arm in arms.split(',').map(|x| x.trim()) {
         let mut rng = SimpleRng::new(0xC27 + seed);
         let mut store = ParamStore::new();
@@ -404,7 +477,7 @@ fn main() {
         let n_p = store.data.len();
         let (mut am1, mut am2) = (vec![0.0f32; n_p], vec![0.0f32; n_p]);
         let mut rng = SimpleRng::new(0xC27_00 + seed);
-        let (t0, mut lsum) = (Instant::now(), 0.0f32);
+        let (t0, mut lsum, mut t1_miss) = (Instant::now(), 0.0f32, 0usize);
         for step in 0..steps {
             let it = world.item(&mut rng);
             let k = if chain { 4 + rng.below(13) } else { 1 };
@@ -412,13 +485,19 @@ fn main() {
             let leaves = store.lift_tape(&mut tape);
             // CHAINH (C27c): fed its own tick-1 top line, held fixed; no gold.
             // CHAINN (C27e): fed its own tick-1 top line's name row, Eq. 3 at α = 1.
-            let force = match arm {
-                "CHAING" => Force::Line(it.hop1),
-                "CHAINH" => { let mut ea = Eager; let p = store.lift(&mut ea); let (a1, _, sp, cn, _) = ticks(&mut ea, &p, &b, &it, 1, Force::Own); Force::Line(top(&cand_scores(&a1[0].data, &sp, cn))) }
-                "CHAINN" => { let mut ea = Eager; let p = store.lift(&mut ea); Force::Read(realigned(&mut ea, &p, &b, &it, Bridge::Name, 1.0, raw).0) }
-                _ => Force::Own,
+            // C27f: tick 1's own top line, from an Eager one-tick pre-pass.
+            let pre_t1 = |b: &Brain<CmmMemory>, store: &ParamStore| { let mut ea = Eager; let p = store.lift(&mut ea); let (a1, _, sp, cn, _) = ticks(&mut ea, &p, b, &it, 1, Force::Own, None); top(&cand_scores(&a1[0].data, &sp, cn)) };
+            let (force, t1) = match arm {
+                "CHAING" => (Force::Line(it.hop1), None),
+                "CHAINH" => { let l = pre_t1(&b, &store); (Force::Line(l), Some(l)) }
+                "CHAINN" => { let mut ea = Eager; let p = store.lift(&mut ea); let (r, l, _, _) = realigned(&mut ea, &p, &b, &it, Bridge::Name, 1.0, raw); (Force::Read(r), Some(l)) }
+                _ => (Force::Own, None),
             };
-            let (atts, zs, spans, cn, _) = ticks(&mut tape, &leaves, &b, &it, k, force);
+            let vis = (visited_on && chain).then(|| {
+                let t1 = t1.unwrap_or_else(|| pre_t1(&b, &store));
+                visited_set(t1, if let Force::Line(l) = &force { Some(*l) } else { None })
+            });
+            let (atts, zs, spans, cn, _) = ticks(&mut tape, &leaves, &b, &it, k, force, vis.as_deref());
             let all_att = tape.vcat(&atts);
             let n_att = tape.vals[all_att.0].data.len();
             let flat = tape.reshape(all_att, 1, n_att);
@@ -432,6 +511,8 @@ fn main() {
                 let l = -(s[target(t)] / z).max(1e-9).ln();
                 (s, l)
             }).collect();
+            // The pre-pass's tick 1 is the tape's tick 1 (never masked).
+            if let Some(v) = &vis { t1_miss += (top(&per[0].0) != v[0]) as usize; }
             let weights: Vec<(usize, f32)> = if chain {
                 let ta = (1..k).min_by(|&a, &b| per[a].1.total_cmp(&per[b].1)).unwrap();
                 let tb = (1..k).max_by(|&a, &b| certainty(&per[a].0).total_cmp(&certainty(&per[b].0))).unwrap();
@@ -453,6 +534,7 @@ fn main() {
                 lsum = 0.0;
             }
         }
+        if visited_on && chain { println!("{arm:6} visited mask on; tape tick-1 top != pre-pass in {t1_miss} of {steps} steps"); }
         if let Some(e) = store.entries.iter().find(|e| e.name == "brain.ptr.inhibit") {
             println!("{arm:6} learned inhibition λ {:.3}", store.data[e.offset]);
         }
@@ -466,7 +548,7 @@ fn main() {
         let mut h1 = 0usize;
         let mut t1s = Vec::with_capacity(n_test);
         for it in &test {
-            let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, it, 1, Force::Own);
+            let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, it, 1, Force::Own, None);
             let t1 = top(&cand_scores(&atts[0].data, &spans, cn));
             h1 += (t1 == it.hop1) as usize;
             t1s.push(t1);
@@ -481,6 +563,10 @@ fn main() {
             // hop 2 @1; top on the fed line; top on the fed line's partner;
             // hop 2 @1 with the fed line left out.
             let (mut hits, mut on_fed, mut on_partner, mut excl) = (vec![0usize; ks.len()], vec![0usize; ks.len()], vec![0usize; ks.len()], vec![0usize; ks.len()]);
+            // C27f: questions where a visited line's name partner is hop 2
+            // (the route the mask leaves open), and where hop 2 itself was
+            // visited (masked out: it can't be scored right at K >= 2).
+            let (mut vis_partner, mut vis_hop2) = (0usize, 0usize);
             for (i, it) in test.iter().enumerate() {
                 // "wrong": a line that is neither hop 1 nor hop 2.
                 let wrong = (0..2 * PER_EP).map(|j| (it.hop1 + 1 + (i + j) % (2 * PER_EP - 1)) % (2 * PER_EP)).find(|&j| j != it.hop1 && j != it.hop2).unwrap();
@@ -493,7 +579,12 @@ fn main() {
                     let fed = match kind { "hard-own" => Some(t1s[i]), "gold" => Some(it.hop1), "wrong" => Some(wrong), _ => None };
                     (fed, match (kind, fed) { ("own", _) => Force::Own, (_, Some(l)) => Force::Line(l), _ => Force::Blank })
                 };
-                let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, it, 16, f);
+                let vis = (visited_on && chain).then(|| visited_set(t1s[i], fed));
+                if let Some(v) = &vis {
+                    vis_partner += v.iter().any(|&l| it.partner[l] == it.hop2) as usize;
+                    vis_hop2 += v.contains(&it.hop2) as usize;
+                }
+                let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, it, 16, f, vis.as_deref());
                 let mut row = Vec::new();
                 for (ki, &kk) in ks.iter().enumerate() {
                     let s = cand_scores(&atts[kk - 1].data, &spans, cn);
@@ -512,6 +603,9 @@ fn main() {
             }
             let line = |v: &[usize]| ks.iter().zip(v).map(|(kk, h)| format!("K{kk} {:.1}", pc(*h))).collect::<Vec<_>>().join("  ");
             println!("{arm:6} fed {kind:8} hop2 @1: {}", line(&hits));
+            if visited_on && chain {
+                println!("{arm:6} fed {kind:8} visited: partner = hop2 {:.1}, hop2 visited {:.1}", pc(vis_partner), pc(vis_hop2));
+            }
             if let Some((br, _)) = rl {
                 println!("{arm:6} fed {kind:8} cos(r1, e) {:.3}", cos_sum / n_test as f32);
                 if br == Bridge::Row {
@@ -567,6 +661,21 @@ mod tests {
         assert_eq!(bridge_weights(&b, &sp, c, Bridge::Name), (0, 3, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
         let b = att(&[(5, 0.5), (8, 0.6)]);
         assert_eq!(bridge_weights(&b, &sp, c, Bridge::Row).1, 8);
+    }
+
+    #[test]
+    fn visited_mask_covers_the_visited_lines_rows() {
+        let (sp, c) = (spans(), 11);
+        assert_eq!(visited_set(1, None), [1]);
+        assert_eq!(visited_set(1, Some(1)), [1], "CHAINN / hard-own: the fed line is tick 1's");
+        assert_eq!(visited_set(1, Some(0)), [1, 0], "CHAING: gold hop 1 and tick 1's own pick");
+        let mk = visited_mask(&[1], &sp, c, 2);
+        assert_eq!(mk.len(), 2 * c);
+        for h in 0..2 {
+            for j in 0..c { assert_eq!(mk[h * c + j], if (7..11).contains(&j) { -1e4 } else { 0.0 }, "slot {h} row {j}"); }
+        }
+        assert!(visited_mask(&[0, 1], &sp, c, 1)[3..].iter().all(|&x| x == -1e4));
+        assert!(visited_mask(&[0, 1], &sp, c, 1)[..3].iter().all(|&x| x == 0.0), "question rows never masked");
     }
 
     #[test]

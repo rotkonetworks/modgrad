@@ -429,6 +429,18 @@ impl<M: WorkingMemory> Brain<M> {
     pub fn chunk_ticks_swap<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
                                     batch: usize, c: usize, ticks: usize, feed: bool, force: Option<O::Val>)
                                     -> (Vec<(O::Val, O::Val)>, Vec<O::Val>) {
+        self.chunk_ticks_masked(o, p, st, percept, batch, c, ticks, feed, force, None)
+    }
+
+    /// [`Self::chunk_ticks_swap`] with a constant additive `mask`
+    /// (`[batch·M, c]`) on the pointer logits from tick 2 on, after
+    /// inhibition and before the softmax; no parameter. A large negative
+    /// entry (e.g. −1e4: exp underflows to exactly 0) takes that row out of
+    /// the pointer: zero attention and zero gradient through it. Tick 1 is
+    /// never masked. C27f: the rows of lines already visited.
+    pub fn chunk_ticks_masked<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
+                                      batch: usize, c: usize, ticks: usize, feed: bool, force: Option<O::Val>, mask: Option<&O::Val>)
+                                      -> (Vec<(O::Val, O::Val)>, Vec<O::Val>) {
         assert!(ticks >= 1);
         assert!(force.is_none() || feed, "force needs feed");
         let (fw, fb) = self.feed_proj.unwrap_or((self.wo, self.bo));
@@ -455,7 +467,7 @@ impl<M: WorkingMemory> Brain<M> {
         let mut prev: Option<O::Val> = None;
         // Pointer attention so far × c, for `inhibit`.
         let mut seen: Option<O::Val> = None;
-        for _ in 0..ticks {
+        for tick in 0..ticks {
             let s_a = sync_push(o, &mut act, &st.core.z, &self.act_l, &self.act_r);
             let s_a = o.layer_norm(&s_a, &p[self.q_ln_g.0], &p[self.q_ln_b.0], 1e-5);
             let q = o.linear(&s_a, &p[self.wq.0], Some(&p[self.bq.0]));
@@ -486,6 +498,7 @@ impl<M: WorkingMemory> Brain<M> {
                 }
                 _ => sc,
             };
+            let sc = match mask { Some(mk) if tick > 0 => o.add(&sc, mk), _ => sc };
             let att = o.softmax_rows(&sc);
             if self.inhibit.is_some() {
                 let a = o.scalar_mul(&att, c as f32);
@@ -896,6 +909,59 @@ pub(crate) mod tests {
         }
         assert!(worst < 5e-2, "worst relative FD error {worst}");
         assert!(g[li].abs() > 1e-4, "λ gets gradient: {}", g[li]);
+    }
+
+    /// A constant mask on the tick loop's pointer (C27f's visited set):
+    /// tick 1 is untouched; from tick 2 on the masked rows get exactly zero
+    /// attention, and a loss on them alone sends exactly zero gradient to
+    /// every parameter. Without the mask the same loss does not (the test
+    /// discriminates).
+    #[test]
+    fn visited_mask_zeroes_attention_and_gradient() {
+        let cfg = BrainConfig { persist: false, ..small_cfg_pointer(6) };
+        let (c, dl, ticks) = (5, 6, 3);
+        let mut store = ParamStore::new();
+        let b = Brain::<NoMemory>::build(cfg, &(), &mut store, &mut SimpleRng::new(47)).with_read_query(&mut store, &mut SimpleRng::new(48));
+        liven(&mut store, 26);
+        let m = b.cfg.slots;
+        let masked = [1usize, 2];
+        let x = percept(1, c, dl, 5);
+        // (each tick's attention, the parameter gradients of Σ w ⊙ att over
+        // the masked rows at ticks ≥ 2).
+        let run = |on: bool| -> (Vec<Vec<f32>>, Vec<f32>) {
+            let mut t = Tape::new();
+            let leaves = store.lift_tape(&mut t);
+            let mut st = b.init(&mut t, &leaves, 1);
+            let xv = t.constant(Tensor::from_slice(&x, c, dl));
+            let mk: Vec<f32> = (0..m * c).map(|i| if masked.contains(&(i % c)) { -1e4 } else { 0.0 }).collect();
+            let mk = t.constant(Tensor::from_slice(&mk, m, c));
+            let (out, _) = b.chunk_ticks_masked(&mut t, &leaves, &mut st, &xv, 1, c, ticks, true, None, on.then_some(&mk));
+            let mut total = None;
+            for (k, (att, _)) in out.iter().enumerate().skip(1) {
+                let w: Vec<f32> = (0..m * c).map(|i| if masked.contains(&(i % c)) { 1.0 + 0.3 * ((i + k) as f32).sin() } else { 0.0 }).collect();
+                let w = t.constant(Tensor::from_slice(&w, m, c));
+                let l = t.mul(*att, w);
+                let l = t.sum(l);
+                total = Some(match total { None => l, Some(a) => t.add(a, l) });
+            }
+            let atts = out.iter().map(|(a, _)| t.vals[a.0].data.clone()).collect();
+            let g = t.backward(total.unwrap());
+            (atts, store.collect_grads(&g, &leaves))
+        };
+        let (a_on, g_on) = run(true);
+        let (a_off, g_off) = run(false);
+        assert_eq!(a_on[0], a_off[0], "tick 1 is never masked");
+        for t in 1..ticks {
+            for i in 0..m * c {
+                if masked.contains(&(i % c)) {
+                    assert_eq!(a_on[t][i], 0.0, "tick {} row {}: masked attention {}", t + 1, i % c, a_on[t][i]);
+                    assert!(a_off[t][i] > 1e-4, "unmasked control looks at row {}", i % c);
+                }
+            }
+            for h in 0..m { assert!((a_on[t][h * c..(h + 1) * c].iter().sum::<f32>() - 1.0).abs() < 1e-5); }
+        }
+        assert!(g_on.iter().all(|&v| v == 0.0), "masked rows pass gradient: max {}", g_on.iter().fold(0.0f32, |a, &v| a.max(v.abs())));
+        assert!(g_off.iter().any(|&v| v.abs() > 1e-6), "control: the same loss unmasked has gradient");
     }
 
     /// Pointer write at init: each slot is a convex blend of the chunk's
