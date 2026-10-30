@@ -61,7 +61,7 @@
 //! writer. Gumbel noise from its own RNG, so the writer/reader init and
 //! the episode/tick draws are C28's for every store.
 //!
-//! PRE-REGISTERED C30a (DRAFT, 2026-10-30, for the lead's review; nothing
+//! PRE-REGISTERED C30a (2026-10-30, reviewed by the lead, before running; nothing
 //! run). Hypothesis: binding lines in the store, a later line routed into
 //! the slot that holds an earlier one, does what binding in the writer
 //! (C28's seq, ctx) did not: a one-tick reader that matches hop 1's
