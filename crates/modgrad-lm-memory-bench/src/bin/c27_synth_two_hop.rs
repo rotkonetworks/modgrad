@@ -119,6 +119,54 @@
 //!   20): the brain's own two-hop thinking, no teacher, no mask.
 //! - Reported: learned λ, top=fed and top=partner at K4.
 //! - Predictions: CHAING hard-own ≈ 60 (YES); CHAIN own ≈ 18 (NO).
+//!
+//! DRAFT PRE-REGISTRATION C27e (2026-10-30; NOT YET REVIEWED, NOT RUN):
+//! DiscoLoop (arXiv 2607.00341, §3.2 Eq. 3): a looped transformer decodes
+//! the bridge after loop 1 (P(b | H₁) = 1.000) but H₁ sits at cos ≈ 0.3 to
+//! the bridge's embedding W[b]; between the loops, at the bridge position
+//! only, H₁ ← (1 − α)·H₁ + α·Norm(W[argmax W·H₁]), training-free, lifts OOD
+//! two-hop 8.3 → 25.9 at α = 0.1 and to ≈ 100 (ID and OOD) at α ≈ 0.5. Its
+//! premise: loop 2 already holds the b → c circuit (atomic facts are
+//! learned in one loop); only its input is off. Ours: decode = tick 1's
+//! pointer over the line rows (the logit lens), encode = those rows read
+//! through the same values (`Brain::read_with`), H₁ = tick 1's own read r₁,
+//! loop 2's input = the read fed from tick 2 on (fixed, as `force`: realigned
+//! once, between tick 1 and the rest). C27_REALIGN=line,name,row adds eval
+//! kinds `rl-<bridge>@<α>` (C27_ALPHAS, default 0.1,0.5,1): fed (1 − α)·r₁ +
+//! α·e·|r₁|/|e| (Norm = r₁'s scale; C27_REALIGN_RAW=1 unscaled; rl-line@1
+//! raw is hard-own to the digit). Bridges: `line` all 4 rows of the top line
+//! (C27c's hard-own), `name` its name row (the bridge token proper; the
+//! line's first row is structure the reader is given, as the paper is given
+//! the bridge position), `row` the single line row with the most attention
+//! (no structure assumed). New arm CHAINN: CHAINH's recipe fed rl-name@1
+//! (trained on the decoded bridge token, hard; DiscoLoop with a hard
+//! decode). Our soft fed read Σ att·v(row) is already Eq. 5's soft channel
+//! over rows at τ = 1, so CHAIN is the closest analogue of the trained
+//! DiscoLoop; what C27e adds is the hard / blended decode and its grain.
+//! Run with C27_RQ=1 (without it nothing chains, C27), arms CHAIN, CHAING,
+//! CHAINN, seeds 0–3, 20000 steps, at fixed K4 (K2, the paper's two loops,
+//! reported). A claim holds only if the four-seed mean clears the bar and
+//! at least 3 of 4 seeds do. K1 is C27's 9.7. Reported, no bar: cos(r₁, e)
+//! (Table 1b), where `row` lands (name / attr / filler), top=fed,
+//! top=partner, excl fed, each α.
+//! - NO CIRCUIT, NO FIX (the paper's premise): CHAIN (own soft read; its
+//!   hop-2 loss never left ln 12 in C27/C27b) rl-<any>@<any> hop 2 @1 at K4
+//!   ≤ 19.7 (K1 + 10), every bridge and α: per seed the max over the 9
+//!   cells; holds if the four-seed mean of that max is ≤ 19.7 and at least
+//!   3 of 4 seeds' max are.
+//! - REALIGNMENT LIFTS THE TAUGHT LOOP: CHAING rl-line@0.5 hop 2 @1 at K4 ≥
+//!   its fed own at K4 + 15 (C27b own K4 4.5 / 5.7; hard-own K4 27.3 / 25.2).
+//! - THE BRIDGE TOKEN BEATS THE LINE (grain): CHAING rl-name@1 at K4 ≥
+//!   CHAING rl-line@1 at K4 + 10.
+//! - TRAINED ON THE BRIDGE TOKEN CHAINS: CHAINN rl-name@1 hop 2 @1 at K4 ≥
+//!   29.7 (K1 + 20; CHAINH, fed its whole top line, was 22.3 best-K).
+//! - Predictions: CHAIN ≤ 12 at every cell (YES); CHAING rl-line@0.5 ≈ 22
+//!   vs own ≈ 5 (YES); CHAING rl-name@1 ≈ 12 (NO: it was trained fed whole
+//!   lines, one row is off its feed's distribution); CHAINN ≈ 32 (YES,
+//!   near; the name row sits in both the hop-1 and the hop-2 line, so
+//!   without inhibition the ceiling is a coin flip, ~48 at 97% hop 1); `row`
+//!   lands on an attribute most of the time (≥ 60%), feeding the question
+//!   back. If CHAINN clears, C27_INHIBIT=1 on it is the follow-up (C27d).
 
 use std::time::Instant;
 
@@ -191,12 +239,13 @@ impl World {
     }
 }
 
-enum Force { Own, Blank, Line(usize) }
+/// `Read` (C27e): a precomputed read `[1, heads·d_head]`, fixed from tick 2 on.
+enum Force { Own, Blank, Line(usize), Read(Vec<f32>) }
 
 /// K ticks over [question; lines], after 2 ticks on the question alone; the
-/// fed read replaced from tick 2 on per `force`.
+/// fed read replaced from tick 2 on per `force`. Also each tick's own read.
 fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, k: usize, force: Force)
-                 -> (Vec<O::Val>, Vec<O::Val>, Vec<(usize, usize)>, usize) {
+                 -> (Vec<O::Val>, Vec<O::Val>, Vec<(usize, usize)>, usize, Vec<O::Val>) {
     let mut rows = it.q.clone();
     let mut spans = Vec::new();
     for l in &it.lines { let a = rows.len() / D; rows.extend_from_slice(l); spans.push((a, rows.len() / D)); }
@@ -209,10 +258,73 @@ fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, k: us
         Force::Own => None,
         Force::Blank => Some(o.constant(Tensor::zeros(1, b.cfg.heads * b.cfg.d_head))),
         Force::Line(i) => { let (lo, hi) = spans[i]; let w: Vec<f32> = (0..c).map(|j| if j >= lo && j < hi { 1.0 / (hi - lo) as f32 } else { 0.0 }).collect(); Some(b.read_with(o, p, &x, 1, c, &w)) }
+        Force::Read(r) => { let n = r.len(); Some(o.constant(Tensor::from_slice(&r, 1, n))) }
     };
-    let (out, _) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, true, force);
+    let (out, reads) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, true, force);
     let (atts, zs) = out.into_iter().unzip();
-    (atts, zs, spans, c)
+    (atts, zs, spans, c, reads)
+}
+
+/// C27e: what tick 1 decodes as the bridge (DiscoLoop's b_max), at three
+/// granularities. `Line`: every row of the top line (= C27c's hard-own);
+/// `Name`: the top line's name row (its first; the bridge token proper);
+/// `Row`: the single line row with the most pointer attention (mean over
+/// slots; question rows excluded), no structure assumed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Bridge { Line, Name, Row }
+
+impl Bridge {
+    fn parse(s: &str) -> Self {
+        match s { "line" => Bridge::Line, "name" => Bridge::Name, "row" => Bridge::Row, _ => panic!("C27_REALIGN: line, name or row, not {s:?}") }
+    }
+    fn tag(self) -> &'static str { match self { Bridge::Line => "line", Bridge::Name => "name", Bridge::Row => "row" } }
+}
+
+/// The decoded bridge as fixed read weights over the c rows (for
+/// `Brain::read_with`), from tick 1's pointer attention `att` (`[M × c]`):
+/// (its line, the row picked (`Line`: the span start), the weights).
+fn bridge_weights(att: &[f32], spans: &[(usize, usize)], c: usize, bridge: Bridge) -> (usize, usize, Vec<f32>) {
+    let mut w = vec![0.0f32; c];
+    let (line, row) = match bridge {
+        Bridge::Line | Bridge::Name => { let l = top(&cand_scores(att, spans, c)); (l, spans[l].0) }
+        Bridge::Row => {
+            let m = att.len() / c;
+            let mean = |j: usize| (0..m).map(|h| att[h * c + j]).sum::<f32>();
+            let (l, j) = spans.iter().enumerate().flat_map(|(l, &(lo, hi))| (lo..hi).map(move |j| (l, j)))
+                .max_by(|a, b| mean(a.1).total_cmp(&mean(b.1))).unwrap();
+            (l, j)
+        }
+    };
+    match bridge {
+        Bridge::Line => { let (lo, hi) = spans[line]; for x in &mut w[lo..hi] { *x = 1.0 / (hi - lo) as f32; } }
+        Bridge::Name | Bridge::Row => w[row] = 1.0,
+    }
+    (line, row, w)
+}
+
+/// DiscoLoop's Eq. 3 on the read fed into tick 2: `(1 − α)·r₁ + α·Norm(e)`,
+/// r₁ tick 1's own read, e the decoded bridge's rows read through the same
+/// values (`Brain::read_with`); Norm scales e to r₁'s norm (`raw`: not).
+/// Returns the fed read and cos(r₁, e) (the paper's Table 1b).
+fn realign(r1: &[f32], e: &[f32], alpha: f32, raw: bool) -> (Vec<f32>, f32) {
+    let norm = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let (n1, ne) = (norm(r1), norm(e).max(1e-12));
+    let cos = r1.iter().zip(e).map(|(a, b)| a * b).sum::<f32>() / (n1.max(1e-12) * ne);
+    let s = if raw { 1.0 } else { n1 / ne };
+    (r1.iter().zip(e).map(|(a, b)| (1.0 - alpha) * a + alpha * s * b).collect(), cos)
+}
+
+/// Tick 1 with the current weights, then Eq. 3: the read to feed from tick 2
+/// on, the decoded line, the picked row's place in it (0 = name), cos(r₁, e).
+fn realigned(ea: &mut Eager, p: &[Tensor], b: &Brain<CmmMemory>, it: &Item, bridge: Bridge, alpha: f32, raw: bool) -> (Vec<f32>, usize, usize, f32) {
+    let (a1, _, spans, c, r1) = ticks(ea, p, b, it, 1, Force::Own);
+    let (line, row, w) = bridge_weights(&a1[0].data, &spans, c, bridge);
+    let mut rows = it.q.clone();
+    for l in &it.lines { rows.extend_from_slice(l); }
+    let x = ea.constant(Tensor::from_slice(&rows, c, D));
+    let e = b.read_with(ea, p, &x, 1, c, &w);
+    let (f, cos) = realign(&r1[0].data, &e.data, alpha, raw);
+    (f, line, row - spans[line].0, cos)
 }
 
 fn main() {
@@ -227,6 +339,12 @@ fn main() {
     let pc = |x: usize| 100.0 * x as f32 / n_test as f32;
     println!("C27 synthetic two-hop; d {D}, 12 lines/episode, {n_test} test questions; seed {seed}; {steps} steps");
     let arms = std::env::var("C27_ARMS").unwrap_or_else(|_| "H1,K1,CHAIN,CHAING".into());
+    // C27e: DiscoLoop's realignment as extra eval kinds on the loops,
+    // `rl-<bridge>@<α>`, each bridge in C27_REALIGN at each α in C27_ALPHAS;
+    // C27_REALIGN_RAW=1 skips the norm match.
+    let bridges: Vec<Bridge> = std::env::var("C27_REALIGN").ok().map(|v| v.split(',').map(|x| Bridge::parse(x.trim())).collect()).unwrap_or_default();
+    let alphas: Vec<f32> = std::env::var("C27_ALPHAS").unwrap_or_else(|_| "0.1,0.5,1".into()).split(',').map(|x| x.trim().parse().expect("C27_ALPHAS")).collect();
+    let raw = std::env::var("C27_REALIGN_RAW").is_ok();
     for arm in arms.split(',').map(|x| x.trim()) {
         let mut rng = SimpleRng::new(0xC27 + seed);
         let mut store = ParamStore::new();
@@ -252,12 +370,14 @@ fn main() {
             let mut tape = Tape::new();
             let leaves = store.lift_tape(&mut tape);
             // CHAINH (C27c): fed its own tick-1 top line, held fixed; no gold.
+            // CHAINN (C27e): fed its own tick-1 top line's name row, Eq. 3 at α = 1.
             let force = match arm {
                 "CHAING" => Force::Line(it.hop1),
-                "CHAINH" => { let mut ea = Eager; let p = store.lift(&mut ea); let (a1, _, sp, cn) = ticks(&mut ea, &p, &b, &it, 1, Force::Own); Force::Line(top(&cand_scores(&a1[0].data, &sp, cn))) }
+                "CHAINH" => { let mut ea = Eager; let p = store.lift(&mut ea); let (a1, _, sp, cn, _) = ticks(&mut ea, &p, &b, &it, 1, Force::Own); Force::Line(top(&cand_scores(&a1[0].data, &sp, cn))) }
+                "CHAINN" => { let mut ea = Eager; let p = store.lift(&mut ea); Force::Read(realigned(&mut ea, &p, &b, &it, Bridge::Name, 1.0, raw).0) }
                 _ => Force::Own,
             };
-            let (atts, zs, spans, cn) = ticks(&mut tape, &leaves, &b, &it, k, force);
+            let (atts, zs, spans, cn, _) = ticks(&mut tape, &leaves, &b, &it, k, force);
             let all_att = tape.vcat(&atts);
             let n_att = tape.vals[all_att.0].data.len();
             let flat = tape.reshape(all_att, 1, n_att);
@@ -298,28 +418,41 @@ fn main() {
         let mut ea = Eager;
         let p = store.lift(&mut ea);
         let ks = [1usize, 2, 4, 8, 16];
-        let kinds: &[&str] = if chain { &["own", "hard-own", "gold", "blank", "wrong"] } else { &["own"] };
+        let mut kinds: Vec<String> = if chain { ["own", "hard-own", "gold", "blank", "wrong"].map(String::from).to_vec() } else { vec!["own".into()] };
+        if chain { for br in &bridges { for a in &alphas { kinds.push(format!("rl-{}@{a}", br.tag())); } } }
         // C27c: per-question candidate scores at each K, per kind.
         let mut dump = String::new();
         let mut h1 = 0usize;
         let mut t1s = Vec::with_capacity(n_test);
         for it in &test {
-            let (atts, _, spans, cn) = ticks(&mut ea, &p, &b, it, 1, Force::Own);
+            let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, it, 1, Force::Own);
             let t1 = top(&cand_scores(&atts[0].data, &spans, cn));
             h1 += (t1 == it.hop1) as usize;
             t1s.push(t1);
         }
         println!("{arm:6} tick 1 hop1 @1 {:5.1}", pc(h1));
-        for &kind in kinds {
+        for kind in &kinds {
+            let kind = kind.as_str();
+            // C27e: the bridge and α of an `rl-` kind; mean cos(r₁, e), and
+            // where the picked row sits in its line (name, attr, attr, filler).
+            let rl = kind.strip_prefix("rl-").map(|r| { let (br, a) = r.split_once('@').unwrap(); (Bridge::parse(br), a.parse::<f32>().unwrap()) });
+            let (mut cos_sum, mut at_pos) = (0.0f32, [0usize; 4]);
             // hop 2 @1; top on the fed line; top on the fed line's partner;
             // hop 2 @1 with the fed line left out.
             let (mut hits, mut on_fed, mut on_partner, mut excl) = (vec![0usize; ks.len()], vec![0usize; ks.len()], vec![0usize; ks.len()], vec![0usize; ks.len()]);
             for (i, it) in test.iter().enumerate() {
                 // "wrong": a line that is neither hop 1 nor hop 2.
                 let wrong = (0..2 * PER_EP).map(|j| (it.hop1 + 1 + (i + j) % (2 * PER_EP - 1)) % (2 * PER_EP)).find(|&j| j != it.hop1 && j != it.hop2).unwrap();
-                let fed = match kind { "hard-own" => Some(t1s[i]), "gold" => Some(it.hop1), "wrong" => Some(wrong), _ => None };
-                let f = match (kind, fed) { ("own", _) => Force::Own, (_, Some(l)) => Force::Line(l), _ => Force::Blank };
-                let (atts, _, spans, cn) = ticks(&mut ea, &p, &b, it, 16, f);
+                let (fed, f) = if let Some((br, a)) = rl {
+                    let (r, line, row, cos) = realigned(&mut ea, &p, &b, it, br, a, raw);
+                    cos_sum += cos;
+                    at_pos[row] += 1;
+                    (Some(line), Force::Read(r))
+                } else {
+                    let fed = match kind { "hard-own" => Some(t1s[i]), "gold" => Some(it.hop1), "wrong" => Some(wrong), _ => None };
+                    (fed, match (kind, fed) { ("own", _) => Force::Own, (_, Some(l)) => Force::Line(l), _ => Force::Blank })
+                };
+                let (atts, _, spans, cn, _) = ticks(&mut ea, &p, &b, it, 16, f);
                 let mut row = Vec::new();
                 for (ki, &kk) in ks.iter().enumerate() {
                     let s = cand_scores(&atts[kk - 1].data, &spans, cn);
@@ -338,6 +471,12 @@ fn main() {
             }
             let line = |v: &[usize]| ks.iter().zip(v).map(|(kk, h)| format!("K{kk} {:.1}", pc(*h))).collect::<Vec<_>>().join("  ");
             println!("{arm:6} fed {kind:8} hop2 @1: {}", line(&hits));
+            if let Some((br, _)) = rl {
+                println!("{arm:6} fed {kind:8} cos(r1, e) {:.3}", cos_sum / n_test as f32);
+                if br == Bridge::Row {
+                    println!("{arm:6} fed {kind:8} picked row name/attr/filler {:.1}/{:.1}/{:.1}", pc(at_pos[0]), pc(at_pos[1] + at_pos[2]), pc(at_pos[3]));
+                }
+            }
             if kind != "own" && kind != "blank" {
                 println!("{arm:6} fed {kind:8} top=fed: {}", line(&on_fed));
                 println!("{arm:6} fed {kind:8} top=partner: {}", line(&on_partner));
@@ -348,5 +487,60 @@ fn main() {
             std::fs::create_dir_all(&d).unwrap();
             std::fs::write(format!("{d}/{arm}_seed{seed}.jsonl"), dump).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Question rows 0..3, then two lines of 4 rows; 2 slots.
+    fn spans() -> Vec<(usize, usize)> { vec![(3, 7), (7, 11)] }
+
+    fn att(hot: &[(usize, f32)]) -> Vec<f32> {
+        let c = 11;
+        let mut a = vec![0.01f32; 2 * c];
+        for &(j, v) in hot { a[j] = v; a[c + j] = v; }
+        a
+    }
+
+    #[test]
+    fn bridge_weights_pick_the_decoded_rows() {
+        let (sp, c) = (spans(), 11);
+        // Line 1 wins on the sum (attrs 9, 10), but the single largest row
+        // is a question row (1), then line 0's attr (5).
+        let a = att(&[(1, 0.9), (5, 0.5), (9, 0.3), (10, 0.3)]);
+        let (l, r, w) = bridge_weights(&a, &sp, c, Bridge::Line);
+        assert_eq!((l, r), (1, 7));
+        assert_eq!(w, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.25, 0.25, 0.25, 0.25]);
+        let (l, r, w) = bridge_weights(&a, &sp, c, Bridge::Name);
+        assert_eq!((l, r), (1, 7), "the name is the top line's first row");
+        assert_eq!(w.iter().sum::<f32>(), 1.0);
+        assert_eq!(w[7], 1.0);
+        let (l, r, w) = bridge_weights(&a, &sp, c, Bridge::Row);
+        assert_eq!((l, r), (0, 5), "the top line row, never a question row");
+        assert_eq!(w[5], 1.0);
+        assert_eq!(w.iter().sum::<f32>(), 1.0);
+        // Moving the attention moves the decode.
+        let b = att(&[(1, 0.9), (4, 0.4), (5, 0.45), (6, 0.4)]);
+        assert_eq!(bridge_weights(&b, &sp, c, Bridge::Name), (0, 3, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
+        let b = att(&[(5, 0.5), (8, 0.6)]);
+        assert_eq!(bridge_weights(&b, &sp, c, Bridge::Row).1, 8);
+    }
+
+    #[test]
+    fn realign_is_eq3() {
+        let r1 = [3.0f32, 4.0, 0.0];
+        let e = [0.0f32, 0.0, 10.0];
+        let close = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
+        // α = 0: untouched; α = 1: the bridge, scaled to r₁'s norm (5).
+        assert!(close(&realign(&r1, &e, 0.0, false).0, &r1));
+        assert!(close(&realign(&r1, &e, 1.0, false).0, &[0.0, 0.0, 5.0]));
+        assert!(close(&realign(&r1, &e, 1.0, true).0, &e));
+        // α = 0.5 blends; orthogonal vectors have cos 0, parallel 1.
+        let (f, cos) = realign(&r1, &e, 0.5, false);
+        assert!(close(&f, &[1.5, 2.0, 2.5]));
+        assert!(cos.abs() < 1e-6);
+        assert!((realign(&r1, &[6.0, 8.0, 0.0], 0.3, false).1 - 1.0).abs() < 1e-6);
     }
 }
