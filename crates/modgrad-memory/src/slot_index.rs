@@ -201,15 +201,19 @@ pub struct Candidate {
 /// Rows of a run of positions, flat: position `i`'s candidates (sorted by
 /// token) are `cands[offsets[i]..offsets[i + 1]]`; `cells[i] == 0` means no
 /// match (and no candidates).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HintRows {
     pub cells: Vec<u16>,
     pub offsets: Vec<u32>,
     pub cands: Vec<Candidate>,
 }
 
+impl Default for HintRows {
+    fn default() -> Self { HintRows { cells: Vec::new(), offsets: vec![0], cands: Vec::new() } }
+}
+
 impl HintRows {
-    fn new() -> Self { HintRows { cells: Vec::new(), offsets: vec![0], cands: Vec::new() } }
+    fn new() -> Self { Self::default() }
     fn push_none(&mut self) { self.cells.push(0); self.offsets.push(self.cands.len() as u32); }
     pub fn len(&self) -> usize { self.cells.len() }
     pub fn is_empty(&self) -> bool { self.cells.is_empty() }
