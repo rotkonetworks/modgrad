@@ -200,6 +200,103 @@
 //!   C29_READER_H1=1 C29_READER_RQ=1 C29_READER_FEED=hard plus
 //!   C29_STORE=raw | C29_STORE=iso | C29_STORE=ctx C29_RQ=1 C29_AUX=1.
 //!   Local: ~0.013 s/step raw, ~0.06 iso / ctx.
+//!
+//! DIAGNOSIS C29e (2026-10-30; local CPU, seed 0, 256 test questions, C29d's
+//! reader recipe throughout: C29_READER_K=2 C29_READER_H1=1
+//! C29_READER_RQ=1 C29_READER_FEED=hard; ctx arms C29_RQ=1 C29_AUX=1).
+//! Goal: entries that stay their own line while carrying the link. New
+//! switches, all default off (C29a–d's dumps compared byte for byte):
+//! C29_KEEP=line (entry = the line's raw rows, then the write's slot 0 as a
+//! fifth row, the link slot), C29_KEEP=slot0 (entry = the write's slot 0,
+//! then slots 1.. of a second write of the line alone, same weights),
+//! C29_CTX=raw (the writer's candidates are the earlier lines' raw rows,
+//! not their entries; = C29_DIAG_RAWCTX), C29_POOL=1 (below). C29_KEEP with
+//! C29_STORE=iso is the shape-matched control: the same entry, slot 0
+//! written from the line alone (no link). New eval lines: the entries'
+//! line rows only (mean row: pairwise cosine, own line − others), the link
+//! slot against the lines' attribute rows (partner − others, own − others;
+//! the name row is left out, partners share it), slot 0's share on each of
+//! the partner's rows, and at k ≥ 2 the last tick's top on the fed entry's
+//! partner and its attention on the fed entry's link row.
+//! 1500 steps (pairwise cos of whole entries; link = slot 0's top on the
+//! earlier partner; tick 1 hop 1 @1):
+//!   keyed ctx (C29d's arm)  0.864  link 22.2  tick 1 12.1
+//!   ctx + C29_CTX=raw (b)   0.574  link 19.3  tick 1  9.8
+//!   KEEP=slot0              0.365  link 33.6  tick 1 11.7
+//!   KEEP=slot0 + raw (c)    0.068  link 18.9  tick 1 10.5
+//!   KEEP=line + raw (c)     0.039  link 18.2  tick 1 15.6
+//!   KEEP=line (a)           0.045  link 45.2  tick 1 13.3
+//!   iso 0.020 (tick 1 12.9); iso KEEP=line 0.024 (tick 1 18.0).
+//! (b) alone doesn't stop the collapse (0.574), likely because the writer's
+//! shared readout makes every slot alike even without compounding. slot0 shares weights
+//! between its two writes and its line-alone slots drift together too
+//! (their mean rows 0.339). line keeps the line as data, so its identity
+//! can't be written away (line rows 0.024, own − others 0.976 = raw's), and
+//! its link learns fastest (raw candidates slow it: 18.2). So (a), line.
+//! At 3500 steps KEEP=line: link 78.8 (loss 0.725), tick 1 hop 1 34.4 vs
+//! its control 57.0; whole-entry cos 0.103. But the link slot carries the
+//! partner's name, not its attributes: partner − others on attribute rows
+//! 0.022, and slot 0's share on the partner's rows (link only, 2500 steps)
+//! name 15.4 / attr 0.4 / attr 0.5 / filler 0.3 / its link row 26.0. The
+//! keys match on the name, so the temperature-1 blend takes the name row,
+//! which every partner holds already: as written the link adds nothing a
+//! reader's hop 2 could use beyond C27's name route.
+//! C29_POOL=1: slot 0 keeps its per-row pointer weights (the link loss is
+//! the same), but takes from each candidate its mean row at the
+//! candidate's total weight (slot 0 + a0·(Bx − x), B block averaging over
+//! the candidates' spans). 3500 steps, KEEP=line + POOL vs its control (iso
+//! KEEP=line POOL): whole-entry cos 0.038 / 0.025; link slot partner −
+//! others 0.300 (partner earlier; −0.017 later) / 0.000; tick 1 hop 1 50.0
+//! / 49.6 (iso 57.0); link 44.5 (loss 2.08 → 1.16 over 500–3500, unpooled
+//! 0.725; own-line share 38.8). Pooling itself slows the link: link only
+//! (no reader), 2500 steps, pooled 42.3 with own-line share 33.0 vs
+//! unpooled 67.6 / 25.9; the reader adds a little on top. At 3500 no arm's hop 2 is off chance (5.9–9.8)
+//! and no reader uses the link slot yet: top = fed's partner 7.8–9.8,
+//! attention on the fed entry's link row 0.017–0.026 (uniform 0.016). Hop
+//! 2 needs ≥ 12000 steps here (C29d's raw: 12.9 at 12000), so BINDING
+//! PAYS can only be read off the full runs.
+//!
+//! PRE-REGISTERED C29e — DRAFT for the lead (2026-10-30, before running):
+//! C29d's reader recipe over kept, pooled entries. Arms: ctx = C29_STORE=ctx
+//! C29_RQ=1 C29_AUX=1 C29_KEEP=line C29_POOL=1; control = C29_STORE=iso
+//! C29_RQ=1 C29_KEEP=line C29_POOL=1 (same entry shape, slot 0 without the
+//! earlier entries: binds nothing); reported beside them, no bar: plain iso
+//! and raw under the same reader (C29d's arms; raw is the name-route
+//! ceiling). 20000 steps, lr 3e-4, seeds 0–3, 512 test questions; a bar
+//! holds only if its four-seed mean clears it and ≥ 3 of 4 seeds do.
+//! - ENTRIES DISTINCT if ctx's mean pairwise cosine of whole entries ≤ 0.15
+//!   (C29d's keyed ctx 0.885, iso 0.035) and its line rows' own − others ≥
+//!   0.9 (raw's 0.976; by construction, a sanity check).
+//! - LINK LEARNED if slot 0's top on the earlier partner ≥ 60 (as C29c).
+//!   Reported: partner − others on attribute rows (the link carries the
+//!   partner's attributes, not only its name), own-line share. BINDING
+//!   PAYS is uninformative if LINK LEARNED fails (as C29b). Fallback for
+//!   the lead to choose, not pre-run: the same ctx arm at C29_AUX=3, seeds
+//!   0–1 (the pooled link was 44.5 at 3500 steps, its loss flattening).
+//! - BINDING PAYS (as C29b/d) if ctx tick 2 hop 2 @1 on hop-1-first ≥ 25
+//!   and ≥ the control's + 15, while on hop-2-first it stays ≤ 15. The
+//!   control (not plain iso) isolates binding: both hold the raw rows and
+//!   so C27's name route to hop 2 in either order (C29d's caveat), only ctx
+//!   holds the link. Hop-2-first ≤ 15 may fail in both for that reason.
+//!   And with KEEP=line, on hop-2-first the hop-1 entry is written second,
+//!   so its pooled link slot holds hop 2's mean row: a ctx hop-2-first
+//!   above the control's is the link read from the hop-1 entry, and is
+//!   reported as that, not as the clause failing.
+//!   Reported: top = fed's partner and attention on the fed entry's link
+//!   row (does a reader on the hop-1 entry use its link?), tick 1 hop 1.
+//! - Predictions: ENTRIES DISTINCT YES (≈ 0.05); LINK LEARNED YES but close
+//!   (≈ 70; the pooled link learns slower, 44.5 at 3500, and the reader's
+//!   hop-1 loss pulls the link slot toward its own line); tick 1 hop 1 ≈ 90
+//!   for both; BINDING PAYS NO: ctx hop-1-first ≈ 22, control ≈ 15, hop-2
+//!   -first ≈ 15 both. How it fails (for me): the hop-2 entry's link slot
+//!   now holds the hop-1 line's attributes, which the question asks for, so
+//!   tick 1 can tie between hop 1 and hop 2 entries (C27c's tie), and the
+//!   fed hop-1 entry's own link slot points to hop 2 only on hop-2-first.
+//! - Run (per arm, seed s): C29_SEED=s C29_STEPS=20000 C29_READER_K=2
+//!   C29_READER_H1=1 C29_READER_RQ=1 C29_READER_FEED=hard C29_RQ=1
+//!   C29_KEEP=line C29_POOL=1 plus C29_STORE=ctx C29_AUX=1 | C29_STORE=iso.
+//!   Local, 2 threads: ~0.05 s/step for the ctx write alone (link only);
+//!   with the reader about the C29d ctx arm's cost.
 
 use std::time::Instant;
 
@@ -281,43 +378,103 @@ enum Store { Raw, Iso, Seq, Ctx }
 /// the partner's candidate index.
 struct Link<V> { att: V, cands: Vec<(usize, usize)>, c: usize, target: usize }
 
+/// C29e (C29_KEEP): what an entry is made of. `Off`: the write's slots
+/// (C29a–d). `Line`: the line's raw rows, then the write's slot 0 (the link
+/// slot) as a fifth row. `Slot0`: the write's slot 0, then slots 1.. of a
+/// second write of the line alone (same weights, fresh state). Either way an
+/// entry keeps rows that hold only its own line, beside one slot that may
+/// read the earlier entries.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Keep { Off, Line, Slot0 }
+
+impl Keep {
+    /// The link slot's row within an entry.
+    fn link_row(self) -> Option<usize> {
+        match self { Keep::Off => None, Keep::Line => Some(LINE_ROWS), Keep::Slot0 => Some(0) }
+    }
+}
+
 /// The episode's store, one entry per line in presentation order (C28's
 /// write; the writer never sees the question), and the ctx links.
-fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, it: &Item, wticks: usize, store: Store, rq: bool, raw_ctx: bool) -> (Vec<O::Val>, Vec<Link<O::Val>>) {
+#[allow(clippy::too_many_arguments)]
+fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, it: &Item, wticks: usize, store: Store, rq: bool, raw_ctx: bool, keep: Keep, pool: bool) -> (Vec<O::Val>, Vec<Link<O::Val>>) {
     if store == Store::Raw {
         return (it.lines.iter().map(|l| o.constant(Tensor::from_slice(l, LINE_ROWS, D))).collect(), Vec::new());
     }
     let mut links = Vec::new();
     let mut st = w.init(o, pw, 1);
     let mut out: Vec<O::Val> = Vec::with_capacity(it.lines.len());
+    // The read of a percept's first LINE_ROWS rows (the line), uniform.
+    let key_of = |o: &mut O, x: &O::Val, c: usize| {
+        let wl: Vec<f32> = (0..c).map(|j| if j < LINE_ROWS { 1.0 / LINE_ROWS as f32 } else { 0.0 }).collect();
+        w.read_with(o, pw, x, 1, c, &wl)
+    };
     for l in &it.lines {
         if matches!(store, Store::Iso | Store::Ctx) { st = w.init(o, pw, 1); }
         let line = o.constant(Tensor::from_slice(l, LINE_ROWS, D));
+        // The candidates' spans (the line itself first, then each earlier
+        // entry, or each earlier line's raw rows), from the parts used.
+        let mut cands = vec![(0, LINE_ROWS)];
         let (x, c) = if store == Store::Ctx && !out.is_empty() {
-            let mut parts = vec![line];
+            let mut parts = vec![line.clone()];
             if raw_ctx {
-                // Diagnostic (C29c): the earlier lines' raw rows in place of
-                // their entries, so the keys hold each line's name intact.
+                // C29c diagnostic, C29e's (b): the earlier lines' raw rows in
+                // place of their entries, so the keys hold each line's name
+                // intact and blends don't compound.
                 parts.extend(it.lines[..out.len()].iter().map(|e| o.constant(Tensor::from_slice(e, LINE_ROWS, D))));
             } else { parts.extend(out.iter().cloned()); }
-            let c = LINE_ROWS + out.iter().map(|e| o.shape(e).0).sum::<usize>();
-            (o.vcat(&parts), c)
-        } else { (line, LINE_ROWS) };
+            let mut at = LINE_ROWS;
+            for e in &parts[1..] { let r = o.shape(e).0; cands.push((at, at + r)); at += r; }
+            (o.vcat(&parts), at)
+        } else { (line.clone(), LINE_ROWS) };
         let i = out.len();
         // C29c (C29_RQ): in ctx, the read of the line being written (its
         // rows, uniform) goes straight into the slot queries (C27b's path).
-        let key = (rq && store == Store::Ctx).then(|| {
-            let wl: Vec<f32> = (0..c).map(|j| if j < LINE_ROWS { 1.0 / LINE_ROWS as f32 } else { 0.0 }).collect();
-            w.read_with(o, pw, &x, 1, c, &wl)
-        });
+        // C29e: with C29_KEEP, in iso too (the shape-matched control).
+        let key = (rq && (store == Store::Ctx || keep != Keep::Off)).then(|| key_of(o, &x, c));
         let co = w.chunk_out_keyed(o, pw, &mut st, &x, 1, c, wticks, key.as_ref());
+        // C29e (C29_POOL): slot 0 reads each candidate whole. Its pointer
+        // weights stay per row (so the link loss is unchanged), but the value
+        // it takes from a candidate is that candidate's mean row: slot 0 +
+        // a0 · (B x − x), with B the block averaging over the spans. Without
+        // it slot 0 takes the rows its keys match, the partner's name.
+        let link0 = (pool && keep != Keep::Off).then(|| {
+            let a0 = o.slice_rows(co.ptr_att.as_ref().expect("pointer write"), 0, 1);
+            let mut bm = vec![0.0f32; c * c];
+            for &(lo, hi) in &cands {
+                for j in lo..hi { for k in lo..hi { bm[j * c + k] = 1.0 / (hi - lo) as f32; } }
+            }
+            let bm = o.constant(Tensor::from_slice(&bm, c, c));
+            let bx = o.bmm(&bm, &x, 1, c, c, D, false);
+            let dx = o.sub(&bx, &x);
+            let shift = o.bmm(&a0, &dx, 1, 1, c, D, false);
+            let s0 = o.slice_rows(&co.slots, 0, 1);
+            o.add(&s0, &shift)
+        });
         if store == Store::Ctx && it.partner[i] < i {
-            let mut cands = vec![(0, LINE_ROWS)];
-            let mut at = LINE_ROWS;
-            for e in &out { let r = o.shape(e).0; cands.push((at, at + r)); at += r; }
             links.push(Link { att: co.ptr_att.expect("pointer write"), cands, c, target: it.partner[i] + 1 });
         }
-        out.push(co.slots);
+        let entry = if keep == Keep::Off { co.slots } else {
+            let s0 = match link0 { Some(v) => v, None => o.slice_rows(&co.slots, 0, 1) };
+            match keep {
+                Keep::Line => o.vcat(&[line, s0]),
+                _ => {
+                    // Slot0: slots 1.. from the line alone; with nothing
+                    // earlier in view (first line, or iso) that is this write.
+                    let alone = if c == LINE_ROWS { co.slots } else {
+                        let mut st1 = w.init(o, pw, 1);
+                        let k1 = rq.then(|| key_of(o, &line, LINE_ROWS));
+                        w.chunk_out_keyed(o, pw, &mut st1, &line, 1, LINE_ROWS, wticks, k1.as_ref()).slots
+                    };
+                    let m = o.shape(&alone).0;
+                    if c == LINE_ROWS && !pool { alone } else {
+                        let rest = o.slice_rows(&alone, 1, m - 1);
+                        o.vcat(&[s0, rest])
+                    }
+                }
+            }
+        };
+        out.push(entry);
     }
     (out, links)
 }
@@ -412,7 +569,18 @@ fn main() {
     // queries (`Brain::chunk_out_keyed`).
     let rq = env("C29_RQ", 0) != 0;
     // Diagnostic: ctx candidates the earlier lines' raw rows (see `write`).
-    let raw_ctx = std::env::var("C29_DIAG_RAWCTX").is_ok();
+    // C29e: C29_CTX=raw is the same switch under its C29e name.
+    let raw_ctx = std::env::var("C29_DIAG_RAWCTX").is_ok() || std::env::var("C29_CTX").as_deref() == Ok("raw");
+    // C29e, C29_KEEP=line|slot0: each entry keeps rows of its own line beside
+    // the link slot (see `Keep`); unset is C29a–d's entry.
+    let keep = match std::env::var("C29_KEEP").as_deref() {
+        Err(_) | Ok("off") => Keep::Off, Ok("line") => Keep::Line, Ok("slot0") => Keep::Slot0,
+        Ok(s) => panic!("C29_KEEP: off|line|slot0, got {s}"),
+    };
+    // C29e, C29_POOL=1 (with C29_KEEP): the link slot reads each candidate
+    // whole (its mean row) at the pointer's per-candidate weight.
+    let pool = env("C29_POOL", 0) != 0;
+    assert!(!pool || keep != Keep::Off, "C29_POOL needs C29_KEEP");
     // C29d, the reader (all default off: C29a–c's one-tick reader, loss on
     // hop 2 only). C29_READER_H1=w: hop-1 cross-entropy on tick 1, weight w
     // (C27's H1 / CHAIN tick 1). C29_READER_K=k: k ticks over [question;
@@ -443,7 +611,8 @@ fn main() {
     let w = if rq { w.with_read_query(&mut store_w, &mut rng) } else { w };
     // Own rng, after the writer: the writer's init is the same with or without.
     let b = if reader_rq { b.with_read_query(&mut store_r, &mut SimpleRng::new(0xC29D + seed)) } else { b };
-    let c29d = h1_w > 0.0 || h2_w != 1.0 || rk > 1 || reader_rq || feed != Feed::Own;
+    let c29d = h1_w > 0.0 || h2_w != 1.0 || rk > 1 || reader_rq || feed != Feed::Own || keep != Keep::Off;
+    if keep != Keep::Off { println!("C29e entries: keep {keep:?}, ctx candidates {}, link read pooled per candidate {pool}", if raw_ctx { "earlier raw lines" } else { "earlier entries" }); }
     if c29d {
         println!("C29d reader: hop-1 weight {h1_w}, hop-2 weight {h2_w}, ticks {rk}, read→query {reader_rq}, fed {}", ["own", "hard", "gold"][feed as usize]);
     }
@@ -467,7 +636,7 @@ fn main() {
         let mut tape = Tape::new();
         let lr_leaves = store_r.lift_tape(&mut tape);
         let lw_leaves = store_w.lift_tape(&mut tape);
-        let (entries, links) = write(&mut tape, &lw_leaves, &w, it, wticks, store, rq, raw_ctx);
+        let (entries, links) = write(&mut tape, &lw_leaves, &w, it, wticks, store, rq, raw_ctx, keep, pool);
         let (mut seed_g, mut root) = if main_on {
             let line = fed_line(feed, rk, it, || {
                 let (a1, sp, cn) = read_ticks(&mut tape, &lr_leaves, &b, it, &entries, 1, None);
@@ -535,6 +704,8 @@ fn main() {
     // Slot 0's share on the line itself (candidate 0), and its top among the
     // earlier entries only (chance there: 1/6 over the partner's position).
     let (mut lself, mut lhit_e) = (0.0f32, 0usize);
+    // C29e: slot 0's attention on each row of the partner's candidate.
+    let mut prow = [0.0f32; LINE_ROWS + 1];
     // C29d, k ≥ 2: tick 1 on hop 1, and the last tick on the fed candidate
     // and hop 2 with the fed candidate left out, split by order.
     let (mut t1h1, mut onfed, mut excl) = ([0usize; 2], [0usize; 2], [0usize; 2]);
@@ -543,17 +714,31 @@ fn main() {
     // against the other lines' (cosine of the entry with its line's raw
     // rows, minus the mean with the other lines' rows).
     let (mut ecos, mut eself) = (0.0f32, 0.0f32);
+    // C29e (any C29d/e switch on): the same two on the entry's line rows only
+    // (its rows that never see earlier entries: all of an Off entry, the raw
+    // rows of Line, slots 1.. of Slot0), each entry's rows averaged to one
+    // vector against its line's mean row; and the link slot (slot 0 of an
+    // Off entry) against the mean row of its name partner's line minus the
+    // others' (own line excluded), split by the partner written earlier /
+    // later, and against its own line minus the others.
+    let (mut idcos, mut idself) = (0.0f32, 0.0f32);
+    let (mut lkp, mut lkn, mut lkown) = ([0.0f32; 2], [0usize; 2], 0.0f32);
+    // C29e, k ≥ 2: the last tick's top on the fed entry's name partner, and
+    // its attention (mean over slots) on the fed entry's link row, by order.
+    let (mut onpart, mut linkatt) = ([0usize; 2], [0.0f32; 2]);
     let mut dump = String::new();
     let test = if fixed > 0 { fixed_items } else { test };
     let n_test = test.len();
     for (i, it) in test.iter().enumerate() {
-        let (entries, links) = write(&mut ea, &pw, &w, it, wticks, store, rq, raw_ctx);
+        let (entries, links) = write(&mut ea, &pw, &w, it, wticks, store, rq, raw_ctx, keep, pool);
         for l in &links {
             ln += 1;
             let sc = cand_scores(&l.att.data[..l.c], &l.cands, l.c);
             lhit += (top(&sc) == l.target) as usize;
             lself += sc[0] / sc.iter().sum::<f32>().max(1e-12);
             lhit_e += (1 + top(&sc[1..]) == l.target) as usize;
+            let (lo, hi) = l.cands[l.target];
+            for (r, j) in (lo..hi).enumerate() { prow[r] += l.att.data[j]; }
         }
         if c29d {
             let cos = |a: &[f32], b: &[f32]| {
@@ -570,6 +755,41 @@ fn main() {
                 own += cos(&e.data, &it.lines[a]) - others;
             }
             eself += own / ne as f32;
+            let mean_rows = |x: &[f32]| -> Vec<f32> {
+                let r = x.len() / D;
+                (0..D).map(|j| (0..r).map(|k| x[k * D + j]).sum::<f32>() / r as f32).collect()
+            };
+            let lm: Vec<Vec<f32>> = it.lines.iter().map(|l| mean_rows(l)).collect();
+            let id: Vec<Vec<f32>> = entries.iter().map(|e| {
+                let r = e.data.len() / D;
+                let (lo, hi) = match keep { Keep::Off => (0, r), Keep::Line => (0, LINE_ROWS), Keep::Slot0 => (1, r) };
+                mean_rows(&e.data[lo * D..hi * D])
+            }).collect();
+            let (mut sum, mut own) = (0.0f32, 0.0f32);
+            for a in 0..ne { for b2 in a + 1..ne { sum += cos(&id[a], &id[b2]); } }
+            idcos += sum / m as f32;
+            for a in 0..ne {
+                let others: f32 = (0..ne).filter(|&b2| b2 != a).map(|b2| cos(&id[a], &lm[b2])).sum::<f32>() / (ne - 1) as f32;
+                own += cos(&id[a], &lm[a]) - others;
+            }
+            idself += own / ne as f32;
+            // The link slot against the lines' attribute rows (rows 1, 2):
+            // partners share their name row, so a whole-line mean would
+            // credit the name to the link.
+            let la: Vec<Vec<f32>> = it.lines.iter().map(|l| mean_rows(&l[D..3 * D])).collect();
+            let lr = keep.link_row().unwrap_or(0);
+            let mut lown = 0.0f32;
+            for a in 0..ne {
+                let row = &entries[a].data[lr * D..(lr + 1) * D];
+                let pa = it.partner[a];
+                let rest: f32 = (0..ne).filter(|&b2| b2 != a && b2 != pa).map(|b2| cos(row, &la[b2])).sum::<f32>() / (ne - 2) as f32;
+                let k = (pa > a) as usize; // 0: partner written earlier
+                lkp[k] += cos(row, &la[pa]) - rest;
+                lkn[k] += 1;
+                let others: f32 = (0..ne).filter(|&b2| b2 != a).map(|b2| cos(row, &la[b2])).sum::<f32>() / (ne - 1) as f32;
+                lown += cos(row, &la[a]) - others;
+            }
+            lkown += lown / ne as f32;
         }
         let line = fed_line(feed, rk, it, || {
             let (a1, sp, cn) = read_ticks(&mut ea, &p, &b, it, &entries, 1, None);
@@ -589,6 +809,11 @@ fn main() {
             onfed[o] += (t == f) as usize;
             let te = (0..s.len()).filter(|&j| j != f).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap();
             excl[o] += (te == it.hop2) as usize;
+            onpart[o] += (t == it.partner[f]) as usize;
+            let lr = spans[f].0 + keep.link_row().unwrap_or(0);
+            let a = &atts[rk - 1].data;
+            let mm = a.len() / cn;
+            linkatt[o] += (0..mm).map(|r| a[r * cn + lr]).sum::<f32>() / mm as f32;
         }
         dump.push_str(&format!("{{\"q\":{i},\"hop1\":{},\"hop2\":{},\"top\":{t},\"scores\":{:?}}}\n", it.hop1, it.hop2, s));
     }
@@ -598,17 +823,31 @@ fn main() {
     println!("{store_s:4} top=hop1   all {:5.1} | hop1 first {:5.1}  hop2 first {:5.1}",
         pc(on1[0] + on1[1], n_test), pc(on1[0], n[0]), pc(on1[1], n[1]));
     if c29d {
-        println!("{store_s:4} entries: mean pairwise cos {:.3}; cos with own line − with others {:.3}", ecos / n_test as f32, eself / n_test as f32);
+        if keep == Keep::Off {
+            println!("{store_s:4} entries: mean pairwise cos {:.3}; cos with own line − with others {:.3}", ecos / n_test as f32, eself / n_test as f32);
+        } else {
+            // Row-by-row against the line is undefined for a kept entry.
+            println!("{store_s:4} entries: mean pairwise cos {:.3}", ecos / n_test as f32);
+        }
+        println!("{store_s:4} entries' line rows (mean row): pairwise cos {:.3}; own line − others {:.3}", idcos / n_test as f32, idself / n_test as f32);
+        println!("{store_s:4} link slot (row {}) vs attribute rows: partner − others {:.3} (partner earlier) / {:.3} (later); own − others {:.3}",
+            keep.link_row().unwrap_or(0), lkp[0] / lkn[0].max(1) as f32, lkp[1] / lkn[1].max(1) as f32, lkown / n_test as f32);
     }
     if rk > 1 {
         let row = |v: &[usize; 2]| format!("all {:5.1} | hop1 first {:5.1}  hop2 first {:5.1}", pc(v[0] + v[1], n_test), pc(v[0], n[0]), pc(v[1], n[1]));
         println!("{store_s:4} tick 1 hop1 @1  {}", row(&t1h1));
         println!("{store_s:4} K{rk} top=fed     {}", row(&onfed));
         println!("{store_s:4} K{rk} hop2 excl fed {}", row(&excl));
+        println!("{store_s:4} K{rk} top=fed's partner {}", row(&onpart));
+        println!("{store_s:4} K{rk} att on fed's link row: hop1 first {:.3}  hop2 first {:.3}", linkatt[0] / n[0].max(1) as f32, linkatt[1] / n[1].max(1) as f32);
     }
     if ln > 0 {
         println!("{store_s:4} write link: slot 0 on the earlier name partner {:5.1} ({ln} lines)", pc(lhit, ln));
         println!("{store_s:4} write link: slot 0 share on its own line {:5.1}; top among earlier entries on the partner {:5.1} (chance 16.7)", 100.0 * lself / ln as f32, pc(lhit_e, ln));
+        if keep != Keep::Off {
+            let s: Vec<String> = prow.iter().map(|x| format!("{:.1}", 100.0 * x / ln as f32)).collect();
+            println!("{store_s:4} write link: slot 0 share on the partner's rows (name, attr, attr, filler, link) {}", s.join(" / "));
+        }
     }
     if let Ok(d) = std::env::var("C29_DUMP") {
         std::fs::create_dir_all(&d).unwrap();
@@ -695,6 +934,148 @@ mod tests {
             assert!(checked >= 10, "only {checked} tensors with gradient");
             assert!(worst < 5e-2, "fed {line:?}: worst relative FD error {worst}");
             assert!(caught > 0.2, "fed {line:?}: a seed on the wrong tick goes unnoticed ({caught})");
+        }
+    }
+
+    fn liven(store: &mut ParamStore) {
+        for e in &store.entries.clone() {
+            if e.name.ends_with("decay") { store.data[e.offset..e.offset + e.rows * e.cols].iter_mut().for_each(|v| *v = 0.3); }
+        }
+    }
+
+    /// A keyed ctx writer and a C29d reader, each its own store (decays
+    /// moved off the clamp's kink, see above).
+    fn writer_reader() -> (ParamStore, Brain<CmmMemory>, ParamStore, Brain<CmmMemory>) {
+        let cm = CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() };
+        let (mut sr, mut sw) = (ParamStore::new(), ParamStore::new());
+        let mut rng = SimpleRng::new(11);
+        let b = Brain::<CmmMemory>::build(brain_cfg(), &cm, &mut sr, &mut rng).with_feed_proj(&mut sr, &mut rng).with_read_query(&mut sr, &mut rng);
+        let w = Brain::<CmmMemory>::build(brain_cfg(), &cm, &mut sw, &mut rng).with_read_query(&mut sw, &mut rng);
+        liven(&mut sr);
+        liven(&mut sw);
+        (sw, w, sr, b)
+    }
+
+    /// C29e's training loss through a kept-entry ctx write: the two-tick
+    /// reader fed hop 1 (hop 1 at tick 1, hop 2 at tick 2) over the written
+    /// entries, plus the link loss on slot 0 of every linked write. Loss and
+    /// the writer's gradient. `mutate`: the link seed aims at the line itself
+    /// (candidate 0) instead of the partner, the loss unchanged.
+    fn write_loss(sw: &ParamStore, w: &Brain<CmmMemory>, sr: &ParamStore, b: &Brain<CmmMemory>, it: &Item, keep: Keep, raw_ctx: bool, pool: bool, mutate: bool) -> (f32, Vec<f32>) {
+        let (h1, h2, aux) = (0.7f32, 1.0f32, 0.5f32);
+        let mut t = Tape::new();
+        let lr = sr.lift_tape(&mut t);
+        let lw = sw.lift_tape(&mut t);
+        let (entries, links) = write(&mut t, &lw, w, it, 2, Store::Ctx, true, raw_ctx, keep, pool);
+        assert!(!links.is_empty());
+        let (atts, spans, c) = read_ticks(&mut t, &lr, b, it, &entries, 2, Some(it.hop1));
+        let att = t.vcat(&atts);
+        let a = t.vals[att.0].data.clone();
+        let (l2, l1, mut seed) = reader_seed(&a, &spans, c, 2, it, h1, h2);
+        let mut loss = h1 * l1 + h2 * l2;
+        let mut root = t.reshape(att, 1, a.len());
+        for l in &links {
+            let la = t.vals[l.att.0].data.clone();
+            let ls = cand_scores(&la[..l.c], &l.cands, l.c);
+            loss += aux * pointer_loss(&ls, l.target);
+            let base = seed.len();
+            seed.resize(base + la.len(), 0.0);
+            pointer_seed(&mut seed[base..base + l.c], &ls, &l.cands, l.c, if mutate { 0 } else { l.target }, aux);
+            let flat = t.reshape(l.att, 1, la.len());
+            root = t.hcat(root, flat);
+        }
+        let g = t.backward_seeded(root, &seed);
+        (loss, sw.collect_grads(&g, &lw))
+    }
+
+    /// The writer's gradient through a kept entry (the raw rows beside the
+    /// link slot, or slot 0 beside a second, line-alone write), from the
+    /// reader's loss and the link loss together, is the gradient of the loss
+    /// by central differences on each writer tensor's largest-gradient entry;
+    /// a link seed on the wrong candidate is caught.
+    #[test]
+    fn kept_entry_gradients_match_finite_differences() {
+        let world = World::new(0xC27);
+        let it = world.item(&mut SimpleRng::new(3));
+        let (sw, w, sr, b) = writer_reader();
+        for (keep, raw_ctx, pool) in [(Keep::Line, false, false), (Keep::Slot0, false, false), (Keep::Line, true, false), (Keep::Line, false, true), (Keep::Slot0, false, true)] {
+            let (_, g) = write_loss(&sw, &w, &sr, &b, &it, keep, raw_ctx, pool, false);
+            let (_, gm) = write_loss(&sw, &w, &sr, &b, &it, keep, raw_ctx, pool, true);
+            let mut s2 = sw.clone();
+            let (mut worst, mut caught, mut checked) = (0.0f32, 0.0f32, 0);
+            for e in &sw.entries {
+                let r = e.offset..e.offset + e.rows * e.cols;
+                let i = r.clone().max_by(|&x, &y| g[x].abs().total_cmp(&g[y].abs())).unwrap();
+                if g[i].abs() < 1e-3 { continue; }
+                checked += 1;
+                let orig = s2.data[i];
+                let mut best = (f32::INFINITY, f32::INFINITY);
+                for eps in [1e-3f32, 3e-3] {
+                    s2.data[i] = orig + eps;
+                    let (lp, _) = write_loss(&s2, &w, &sr, &b, &it, keep, raw_ctx, pool, false);
+                    s2.data[i] = orig - eps;
+                    let (lm, _) = write_loss(&s2, &w, &sr, &b, &it, keep, raw_ctx, pool, false);
+                    s2.data[i] = orig;
+                    let fd = (lp - lm) / (2.0 * eps);
+                    let rel = |x: f32| (fd - x).abs() / fd.abs().max(x.abs()).max(2e-2);
+                    best = (best.0.min(rel(g[i])), best.1.min(rel(gm[i])));
+                }
+                if best.0 > 5e-2 { eprintln!("FD MISMATCH {} ({keep:?}, raw ctx {raw_ctx}, pool {pool}): analytic {}", e.name, g[i]); }
+                worst = worst.max(best.0);
+                caught = caught.max(best.1);
+            }
+            assert!(checked >= 10, "{keep:?}: only {checked} writer tensors with gradient");
+            assert!(worst < 5e-2, "{keep:?} raw ctx {raw_ctx} pool {pool}: worst relative FD error {worst}");
+            assert!(caught > 0.2, "{keep:?} raw ctx {raw_ctx} pool {pool}: a link seed on the wrong candidate goes unnoticed ({caught})");
+        }
+    }
+
+    /// What a kept entry is: `Line` = [the line's raw rows; the ctx write's
+    /// slot 0]; `Slot0` = [the ctx write's slot 0; slots 1.. of the iso
+    /// write (keyed)]; slot 0 and the candidates are the same as with `Off`.
+    #[test]
+    fn kept_entries_are_their_parts() {
+        let world = World::new(0xC27);
+        let it = world.item(&mut SimpleRng::new(4));
+        let (sw, w, _, _) = writer_reader();
+        let mut e = Eager;
+        let pw = sw.lift(&mut e);
+        let (off, l_off) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Off, false);
+        // The keyed iso write (a kept iso entry is keyed, as Slot0's
+        // line-alone write).
+        let (iso, _) = write(&mut e, &pw, &w, &it, 2, Store::Iso, true, false, Keep::Slot0, false);
+        let (line, l_line) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Line, false);
+        let (s0, _) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Slot0, false);
+        // With raw candidates the ctx write of each line doesn't depend on
+        // the earlier entries, so all three share their slot 0.
+        assert_eq!(l_off.len(), l_line.len());
+        for (a, b2) in l_off.iter().zip(&l_line) { assert_eq!(a.att.data, b2.att.data); assert_eq!(a.cands, b2.cands); }
+        for i in 0..it.lines.len() {
+            assert_eq!((line[i].rows, s0[i].rows), (LINE_ROWS + 1, 4));
+            assert_eq!(&line[i].data[..LINE_ROWS * D], &it.lines[i][..]);
+            assert_eq!(&line[i].data[LINE_ROWS * D..], &off[i].data[..D]);
+            assert_eq!(&s0[i].data[..D], &off[i].data[..D]);
+            assert_eq!(&s0[i].data[D..], &iso[i].data[D..]);
+        }
+        // Pooled: the link row is slot 0 with each candidate's per-row read
+        // swapped for its mean row at the candidate's total weight.
+        let (pl, _) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Line, true);
+        let linked: Vec<usize> = (0..it.lines.len()).filter(|&i| it.partner[i] < i).collect();
+        assert_eq!(linked.len(), l_off.len());
+        for (l, &i) in l_off.iter().zip(&linked) {
+            // The percept: [line i; lines 0..i] (raw candidates).
+            let rows: Vec<&[f32]> = std::iter::once(i).chain(0..i).flat_map(|k| it.lines[k].chunks(D)).collect();
+            let a0 = &l.att.data[..l.c];
+            let mut want: Vec<f32> = off[i].data[..D].to_vec();
+            for &(lo, hi) in &l.cands {
+                for d in 0..D {
+                    let mean = (lo..hi).map(|k| rows[k][d]).sum::<f32>() / (hi - lo) as f32;
+                    for j in lo..hi { want[d] += a0[j] * (mean - rows[j][d]); }
+                }
+            }
+            let got = &pl[i].data[LINE_ROWS * D..];
+            let err = got.iter().zip(&want).fold(0.0f32, |m, (a, b2)| m.max((a - b2).abs()));
+            assert!(err < 1e-4, "pooled link row of line {i}: max error {err}");
         }
     }
 
