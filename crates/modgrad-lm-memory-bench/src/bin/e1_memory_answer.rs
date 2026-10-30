@@ -36,6 +36,8 @@
 //! a substring, lowercased; C26b saw 12 tokens score format, not reading).
 //! Answering LM: E1_LM, by default SmolLM2-360M-Instruct if it is in the
 //! HF cache, else SmolLM3-3B (C26's reader).
+//! E1_ANSWER_CACHE=<file>: answers shared across runs (the brain-free arms
+//! are answered once over the four seeds; run seed 0 first).
 //! E1_N: the first N questions only. E1_DUMP=<path>: one JSON line per
 //! question (picks with scores, MC scores, generations) for the obs debugger.
 //! E1_PARITY=<C25 cache> (E1_PARITY_DATA, default benchmarks/c24_twohop;
@@ -55,8 +57,8 @@
 //! [new] 512 on the 3B is ~44 h on this CPU per brain seed: GPU or bkk07.
 //! E1_PARITY on C24 episode 0: rows within 1.6e-5 of C25's cache.
 //!
-//! DRAFT PRE-REGISTRATION (2026-10-30; NOT FINAL — for the user's review
-//! before anything is run; numbers below are proposals, not commitments):
+//! PRE-REGISTERED E1 (2026-10-30; approved by the user as drafted, before
+//! any brain checkpoint was trained or any arm answered):
 //! - Brains: four C28g arm-A checkpoints (iso, CHAINN, snap entry, visited,
 //!   7500 steps, seeds 0–3, C28_SAVE), read K4; BRAIN-K1 from the same
 //!   runs' K1 arm if trained alongside. Answering LM SmolLM3-3B (C26b's, so
@@ -76,15 +78,18 @@
 //! - Paired statistics: per question, BRAIN right and BM25 wrong vs the
 //!   reverse (McNemar), so 512 questions separate a 5-point gap (C26's
 //!   128 could not: SD ≈ 4.4 per arm).
-//! - Predictions (to be fixed before running): BRAIN MC ≈ BM25 + 3 (NO,
+//! - Predictions (fixed): BRAIN MC ≈ BM25 + 3 (NO,
 //!   borderline): at K4 C28 iso CHAIN hard-own reached hop 2 ~67% where
 //!   BM25's top 2 hold it ~55% (C25), but MC with one line of the pair
 //!   already beats chance by a lot, so recall gains shrink in answers.
 //!   GOLD ≈ 75, FULL ≈ 72 (the 3B reads 15 lines nearly as well as 2),
 //!   NONE ≈ 31.
-//! - Open: whether FULL makes the memory moot at this episode length
-//!   (~15 lines fit any context); the honest win condition may be BRAIN at
-//!   equal tokens (2 lines) vs BM25, with FULL as the ceiling, not a rival.
+//! - FULL is the ceiling, not a rival: ~15 lines fit any context, so the
+//!   win condition is BRAIN vs BM25 at equal tokens (2 lines). Memory that
+//!   beats the context window is E2's question (histories that don't fit).
+//! - Run: bkk07, checkpoints from run_v1.sh (c28_episodic_write, C28_SAVE,
+//!   arm-A recipe, seeds 0–3), E1_LM=SmolLM3-3B, E1_ANSWER_CACHE shared
+//!   (seed 0 first). The BRAIN-K1 arm is not run (no K1 checkpoints).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -195,6 +200,19 @@ fn main() {
     let read_k = brains.spec.read_k;
     let mut mem = NoteMemory::new(&tap, brains).expect("tap matches the brains");
     let mut dump = String::new();
+    // E1_ANSWER_CACHE=<file>: answers keyed by (answering LM, question,
+    // gen tokens, line list), appended as computed and read back at start,
+    // so arms that don't depend on the brain (NONE, FULL, BM25, GOLD) are
+    // answered once across seeds. The answering LM is deterministic.
+    let cache_path = std::env::var("E1_ANSWER_CACHE").ok();
+    let mut cache: HashMap<String, (Vec<f32>, String)> = HashMap::new();
+    if let Some(Ok(text)) = cache_path.as_ref().map(std::fs::read_to_string) {
+        for l in text.lines() {
+            if let Ok((k, v)) = serde_json::from_str::<(String, (Vec<f32>, String))>(l) { cache.insert(k, v); }
+        }
+    }
+    let mut cache_out = cache_path.as_ref().map(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).expect("answer cache"));
+    let n_cached = cache.len();
     // Per arm: (hop1 in picks, hop2 in picks, both, MC right, open right).
     let mut tally: Vec<[usize; 5]> = vec![[0; 5]; arms.len()];
     // BRAIN's picks by position (C28's own metric: pick 2 = hop 2 is its
@@ -247,8 +265,15 @@ fn main() {
             for (ai, (arm, p)) in picks.iter().enumerate() {
                 let notes: Vec<String> = p.iter().map(|&i| texts[i].clone()).collect();
                 let (h1, h2) = (p.contains(&q.hop1), p.contains(&q.hop2));
+                let key = format!("{}|{ei}|{qi}|{gen_toks}|{p:?}", answerer.name);
                 let (sc, g) = memo.entry(p.clone()).or_insert_with(|| {
-                    (choose(answerer, &notes, &q.text, &q.choices), answer_from(answerer, &notes, &q.text, gen_toks))
+                    if let Some(v) = cache.get(&key) { return v.clone(); }
+                    let v = (choose(answerer, &notes, &q.text, &q.choices), answer_from(answerer, &notes, &q.text, gen_toks));
+                    if let Some(f) = cache_out.as_mut() {
+                        use std::io::Write;
+                        writeln!(f, "{}", serde_json::to_string(&(&key, &v)).unwrap()).expect("answer cache write");
+                    }
+                    v
                 }).clone();
                 let mc = (1..sc.len()).all(|i| sc[0] > sc[i]);
                 let open = g.to_lowercase().contains(&q.answer.to_lowercase());
@@ -261,6 +286,7 @@ fn main() {
         }
     }
     let pc = |x: usize| 100.0 * x as f64 / nq.max(1) as f64;
+    if cache_path.is_some() { println!("answer cache: {n_cached} entries at start"); }
     println!("{nq} questions; per question on CPU: recall {:.2}s, answering ({} arms) {:.1}s; observe {:.2}s per line ({n_obs} lines)",
         t_rec / nq.max(1) as f64, arms.len(), t_ans / nq.max(1) as f64, t_obs / n_obs.max(1) as f64);
     println!("{:9} {:>7} {:>7} {:>7} {:>7} {:>7}", "arm", "hop1@2", "hop2@2", "both@2", "MC", "open");
