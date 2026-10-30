@@ -63,6 +63,48 @@
 //! - Predictions: link ≈ 70 at aux 1 (YES); hop-1-first ≈ 20 (NO: the
 //!   reader must also learn to use slot 0, and the hop-1 entry holds the
 //!   same attributes, a tie).
+//!
+//! DIAGNOSIS C29b (2026-10-30; local CPU, link only = C29_MAIN=0, 64-test
+//! eval = 384 link lines, seed 0 unless said): bkk07's aux 1 / 0.3 runs sat
+//! at `loss 2.488 link 1.943` from step 7000 to 10000. Not a wiring bug: the
+//! link gradient reaches the writer (per-step |grad| ptr.k ~12, ptr.q.w ~4,
+//! out.w ~16), and on 4 fixed episodes (C29_FIXED=4) link-only fits 1.64 →
+//! 0.02, slot 0 on the partner 24/24. On fresh episodes it learns one
+//! thing, to leave its own line: the partner sits at position i with
+//! P ∝ i, so chance over the earlier entries only is Σ i·ln i / 66 = 1.946,
+//! top 1/6 = 16.7; the runs' 1.943 and the smoke's 16.5% are that floor
+//! (new eval line: slot 0's share on its own line, and its top among the
+//! earlier entries, chance 16.7). Matched 1200 steps, lr 1e-3, link only:
+//! - as C29b: link 1.955, own line 0.0, top among earlier 16.1 (chance).
+//! - candidates the earlier lines' raw rows (C29_DIAG_RAWCTX): 15.6.
+//! - C29_RQ (below), raw rows: 91.4 (link 1.20).
+//! - C29_RQ, the real entries: 39.3 (link 1.91); seed 1 24.0; at lr 3e-4
+//!   22.4.
+//! So two gaps. (1) The slot queries come from the core's sync only, and
+//! nothing reaches them that says which line is being written: C27's dead
+//! path (a fed read reaches the pointer only through the core), now at
+//! write time; with raw rows the queries alone take 15.6 to 91.4. (2) The
+//! entries are temperature-1 blends, so a partner's entry holds its name
+//! diluted, and the keys match less well (91.4 raw vs 39.3 written). Tried
+//! and dropped (600–1200 steps, all ≤ 22.7): lr 1e-3 alone; a fixed marker
+//! vector on the line's rows; slot 1 trained onto its own line; writer
+//! pointer temperature 0.3.
+//!
+//! DRAFT C29c (for review; not yet registered): C29b plus C29_RQ=1, the
+//! writer's uniform read of the line it is writing (`Brain::read_with` on
+//! the line's rows) added straight into its slot queries through
+//! `read_query` (`Brain::chunk_out_keyed`, C27b's path at write time; zero
+//! effect with C29_RQ unset, so C29b reproduces). ctx, aux 1 (and 0.3),
+//! seeds 0 and 1, 20000 steps, lr 3e-4 (C29's; 1e-3 learned the link
+//! faster above, the lead's call), two-seed means; also a link-only arm
+//! (C29_MAIN=0) as the writer's ceiling.
+//! - LINK LEARNED as C29b: slot 0's top (over all candidates, its own line
+//!   included) on the partner ≥ 60% at aux 1. Reported beside it, not a
+//!   criterion: top among earlier entries (chance 16.7) and own-line share.
+//! - BINDING PAYS as C29b (hop 2 on hop-1-first ≥ 25 and ≥ iso + 15,
+//!   hop-2-first ≤ 15).
+//! - Predictions: link-only ≈ 60, with the reader's loss ≈ 45 (NO, gap 2);
+//!   binding NO.
 
 use std::time::Instant;
 
@@ -146,7 +188,7 @@ struct Link<V> { att: V, cands: Vec<(usize, usize)>, c: usize, target: usize }
 
 /// The episode's store, one entry per line in presentation order (C28's
 /// write; the writer never sees the question), and the ctx links.
-fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, it: &Item, wticks: usize, store: Store) -> (Vec<O::Val>, Vec<Link<O::Val>>) {
+fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, it: &Item, wticks: usize, store: Store, rq: bool, raw_ctx: bool) -> (Vec<O::Val>, Vec<Link<O::Val>>) {
     if store == Store::Raw {
         return (it.lines.iter().map(|l| o.constant(Tensor::from_slice(l, LINE_ROWS, D))).collect(), Vec::new());
     }
@@ -158,12 +200,22 @@ fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, it: &Item, wtic
         let line = o.constant(Tensor::from_slice(l, LINE_ROWS, D));
         let (x, c) = if store == Store::Ctx && !out.is_empty() {
             let mut parts = vec![line];
-            parts.extend(out.iter().cloned());
+            if raw_ctx {
+                // Diagnostic (C29c): the earlier lines' raw rows in place of
+                // their entries, so the keys hold each line's name intact.
+                parts.extend(it.lines[..out.len()].iter().map(|e| o.constant(Tensor::from_slice(e, LINE_ROWS, D))));
+            } else { parts.extend(out.iter().cloned()); }
             let c = LINE_ROWS + out.iter().map(|e| o.shape(e).0).sum::<usize>();
             (o.vcat(&parts), c)
         } else { (line, LINE_ROWS) };
         let i = out.len();
-        let co = w.chunk_out(o, pw, &mut st, &x, 1, c, wticks);
+        // C29c (C29_RQ): in ctx, the read of the line being written (its
+        // rows, uniform) goes straight into the slot queries (C27b's path).
+        let key = (rq && store == Store::Ctx).then(|| {
+            let wl: Vec<f32> = (0..c).map(|j| if j < LINE_ROWS { 1.0 / LINE_ROWS as f32 } else { 0.0 }).collect();
+            w.read_with(o, pw, &x, 1, c, &wl)
+        });
+        let co = w.chunk_out_keyed(o, pw, &mut st, &x, 1, c, wticks, key.as_ref());
         if store == Store::Ctx && it.partner[i] < i {
             let mut cands = vec![(0, LINE_ROWS)];
             let mut at = LINE_ROWS;
@@ -218,7 +270,12 @@ fn main() {
         "raw" => Store::Raw, "iso" => Store::Iso, "seq" => Store::Seq, "ctx" => Store::Ctx,
         s => panic!("C29_STORE: raw|iso|seq|ctx, got {s}"),
     };
-    let lr = 3e-4f32;
+    let lr = std::env::var("C29_LR").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(3e-4);
+    // C29c, C29_RQ=1: the writer's read of its own line into the slot
+    // queries (`Brain::chunk_out_keyed`).
+    let rq = env("C29_RQ", 0) != 0;
+    // Diagnostic: ctx candidates the earlier lines' raw rows (see `write`).
+    let raw_ctx = std::env::var("C29_DIAG_RAWCTX").is_ok();
     let world = World::new(0xC27);
     let mut trng = SimpleRng::new(0xC27_7E57);
     let test: Vec<Item> = (0..n_test).map(|_| world.item(&mut trng)).collect();
@@ -230,25 +287,37 @@ fn main() {
         .with_feed_proj(&mut store_r, &mut rng);
     let mut store_w = ParamStore::new();
     let w = Brain::<CmmMemory>::build(brain_cfg(), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store_w, &mut rng);
+    let w = if rq { w.with_read_query(&mut store_w, &mut rng) } else { w };
     let train_w = store != Store::Raw;
     let (n_r, n_w) = (store_r.data.len(), store_w.data.len());
     let (mut ar1, mut ar2) = (vec![0.0f32; n_r], vec![0.0f32; n_r]);
     let (mut aw1, mut aw2) = (vec![0.0f32; n_w], vec![0.0f32; n_w]);
     let mut rng = SimpleRng::new(0xC29_00 + seed);
+    // Diagnostics: C29_FIXED=n trains on n fixed episodes (cycled) and
+    // reports the link on them (an overfit test); C29_MAIN=0 drops the
+    // reader's loss (link only); C29_EVERY sets the report interval.
+    let fixed = env("C29_FIXED", 0) as usize;
+    let main_on = env("C29_MAIN", 1) != 0;
+    let every = env("C29_EVERY", 1000) as usize;
+    let fixed_items: Vec<Item> = { let mut frng = SimpleRng::new(0xF1_7ED); (0..fixed).map(|_| world.item(&mut frng)).collect() };
     let (t0, mut lsum, mut asum, mut an) = (Instant::now(), 0.0f32, 0.0f32, 0usize);
+    let mut gsum = vec![0.0f32; store_w.entries.len()];
     for step in 0..steps {
-        let it = world.item(&mut rng);
+        let fresh;
+        let it = if fixed > 0 { &fixed_items[step % fixed] } else { fresh = world.item(&mut rng); &fresh };
         let mut tape = Tape::new();
         let lr_leaves = store_r.lift_tape(&mut tape);
         let lw_leaves = store_w.lift_tape(&mut tape);
-        let (entries, links) = write(&mut tape, &lw_leaves, &w, &it, wticks, store);
-        let (att, spans, cn) = tick1(&mut tape, &lr_leaves, &b, &it, &entries);
-        let a = tape.vals[att.0].data.clone();
-        let s = cand_scores(&a, &spans, cn);
-        lsum += pointer_loss(&s, it.hop2);
-        let mut seed_g = vec![0.0f32; a.len()];
-        pointer_seed(&mut seed_g, &s, &spans, cn, it.hop2, 1.0);
-        let mut root = tape.reshape(att, 1, a.len());
+        let (entries, links) = write(&mut tape, &lw_leaves, &w, it, wticks, store, rq, raw_ctx);
+        let (mut seed_g, mut root) = if main_on {
+            let (att, spans, cn) = tick1(&mut tape, &lr_leaves, &b, it, &entries);
+            let a = tape.vals[att.0].data.clone();
+            let s = cand_scores(&a, &spans, cn);
+            lsum += pointer_loss(&s, it.hop2);
+            let mut seed_g = vec![0.0f32; a.len()];
+            pointer_seed(&mut seed_g, &s, &spans, cn, it.hop2, 1.0);
+            (seed_g, Some(tape.reshape(att, 1, a.len())))
+        } else { (Vec::new(), None) };
         if aux_w > 0.0 {
             for l in &links {
                 // Slot 0's row of the writer's pointer, toward the partner.
@@ -260,20 +329,31 @@ fn main() {
                 seed_g.resize(base + la.len(), 0.0);
                 pointer_seed(&mut seed_g[base..base + l.c], &ls, &l.cands, l.c, l.target, aux_w);
                 let flat = tape.reshape(l.att, 1, la.len());
-                root = tape.hcat(root, flat);
+                root = Some(match root { Some(r) => tape.hcat(r, flat), None => flat });
             }
         }
+        let Some(root) = root else { continue };
         let grads = tape.backward_seeded(root, &seed_g);
         let (bc1, bc2) = adam_bias_correction(0.9, 0.999, (step + 1) as u32);
-        let gr = store_r.collect_grads(&grads, &lr_leaves);
-        adamw_update(&mut store_r.data, &gr, &mut ar1, &mut ar2, lr, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
+        if main_on {
+            let gr = store_r.collect_grads(&grads, &lr_leaves);
+            adamw_update(&mut store_r.data, &gr, &mut ar1, &mut ar2, lr, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
+        }
         if train_w {
             let gw = store_w.collect_grads(&grads, &lw_leaves);
+            for (k, e) in store_w.entries.iter().enumerate() {
+                gsum[k] += gw[e.offset..e.offset + e.rows * e.cols].iter().map(|g| g * g).sum::<f32>().sqrt();
+            }
             adamw_update(&mut store_w.data, &gw, &mut aw1, &mut aw2, lr, 0.9, 0.999, 1e-8, 0.0, bc1, bc2, 1.0);
         }
-        if (step + 1) % 1000 == 0 {
-            eprintln!("step {}: loss {:.3} link {:.3} | {:.3}s/step", step + 1, lsum / 1000.0, asum / an.max(1) as f32, t0.elapsed().as_secs_f32() / (step + 1) as f32);
-            println!("step {}: loss {:.3} link {:.3}", step + 1, lsum / 1000.0, asum / an.max(1) as f32);
+        if (step + 1) % every == 0 {
+            eprintln!("step {}: loss {:.3} link {:.3} | {:.3}s/step", step + 1, lsum / every as f32, asum / an.max(1) as f32, t0.elapsed().as_secs_f32() / (step + 1) as f32);
+            println!("step {}: loss {:.3} link {:.3}", step + 1, lsum / every as f32, asum / an.max(1) as f32);
+            if std::env::var("C29_GRADS").is_ok() {
+                let g: Vec<String> = store_w.entries.iter().zip(&gsum).filter(|(e, _)| e.name.starts_with("brain.")).map(|(e, g)| format!("{} {:.2e}", e.name, g / every as f32)).collect();
+                println!("  writer |grad| mean: {}", g.join(", "));
+            }
+            gsum.iter_mut().for_each(|g| *g = 0.0);
             lsum = 0.0;
             asum = 0.0;
             an = 0;
@@ -287,12 +367,20 @@ fn main() {
     let (mut n, mut h2, mut on1) = ([0usize; 2], [0usize; 2], [0usize; 2]);
     // C29b: slot 0 of the ctx writer's pointer on the earlier name partner.
     let (mut ln, mut lhit) = (0usize, 0usize);
+    // Slot 0's share on the line itself (candidate 0), and its top among the
+    // earlier entries only (chance there: 1/6 over the partner's position).
+    let (mut lself, mut lhit_e) = (0.0f32, 0usize);
     let mut dump = String::new();
+    let test = if fixed > 0 { fixed_items } else { test };
+    let n_test = test.len();
     for (i, it) in test.iter().enumerate() {
-        let (entries, links) = write(&mut ea, &pw, &w, it, wticks, store);
+        let (entries, links) = write(&mut ea, &pw, &w, it, wticks, store, rq, raw_ctx);
         for l in &links {
             ln += 1;
-            lhit += (top(&cand_scores(&l.att.data[..l.c], &l.cands, l.c)) == l.target) as usize;
+            let sc = cand_scores(&l.att.data[..l.c], &l.cands, l.c);
+            lhit += (top(&sc) == l.target) as usize;
+            lself += sc[0] / sc.iter().sum::<f32>().max(1e-12);
+            lhit_e += (1 + top(&sc[1..]) == l.target) as usize;
         }
         let (att, spans, cn) = tick1(&mut ea, &p, &b, it, &entries);
         let s = cand_scores(&att.data, &spans, cn);
@@ -308,7 +396,10 @@ fn main() {
         pc(h2[0] + h2[1], n_test), n[0], pc(h2[0], n[0]), n[1], pc(h2[1], n[1]));
     println!("{store_s:4} top=hop1   all {:5.1} | hop1 first {:5.1}  hop2 first {:5.1}",
         pc(on1[0] + on1[1], n_test), pc(on1[0], n[0]), pc(on1[1], n[1]));
-    if ln > 0 { println!("{store_s:4} write link: slot 0 on the earlier name partner {:5.1} ({ln} lines)", pc(lhit, ln)); }
+    if ln > 0 {
+        println!("{store_s:4} write link: slot 0 on the earlier name partner {:5.1} ({ln} lines)", pc(lhit, ln));
+        println!("{store_s:4} write link: slot 0 share on its own line {:5.1}; top among earlier entries on the partner {:5.1} (chance 16.7)", 100.0 * lself / ln as f32, pc(lhit_e, ln));
+    }
     if let Ok(d) = std::env::var("C29_DUMP") {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(format!("{d}/{store_s}_aux{aux_w}_seed{seed}.jsonl"), dump).unwrap();

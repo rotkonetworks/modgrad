@@ -139,7 +139,8 @@ pub struct Brain<M: WorkingMemory> {
     feed_proj: Option<(P, P)>,
     /// The fed read straight into the next pointer query (`with_read_query`),
     /// `[slots·ptr_dim × heads·d_head]`: a second hop keyed by what the first
-    /// found, past the core and its sync.
+    /// found, past the core and its sync. Also the path of the key read in
+    /// [`Self::chunk_out_keyed`].
     read_query: Option<P>,
     /// Inhibition of return (`with_return_inhibition`), `[1 × 1]`: from tick
     /// 2 on, the pointer logits lose `λ · c · Σ_{s<t} att_s` (attention so
@@ -209,7 +210,7 @@ impl<M: WorkingMemory> Brain<M> {
     /// `brain.att.feed.*`), so the core can tell what it read from what the
     /// pointer found.
     /// Add the fed read's path into the next tick's pointer query (see
-    /// `read_query`); used only with `feed`.
+    /// `read_query`); used with `feed` and by [`Self::chunk_out_keyed`].
     pub fn with_read_query(mut self, store: &mut ParamStore, rng: &mut SimpleRng) -> Self {
         let hd = self.cfg.heads * self.cfg.d_head;
         let out = self.cfg.slots * self.cfg.ptr_dim.max(1);
@@ -266,6 +267,16 @@ impl<M: WorkingMemory> Brain<M> {
     /// before the gate and the gate (`[batch, M]`, persistent slots only).
     pub fn chunk_out<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
                              batch: usize, c: usize, ticks: usize) -> ChunkOut<O::Val> {
+        self.chunk_out_keyed(o, p, st, percept, batch, c, ticks, None)
+    }
+
+    /// [`Self::chunk_out`] with a key read `[batch, heads·d_head]` (e.g.
+    /// [`Self::read_with`] on some of the percept's rows) added straight into
+    /// the write's pointer queries through `read_query`, past the core and
+    /// its sync (C27b's path, used at write time). With `key` None or no
+    /// `read_query` it is [`Self::chunk_out`].
+    pub fn chunk_out_keyed<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
+                                   batch: usize, c: usize, ticks: usize, key: Option<&O::Val>) -> ChunkOut<O::Val> {
         assert!(ticks >= 1);
         let (nh, dh) = (self.cfg.heads, self.cfg.d_head);
         let (m, pp, rk) = (self.cfg.slots, self.cfg.pairs_per_slot, self.cfg.slot_rank);
@@ -303,6 +314,10 @@ impl<M: WorkingMemory> Brain<M> {
             // rows; the slot is the attention-weighted blend of the raw rows.
             let dp = self.cfg.ptr_dim.max(1);
             let q = o.grouped_linear(&s, &p[qw.0], &p[qb.0], m, pp, dp);
+            let q = match (self.read_query, key) {
+                (Some(rq), Some(kr)) => { let e = o.linear(kr, &p[rq.0], None); o.add(&q, &e) }
+                _ => q,
+            };
             let q = o.reshape(&q, batch * m, dp);
             let sc = self.pointer_scores(o, p, &q, &tok, kw, batch, c);
             let temp = if self.cfg.ptr_temp > 0.0 { self.cfg.ptr_temp } else { 1.0 };
@@ -749,6 +764,41 @@ pub(crate) mod tests {
         let mut st = b.init(&mut e, &p, 1);
         let h = b.chunk_ticks_fed(&mut e, &p, &mut st, &x1, 1, 5, 3, false);
         assert!(diff(&h[1].0.data, &g[1].0.data) < 1e-6, "without feed the path is off");
+    }
+
+    /// The write-time key read: None (or no `read_query`) is `chunk_out`; a
+    /// key moves the write's pointer, and its gradient reaches `read_q`.
+    #[test]
+    fn keyed_write_moves_only_with_a_key() {
+        let cfg = || BrainConfig { persist: false, ..small_cfg_pointer(6) };
+        let mut s2 = ParamStore::new();
+        let br = Brain::<NoMemory>::build(cfg(), &(), &mut s2, &mut SimpleRng::new(51)).with_read_query(&mut s2, &mut SimpleRng::new(52));
+        liven(&mut s2, 24);
+        let mut e = Eager;
+        let p2 = s2.lift(&mut e);
+        let diff = |a: &[f32], c: &[f32]| a.iter().zip(c).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+        let x1 = e.constant(Tensor::from_slice(&percept(1, 5, 6, 3), 5, 6));
+        let mut st = br.init(&mut e, &p2, 1);
+        let a = br.chunk_out(&mut e, &p2, &mut st, &x1, 1, 5, 2).ptr_att.unwrap();
+        let mut st = br.init(&mut e, &p2, 1);
+        let n = br.chunk_out_keyed(&mut e, &p2, &mut st, &x1, 1, 5, 2, None).ptr_att.unwrap();
+        assert!(diff(&a.data, &n.data) < 1e-7, "no key is chunk_out");
+        let kr = br.read_with(&mut e, &p2, &x1, 1, 5, &[0.5, 0.5, 0.0, 0.0, 0.0]);
+        let mut st = br.init(&mut e, &p2, 1);
+        let k = br.chunk_out_keyed(&mut e, &p2, &mut st, &x1, 1, 5, 2, Some(&kr)).ptr_att.unwrap();
+        assert!(diff(&a.data, &k.data) > 1e-4, "a key moves the pointer");
+        let mut t = Tape::new();
+        let lv = s2.lift_tape(&mut t);
+        let x = t.constant(Tensor::from_slice(&percept(1, 5, 6, 3), 5, 6));
+        let kr = br.read_with(&mut t, &lv, &x, 1, 5, &[0.5, 0.5, 0.0, 0.0, 0.0]);
+        let mut st = br.init(&mut t, &lv, 1);
+        let att = br.chunk_out_keyed(&mut t, &lv, &mut st, &x, 1, 5, 2, Some(&kr)).ptr_att.unwrap();
+        let n = t.vals[att.0].data.len();
+        let seed: Vec<f32> = (0..n).map(|i| ((i * 5 % 7) as f32) - 3.0).collect();
+        let flat = t.reshape(att, 1, n);
+        let g = s2.collect_grads(&t.backward_seeded(flat, &seed), &lv);
+        let rq = s2.entries.iter().find(|en| en.name == "brain.ptr.read_q").unwrap();
+        assert!(g[rq.offset..rq.offset + rq.rows * rq.cols].iter().any(|&v| v.abs() > 1e-6), "read_q gets gradient");
     }
 
     /// Inhibition of return: at λ = 0 the loop is unchanged; at λ > 0 tick 1
