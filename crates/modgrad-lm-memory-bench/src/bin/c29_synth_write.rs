@@ -170,7 +170,7 @@
 //! an entry keeps its line's rows beside its slots; DIAGNOSIS C29b's
 //! raw-row candidates with C29_RQ gave the link 91.4) and is not in C29d.
 //!
-//! DRAFT C29d (2026-10-30; for the lead's review, NOT pre-registered): the
+//! PRE-REGISTERED C29d (2026-10-30; reviewed by the lead, before running): the
 //! reader fix, C27's CHAINH recipe over the store: C29_READER_K=2 (two
 //! ticks over [question; entries], the loop closed), C29_READER_H1=1 (tick
 //! 1's loss on hop 1, tick 2's on hop 2, equal weight), C29_READER_RQ=1
