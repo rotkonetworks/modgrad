@@ -1,0 +1,12 @@
+E1 notes → answers; tap HuggingFaceTB/SmolLM2-360M block 22 (benchmarks/c28_episodic_write/ckpt_v1/iso_CHAINNvis_seed0, read K4); answering LM HuggingFaceTB/SmolLM3-3B; benchmarks/c25_twohop_more: last 64 of 1920 episodes, 512 questions
+answer cache: 0 entries at start
+512 questions; per question on CPU: recall 0.07s, answering (6 arms) 73.6s; observe 0.41s per line (954 lines)
+arm        hop1@2  hop2@2  both@2      MC    open
+NONE          0.0     0.0     0.0    29.7     0.4
+FULL        100.0   100.0   100.0    52.0    55.3
+BM25         91.4    53.5    47.7    47.3    34.4
+BRAIN        81.2    72.9    58.6    54.7    44.5
+BRAIN-T1     91.8    18.8    15.6    28.1    12.3
+GOLD        100.0   100.0   100.0    67.8    60.4
+BRAIN by position: pick 1 = hop 1 79.5, pick 2 = hop 2 68.8 (compare the checkpoint's C28 snap hop 2 @1 at K4)
+dump: benchmarks/e1_memory_answer/dump_e1_seed0.jsonl
