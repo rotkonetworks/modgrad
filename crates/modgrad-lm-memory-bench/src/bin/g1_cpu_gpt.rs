@@ -120,6 +120,33 @@
 //!   lack), tok/s, the samples verbatim.
 //! - Prediction: val 4.05; tok/s ≈ 2000; samples grammatical fragments,
 //!   not facts.
+//!
+//! RESULT G1a (2026-10-31; result_g1a_seed0; bkk07, 24 threads): STACK
+//! SOUND NO. val 5.486 / 4.821 / 4.499 / 4.369 at steps 275 / 550 / 825 /
+//! 1100: it falls at every eval but ends 0.17 over the 4.20 bar (predicted
+//! 4.05), 0.62 over the record's tuned no-hint 3.7454. ~1970 tok/s when
+//! bkk07 was not contended (1600 when it was). Samples at 1100 are fluent
+//! web-text fragments with no facts ("The capital of France is usually
+//! called the Enaphne, a small town…"). The stack trains, but this plain
+//! AdamW recipe at 72M tokens does not reach GPT-2-small quality; the
+//! bar measured the recipe as much as the code.
+//!
+//! RESULT G1b (2026-10-31; result_g1b_seed0; bkk07, 16 threads): HINTS
+//! HELP YES. Final val (hinted) 4.154 vs G1a 4.369: −0.215 (bar −0.05,
+//! predicted −0.12). val < valnohint at every eval after the first:
+//!   step   G1a    val    valnohint
+//!   275    5.486  5.194  5.446
+//!   550    4.821  4.553  4.759
+//!   825    4.499  4.269  4.455
+//!   1100   4.369  4.154  4.332
+//! valnohint ends 0.04 under G1a (predicted +0.02 over): training with
+//! hints did not make the model lean on them; it is slightly better
+//! without them too. Val hint coverage 17.77% (0.98 entries/position, as
+//! H3); training hinted fraction ~0.06 at the end; final site scales
+//! −0.109 / 12.155 / 5.883. ~1700 tok/s on 16 threads (G1a 24); hint table
+//! 51.5 GB RSS, peak 67.5 GB. Samples: hinted and no-hint continuations
+//! share prefixes and diverge; neither is factual, and no verbatim corpus
+//! copying was checked beyond reading them. One seed each.
 
 use std::fs::File;
 use std::os::unix::fs::FileExt;
