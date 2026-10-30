@@ -19,6 +19,16 @@ become rows keyed "<arm>/<name>"; eval lines ("ARM label: K1 a  K2 b ...",
       summary gets ".../hop1", ".../hop2", ".../top" (last tick) and
       ".../hit" (top == hop2). --extras also posts per-tick certainty and
       reader z norm as 1-D arrays "cert_tick/..." and "znorm_tick/...".
+  obs_feed.py chase <dump.jsonl> [<run id>] [--result <result file>]
+      a C27_DUMP file (one question per line: kind, q, hop1, hop2, fed,
+      scores [K x lines]) for the dashboard's Chase view: per kind the tensor
+      arrays "chase/<kind>/scores" [questions x K x lines] and
+      "chase/<kind>/hops" [questions x 3] (hop1, hop2, fed; -1 = none), and
+      the config "chase" (ks, lines, kinds, arm, seed). The summary gets
+      hop 2 @1 per kind and K from the dump ("chase/<kind>/hop2_at1/K4");
+      --result also parses that arm's "fed <kind> hop2 @1:" lines into
+      "chase/<kind>/reported/K4" for the view's cross-check. Run id default:
+      c27f/<file stem>, e.g. c27f/CHAINN_seed0.
 
 Server: $MODGRAD_URL (default http://127.0.0.1:8790), token $MODGRAD_TOKEN if set.
 """
@@ -162,11 +172,59 @@ def record(run, path, extras):
     print(f"{run}: {n} questions -> {out.get('dashboard', '')}{' ignored ' + str(out['ignored']) if out.get('ignored') else ''}")
 
 
+CHASE_KS = [1, 2, 4, 8, 16]  # the K of each scores row (c27_synth_two_hop's eval ks)
+
+
+def chase(path, run, result):
+    """Post a C27_DUMP file as per-kind tensors for the Chase view."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    arm, _, seed = stem.partition("_seed")
+    run = run or f"c27f/{stem}"
+    by = {}
+    for line in open(path):
+        if line.strip():
+            r = json.loads(line)
+            by.setdefault(r["kind"], []).append(r)
+    argmax = lambda s: max(range(len(s)), key=lambda i: (s[i], i))  # ties -> last, as Rust's max_by
+    import base64, struct
+    # f32le base64 (exact for these f32 scores), one POST per kind: bodies stay well under 2 MB
+    tensor = lambda shape, xs: {"tensor": {"shape": shape, "b64": base64.b64encode(struct.pack(f"<{len(xs)}f", *xs)).decode()}}
+    summary, nl = {}, 0
+    for kind, rs in by.items():
+        rs.sort(key=lambda r: r["q"])
+        nk, nl = len(rs[0]["scores"]), len(rs[0]["scores"][0])
+        assert nk == len(CHASE_KS), f"{kind}: {nk} score rows, expected {len(CHASE_KS)}"
+        post(run, {"rows": [{"step": 0,
+                             f"chase/{kind}/scores": tensor([len(rs), nk, nl], [x for r in rs for t in r["scores"] for x in t]),
+                             f"chase/{kind}/hops": tensor([len(rs), 3], [x for r in rs for x in (r["hop1"], r["hop2"], r["fed"])])}]})
+        for i, k in enumerate(CHASE_KS):
+            summary[f"chase/{kind}/hop2_at1/K{k}"] = round(100 * sum(argmax(r["scores"][i]) == r["hop2"] for r in rs) / len(rs), 2)
+    if result:
+        pat = re.compile(rf"^{re.escape(arm)}\s+fed (\S+)\s+hop2 @1: (.*)$")
+        for line in open(result):
+            m = pat.match(line.strip())
+            if m and m.group(1) in by:
+                for k, v in re.findall(r"K(\d+) (-?[\d.]+)", m.group(2)):
+                    summary[f"chase/{m.group(1)}/reported/K{k}"] = float(v)
+    config = {"chase": {"ks": CHASE_KS, "lines": nl, "kinds": list(by), "arm": arm, "seed": int(seed) if seed.isdigit() else seed,
+                        "source": os.path.basename(path), "mask": "visited: tick-1 top and the fed line, zero from K2 on"}}
+    out = post(run, {"summary": summary, "config": config})
+    print(f"{run}: {len(by)} kinds x {len(next(iter(by.values())))} questions -> {out.get('dashboard', '')}"
+          f"{' ignored ' + str(out['ignored']) if out.get('ignored') else ''}")
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     if sys.argv[1] == "record" and len(sys.argv) >= 4:
         return record(sys.argv[2], sys.argv[3], "--extras" in sys.argv)
+    if sys.argv[1] == "chase" and len(sys.argv) >= 3:
+        args, result = sys.argv[2:], None
+        if "--result" in args:
+            i = args.index("--result")
+            result = args[i + 1]
+            args = args[:i] + args[i + 2:]
+        return chase(args[0], args[1] if len(args) > 1 else None, result)
     state = load_state()
     if sys.argv[1] == "import":
         for path in sys.argv[2:]:
