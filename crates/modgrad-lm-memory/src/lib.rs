@@ -27,6 +27,7 @@ pub mod brain;
 pub mod chase;
 pub mod rider;
 pub mod rerank;
+pub mod notes;
 
 pub use agent::{Agent, AgentConfig, Manifest};
 pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};
