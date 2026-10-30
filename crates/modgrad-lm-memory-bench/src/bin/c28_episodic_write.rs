@@ -181,6 +181,80 @@
 //! after four. The CHAIN K2 dip at 2 ticks (iso 59.0 over all four C28c
 //! seeds) is not a trend in ticks; at K4 the curve rises +2.5 from 1 to 4
 //! ticks for iso, under the bar's size and not registered.
+//!
+//! C28g (built 2026-10-30): C27e's CHAINN on the real data, plus a
+//! structural visited mask. C27e: a loop trained fed its own tick-1 top
+//! line snapped to that line's name row chained (hop 2 33.4 at K4, 4/4
+//! seeds, 3.4× K1); a soft read did not, and realigning a soft read helped
+//! only in proportion to α. C28's CHAIN is not that recipe: it trains fed
+//! the gold hop-1 entry and sees its own hard pick only at test (hard-own).
+//! - C28_ARMS=CHAINN: CHAIN's loss and K draw, but each question's feed is
+//!   its own tick-1 pick (the same tick 1 as the K-tick pass; current
+//!   weights; argmax, held fixed), snapped per C28_SNAP. The snapped
+//!   weights are read on the tape through `read_with`, like `Gold`, so the
+//!   writer keeps the fed path's gradient; only the pick is a constant
+//!   (C27 fed a constant read, but C27 had no writer).
+//! - C28_SNAP: there is no labelled name row on real data, and on iso an
+//!   entry is 4 pointer-blended slot rows, not tokens, so C27e's grain has
+//!   no literal analogue. `entry` (default): the whole top entry, which at
+//!   test is hard-own to the digit; the arm then differs from CHAIN only in
+//!   training on its own hard pick, the part of C27e that C28 never ran.
+//!   `row`: the top entry's most-attended row (C27e's `row` fed the
+//!   question back, 99.8% on an attribute, and did nothing; the
+//!   most-attended row is by construction what matched the question).
+//!   `shared`: the top entry's row most like a row of another entry, a
+//!   parameter-free "what two entries share" decode, the only one aimed at
+//!   the bridge entity (on these episodes, headers like "On 3 January
+//!   2026, Komfo Anokye hospital" repeat across lines too, so it may land
+//!   on those). By the C27e evidence, `entry` is the primary: it is the
+//!   decode that tested well at eval in C28 (hard-own 67.3), and `row` is
+//!   the decode that failed in C27. C28_SNAP_EVAL=row,shared adds eval
+//!   kinds `snap-<x>` on any loop to measure the other grains without
+//!   training them; CHAINN adds kind `snap` (its trained feed).
+//! - C28_VISITED=1: from tick 2 the fed entry (own pick; CHAIN in training:
+//!   the gold hop 1; eval `gold`: hop 1, every other kind: tick 1's top
+//!   entry) is masked out of the pointer, train and test, no parameter.
+//!   Done here, not in brain.rs: each slot row's attention renormalised
+//!   without the entry (`mask_att`) and the seed carried back through it
+//!   (`mask_grad`) is exactly a −∞ logit mask, because with a forced feed
+//!   and no inhibition a tick's pointer reaches nothing later (the fed read
+//!   is `force`; test `forced_feed_cuts_the_pointer_out_of_the_loop`). So it
+//!   is exact for training and for hard-own, gold, blank and snap; for the
+//!   soft `own` kind it masks the score only. Not with C28_INHIBIT. A
+//!   question whose hop 2 is the masked entry (tick 1 picked hop 2) keeps
+//!   only its tick-1 term in training and scores a miss at K ≥ 2.
+//! - C28g runs also print, per kind, top = fed entry and hop 2 @1 with the
+//!   fed entry left out, on unmasked scores (C27c's diagnostics). C28_DUMP
+//!   files of a visited run end in `vis`.
+//! With the switches off, every output is bit-identical to C28f's binary
+//! (fake-cache runs of iso K1,CHAIN and raw with C28_INHIBIT and C28_DUMP).
+//!
+//! DRAFT C28g pre-registration (for the lead; not registered): store iso,
+//! seeds 0–3, 7500 steps, [new] 512, fixed K2 and K4 (K4 primary), C28c's
+//! rule: a bar HOLDS only if the four-seed mean clears it and ≥ 3 of 4
+//! seeds do, each seed against its own C28a/c run.
+//!   A  CHAINN, snap entry, visited (C28_SNAP_EVAL=row,shared reported).
+//!   B  CHAIN, visited (the mask alone).
+//!   C  CHAINN, snap entry, no mask (own hard training alone).
+//!   Against C28a/c iso: CHAIN hard-own at K4, four-seed mean 67.3; K1 arm
+//!   at K1, 71.1. 12 runs, ~1.2–1.7 h each on bkk07 (CHAINN adds one
+//!   1-tick reader pass per question).
+//! - SNAP CHAINS ON REAL DATA if A's `snap` hop 2 @1 at K4 ≥ CHAIN hard-own
+//!   K4 + 5 (72.3) AND ≥ the K1 arm + 3 (74.1): the loop finally beats one
+//!   tick. Effective bar 74.1.
+//! - Reported, no bar: B − CHAIN (mask), C − CHAIN (own training), A − C;
+//!   top = fed and hop 2 excl fed at K2 and K4; tick-1 hop 1; how often the
+//!   mask removes hop 2 (tick 1 on hop 2); hop-1-first split; A's snap-row
+//!   and snap-shared.
+//! - Confounds: no read→query path (C27 chained only with C27_RQ; C28 has
+//!   no such switch, and its CHAIN gold already chains, 67 vs 59 raw);
+//!   iso entries are slot blends, not tokens; one tick reaches hop 2 71% of
+//!   the time when trained to (the K1 arm), so a loop's tick 1 (trained on
+//!   hop 1) will sometimes land on hop 2, and the mask then removes it.
+//! - Predictions: A ≈ 70 at K4 (NO: under 74.1, over 67.3 by ≈ 3); B ≈
+//!   +2 over CHAIN (the loop mostly lets go by K4, C28e's premise); C ≈
+//!   CHAIN ± 2 (C27c: training on its own pick was no better than gold
+//!   once tick 1 is mostly right); snap-row below snap (question echo).
 
 use std::time::Instant;
 
@@ -236,7 +310,113 @@ fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, ep: &Ep, d: usi
 
 static QTICKS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 
-enum Force { Own, Blank, Gold(usize) }
+/// `Weights` (C28g): fixed read weights over the c percept rows, read on the
+/// tape through `Brain::read_with` like `Gold` (so the writer still gets the
+/// fed path's gradient; only the pick is a constant).
+enum Force { Own, Blank, Gold(usize), Weights(Vec<f32>) }
+
+/// C28g: how tick 1's own pick is snapped into the read fed from tick 2 on.
+/// On iso/seq/ctx an entry is `slots` (4) pointer-blended rows, not tokens:
+/// there is no "name row" to snap to, only the entry or one of its rows.
+/// `Entry`: every row of tick 1's top entry, uniform (= hard-own's feed).
+/// `Row`: the top entry's row with the most tick-1 pointer attention (mean
+/// over slots), inside that entry's span (C27e's `row`, restricted to the
+/// top entry). `Shared`: the top entry's row most like some row of another
+/// entry (max cosine over the other entries' rows, question rows excluded):
+/// a parameter-free "what two entries share" decode, the bridge if any.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Snap { Entry, Row, Shared }
+
+impl Snap {
+    fn parse(s: &str) -> Self {
+        match s { "entry" => Snap::Entry, "row" => Snap::Row, "shared" => Snap::Shared, _ => panic!("C28_SNAP: entry, row or shared, not {s:?}") }
+    }
+    fn tag(self) -> &'static str { match self { Snap::Entry => "entry", Snap::Row => "row", Snap::Shared => "shared" } }
+}
+
+/// The snapped pick as fixed read weights over the c rows, from tick 1's
+/// pointer attention `att` (`[M × c]`): (its entry, the weights). `rows`:
+/// the percept's rows (`[c × d]`), needed by `Shared` only.
+fn snap_weights(att: &[f32], spans: &[(usize, usize)], c: usize, rows: Option<&[f32]>, d: usize, snap: Snap) -> (usize, Vec<f32>) {
+    let e = top(&cand_scores(att, spans, c));
+    let (lo, hi) = spans[e];
+    let mut w = vec![0.0f32; c];
+    match snap {
+        Snap::Entry => for x in &mut w[lo..hi] { *x = 1.0 / (hi - lo) as f32; },
+        Snap::Row => {
+            let m = att.len() / c;
+            let mass = |j: usize| (0..m).map(|h| att[h * c + j]).sum::<f32>();
+            let j = (lo..hi).max_by(|&a, &b| mass(a).total_cmp(&mass(b))).unwrap();
+            w[j] = 1.0;
+        }
+        Snap::Shared => {
+            let x = rows.expect("Snap::Shared needs the percept rows");
+            assert_eq!(x.len(), c * d);
+            let r = |j: usize| &x[j * d..(j + 1) * d];
+            let cos = |a: &[f32], b: &[f32]| {
+                let n = |v: &[f32]| v.iter().map(|t| t * t).sum::<f32>().sqrt().max(1e-12);
+                a.iter().zip(b).map(|(p, q)| p * q).sum::<f32>() / (n(a) * n(b))
+            };
+            let others: Vec<usize> = spans.iter().enumerate().filter(|&(i, _)| i != e).flat_map(|(_, &(a, b))| a..b).collect();
+            let link = |j: usize| others.iter().map(|&o| cos(r(j), r(o))).fold(f32::NEG_INFINITY, f32::max);
+            let j = (lo..hi).max_by(|&a, &b| link(a).total_cmp(&link(b))).unwrap();
+            w[j] = 1.0;
+        }
+    }
+    (e, w)
+}
+
+/// C28g: tick 1 alone (the same tick 1 as any K-tick pass: `force` acts
+/// from tick 2), its top entry snapped per `snap`: (that entry, the feed).
+/// On the tape its nodes are off the loss's path (the pick is a constant).
+fn snap_pick<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, entries: &[O::Val], d: usize, snap: Snap) -> (usize, Force) {
+    let (a1, _, spans, c) = ticks(o, p, b, q, entries, 1, d, Force::Own);
+    let att = o.to_tensor(&a1[0]).data;
+    let rows = (snap == Snap::Shared).then(|| {
+        let mut r = q.rows.clone();
+        for e in entries { r.extend_from_slice(&o.to_tensor(e).data); }
+        r
+    });
+    let (e, w) = snap_weights(&att, &spans, c, rows.as_deref(), d, snap);
+    (e, if snap == Snap::Entry { Force::Gold(e) } else { Force::Weights(w) })
+}
+
+/// C28g visited mask on one tick's pointer attention `a` (`[M × c]`): the
+/// entry `span` zeroed and each slot row renormalised over the rest, which
+/// is the softmax with that span's logits at −∞. Exact as a logit mask
+/// whenever the feed is forced and inhibition is off: then a tick's
+/// pointer attention reaches nothing downstream (brain.rs
+/// `chunk_ticks_swap`: the fed read and `read_query`'s `prev` are `force`),
+/// only this bench's score and loss. Also returns each row's kept mass S_h.
+fn mask_att(a: &[f32], span: (usize, usize), c: usize) -> (Vec<f32>, Vec<f32>) {
+    let m = a.len() / c;
+    let mut out = vec![0.0f32; a.len()];
+    let mut s = vec![0.0f32; m];
+    for h in 0..m {
+        let row = &a[h * c..(h + 1) * c];
+        s[h] = row.iter().enumerate().filter(|&(j, _)| j < span.0 || j >= span.1).map(|(_, &x)| x).sum::<f32>().max(1e-30);
+        for j in 0..c { if j < span.0 || j >= span.1 { out[h * c + j] = row[j] / s[h]; } }
+    }
+    (out, s)
+}
+
+/// The gradient w.r.t. the unmasked attention from `g1`, the gradient w.r.t.
+/// the masked one `a1` (`mask_att`'s output, S its kept masses): zero on the
+/// span, and through the softmax backward zero on its logits too (Σ a·g = 0
+/// per row), so the masked entry gets no gradient through the pointer.
+fn mask_grad(g1: &[f32], a1: &[f32], s: &[f32], span: (usize, usize), c: usize) -> Vec<f32> {
+    let mut g = vec![0.0f32; g1.len()];
+    for (h, &sh) in s.iter().enumerate() {
+        let dot: f32 = (0..c).map(|j| a1[h * c + j] * g1[h * c + j]).sum();
+        for j in 0..c { if j < span.0 || j >= span.1 { g[h * c + j] = (g1[h * c + j] - dot) / sh; } }
+    }
+    g
+}
+
+/// One tick's candidate scores, with entry `vis` masked when given.
+fn tick_scores(a: &[f32], spans: &[(usize, usize)], c: usize, vis: Option<usize>) -> Vec<f32> {
+    match vis { Some(v) => cand_scores(&mask_att(a, spans[v], c).0, spans, c), None => cand_scores(a, spans, c) }
+}
 
 /// The reader's K ticks over [question rows; entries], C25 oP's loop: the
 /// question read for 2 ticks first, each tick's read fed to the next.
@@ -266,6 +446,7 @@ fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, entries: 
             let w: Vec<f32> = (0..c).map(|j| if j >= lo && j < hi { 1.0 / (hi - lo) as f32 } else { 0.0 }).collect();
             Some(b.read_with(o, p, &x, 1, c, &w))
         }
+        Force::Weights(w) => Some(b.read_with(o, p, &x, 1, c, &w)),
     };
     let (out, _) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, true, force);
     let (atts, zs) = out.into_iter().unzip();
@@ -319,9 +500,20 @@ fn main() {
     let ks = [1usize, 2, 4, 8, 16];
     let arms_s = std::env::var("C28_ARMS").unwrap_or_else(|_| "K1,CHAIN".into());
     let mut record = String::new();
+    // C28g: CHAINN's snap (C28_SNAP, default entry), extra snap eval kinds on
+    // any loop (C28_SNAP_EVAL=entry,row,shared), and the visited mask
+    // (C28_VISITED=1: from tick 2 the fed entry is masked out of the pointer).
+    let snap = Snap::parse(&std::env::var("C28_SNAP").unwrap_or_else(|_| "entry".into()));
+    let snap_eval: Vec<Snap> = std::env::var("C28_SNAP_EVAL").ok().map(|v| v.split(',').map(|x| Snap::parse(x.trim())).collect()).unwrap_or_default();
+    let visited = std::env::var("C28_VISITED").is_ok();
+    assert!(!(visited && std::env::var("C28_INHIBIT").is_ok()), "C28_VISITED masks after the fact: exact only without C28_INHIBIT");
+    if visited || arms_s.split(',').any(|a| a.trim() == "CHAINN") || !snap_eval.is_empty() {
+        println!("C28g: snap {}, visited mask {}", snap.tag(), if visited { "on" } else { "off" });
+    }
     for arm in arms_s.split(',').map(|x| x.trim()) {
-        let chain = arm == "CHAIN";
-        assert!(chain || arm == "K1", "C28_ARMS: K1, CHAIN");
+        let chainn = arm == "CHAINN";
+        let chain = arm == "CHAIN" || chainn;
+        assert!(chain || arm == "K1", "C28_ARMS: K1, CHAIN, CHAINN");
         let mut rng = SimpleRng::new(0xC28 + seed);
         let mut store_r = ParamStore::new();
         let b = Brain::<CmmMemory>::build(brain_cfg(d), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store_r, &mut rng)
@@ -348,7 +540,12 @@ fn main() {
             let mut seed_g: Vec<f32> = Vec::new();
             for q in &ep.qs {
                 let k = if chain { 4 + rng.below(13) } else { 1 };
-                let force = if chain { Force::Gold(q.hop1) } else { Force::Own };
+                // CHAINN (C28g): fed its own tick-1 pick, snapped, held fixed
+                // (C27e's recipe); CHAIN: the gold hop-1 entry. The fed entry
+                // is the one the visited mask removes from tick 2 on.
+                let (force, fed) = if chainn { let (e, f) = snap_pick(&mut tape, &lr_leaves, &b, q, &entries, d, snap); (f, e) }
+                    else if chain { (Force::Gold(q.hop1), q.hop1) } else { (Force::Own, 0) };
+                let vis = (visited && chain).then_some(fed);
                 let (atts, zs, spans, cn) = ticks(&mut tape, &lr_leaves, &b, q, &entries, k, d, force);
                 let all_att = tape.vcat(&atts);
                 let n_att = tape.vals[all_att.0].data.len();
@@ -360,13 +557,18 @@ fn main() {
                 let a = tape.vals[all_att.0].data.clone();
                 let m = a.len() / (k * cn);
                 let target = |t: usize| if chain && t == 0 { q.hop1 } else { q.hop2 };
+                // Ticks 2.. with the visited entry masked (C28g); none without.
+                let mvis = |t: usize| if t > 0 { vis } else { None };
                 let per: Vec<(Vec<f32>, f32)> = (0..k).map(|t| {
-                    let s = cand_scores(&a[t * m * cn..(t + 1) * m * cn], &spans, cn);
+                    let s = tick_scores(&a[t * m * cn..(t + 1) * m * cn], &spans, cn, mvis(t));
                     let z: f32 = s.iter().sum::<f32>().max(1e-12);
                     let l = -(s[target(t)] / z).max(1e-9).ln();
                     (s, l)
                 }).collect();
-                let weights: Vec<(usize, f32)> = if chain {
+                // A masked hop 2 (tick 1 picked it, or hop 1 = hop 2) has no
+                // hop-2 loss: only tick 1's term is kept.
+                let lost = vis.is_some_and(|v| v == q.hop2);
+                let weights: Vec<(usize, f32)> = if chain && lost { vec![(0, 0.5)] } else if chain {
                     let ta = (1..k).min_by(|&x, &y| per[x].1.total_cmp(&per[y].1)).unwrap();
                     let tb = (1..k).max_by(|&x, &y| certainty(&per[x].0).total_cmp(&certainty(&per[y].0))).unwrap();
                     vec![(0, 0.5), (ta, 0.25), (tb, 0.25)]
@@ -377,7 +579,16 @@ fn main() {
                 for &(t, wt) in &weights {
                     lsum += wt * per[t].1;
                     let at = base + t * m * cn;
-                    pointer_seed(&mut seed_g[at..at + m * cn], &per[t].0, &spans, cn, target(t), wt);
+                    let at_t = &a[t * m * cn..(t + 1) * m * cn];
+                    match mvis(t) {
+                        None => pointer_seed(&mut seed_g[at..at + m * cn], &per[t].0, &spans, cn, target(t), wt),
+                        Some(v) => {
+                            let (a1, s1) = mask_att(at_t, spans[v], cn);
+                            let mut g1 = vec![0.0f32; m * cn];
+                            pointer_seed(&mut g1, &per[t].0, &spans, cn, target(t), wt);
+                            for (x, g) in seed_g[at..at + m * cn].iter_mut().zip(mask_grad(&g1, &a1, &s1, spans[v], cn)) { *x += g; }
+                        }
+                    }
                 }
                 lcount += 1;
                 root = Some(match root { None => r, Some(acc) => tape.hcat(acc, r) });
@@ -410,7 +621,18 @@ fn main() {
         let lim = env("C28_TEST_LIMIT", i64::MAX) as usize;
         for (group, lo, hi) in [("orig", n_train, n_train + 16), ("new", n_train + 16, all.len())] {
             let hi = hi.min(lo.saturating_add(lim));
-            let kinds = ["own", "hard-own", "gold", "blank"];
+            // C28g: CHAINN adds "snap" (its trained feed); C28_SNAP_EVAL adds
+            // "snap-<x>" on any loop. With C28_VISITED, every kind masks its
+            // fed entry from tick 2 (gold: hop 1; the rest: tick 1's top
+            // entry, which every snap lies in). "own" (soft feed): the mask
+            // is on the score only; its fed read is the unmasked pointer's.
+            let mut kinds: Vec<String> = ["own", "hard-own", "gold", "blank"].map(String::from).to_vec();
+            if chainn { kinds.push("snap".into()); }
+            if chain { for s in &snap_eval { kinds.push(format!("snap-{}", s.tag())); } }
+            // top = fed entry, and hop 2 @1 with the fed entry left out, on
+            // the unmasked scores (C27c's diagnostics), printed for C28g runs.
+            let fedstats = visited || chainn || !snap_eval.is_empty();
+            let (mut on_fed, mut excl) = (vec![vec![0usize; ks.len()]; kinds.len()], vec![vec![0usize; ks.len()]; kinds.len()]);
             let mut hits = vec![vec![0usize; ks.len()]; kinds.len()];
             let (mut fwd_hits, mut fwd_n) = (vec![vec![0usize; ks.len()]; kinds.len()], 0usize);
             let (mut nq, mut h1) = (0usize, 0usize);
@@ -420,6 +642,8 @@ fn main() {
                 for (qi, q) in ep.qs.iter().enumerate() {
                     let (atts, _, spans, cn) = ticks(&mut ea, &p, &b, q, &entries, 16, d, Force::Own);
                     let top = |atts: &[Tensor], kk: usize| argsort(&cand_scores(&atts[kk - 1].data, &spans, cn))[0];
+                    // The top with entry `vis` masked from tick 2 (C28g).
+                    let top_v = |atts: &[Tensor], kk: usize, vis: Option<usize>| argsort(&tick_scores(&atts[kk - 1].data, &spans, cn, if kk > 1 { vis } else { None }))[0];
                     let t1 = top(&atts, 1);
                     h1 += (t1 == q.hop1) as usize;
                     let fwd = q.hop1 < q.hop2;
@@ -427,18 +651,34 @@ fn main() {
                     fwd_n += fwd as usize;
                     let mut row = serde_json::json!({"group": group, "e": e, "q": qi, "hop1": q.hop1, "hop2": q.hop2, "tick1": t1});
                     for (kj, kind) in kinds.iter().enumerate() {
-                        let a = match *kind {
-                            "own" => atts.clone(),
-                            "hard-own" => ticks(&mut ea, &p, &b, q, &entries, 16, d, Force::Gold(t1)).0,
-                            "gold" => ticks(&mut ea, &p, &b, q, &entries, 16, d, Force::Gold(q.hop1)).0,
-                            _ => ticks(&mut ea, &p, &b, q, &entries, 16, d, Force::Blank).0,
+                        let kind = kind.as_str();
+                        let (a, fed) = match kind {
+                            "own" => (atts.clone(), t1),
+                            "hard-own" => (ticks(&mut ea, &p, &b, q, &entries, 16, d, Force::Gold(t1)).0, t1),
+                            "gold" => (ticks(&mut ea, &p, &b, q, &entries, 16, d, Force::Gold(q.hop1)).0, q.hop1),
+                            "blank" => (ticks(&mut ea, &p, &b, q, &entries, 16, d, Force::Blank).0, t1),
+                            _ => {
+                                let s = kind.strip_prefix("snap-").map_or(snap, Snap::parse);
+                                let (e, f) = snap_pick(&mut ea, &p, &b, q, &entries, d, s);
+                                debug_assert_eq!(e, t1);
+                                (ticks(&mut ea, &p, &b, q, &entries, 16, d, f).0, e)
+                            }
                         };
-                        let hv: Vec<bool> = ks.iter().map(|&kk| top(&a, kk) == q.hop2).collect();
+                        let vis = visited.then_some(fed);
+                        let hv: Vec<bool> = ks.iter().map(|&kk| top_v(&a, kk, vis) == q.hop2).collect();
                         for (ki, &h) in hv.iter().enumerate() {
                             hits[kj][ki] += h as usize;
                             if fwd { fwd_hits[kj][ki] += h as usize; }
                         }
-                        row[*kind] = serde_json::json!(hv);
+                        if fedstats {
+                            for (ki, &kk) in ks.iter().enumerate() {
+                                let s = cand_scores(&a[kk - 1].data, &spans, cn);
+                                on_fed[kj][ki] += (argsort(&s)[0] == fed) as usize;
+                                let te = (0..s.len()).filter(|&j| j != fed).max_by(|&x, &y| s[x].total_cmp(&s[y])).unwrap();
+                                excl[kj][ki] += (te == q.hop2) as usize;
+                            }
+                        }
+                        row[kind] = serde_json::json!(hv);
                     }
                     perq.push(row);
                 }
@@ -449,10 +689,15 @@ fn main() {
                 let fmt = |h: &[usize], n: usize| ks.iter().zip(h).map(|(kk, &x)| format!("K{kk} {:.1}", pc(x, n))).collect::<Vec<_>>().join("  ");
                 println!("{arm:5} [{group}] {kind:8} hop2 @1: {}", fmt(&hits[kj], nq));
                 println!("{arm:5} [{group}] {kind:8} hop2 @1 (hop1 first, {fwd_n}): {}", fmt(&fwd_hits[kj], fwd_n));
+                if fedstats {
+                    println!("{arm:5} [{group}] {kind:8} top=fed (unmasked): {}", fmt(&on_fed[kj], nq));
+                    println!("{arm:5} [{group}] {kind:8} hop2 @1 excl fed (unmasked): {}", fmt(&excl[kj], nq));
+                }
             }
         }
         if let Ok(dir) = std::env::var("C28_DUMP") {
             std::fs::create_dir_all(&dir).unwrap();
+            let arm = if visited { format!("{arm}vis") } else { arm.to_string() };
             std::fs::write(format!("{dir}/{store_s}_{arm}_seed{seed}.jsonl"), perq.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
         }
         // C28_RECORD=<path>: the reader's own-loop pointer, tick by tick, on
@@ -480,5 +725,150 @@ fn main() {
             }
             std::fs::write(&path, &record).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use modgrad_lm_memory_bench::pointer::pointer_loss;
+
+    /// Question rows 0..3, then entries of 4, 4 and 3 rows; 2 slots.
+    fn spans() -> Vec<(usize, usize)> { vec![(3, 7), (7, 11), (11, 14)] }
+    const C: usize = 14;
+
+    fn att(hot: &[(usize, f32)]) -> Vec<f32> {
+        let mut a = vec![0.01f32; 2 * C];
+        for &(j, v) in hot { a[j] = v; a[C + j] = v; }
+        a
+    }
+
+    fn softmax_rows(sc: &[f32], c: usize) -> Vec<f32> {
+        sc.chunks(c).flat_map(|r| {
+            let mx = r.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+            let e: Vec<f32> = r.iter().map(|x| (x - mx).exp()).collect();
+            let z: f32 = e.iter().sum();
+            e.into_iter().map(move |x| x / z)
+        }).collect()
+    }
+
+    #[test]
+    fn snap_picks_the_right_rows() {
+        let sp = spans();
+        // Entry 1 wins on the sum (rows 8, 9, 10), but the single largest
+        // row is a question row (1), then entry 0's row 5.
+        let a = att(&[(1, 0.9), (5, 0.5), (8, 0.3), (9, 0.35), (10, 0.3)]);
+        let (e, w) = snap_weights(&a, &sp, C, None, 0, Snap::Entry);
+        assert_eq!(e, 1);
+        assert_eq!(&w[7..11], &[0.25; 4]);
+        assert_eq!(w.iter().sum::<f32>(), 1.0);
+        let (e, w) = snap_weights(&a, &sp, C, None, 0, Snap::Row);
+        assert_eq!(e, 1);
+        assert_eq!(w.iter().position(|&x| x == 1.0), Some(9), "the top entry's own most-attended row, not the global max (1 or 5)");
+        assert_eq!(w.iter().sum::<f32>(), 1.0);
+        // Shared: row 8 of the top entry is the one that recurs in entry 2
+        // (row 12); question row 0 matches entry 1's other rows exactly but
+        // is not an entry, so it does not count.
+        let d = 3;
+        let mut x = vec![0.0f32; C * d];
+        let set = |x: &mut Vec<f32>, j: usize, v: [f32; 3]| x[j * d..(j + 1) * d].copy_from_slice(&v);
+        for j in 0..C { set(&mut x, j, [0.0, 0.0, 1.0 + j as f32]); }
+        for j in 7..11 { set(&mut x, j, [1.0, 0.0, 0.0]); }
+        set(&mut x, 8, [0.0, 1.0, 0.0]);
+        set(&mut x, 12, [0.0, 2.0, 0.1]);
+        set(&mut x, 0, [1.0, 0.0, 0.0]);
+        let (e, w) = snap_weights(&a, &sp, C, Some(&x), d, Snap::Shared);
+        assert_eq!((e, w.iter().position(|&v| v == 1.0)), (1, Some(8)));
+        // Moving the attention moves the pick.
+        let b = att(&[(4, 0.4), (5, 0.3), (6, 0.45)]);
+        assert_eq!(snap_weights(&b, &sp, C, None, 0, Snap::Row).1.iter().position(|&v| v == 1.0), Some(6));
+        assert_eq!(snap_weights(&b, &sp, C, None, 0, Snap::Entry).0, 0);
+    }
+
+    /// The mask is the softmax with the visited span's logits at −∞.
+    #[test]
+    fn mask_is_a_minus_infinity_logit_mask() {
+        let sp = spans();
+        let sc: Vec<f32> = (0..2 * C).map(|i| ((i * 7 % 13) as f32) * 0.3 - 1.5).collect();
+        let a = softmax_rows(&sc, C);
+        let (am, s) = mask_att(&a, sp[1], C);
+        let mut scm = sc.clone();
+        for h in 0..2 { for j in 7..11 { scm[h * C + j] = f32::NEG_INFINITY; } }
+        let want = softmax_rows(&scm, C);
+        for (x, y) in am.iter().zip(&want) { assert!((x - y).abs() < 1e-6, "{x} vs {y}"); }
+        for h in 0..2 {
+            assert!(am[h * C + 7..h * C + 11].iter().all(|&x| x == 0.0), "masked entry gets exactly zero attention");
+            assert!((am[h * C..(h + 1) * C].iter().sum::<f32>() - 1.0).abs() < 1e-6);
+            assert!(s[h] < 1.0 && s[h] > 0.0);
+        }
+        assert_eq!(tick_scores(&a, &sp, C, Some(1))[1], 0.0);
+        assert_eq!(tick_scores(&a, &sp, C, None), cand_scores(&a, &sp, C));
+    }
+
+    /// The training seed through the mask is the gradient of the masked loss,
+    /// by central differences on the logits, and exactly zero on the masked
+    /// entry's logits (through the softmax backward).
+    #[test]
+    fn masked_seed_is_the_gradient_and_zero_on_the_visited_entry() {
+        let sp = spans();
+        let (v, target, w) = (0usize, 2usize, 0.25f32);
+        let loss = |sc: &[f32]| w * pointer_loss(&tick_scores(&softmax_rows(sc, C), &sp, C, Some(v)), target);
+        let sc: Vec<f32> = (0..2 * C).map(|i| ((i * 5 % 11) as f32) * 0.25 - 1.0).collect();
+        let a = softmax_rows(&sc, C);
+        // The bench's path: seed w.r.t. the masked attention, then mask_grad.
+        let (a1, s1) = mask_att(&a, sp[v], C);
+        let mut g1 = vec![0.0f32; 2 * C];
+        pointer_seed(&mut g1, &cand_scores(&a1, &sp, C), &sp, C, target, w);
+        let g = mask_grad(&g1, &a1, &s1, sp[v], C);
+        // Softmax backward to the logits, per slot row.
+        let dsc: Vec<f32> = (0..2).flat_map(|h| {
+            let (ar, gr) = (&a[h * C..(h + 1) * C], &g[h * C..(h + 1) * C]);
+            let dot: f32 = ar.iter().zip(gr).map(|(x, y)| x * y).sum();
+            (0..C).map(move |j| ar[j] * (gr[j] - dot)).collect::<Vec<_>>()
+        }).collect();
+        for h in 0..2 {
+            assert!(g[h * C + 3..h * C + 7].iter().all(|&x| x == 0.0), "no seed on the visited entry");
+            for j in 3..7 { assert!(dsc[h * C + j].abs() < 1e-7, "visited logit gradient {}", dsc[h * C + j]); }
+        }
+        let eps = 1e-2f32;
+        for i in 0..sc.len() {
+            let (mut p, mut q) = (sc.clone(), sc.clone());
+            p[i] += eps;
+            q[i] -= eps;
+            let fd = (loss(&p) - loss(&q)) / (2.0 * eps);
+            assert!((fd - dsc[i]).abs() < 2e-3 * (1.0 + fd.abs()), "logit {i}: analytic {} fd {fd}", dsc[i]);
+        }
+    }
+
+    /// Why the mask can sit outside the brain: with a forced feed (and no
+    /// inhibition) the pointer at tick t reaches nothing at later ticks, so
+    /// the core's state is the same whatever the pointer's query weights.
+    /// Fed its own read instead, it is not (so the test can fail).
+    #[test]
+    fn forced_feed_cuts_the_pointer_out_of_the_loop() {
+        let d = 16;
+        let mut rng = SimpleRng::new(7);
+        let mut store = ParamStore::new();
+        let b = Brain::<CmmMemory>::build(brain_cfg(d), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store, &mut rng)
+            .with_feed_proj(&mut store, &mut rng);
+        let c = 9;
+        let rows: Vec<f32> = (0..c * d).map(|i| ((i * 37 % 101) as f32) / 50.0 - 1.0).collect();
+        let pq = store.entries.iter().find(|e| e.name == "brain.write.ptr.q.w").unwrap();
+        let (off, n) = (pq.offset, pq.rows * pq.cols);
+        let run = |store: &ParamStore, forced: bool| -> Vec<Vec<f32>> {
+            let mut ea = Eager;
+            let p = store.lift(&mut ea);
+            let x = ea.constant(Tensor::from_slice(&rows, c, d));
+            let mut st = b.init(&mut ea, &p, 1);
+            let w: Vec<f32> = (0..c).map(|j| if (3..6).contains(&j) { 1.0 / 3.0 } else { 0.0 }).collect();
+            let force = forced.then(|| b.read_with(&mut ea, &p, &x, 1, c, &w));
+            b.chunk_ticks_swap(&mut ea, &p, &mut st, &x, 1, c, 4, true, force).0.into_iter().map(|(_, z)| z.data).collect()
+        };
+        let mut moved = store.clone();
+        for i in off..off + n { moved.data[i] += 0.5 * ((i % 7) as f32 - 3.0); }
+        assert_eq!(run(&store, true), run(&moved, true), "forced: z never sees the pointer");
+        let (a, bb) = (run(&store, false), run(&moved, false));
+        assert_eq!(a[0], bb[0], "tick 1 never sees it");
+        assert_ne!(a[3], bb[3], "own feed: the pointer's read reaches tick 2 on");
     }
 }
