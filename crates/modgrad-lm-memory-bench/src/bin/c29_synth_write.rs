@@ -256,7 +256,7 @@
 //! 2 needs ≥ 12000 steps here (C29d's raw: 12.9 at 12000), so BINDING
 //! PAYS can only be read off the full runs.
 //!
-//! PRE-REGISTERED C29e — DRAFT for the lead (2026-10-30, before running):
+//! PRE-REGISTERED C29e (2026-10-30, reviewed by the lead, before running):
 //! C29d's reader recipe over kept, pooled entries. Arms: ctx = C29_STORE=ctx
 //! C29_RQ=1 C29_AUX=1 C29_KEEP=line C29_POOL=1; control = C29_STORE=iso
 //! C29_RQ=1 C29_KEEP=line C29_POOL=1 (same entry shape, slot 0 without the
@@ -270,9 +270,10 @@
 //! - LINK LEARNED if slot 0's top on the earlier partner ≥ 60 (as C29c).
 //!   Reported: partner − others on attribute rows (the link carries the
 //!   partner's attributes, not only its name), own-line share. BINDING
-//!   PAYS is uninformative if LINK LEARNED fails (as C29b). Fallback for
-//!   the lead to choose, not pre-run: the same ctx arm at C29_AUX=3, seeds
-//!   0–1 (the pooled link was 44.5 at 3500 steps, its loss flattening).
+//!   PAYS is uninformative if LINK LEARNED fails (as C29b). Also run, no
+//!   bar (decided before running, not on the result): the same ctx arm at
+//!   C29_AUX=3, seeds 0–1, its link and hop 2 reported (the pooled link was
+//!   44.5 at 3500 steps, its loss flattening).
 //! - BINDING PAYS (as C29b/d) if ctx tick 2 hop 2 @1 on hop-1-first ≥ 25
 //!   and ≥ the control's + 15, while on hop-2-first it stays ≤ 15. The
 //!   control (not plain iso) isolates binding: both hold the raw rows and
