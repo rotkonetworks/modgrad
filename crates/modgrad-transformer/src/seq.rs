@@ -42,6 +42,35 @@ fn col_chunk(n: usize) -> usize {
     c.clamp(32, 1024)
 }
 
+/// Output tiling `(row_chunk, col_chunk)` for an `m × n` GEMM result split
+/// across the rayon pool: halve the larger side (never below 64) until there
+/// are ≥ 3 tiles per thread. Chunks are multiples of 16 (the sgemm kernel
+/// width) except a ragged last one. Tiles are disjoint, so each runs its own
+/// sgemm with no reduction.
+fn tiles(m: usize, n: usize) -> (usize, usize) {
+    const MIN: usize = 64;
+    let want = 3 * rayon::current_num_threads().max(1);
+    let r16 = |x: usize| x.div_ceil(16) * 16;
+    let (mut mc, mut nc) = (m.max(1), n.max(1));
+    while m.div_ceil(mc) * n.div_ceil(nc) < want {
+        if nc >= 2 * MIN && (nc >= mc || mc < 2 * MIN) { nc = r16(nc.div_ceil(2)); }
+        else if mc >= 2 * MIN { mc = r16(mc.div_ceil(2)); }
+        else { break; }
+    }
+    (mc, nc)
+}
+
+/// Run `f(i0, ni, j0, nj)` over the [`tiles`] of an `m × n` output in parallel.
+fn par_tiles(m: usize, n: usize, f: impl Fn(usize, usize, usize, usize) + Sync) {
+    if m == 0 || n == 0 { return; }
+    let (mc, nc) = tiles(m, n);
+    let (tm, tn) = (m.div_ceil(mc), n.div_ceil(nc));
+    (0..tm * tn).into_par_iter().for_each(|t| {
+        let (i0, j0) = ((t / tn) * mc, (t % tn) * nc);
+        f(i0, mc.min(m - i0), j0, nc.min(n - j0));
+    });
+}
+
 static DEVICE_GEMM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Route forward GEMMs ([`gemm_nt`], m ≥ 64) through the backend registry
@@ -271,20 +300,17 @@ fn gemm_nt_f32(x: &[f32], w: &[f32], y: &mut [f32], m: usize, k: usize, n: usize
             .expect("device matmul_nt");
         return;
     }
-    let chunk = col_chunk(n);
     let yp = SendPtr(y.as_mut_ptr());
-    (0..n.div_ceil(chunk)).into_par_iter().for_each(|c| {
-        let j0 = c * chunk;
-        let nj = chunk.min(n - j0);
+    par_tiles(m, n, |i0, mi, j0, nj| {
         let yp = yp;
         // B = w^T restricted to rows j0..j0+nj of w: B[p, j] = w[(j0+j)*k + p].
         unsafe {
             matrixmultiply::sgemm(
-                m, k, nj, 1.0,
-                x.as_ptr(), k as isize, 1,
+                mi, k, nj, 1.0,
+                x.as_ptr().add(i0 * k), k as isize, 1,
                 w.as_ptr().add(j0 * k), 1, k as isize,
                 0.0,
-                yp.0.add(j0), n as isize, 1,
+                yp.0.add(i0 * n + j0), n as isize, 1,
             );
         }
     });
@@ -333,20 +359,17 @@ fn gemm_nn_bf16(dy: &[f32], w: &[u16], dx: &mut [f32], m: usize, n: usize, k: us
 
 fn gemm_nn_f32(dy: &[f32], w: &[f32], dx: &mut [f32], m: usize, n: usize, k: usize, accumulate: bool) {
     assert!(dy.len() >= m * n && w.len() >= n * k && dx.len() >= m * k);
-    let chunk = col_chunk(k);
     let xp = SendPtr(dx.as_mut_ptr());
     let beta = if accumulate { 1.0 } else { 0.0 };
-    (0..k.div_ceil(chunk)).into_par_iter().for_each(|c| {
-        let p0 = c * chunk;
-        let np = chunk.min(k - p0);
+    par_tiles(m, k, |i0, mi, p0, np| {
         let xp = xp;
         unsafe {
             matrixmultiply::sgemm(
-                m, n, np, 1.0,
-                dy.as_ptr(), n as isize, 1,
+                mi, n, np, 1.0,
+                dy.as_ptr().add(i0 * n), n as isize, 1,
                 w.as_ptr().add(p0), k as isize, 1,
                 beta,
-                xp.0.add(p0), k as isize, 1,
+                xp.0.add(i0 * k + p0), k as isize, 1,
             );
         }
     });
@@ -365,6 +388,14 @@ pub struct Segment {
 /// One segment covering all `n` rows.
 pub fn single_segment(n: usize) -> Vec<Segment> {
     vec![Segment { start: 0, len: n }]
+}
+
+/// Position of every row (`t + off` for row `start + t` of a segment),
+/// `usize::MAX` for rows outside every segment.
+fn row_positions(segs: &[Segment], t_rows: usize, off: usize) -> Vec<usize> {
+    let mut pos = vec![usize::MAX; t_rows];
+    for s in segs { for t in 0..s.len { pos[s.start + t] = t + off; } }
+    pos
 }
 
 // ─── Saved activations ─────────────────────────────────────
@@ -582,15 +613,16 @@ impl TransformerBlock {
         drop(n1);
         // Applied on every layer, before RoPE (a rotation, so it commutes).
         let scale = query_scale(hd);
-        for v in q.iter_mut() { *v *= scale; }
-        if self.attn.use_rope {
-            for s in segs {
-                for t in 0..s.len {
-                    let row = s.start + t;
-                    for hh in 0..nh { rope.apply(&mut q[row * qd + hh * hd..row * qd + (hh + 1) * hd], t + off); }
-                    for hh in 0..nkv { rope.apply(&mut k[row * kvd + hh * hd..row * kvd + (hh + 1) * hd], t + off); }
-                }
-            }
+        let pos = row_positions(segs, t_rows, off);
+        let use_rope = self.attn.use_rope;
+        q.par_chunks_mut(qd).zip(pos.par_iter()).for_each(|(qr, &p)| {
+            for v in qr.iter_mut() { *v *= scale; }
+            if use_rope && p != usize::MAX { for hh in 0..nh { rope.apply(&mut qr[hh * hd..(hh + 1) * hd], p); } }
+        });
+        if use_rope {
+            k.par_chunks_mut(kvd).zip(pos.par_iter()).for_each(|(kr, &p)| {
+                if p != usize::MAX { for hh in 0..nkv { rope.apply(&mut kr[hh * hd..(hh + 1) * hd], p); } }
+            });
         }
         if let Some(c) = capture {
             *c = KvCapture { keys: k.clone(), values: v.clone(), rows: t_rows };
@@ -615,7 +647,7 @@ impl TransformerBlock {
         let mut attn_out = vec![0.0f32; t_rows * d];
         gemm_nt_ov(&ctx, &w.wo, dw(Proj::Wo), &mut attn_out, t_rows, qd, d);
         let ctx = if save.is_some() { ctx } else { Vec::new() };
-        for (hv, a) in h.iter_mut().zip(&attn_out) { *hv += r * a; }
+        h.par_iter_mut().zip(attn_out.par_iter()).for_each(|(hv, a)| *hv += r * a);
         drop(attn_out);
 
         // ── MLP ──
@@ -632,7 +664,7 @@ impl TransformerBlock {
             .for_each(|(a, (&g, &u))| *a = (g / (1.0 + (-g).exp())) * u);
         let mut mlp_out = vec![0.0f32; t_rows * d];
         gemm_nt_ov(&act, &mlp.weights.down, dw(Proj::Down), &mut mlp_out, t_rows, f, d);
-        for (hv, m) in h.iter_mut().zip(&mlp_out) { *hv += r * m; }
+        h.par_iter_mut().zip(mlp_out.par_iter()).for_each(|(hv, m)| *hv += r * m);
 
         if let Some(sv) = save {
             *sv = BlockSaved { x: x_in, q, k, v, probs, h_mid, gate, up, mem_n: off, mem_k, ctx };
@@ -747,11 +779,11 @@ impl TransformerBlock {
         let dw = |p: Proj| ov.and_then(|o| o.get(li, p));
 
         // ── MLP backward: h2 = h1 + r * down(silu(gate) * up) ──
-        let d_out: Vec<f32> = dh.iter().map(|v| r * v).collect();
+        let d_out: Vec<f32> = dh.par_iter().map(|v| r * v).collect();
         let mut d_act = vec![0.0f32; t_rows * f];
         gemm_nn_ov(&d_out, &mlp.weights.down, dw(Proj::Down), &mut d_act, t_rows, d, f, false);
         if let Some(g) = grads.as_deref_mut() {
-            let act: Vec<f32> = saved.gate.iter().zip(&saved.up).map(|(&gv, &u)| gv / (1.0 + (-gv).exp()) * u).collect();
+            let act: Vec<f32> = saved.gate.par_iter().zip(saved.up.par_iter()).map(|(&gv, &u)| gv / (1.0 + (-gv).exp()) * u).collect();
             gemm_tn_acc(&d_out, &act, &mut g.down, t_rows, d, f);
         }
         drop(d_out);
@@ -779,7 +811,7 @@ impl TransformerBlock {
         rms_backward_add(&d_n2, &saved.h_mid, g2, dh, d, eps, grads.as_deref_mut().map(|g| &mut g.mlp_norm[..]));
 
         // ── attention backward: h1 = x + r * o_proj(attn(rms(x))) ──
-        let d_attn_out: Vec<f32> = dh.iter().map(|v| r * v).collect();
+        let d_attn_out: Vec<f32> = dh.par_iter().map(|v| r * v).collect();
         let mut d_ctx = vec![0.0f32; t_rows * qd];
         gemm_nn_ov(&d_attn_out, &w.wo, dw(Proj::Wo), &mut d_ctx, t_rows, d, qd, false);
         if let Some(g) = grads.as_deref_mut() {
@@ -814,28 +846,26 @@ impl TransformerBlock {
         }
         drop(d_ctx);
         // Undo RoPE (orthogonal → transpose) and the 1/sqrt(hd) query scale.
-        if self.attn.use_rope {
-            let half = hd / 2;
-            let mut tmp = vec![0.0f32; hd];
-            for s in segs {
-                for t in 0..s.len {
-                    let row = s.start + t;
-                    let (cos, sin) = (rope.cos_at(t + off), rope.sin_at(t + off));
-                    for hh in 0..nh {
-                        let sl = &mut dq[row * qd + hh * hd..row * qd + (hh + 1) * hd];
-                        backward_rope(sl, cos, sin, &mut tmp, half);
-                        sl.copy_from_slice(&tmp);
-                    }
-                    for hh in 0..nkv {
-                        let sl = &mut dk[row * kvd + hh * hd..row * kvd + (hh + 1) * hd];
-                        backward_rope(sl, cos, sin, &mut tmp, half);
-                        sl.copy_from_slice(&tmp);
-                    }
-                }
-            }
-        }
         let scale = query_scale(hd); // same constant as the forward
-        for v in dq.iter_mut() { *v *= scale; }
+        let pos = row_positions(segs, t_rows, off);
+        let use_rope = self.attn.use_rope;
+        let unrope = |x: &mut [f32], heads: usize, p: usize| {
+            let half = hd / 2;
+            let (cos, sin) = (rope.cos_at(p), rope.sin_at(p));
+            let mut tmp = vec![0.0f32; hd];
+            for hh in 0..heads {
+                let sl = &mut x[hh * hd..(hh + 1) * hd];
+                backward_rope(sl, cos, sin, &mut tmp, half);
+                sl.copy_from_slice(&tmp);
+            }
+        };
+        dq.par_chunks_mut(qd).zip(pos.par_iter()).for_each(|(x, &p)| {
+            if use_rope && p != usize::MAX { unrope(x, nh, p); }
+            for v in x.iter_mut() { *v *= scale; }
+        });
+        if use_rope {
+            dk.par_chunks_mut(kvd).zip(pos.par_iter()).for_each(|(x, &p)| if p != usize::MAX { unrope(x, nkv, p) });
+        }
         if let Some(g) = grads.as_deref_mut() {
             let mut n1 = vec![0.0f32; t_rows * d];
             n1.par_chunks_mut(d).zip(saved.x.par_chunks(d)).for_each(|(o, x)| scaled_rms(x, g1, o, eps));
@@ -856,19 +886,40 @@ impl TransformerBlock {
 /// `train::backward_scaled_rms_norm`); the gain's gradient is added to
 /// `d_gain` when given.
 fn rms_backward_add(d_n: &[f32], x: &[f32], g: &[f32], dx: &mut [f32], d: usize, eps: f32, d_gain: Option<&mut [f32]>) {
-    let dg: Vec<f32> = dx.par_chunks_mut(d).zip(d_n.par_chunks(d).zip(x.par_chunks(d))).map(|(dxr, (dnr, xr))| {
-        let mut tmp = vec![0.0f32; d];
-        let mut d_scale = vec![0.0f32; d];
-        backward_scaled_rms_norm(dnr, xr, g, &mut tmp, &mut d_scale, eps);
-        for (a, b) in dxr.iter_mut().zip(&tmp) { *a += b; }
-        d_scale
-    }).reduce(|| vec![0.0f32; d], |mut a, b| { for (x, y) in a.iter_mut().zip(&b) { *x += y; } a });
+    let dg: Vec<f32> = dx.par_chunks_mut(d).zip(d_n.par_chunks(d).zip(x.par_chunks(d)))
+        .fold(|| (vec![0.0f32; d], vec![0.0f32; d]), |(mut tmp, mut d_scale), (dxr, (dnr, xr))| {
+            backward_scaled_rms_norm(dnr, xr, g, &mut tmp, &mut d_scale, eps);
+            for (a, b) in dxr.iter_mut().zip(&tmp) { *a += b; }
+            (tmp, d_scale)
+        })
+        .map(|(_, d_scale)| d_scale)
+        .reduce(|| vec![0.0f32; d], |mut a, b| { for (x, y) in a.iter_mut().zip(&b) { *x += y; } a });
     if let Some(out) = d_gain { for (o, v) in out.iter_mut().zip(&dg) { *o += v; } }
 }
 
 /// `dw[n × k] += dyᵀ x` for `dy [m × n]`, `x [m × k]` (weight gradient of
-/// `y = x · wᵀ`).
-fn gemm_tn_acc(dy: &[f32], x: &[f32], dw: &mut [f32], m: usize, n: usize, k: usize) {
+/// `y = x · wᵀ`). Parallel over disjoint tiles of `dw`; each tile sums over
+/// all `m` rows itself, so no cross-thread reduction.
+pub fn gemm_tn_acc(dy: &[f32], x: &[f32], dw: &mut [f32], m: usize, n: usize, k: usize) {
+    assert!(dy.len() >= m * n && x.len() >= m * k && dw.len() >= n * k);
+    let wp = SendPtr(dw.as_mut_ptr());
+    par_tiles(n, k, |j0, nj, p0, np| {
+        let wp = wp;
+        unsafe {
+            matrixmultiply::sgemm(
+                nj, m, np, 1.0,
+                dy.as_ptr().add(j0), 1, n as isize,
+                x.as_ptr().add(p0), k as isize, 1,
+                1.0,
+                wp.0.add(j0 * k + p0), k as isize, 1,
+            );
+        }
+    });
+}
+
+/// Serial reference for [`gemm_tn_acc`] (one sgemm call).
+#[doc(hidden)]
+pub fn gemm_tn_acc_serial(dy: &[f32], x: &[f32], dw: &mut [f32], m: usize, n: usize, k: usize) {
     assert!(dy.len() >= m * n && x.len() >= m * k && dw.len() >= n * k);
     unsafe {
         matrixmultiply::sgemm(
@@ -934,7 +985,7 @@ impl ModelGrads {
         v
     }
     pub fn add(&mut self, o: &ModelGrads) {
-        for (a, b) in self.parts_mut().into_iter().zip(o.parts()) { for (x, y) in a.iter_mut().zip(b) { *x += y; } }
+        for (a, b) in self.parts_mut().into_iter().zip(o.parts()) { a.par_iter_mut().zip(b.par_iter()).for_each(|(x, y)| *x += y); }
     }
 }
 
@@ -1123,51 +1174,61 @@ fn attn_forward_mem(
     }
 }
 
+/// Query rows per attention job: each (segment, head, row block) runs two
+/// sgemms over the causal triangle up to its last row.
+const ATT_BLOCK: usize = 128;
+
 fn attn_forward(
     q: &[f32], k: &[f32], v: &[f32], ctx: &mut [f32], segs: &[Segment],
     nh: usize, nkv: usize, hd: usize,
 ) -> Vec<Vec<f32>> {
     let qd = nh * hd;
     let kvd = nkv * hd;
-    let jobs: Vec<(usize, usize)> = (0..segs.len()).flat_map(|si| (0..nh).map(move |h| (si, h))).collect();
-    let results: Vec<(Vec<f32>, Vec<f32>)> = jobs.par_iter().map(|&(si, h)| {
+    let mut probs: Vec<Vec<f32>> = (0..segs.len() * nh).map(|i| vec![0.0f32; segs[i / nh].len * segs[i / nh].len]).collect();
+    let pptr: Vec<SendPtr> = probs.iter_mut().map(|p| SendPtr(p.as_mut_ptr())).collect();
+    let cp = SendPtr(ctx.as_mut_ptr());
+    let jobs: Vec<(usize, usize, usize)> = (0..segs.len())
+        .flat_map(|si| (0..nh).flat_map(move |h| (0..segs[si].len.div_ceil(ATT_BLOCK)).map(move |b| (si, h, b * ATT_BLOCK))))
+        .collect();
+    jobs.par_iter().for_each(|&(si, h, r0)| {
         let s = segs[si];
         let kvh = h / (nh / nkv);
         let n = s.len;
-        let mut p = vec![0.0f32; n * n];
-        let mut out = vec![0.0f32; n * hd];
-        for t in 0..n {
-            let qr = &q[(s.start + t) * qd + h * hd..][..hd];
-            let row = &mut p[t * n..t * n + n];
-            let mut mx = f32::NEG_INFINITY;
-            for u in 0..=t {
-                let kr = &k[(s.start + u) * kvd + kvh * hd..][..hd];
-                let mut dot = 0.0f32;
-                for i in 0..hd { dot += qr[i] * kr[i]; }
-                row[u] = dot;
-                if dot > mx { mx = dot; }
+        let r1 = (r0 + ATT_BLOCK).min(n);
+        let nr = r1 - r0;
+        let (pp, cp) = (pptr[si * nh + h], cp);
+        // Rows r0..r1 of this (segment, head)'s probs, columns 0..r1, are
+        // this job's alone (as are the matching ctx rows).
+        unsafe {
+            let p = pp.0.add(r0 * n);
+            // S = Q[r0..r1] · K[0..r1]ᵀ
+            matrixmultiply::sgemm(
+                nr, hd, r1, 1.0,
+                q.as_ptr().add((s.start + r0) * qd + h * hd), qd as isize, 1,
+                k.as_ptr().add(s.start * kvd + kvh * hd), 1, kvd as isize,
+                0.0,
+                p, n as isize, 1,
+            );
+            for i in 0..nr {
+                let t = r0 + i;
+                let row = std::slice::from_raw_parts_mut(p.add(i * n), r1);
+                let mx = row[..=t].iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                let mut sum = 0.0f32;
+                for x in row[..=t].iter_mut() { *x = (*x - mx).exp(); sum += *x; }
+                let inv = 1.0 / sum;
+                for x in row[..=t].iter_mut() { *x *= inv; }
+                for x in row[t + 1..].iter_mut() { *x = 0.0; }
             }
-            let mut sum = 0.0f32;
-            for u in 0..=t { row[u] = (row[u] - mx).exp(); sum += row[u]; }
-            let inv = 1.0 / sum;
-            for u in 0..=t { row[u] *= inv; }
-            let o = &mut out[t * hd..(t + 1) * hd];
-            for u in 0..=t {
-                let vr = &v[(s.start + u) * kvd + kvh * hd..][..hd];
-                let pw = row[u];
-                for i in 0..hd { o[i] += pw * vr[i]; }
-            }
+            // O[r0..r1] = P[r0..r1, 0..r1] · V[0..r1]
+            matrixmultiply::sgemm(
+                nr, r1, hd, 1.0,
+                p, n as isize, 1,
+                v.as_ptr().add(s.start * kvd + kvh * hd), kvd as isize, 1,
+                0.0,
+                cp.0.add((s.start + r0) * qd + h * hd), qd as isize, 1,
+            );
         }
-        (p, out)
-    }).collect();
-    let mut probs = Vec::with_capacity(jobs.len());
-    for (&(si, h), (p, out)) in jobs.iter().zip(results) {
-        let s = segs[si];
-        for t in 0..s.len {
-            ctx[(s.start + t) * qd + h * hd..][..hd].copy_from_slice(&out[t * hd..(t + 1) * hd]);
-        }
-        probs.push(p);
-    }
+    });
     probs
 }
 
@@ -1313,6 +1374,7 @@ fn attn_backward_prefix(
 }
 
 /// Backward of [`attn_forward`] w.r.t. the (scaled, RoPE'd) q, k and v.
+/// Overwrites the rows of `dq`, `dk`, `dv` covered by `segs`.
 #[allow(clippy::too_many_arguments)]
 fn attn_backward(
     q: &[f32], k: &[f32], v: &[f32], probs: &[Vec<f32>], d_ctx: &[f32],
@@ -1322,59 +1384,81 @@ fn attn_backward(
     let qd = nh * hd;
     let kvd = nkv * hd;
     let rep = nh / nkv;
+    let (qp, kp, vp) = (SendPtr(dq.as_mut_ptr()), SendPtr(dk.as_mut_ptr()), SendPtr(dv.as_mut_ptr()));
     // Parallel over (segment, kv-head): each job owns its dk/dv slice and
-    // the dq slices of its `rep` query heads — no write conflicts.
+    // the dq slices of its `rep` query heads — no write conflicts. Within a
+    // job, query-row blocks only touch the causal triangle.
     let jobs: Vec<(usize, usize)> = (0..segs.len()).flat_map(|si| (0..nkv).map(move |g| (si, g))).collect();
-    let results: Vec<(Vec<f32>, Vec<f32>, Vec<f32>)> = jobs.par_iter().map(|&(si, g)| {
+    jobs.par_iter().for_each(|&(si, g)| {
         let s = segs[si];
         let n = s.len;
-        let mut dq_l = vec![0.0f32; n * rep * hd];
-        let mut dk_l = vec![0.0f32; n * hd];
-        let mut dv_l = vec![0.0f32; n * hd];
-        let mut ds = vec![0.0f32; n];
-        for hr in 0..rep {
-            let h = g * rep + hr;
-            let p = &probs[si * nh + h];
+        let (qp, kp, vp) = (qp, kp, vp);
+        let mut dp = vec![0.0f32; ATT_BLOCK.min(n) * n];
+        unsafe {
+            let dkb = kp.0.add(s.start * kvd + g * hd);
+            let dvb = vp.0.add(s.start * kvd + g * hd);
             for t in 0..n {
-                let dor = &d_ctx[(s.start + t) * qd + h * hd..][..hd];
-                let prow = &p[t * n..t * n + n];
-                // dP[t,u] = dO[t]·v[u];  dv[u] += P[t,u] dO[t]
-                let mut dot_pdp = 0.0f32;
-                for u in 0..=t {
-                    let vr = &v[(s.start + u) * kvd + g * hd..][..hd];
-                    let mut dp = 0.0f32;
-                    for i in 0..hd { dp += dor[i] * vr[i]; }
-                    ds[u] = dp;
-                    dot_pdp += prow[u] * dp;
-                    let dvr = &mut dv_l[u * hd..(u + 1) * hd];
-                    for i in 0..hd { dvr[i] += prow[u] * dor[i]; }
-                }
-                // dS = P ⊙ (dP − Σ P dP);  dq[t] = Σ dS k[u];  dk[u] += dS q[t]
-                let qr = &q[(s.start + t) * qd + h * hd..][..hd];
-                let dqr = &mut dq_l[(t * rep + hr) * hd..(t * rep + hr + 1) * hd];
-                for u in 0..=t {
-                    let dsu = prow[u] * (ds[u] - dot_pdp);
-                    let kr = &k[(s.start + u) * kvd + g * hd..][..hd];
-                    for i in 0..hd { dqr[i] += dsu * kr[i]; }
-                    let dkr = &mut dk_l[u * hd..(u + 1) * hd];
-                    for i in 0..hd { dkr[i] += dsu * qr[i]; }
-                }
+                std::ptr::write_bytes(dkb.add(t * kvd), 0, hd);
+                std::ptr::write_bytes(dvb.add(t * kvd), 0, hd);
             }
-        }
-        (dq_l, dk_l, dv_l)
-    }).collect();
-    for (&(si, g), (dq_l, dk_l, dv_l)) in jobs.iter().zip(results) {
-        let s = segs[si];
-        for t in 0..s.len {
-            let row = s.start + t;
+            let kb = k.as_ptr().add(s.start * kvd + g * hd);
+            let vb = v.as_ptr().add(s.start * kvd + g * hd);
             for hr in 0..rep {
                 let h = g * rep + hr;
-                dq[row * qd + h * hd..][..hd].copy_from_slice(&dq_l[(t * rep + hr) * hd..][..hd]);
+                let p = probs[si * nh + h].as_ptr();
+                let mut r0 = 0;
+                while r0 < n {
+                    let r1 = (r0 + ATT_BLOCK).min(n);
+                    let nr = r1 - r0;
+                    let dob = d_ctx.as_ptr().add((s.start + r0) * qd + h * hd);
+                    let qb = q.as_ptr().add((s.start + r0) * qd + h * hd);
+                    let pb = p.add(r0 * n);
+                    // dP = dO · Vᵀ   [nr × r1], row stride r1
+                    matrixmultiply::sgemm(
+                        nr, hd, r1, 1.0,
+                        dob, qd as isize, 1,
+                        vb, 1, kvd as isize,
+                        0.0,
+                        dp.as_mut_ptr(), r1 as isize, 1,
+                    );
+                    // dV[0..r1] += Pᵀ · dO
+                    matrixmultiply::sgemm(
+                        r1, nr, hd, 1.0,
+                        pb, 1, n as isize,
+                        dob, qd as isize, 1,
+                        1.0,
+                        dvb, kvd as isize, 1,
+                    );
+                    // dS = P ⊙ (dP − Σ P dP), zero above the diagonal.
+                    for i in 0..nr {
+                        let t = r0 + i;
+                        let prow = std::slice::from_raw_parts(pb.add(i * n), r1);
+                        let drow = &mut dp[i * r1..(i + 1) * r1];
+                        let dot: f32 = prow[..=t].iter().zip(&drow[..=t]).map(|(a, b)| a * b).sum();
+                        for (d, &pv) in drow[..=t].iter_mut().zip(&prow[..=t]) { *d = pv * (*d - dot); }
+                        for d in drow[t + 1..].iter_mut() { *d = 0.0; }
+                    }
+                    // dQ[r0..r1] = dS · K[0..r1]
+                    matrixmultiply::sgemm(
+                        nr, r1, hd, 1.0,
+                        dp.as_ptr(), r1 as isize, 1,
+                        kb, kvd as isize, 1,
+                        0.0,
+                        qp.0.add((s.start + r0) * qd + h * hd), qd as isize, 1,
+                    );
+                    // dK[0..r1] += dSᵀ · Q[r0..r1]
+                    matrixmultiply::sgemm(
+                        r1, nr, hd, 1.0,
+                        dp.as_ptr(), 1, r1 as isize,
+                        qb, qd as isize, 1,
+                        1.0,
+                        dkb, kvd as isize, 1,
+                    );
+                    r0 = r1;
+                }
             }
-            dk[row * kvd + g * hd..][..hd].copy_from_slice(&dk_l[t * hd..(t + 1) * hd]);
-            dv[row * kvd + g * hd..][..hd].copy_from_slice(&dv_l[t * hd..(t + 1) * hd]);
         }
-    }
+    });
 }
 
 // ─── Model-level helpers ────────────────────────────────────
@@ -1538,41 +1622,117 @@ impl GptModel {
     /// [`Self::lm_grads`] of the model with `ov` added to its weights. Block
     /// gradients are wrt `W + ΔW`, which equal those wrt each entry's ΔW.
     pub fn lm_grads_overlaid(&self, tokens: &[u32], segs: &[Segment], rows: &[usize], targets: &[u32], ov: Option<&WeightOverlay>) -> (f32, ModelGrads) {
+        self.lm_grads_hooked(tokens, segs, rows, targets, ov, None, HEAD_CHUNK)
+    }
+
+    /// [`Self::lm_grads_overlaid`] with an optional [`ResidualHook`] adding
+    /// to the residual stream (its gradients are handed back to it), and
+    /// the LM head + cross-entropy run `head_chunk` rows at a time (never
+    /// more than `head_chunk × vocab` logits live).
+    #[allow(clippy::too_many_arguments)]
+    pub fn lm_grads_hooked(&self, tokens: &[u32], segs: &[Segment], rows: &[usize], targets: &[u32],
+                           ov: Option<&WeightOverlay>, mut hook: Option<&mut dyn ResidualHook>, head_chunk: usize) -> (f32, ModelGrads) {
         assert!(self.config.logit_cap == 0.0, "softcap backward not implemented");
         assert_eq!(rows.len(), targets.len());
         let d = self.config.model_dim.get();
         let vocab = self.config.vocab_size.get();
+        let nl = self.blocks.len();
+        let site = |li: usize| if li == nl { HookSite::BeforeFinalNorm } else { HookSite::BeforeBlock(li) };
         let mut h = self.embed_seq(tokens);
-        let saved: Vec<BlockSaved> = self.blocks.iter().map(|b| {
+        let mut injected = vec![false; nl + 1];
+        let mut saved: Vec<BlockSaved> = Vec::with_capacity(nl);
+        for li in 0..=nl {
+            if let Some(add) = hook.as_deref_mut().and_then(|hk| hk.inject(site(li), &h)) {
+                assert_eq!(add.len(), h.len(), "hook addition shape");
+                h.par_iter_mut().zip(add.par_iter()).for_each(|(x, a)| *x += a);
+                injected[li] = true;
+            }
+            if li == nl { break; }
             let mut sv = BlockSaved::default();
-            b.forward_seq_overlaid(&mut h, segs, &self.rope, &self.lambdas, ov, Some(&mut sv));
-            sv
-        }).collect();
-        let (logits, normed) = self.logits_rows(&h, rows);
-        let (loss, d_logits) = cross_entropy_rows(&logits, targets, vocab);
-        let mut head = vec![0.0f32; vocab * d];
-        gemm_tn_acc(&d_logits, &normed, &mut head, rows.len(), vocab, d);
-        let mut d_normed = vec![0.0f32; rows.len() * d];
-        gemm_nn_w(&d_logits, &self.lm_head, &mut d_normed, rows.len(), vocab, d, false);
-        let g = self.final_norm.scale.as_slice();
-        let eps = self.config.norm_eps;
-        let mut dh = vec![0.0f32; h.len()];
-        let mut final_norm = vec![0.0f32; d];
-        let mut tmp = vec![0.0f32; d];
-        for (i, &r) in rows.iter().enumerate() {
-            backward_scaled_rms_norm(&d_normed[i * d..(i + 1) * d], &h[r * d..(r + 1) * d], g, &mut tmp, &mut final_norm, eps);
-            for (a, b) in dh[r * d..(r + 1) * d].iter_mut().zip(&tmp) { *a += b; }
+            self.blocks[li].forward_seq_overlaid(&mut h, segs, &self.rope, &self.lambdas, ov, Some(&mut sv));
+            saved.push(sv);
         }
+        let mut head = vec![0.0f32; vocab * d];
+        let mut final_norm = vec![0.0f32; d];
+        let mut dh = vec![0.0f32; h.len()];
+        let loss = self.head_loss(&h, rows, targets, head_chunk,
+            Some(HeadBack { d_head: &mut head, d_norm: &mut final_norm, dh: &mut dh }));
+        drop(h);
         let mut blocks: Vec<BlockGrads> = self.blocks.iter().map(BlockGrads::zeros).collect();
-        for li in (0..self.blocks.len()).rev() {
-            self.blocks[li].backward_seq_weights_overlaid(&mut dh, &saved[li], segs, &self.rope, &self.lambdas, ov, &mut blocks[li]);
+        for li in (0..=nl).rev() {
+            if li < nl {
+                self.blocks[li].backward_seq_weights_overlaid(&mut dh, &saved[li], segs, &self.rope, &self.lambdas, ov, &mut blocks[li]);
+            }
+            if injected[li] {
+                hook.as_deref_mut().expect("injected without a hook").grad(site(li), &dh);
+            }
         }
         let tied = self.config.tie_embeddings;
-        let mut embed = if tied { head.clone() } else { vec![0.0f32; vocab * d] };
+        let (mut embed, lm_head) = if tied { (head, None) } else { (vec![0.0f32; vocab * d], Some(head)) };
         for (t, &id) in tokens.iter().enumerate() {
             for (a, b) in embed[id as usize * d..(id as usize + 1) * d].iter_mut().zip(&dh[t * d..(t + 1) * d]) { *a += b; }
         }
-        (loss, ModelGrads { embed, lm_head: if tied { None } else { Some(head) }, final_norm, blocks })
+        (loss, ModelGrads { embed, lm_head, final_norm, blocks })
+    }
+
+    /// Mean cross-entropy of `targets` at `rows` (forward only, no saved
+    /// activations; head chunked as in [`Self::lm_grads_hooked`]). The hook,
+    /// if any, is asked for its additions; its `grad` is never called.
+    pub fn lm_loss(&self, tokens: &[u32], segs: &[Segment], rows: &[usize], targets: &[u32],
+                   mut hook: Option<&mut dyn ResidualHook>, head_chunk: usize) -> f32 {
+        let nl = self.blocks.len();
+        let mut h = self.embed_seq(tokens);
+        for li in 0..=nl {
+            let site = if li == nl { HookSite::BeforeFinalNorm } else { HookSite::BeforeBlock(li) };
+            if let Some(add) = hook.as_deref_mut().and_then(|hk| hk.inject(site, &h)) {
+                assert_eq!(add.len(), h.len(), "hook addition shape");
+                h.par_iter_mut().zip(add.par_iter()).for_each(|(x, a)| *x += a);
+            }
+            if li < nl { self.blocks[li].forward_seq(&mut h, segs, &self.rope, &self.lambdas, None); }
+        }
+        self.head_loss(&h, rows, targets, head_chunk, None)
+    }
+
+    /// Final norm + LM head + mean cross-entropy over `rows` of `h`
+    /// (`[T × D]`) against `targets`, `chunk` rows at a time: only
+    /// `chunk × vocab` logits are ever live. With `back`, accumulates the
+    /// head's weight gradient, the final norm gain's gradient and the
+    /// hidden-state gradient (at `rows` of `back.dh`). Equals
+    /// [`Self::logits_rows`] + [`cross_entropy_rows`] + their backward.
+    pub fn head_loss(&self, h: &[f32], rows: &[usize], targets: &[u32], chunk: usize, mut back: Option<HeadBack<'_>>) -> f32 {
+        assert!(self.config.logit_cap == 0.0, "softcap not supported in head_loss");
+        assert_eq!(rows.len(), targets.len());
+        let d = self.config.model_dim.get();
+        let vocab = self.config.vocab_size.get();
+        let n = rows.len();
+        if n == 0 { return 0.0; }
+        let chunk = chunk.max(1).min(n);
+        let fnorm = &self.final_norm;
+        let g = self.final_norm.scale.as_slice();
+        let eps = self.config.norm_eps;
+        let mut logits = vec![0.0f32; chunk * vocab];
+        let mut normed = vec![0.0f32; chunk * d];
+        let mut d_normed = vec![0.0f32; chunk * d];
+        let mut loss = 0.0f64;
+        for c0 in (0..n).step_by(chunk) {
+            let c = chunk.min(n - c0);
+            let rs = &rows[c0..c0 + c];
+            normed[..c * d].par_chunks_mut(d).zip(rs.par_iter())
+                .for_each(|(o, &r)| fnorm.forward(&h[r * d..(r + 1) * d], o));
+            let lg = &mut logits[..c * vocab];
+            gemm_nt_w(&normed[..c * d], &self.lm_head, lg, c, d, vocab);
+            loss += cross_entropy_rows_into(lg, &targets[c0..c0 + c], vocab, 1.0 / n as f32);
+            if let Some(b) = back.as_mut() {
+                gemm_tn_acc(lg, &normed[..c * d], b.d_head, c, vocab, d);
+                gemm_nn_w(lg, &self.lm_head, &mut d_normed[..c * d], c, vocab, d, false);
+                let mut tmp = vec![0.0f32; d];
+                for (i, &r) in rs.iter().enumerate() {
+                    backward_scaled_rms_norm(&d_normed[i * d..(i + 1) * d], &h[r * d..(r + 1) * d], g, &mut tmp, b.d_norm, eps);
+                    for (a, x) in b.dh[r * d..(r + 1) * d].iter_mut().zip(&tmp) { *a += x; }
+                }
+            }
+        }
+        (loss / n as f64) as f32
     }
 
     /// Every trainable weight buffer, mutably, in [`ModelGrads::parts`]
@@ -1598,6 +1758,60 @@ impl GptModel {
     pub fn retie(&mut self) {
         if self.config.tie_embeddings { self.lm_head = self.embed.clone(); }
     }
+}
+
+/// Rows per LM-head chunk in [`GptModel::lm_grads`]: bounds the live
+/// logits to `HEAD_CHUNK × vocab` floats (100 MB at a 50k vocab).
+pub const HEAD_CHUNK: usize = 512;
+
+/// Gradient sinks of [`GptModel::head_loss`] (all accumulated into).
+pub struct HeadBack<'a> {
+    /// `[vocab × D]` LM-head weight gradient.
+    pub d_head: &'a mut [f32],
+    /// `[D]` final-norm gain gradient.
+    pub d_norm: &'a mut [f32],
+    /// `[T × D]` hidden-state gradient.
+    pub dh: &'a mut [f32],
+}
+
+/// A point in the residual stream where a [`ResidualHook`] may add to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookSite {
+    /// Input of block `i` (`BeforeBlock(0)` = right after the embedding).
+    BeforeBlock(usize),
+    /// Input of the final norm (after the last block).
+    BeforeFinalNorm,
+}
+
+/// An extra `[T × D]` residual addition at chosen [`HookSite`]s of
+/// [`GptModel::lm_grads_hooked`] / [`GptModel::lm_loss`]. The loss gradient
+/// w.r.t. each addition (= w.r.t. the residual stream at that site) is
+/// handed back, so whatever produced the addition can be trained.
+pub trait ResidualHook {
+    /// The addition at `site` given the stream `h` there (`[T × D]`), or
+    /// `None` to leave it alone. Called once per site, in forward order.
+    fn inject(&mut self, site: HookSite, h: &[f32]) -> Option<Vec<f32>>;
+    /// `dL/d(addition)` at `site` (`[T × D]`), in backward order, only for
+    /// sites that injected.
+    fn grad(&mut self, site: HookSite, dh: &[f32]);
+}
+
+/// [`cross_entropy_rows`] in place: replaces `logits` by
+/// `scale · (softmax − one-hot)` per row (*not* divided by the row count)
+/// and returns the **summed** row losses. Pass `scale = 1/N_total` for the
+/// mean-loss gradient when rows arrive in chunks. Parallel over rows.
+pub fn cross_entropy_rows_into(logits: &mut [f32], targets: &[u32], vocab: usize, scale: f32) -> f64 {
+    assert_eq!(logits.len(), targets.len() * vocab);
+    logits.par_chunks_mut(vocab).zip(targets.par_iter()).map(|(row, &tg)| {
+        let mx = row.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        let x_t = row[tg as usize];
+        let mut sum = 0.0f64;
+        for v in row.iter_mut() { *v = (*v - mx).exp(); sum += *v as f64; }
+        let inv = (scale as f64 / sum) as f32;
+        for v in row.iter_mut() { *v *= inv; }
+        row[tg as usize] -= scale;
+        mx as f64 + sum.ln() - x_t as f64
+    }).sum()
 }
 
 /// Mean cross-entropy over rows and its gradient w.r.t. the logits.
@@ -2310,5 +2524,226 @@ mod prefix_bias_tests {
         b.forward_seq_prefix(&mut open, &segs, &m.rope, &m.lambdas, MemPrefix { keys: &mk, values: &mv, n: 4, bias: 0.0 }, None);
         assert!(plain.iter().zip(&open).any(|(a, c)| (a - c).abs() > 1e-3), "an open memory must change something");
         let _ = d;
+    }
+}
+
+#[cfg(test)]
+mod head_hook_tests {
+    use super::*;
+
+    fn hidden(model: &GptModel, toks: &[u32]) -> Vec<f32> {
+        let mut h = model.embed_seq(toks);
+        model.forward_blocks_seq(&mut h, &single_segment(toks.len()), 0..model.blocks.len());
+        h
+    }
+
+    /// Parallel tiled `gemm_tn_acc` equals the one-call serial sgemm,
+    /// accumulating into a nonzero `dw`, on ragged shapes.
+    #[test]
+    fn gemm_tn_acc_parallel_matches_serial() {
+        for &(m, n, k) in &[(37, 203, 150), (300, 1000, 70), (5, 3, 2)] {
+            let dy: Vec<f32> = (0..m * n).map(|i| ((i * 7 % 13) as f32 - 6.0) * 0.1).collect();
+            let x: Vec<f32> = (0..m * k).map(|i| ((i * 5 % 11) as f32 - 5.0) * 0.1).collect();
+            let init: Vec<f32> = (0..n * k).map(|i| ((i * 3 % 7) as f32 - 3.0) * 0.5).collect();
+            let (mut a, mut b) = (init.clone(), init.clone());
+            gemm_tn_acc(&dy, &x, &mut a, m, n, k);
+            gemm_tn_acc_serial(&dy, &x, &mut b, m, n, k);
+            for (u, v) in a.iter().zip(&b) { assert!((u - v).abs() < 1e-4 * (1.0 + v.abs()), "{u} vs {v} at {m}x{n}x{k}"); }
+            assert!(a.iter().zip(&init).any(|(u, v)| u != v));
+        }
+    }
+
+    /// The tiled nt / nn GEMMs match naive sums on shapes that split rows.
+    #[test]
+    fn tiled_gemms_match_naive() {
+        let (m, k, n) = (300, 37, 150);
+        let x: Vec<f32> = (0..m * k).map(|i| ((i * 7 % 13) as f32 - 6.0) * 0.1).collect();
+        let w: Vec<f32> = (0..n * k).map(|i| ((i * 5 % 11) as f32 - 5.0) * 0.1).collect();
+        let mut y = vec![0.0f32; m * n];
+        gemm_nt(&x, WeightView::F32(&w), &mut y, m, k, n);
+        for i in (0..m).step_by(7) { for j in 0..n {
+            let r: f32 = (0..k).map(|p| x[i * k + p] * w[j * k + p]).sum();
+            assert!((r - y[i * n + j]).abs() < 1e-4 * (1.0 + r.abs()));
+        }}
+        let mut dx = vec![1.0f32; m * k];
+        gemm_nn(&y, WeightView::F32(&w), &mut dx, m, n, k, true);
+        for i in (0..m).step_by(7) { for p in 0..k {
+            let r: f32 = 1.0 + (0..n).map(|j| y[i * n + j] * w[j * k + p]).sum::<f32>();
+            assert!((r - dx[i * k + p]).abs() < 1e-3 * (1.0 + r.abs()));
+        }}
+    }
+
+    /// The chunked head (ragged chunks of 3 over 7 rows) equals the
+    /// unchunked logits → `cross_entropy_rows` → backward composition, and
+    /// its gradients match central differences.
+    #[test]
+    fn chunked_head_matches_unchunked_and_fd() {
+        let mut model = tiny_llama_model(5);
+        let (d, vocab) = (model.config.model_dim.get(), model.config.vocab_size.get());
+        let toks: Vec<u32> = vec![3, 17, 42, 8, 9, 1, 30, 22, 5];
+        let h = hidden(&model, &toks);
+        let rows: Vec<usize> = vec![0, 2, 3, 4, 5, 7, 8];
+        let targets: Vec<u32> = vec![4, 41, 8, 0, 49, 30, 2];
+        // Reference: whole-batch logits.
+        let (logits, normed) = model.logits_rows(&h, &rows);
+        let (ref_loss, d_logits) = cross_entropy_rows(&logits, &targets, vocab);
+        let mut ref_head = vec![0.0f32; vocab * d];
+        gemm_tn_acc_serial(&d_logits, &normed, &mut ref_head, rows.len(), vocab, d);
+        let mut ref_dh = vec![0.0f32; h.len()];
+        model.backward_logits_rows(&h, &rows, &d_logits, &mut ref_dh);
+        // Chunked.
+        let (mut head, mut dn, mut dh) = (vec![0.0f32; vocab * d], vec![0.0f32; d], vec![0.0f32; h.len()]);
+        let loss = model.head_loss(&h, &rows, &targets, 3, Some(HeadBack { d_head: &mut head, d_norm: &mut dn, dh: &mut dh }));
+        assert!((loss - ref_loss).abs() < 1e-5, "loss {loss} vs {ref_loss}");
+        let close = |a: &[f32], b: &[f32], what: &str| for (i, (u, v)) in a.iter().zip(b).enumerate() {
+            assert!((u - v).abs() < 1e-5 + 1e-4 * v.abs(), "{what}[{i}]: {u} vs {v}");
+        };
+        close(&head, &ref_head, "d_head");
+        close(&dh, &ref_dh, "dh");
+        // Forward-only path gives the same loss.
+        assert!((model.head_loss(&h, &rows, &targets, 2, None) - ref_loss).abs() < 1e-5);
+        // Finite differences on h, the head weight and the final-norm gain.
+        let eps = 1e-2f32;
+        let check = |fd: f32, an: f32, what: String| assert!((fd - an).abs() < 2e-2 * (fd.abs() + an.abs()) + 2e-4, "{what}: fd {fd} vs analytic {an}");
+        for &i in &[0usize, d + 3, 3 * d + 7, 8 * d + d - 1] {
+            let mut hp = h.clone(); hp[i] += eps;
+            let mut hm = h.clone(); hm[i] -= eps;
+            let fd = (model.head_loss(&hp, &rows, &targets, 3, None) - model.head_loss(&hm, &rows, &targets, 3, None)) / (2.0 * eps);
+            check(fd, dh[i], format!("dh[{i}]"));
+        }
+        for &i in &[0usize, 41 * d + 2, 8 * d + 5, vocab * d - 1] {
+            let o = model.lm_head.as_slice()[i];
+            model.lm_head.as_mut_slice()[i] = o + eps;
+            let lp = model.head_loss(&h, &rows, &targets, 3, None);
+            model.lm_head.as_mut_slice()[i] = o - eps;
+            let lm = model.head_loss(&h, &rows, &targets, 3, None);
+            model.lm_head.as_mut_slice()[i] = o;
+            check((lp - lm) / (2.0 * eps), head[i], format!("d_head[{i}]"));
+        }
+        for &j in &[0usize, d / 2, d - 1] {
+            let o = model.final_norm.scale.as_slice()[j];
+            model.final_norm.scale.as_mut_slice()[j] = o + eps;
+            let lp = model.head_loss(&h, &rows, &targets, 3, None);
+            model.final_norm.scale.as_mut_slice()[j] = o - eps;
+            let lm = model.head_loss(&h, &rows, &targets, 3, None);
+            model.final_norm.scale.as_mut_slice()[j] = o;
+            check((lp - lm) / (2.0 * eps), dn[j], format!("d_norm[{j}]"));
+        }
+    }
+
+    struct Fixed { add: Vec<(HookSite, Vec<f32>)>, grads: Vec<(HookSite, Vec<f32>)> }
+    impl ResidualHook for Fixed {
+        fn inject(&mut self, site: HookSite, _h: &[f32]) -> Option<Vec<f32>> {
+            self.add.iter().find(|(s, _)| *s == site).map(|(_, a)| a.clone())
+        }
+        fn grad(&mut self, site: HookSite, dh: &[f32]) { self.grads.push((site, dh.to_vec())); }
+    }
+
+    fn setup() -> (GptModel, Vec<u32>, [Segment; 2], Vec<usize>, Vec<u32>) {
+        (tiny_llama_model(11), vec![3, 17, 42, 8, 9, 1, 30, 22, 5],
+         [Segment { start: 0, len: 5 }, Segment { start: 5, len: 4 }],
+         vec![0, 1, 2, 3, 5, 6, 7], vec![17, 42, 8, 9, 1, 30, 22])
+    }
+
+    /// A zero addition at hook sites leaves loss and gradients exactly as
+    /// without a hook, and hands back a gradient for each site, in backward
+    /// order.
+    #[test]
+    fn zero_hint_changes_nothing() {
+        let (model, toks, segs, rows, targets) = setup();
+        let d = model.config.model_dim.get();
+        let (l0, g0) = model.lm_grads(&toks, &segs, &rows, &targets);
+        let sites = [HookSite::BeforeBlock(0), HookSite::BeforeBlock(2), HookSite::BeforeFinalNorm];
+        let mut hk = Fixed { add: sites.iter().map(|&s| (s, vec![0.0; toks.len() * d])).collect(), grads: vec![] };
+        let (l1, g1) = model.lm_grads_hooked(&toks, &segs, &rows, &targets, None, Some(&mut hk), HEAD_CHUNK);
+        assert_eq!(l0, l1);
+        for (a, b) in g0.parts().iter().zip(g1.parts()) { assert_eq!(*a, b); }
+        let got: Vec<HookSite> = hk.grads.iter().map(|(s, _)| *s).collect();
+        assert_eq!(got, vec![HookSite::BeforeFinalNorm, HookSite::BeforeBlock(2), HookSite::BeforeBlock(0)]);
+        assert!((model.lm_loss(&toks, &segs, &rows, &targets, Some(&mut hk), 4) - l0).abs() < 1e-6);
+    }
+
+    /// The gradient handed back at a site matches finite differences of
+    /// the loss w.r.t. that site's addition.
+    #[test]
+    fn hook_grad_matches_fd() {
+        let (model, toks, segs, rows, targets) = setup();
+        let d = model.config.model_dim.get();
+        for site in [HookSite::BeforeBlock(0), HookSite::BeforeBlock(1), HookSite::BeforeFinalNorm] {
+            let base: Vec<f32> = (0..toks.len() * d).map(|i| ((i * 7 % 13) as f32 - 6.0) * 0.05).collect();
+            let mut hk = Fixed { add: vec![(site, base.clone())], grads: vec![] };
+            model.lm_grads_hooked(&toks, &segs, &rows, &targets, None, Some(&mut hk), 3);
+            let g = hk.grads[0].1.clone();
+            let eps = 1e-2f32;
+            for &i in &[1usize, 2 * d + 5, 6 * d + 9] {
+                let mut p = base.clone(); p[i] += eps;
+                let mut m = base.clone(); m[i] -= eps;
+                let lp = model.lm_loss(&toks, &segs, &rows, &targets, Some(&mut Fixed { add: vec![(site, p)], grads: vec![] }), 3);
+                let lm = model.lm_loss(&toks, &segs, &rows, &targets, Some(&mut Fixed { add: vec![(site, m)], grads: vec![] }), 3);
+                let fd = (lp - lm) / (2.0 * eps);
+                assert!((fd - g[i]).abs() < 2e-2 * (fd.abs() + g[i].abs()) + 2e-4, "{site:?}[{i}]: fd {fd} vs {}", g[i]);
+            }
+        }
+    }
+
+    /// The scalar per-row attention the GEMM version replaced.
+    fn naive_attn(q: &[f32], k: &[f32], v: &[f32], s: Segment, nh: usize, nkv: usize, hd: usize) -> (Vec<Vec<f32>>, Vec<f32>) {
+        let (qd, kvd, n) = (nh * hd, nkv * hd, s.len);
+        let mut ctx = vec![0.0f32; (s.start + n) * qd];
+        let mut probs = Vec::new();
+        for h in 0..nh {
+            let g = h / (nh / nkv);
+            let mut p = vec![0.0f32; n * n];
+            for t in 0..n {
+                let qr = &q[(s.start + t) * qd + h * hd..][..hd];
+                let row = &mut p[t * n..t * n + n];
+                for u in 0..=t { row[u] = (0..hd).map(|i| qr[i] * k[(s.start + u) * kvd + g * hd + i]).sum(); }
+                let mx = row[..=t].iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                let sum: f32 = row[..=t].iter_mut().map(|x| { *x = (*x - mx).exp(); *x }).sum();
+                for x in row[..=t].iter_mut() { *x /= sum; }
+                for u in 0..=t { for i in 0..hd { ctx[(s.start + t) * qd + h * hd + i] += row[u] * v[(s.start + u) * kvd + g * hd + i]; } }
+            }
+            probs.push(p);
+        }
+        (probs, ctx)
+    }
+
+    /// GEMM attention over a segment spanning several row blocks matches
+    /// the scalar reference; its backward matches FD of a random readout.
+    #[test]
+    fn blocked_attention_matches_reference() {
+        let (nh, nkv, hd) = (4, 2, 8);
+        let (qd, kvd) = (nh * hd, nkv * hd);
+        let s = Segment { start: 3, len: 2 * ATT_BLOCK + 19 };
+        let segs = [Segment { start: 0, len: 3 }, s];
+        let rows = s.start + s.len;
+        let r = |n: usize, seed: usize| -> Vec<f32> { (0..n).map(|i| (((i * 2654435761usize + seed) >> 7) % 1000) as f32 / 500.0 - 1.0).collect() };
+        let (q, k, v) = (r(rows * qd, 1), r(rows * kvd, 2), r(rows * kvd, 3));
+        let mut ctx = vec![0.0f32; rows * qd];
+        let probs = attn_forward(&q, &k, &v, &mut ctx, &segs, nh, nkv, hd);
+        let (rp, rc) = naive_attn(&q, &k, &v, s, nh, nkv, hd);
+        for h in 0..nh { for (a, b) in probs[nh + h].iter().zip(&rp[h]) { assert!((a - b).abs() < 1e-5); } }
+        for i in s.start * qd..rows * qd { assert!((ctx[i] - rc[i]).abs() < 1e-4, "ctx[{i}] {} vs {}", ctx[i], rc[i]); }
+        // Backward vs FD of L = Σ ctx ⊙ w.
+        let wsum = r(rows * qd, 9);
+        let loss = |q: &[f32], k: &[f32], v: &[f32]| -> f64 {
+            let mut c = vec![0.0f32; rows * qd];
+            attn_forward(q, k, v, &mut c, &segs, nh, nkv, hd);
+            c.iter().zip(&wsum).map(|(a, b)| (*a as f64) * (*b as f64)).sum()
+        };
+        let (mut dq, mut dk, mut dv) = (vec![9.0f32; rows * qd], vec![9.0f32; rows * kvd], vec![9.0f32; rows * kvd]);
+        attn_backward(&q, &k, &v, &probs, &wsum, &mut dq, &mut dk, &mut dv, &segs, nh, nkv, hd);
+        let eps = 1e-2f32;
+        let fd = |which: usize, i: usize| -> f64 {
+            let (mut a, mut b) = ([q.clone(), k.clone(), v.clone()], [q.clone(), k.clone(), v.clone()]);
+            a[which][i] += eps; b[which][i] -= eps;
+            (loss(&a[0], &a[1], &a[2]) - loss(&b[0], &b[1], &b[2])) / (2.0 * eps as f64)
+        };
+        for (which, an, len) in [(0usize, &dq, rows * qd), (1, &dk, rows * kvd), (2, &dv, rows * kvd)] {
+            for i in [0, 5, len / 2, len - 3, (s.start + ATT_BLOCK + 1) * (len / rows) + 2] {
+                let f = fd(which, i);
+                assert!((f - an[i] as f64).abs() < 2e-2 * (f.abs() + an[i].abs() as f64) + 1e-3, "grad {which}[{i}]: fd {f} vs {}", an[i]);
+            }
+        }
     }
 }

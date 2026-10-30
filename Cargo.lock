@@ -4839,6 +4839,7 @@ dependencies = [
  "modgrad-lm-memory",
  "modgrad-memory",
  "modgrad-mouth",
+ "modgrad-training",
  "modgrad-traits",
  "modgrad-transformer",
  "rayon",
