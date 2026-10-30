@@ -20,6 +20,14 @@
 //! computation (`tests::two_hops_is_the_masked_loop`). There the snapped
 //! read went in detached and scaled to the tick's own read's norm
 //! (DiscoLoop's Eq. 3 at α = 1); [`Chase::new`] does the same.
+//!
+//! Two knobs generalise it to C28g's reader (CHAINN, snap `entry`, visited
+//! mask), which [`Chase::held`] sets: the fed read can be the picked span's
+//! rows uniformly ([`Feed::Span`], `Brain::read_with` on the whole span, as
+//! C28's `Force::Gold`) instead of its key row, and each hop from 2 on can
+//! dwell several ticks with the same feed and mask held (`dwell`), the hop's
+//! pick taken at its last tick. C28g fed tick 1's pick from tick 2 on and
+//! read hop 2 at tick K: `Chase::held(2, K − 1)`.
 
 use crate::brain::{Brain, BrainState, Steer};
 use modgrad_autograd::{Ops, Tensor};
@@ -115,6 +123,18 @@ impl Spans {
         Tensor::from_slice(&mk, self.batch() * m, c)
     }
 
+    /// Read weights (`batch·c`, for [`Brain::read_with`]): each item's
+    /// picked span's rows uniformly (C28's `Force::Gold` on an entry).
+    pub fn span_weights(&self, picks: &[usize]) -> Vec<f32> {
+        assert_eq!(picks.len(), self.batch());
+        let mut w = vec![0.0f32; self.batch() * self.c];
+        for (b, &j) in picks.iter().enumerate() {
+            let s = self.items[b][j];
+            for x in &mut w[b * self.c + s.lo..b * self.c + s.hi] { *x = 1.0 / (s.hi - s.lo) as f32; }
+        }
+        w
+    }
+
     /// Read weights (`batch·c`, for [`Brain::read_with`]): one on each
     /// item's picked span's key row.
     pub fn key_weights(&self, picks: &[usize]) -> Vec<f32> {
@@ -123,6 +143,15 @@ impl Spans {
         for (b, &j) in picks.iter().enumerate() { w[b * self.c + self.items[b][j].key_row()] = 1.0; }
         w
     }
+}
+
+/// What a picked span feeds into the next tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feed {
+    /// Its key row alone (C27f).
+    Key,
+    /// All its rows, uniformly (C28g's snap `entry`).
+    Span,
 }
 
 /// How to chase.
@@ -136,21 +165,40 @@ pub struct Chase {
     /// Feed the key read as a constant: no gradient into the values that
     /// read it, only into what reads the fed input.
     pub detach: bool,
+    pub feed: Feed,
+    /// Ticks per hop from hop 2 on (≥ 1), the feed and mask held; the hop's
+    /// pick is its last tick's. Hop 1 is always one tick.
+    pub dwell: usize,
 }
 
 impl Chase {
-    /// C27f's recipe: norm-matched, detached.
-    pub fn new(hops: usize) -> Self { Chase { hops, match_norm: true, detach: true } }
+    /// C27f's recipe: key row fed, norm-matched, detached, one tick per hop.
+    pub fn new(hops: usize) -> Self { Chase { hops, match_norm: true, detach: true, feed: Feed::Key, dwell: 1 } }
+
+    /// C28g's reader: the picked span's rows fed as read (not norm-matched,
+    /// not detached, as C28's `Force::Gold`), each hop after the first
+    /// `dwell` ticks.
+    pub fn held(hops: usize, dwell: usize) -> Self { Chase { hops, match_norm: false, detach: false, feed: Feed::Span, dwell } }
+
+    /// Ticks the chase runs: 1 + (hops − 1)·dwell.
+    pub fn ticks(&self) -> usize { 1 + (self.hops - 1) * self.dwell }
+
+    /// The tick (0-based) whose attention gives hop `h`'s (0-based) pick.
+    pub fn pick_tick(&self, h: usize) -> usize { h * self.dwell }
 }
 
 /// A chase's picks and per-tick outputs (for training losses).
 pub struct ChaseOut<V> {
     /// `[hop][item]`: the span picked at each hop, distinct per item.
     pub picks: Vec<Vec<usize>>,
-    /// Per hop: the pointer attention `[batch·M, c]` (masked from hop 2 on)
-    /// and the block state z, as [`Brain::chunk_ticks`].
+    /// `[hop][item][span]`: the span scores the hop picked from (its pick
+    /// tick's attention, so 0 on spans already visited).
+    pub scores: Vec<Vec<Vec<f32>>>,
+    /// Per tick ([`Chase::ticks`]; one per hop at `dwell` 1): the pointer
+    /// attention `[batch·M, c]` (masked from tick 2 on) and the block state
+    /// z, as [`Brain::chunk_ticks`].
     pub ticks: Vec<(V, V)>,
-    /// Per hop: the tick's own soft read `[batch, heads·d_head]`.
+    /// Per tick: the tick's own soft read `[batch, heads·d_head]`.
     pub reads: Vec<V>,
 }
 
@@ -162,17 +210,29 @@ impl<M: WorkingMemory> Brain<M> {
     pub fn chase<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
                          spans: &Spans, chase: &Chase) -> ChaseOut<O::Val> {
         let (batch, c, m, hops) = (spans.batch(), spans.rows(), self.cfg.slots, chase.hops);
-        assert!(hops >= 1);
+        assert!(hops >= 1 && chase.dwell >= 1);
         let fewest = (0..batch).map(|b| spans.item(b).len()).min().unwrap();
         assert!(hops <= fewest, "{hops} hops over as few as {fewest} spans: a later hop would have nothing left");
         let mut visited: Vec<Vec<usize>> = vec![Vec::with_capacity(hops); batch];
         let mut picks = Vec::with_capacity(hops);
-        let (out, reads) = self.chunk_ticks_steered(o, p, st, percept, batch, c, hops, true, &mut |o, t, att, own| {
-            let pick = spans.top(&o.to_tensor(att).data, m, &visited);
+        let mut scores = Vec::with_capacity(hops);
+        let ticks = chase.ticks();
+        // The steer of the hop being dwelt on (feed, mask), held between picks.
+        let mut held: Option<(O::Val, O::Val)> = None;
+        let (out, reads) = self.chunk_ticks_steered(o, p, st, percept, batch, c, ticks, true, &mut |o, t, att, own| {
+            if t % chase.dwell != 0 {
+                if t + 1 == ticks { return Steer { feed: None, mask: None }; }
+                let (f, mk) = held.clone().expect("a held steer between picks");
+                return Steer { feed: Some(f), mask: Some(mk) };
+            }
+            let a = o.to_tensor(att).data;
+            let pick = spans.top(&a, m, &visited);
+            scores.push(spans.scores(&a, m));
             for (v, &j) in visited.iter_mut().zip(&pick) { v.push(j); }
             picks.push(pick.clone());
-            if t + 1 == hops { return Steer { feed: None, mask: None }; }
-            let e = self.read_with(o, p, percept, batch, c, &spans.key_weights(&pick));
+            if t + 1 == ticks { return Steer { feed: None, mask: None }; }
+            let w = match chase.feed { Feed::Key => spans.key_weights(&pick), Feed::Span => spans.span_weights(&pick) };
+            let e = self.read_with(o, p, percept, batch, c, &w);
             let e = if chase.detach { let t = o.to_tensor(&e); o.constant(t) } else { e };
             let e = if chase.match_norm {
                 let (r, et) = (o.to_tensor(own.unwrap()), o.to_tensor(&e));
@@ -184,9 +244,11 @@ impl<M: WorkingMemory> Brain<M> {
                 o.matmul(&d, &e)
             } else { e };
             let mask = o.constant(spans.visited_mask(&visited, m));
+            held = Some((e.clone(), mask.clone()));
             Steer { feed: Some(e), mask: Some(mask) }
         });
-        ChaseOut { picks, ticks: out, reads }
+        debug_assert_eq!(picks.len(), hops);
+        ChaseOut { picks, scores, ticks: out, reads }
     }
 }
 
@@ -349,6 +411,45 @@ mod tests {
             assert!(g.iter().all(|x| x.is_finite()));
             assert!(g.iter().any(|&x| x.abs() > 1e-6));
         }
+    }
+
+    /// `Chase::held(2, K − 1)` is C28g's eval of its CHAINN reader: tick 1's
+    /// pick, its whole span read uniformly (`read_with`, not norm-matched),
+    /// fed at every tick from 2 on with that span masked, hop 2 read at
+    /// tick K. Scores per hop are the pick tick's span scores.
+    #[test]
+    fn held_chase_is_the_fixed_feed_loop() {
+        let mut store = ParamStore::new();
+        let b = brain(&mut store);
+        let mut e = Eager;
+        let p = store.lift(&mut e);
+        let sp = spans();
+        let m = b.cfg.slots;
+        for dwell in [1usize, 3] {
+            let ch = Chase::held(2, dwell);
+            assert_eq!(ch.ticks(), 1 + dwell);
+            let out = run(&mut e, &p, &b, &sp, &ch);
+            assert_eq!((out.picks.len(), out.scores.len(), out.ticks.len()), (2, 2, 1 + dwell));
+            let x = e.constant(Tensor::from_slice(&percept(2, 3), 2 * C, DL));
+            let pick = out.picks[0].clone();
+            let force = b.read_with(&mut e, &p, &x, 2, C, &sp.span_weights(&pick));
+            let mk = sp.visited_mask(&pick.iter().map(|&j| vec![j]).collect::<Vec<_>>(), m);
+            let mut st = b.init(&mut e, &p, 2);
+            let (fixed, _) = b.chunk_ticks_masked(&mut e, &p, &mut st, &x, 2, C, 1 + dwell, true, Some(force), Some(&mk));
+            for t in 0..=dwell {
+                let d = out.ticks[t].0.data.iter().zip(&fixed[t].0.data).map(|(a, c)| (a - c).abs()).fold(0.0f32, f32::max);
+                assert!(d < 1e-5, "dwell {dwell} tick {}: chase vs fixed-feed loop differ by {d}", t + 1);
+            }
+            let last = &fixed[dwell].0.data;
+            assert_eq!(sp.top(last, m, &[vec![pick[0]], vec![pick[1]]]), out.picks[1]);
+            assert_eq!(out.scores[1], sp.scores(&out.ticks[ch.pick_tick(1)].0.data, m));
+            for i in 0..2 { assert_eq!(out.scores[1][i][pick[i]], 0.0, "visited span scores 0"); }
+        }
+        // Span weights: uniform over the span, one per item.
+        let w = sp.span_weights(&[2, 0]);
+        assert_eq!(&w[6..9], &[1.0 / 3.0; 3]);
+        assert_eq!(&w[C..C + 2], &[0.5, 0.5]);
+        assert!((w.iter().sum::<f32>() - 2.0).abs() < 1e-6);
     }
 
     /// Two hops is C27f's masked loop: tick 2 fed tick 1's snapped key

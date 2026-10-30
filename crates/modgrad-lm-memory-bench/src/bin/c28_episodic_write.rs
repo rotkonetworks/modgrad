@@ -256,14 +256,36 @@
 //!   +2 over CHAIN (the loop mostly lets go by K4, C28e's premise); C ≈
 //!   CHAIN ± 2 (C27c: training on its own pick was no better than gold
 //!   once tick 1 is mostly right); snap-row below snap (question echo).
+//!
+//! Checkpoints (2026-10-30; for the notes pipeline, modgrad_lm_memory::notes
+//! and bench e1_memory_answer): the brains are built by the library's
+//! `NoteBrains::build` in C28's order (bit-identical to before on fake-cache
+//! runs of iso K1,CHAINN+visited, raw CHAIN, iso CHAIN+inhibit).
+//! - C28_SAVE=<root>: after training, each arm's writer and reader values to
+//!   <root>/<store>_<arm>[vis]_seed<seed>/ (brains.json: both BrainConfigs,
+//!   the CMM config, build seed, row mu/rms, store, writer ticks, question
+//!   ticks, read K, arm/snap/visited/steps/data as provenance, parameter
+//!   layouts; writer.bin, reader.bin: bincode Vec<f32>). Then a reload
+//!   check: the library's write and chase on the first C28_CHECK_N (2)
+//!   [new] episodes against this eval (entries, tick-1 top, hop 2 = the
+//!   masked top at tick C28_SAVE_K fed tick 1's entry).
+//! - C28_LOAD=<root>: each arm's brains from there instead of training
+//!   (eval only; dumps and printed eval identical to the saving run's).
+//! - C28_SAVE_K: the tick a loaded reader reads hop 2 at (default 4).
+//! Store raw or iso only. v1 checkpoint (C28g arm A), one seed:
+//!   C28_CACHE=twohop_rows.bin C28_EXTRA_CACHE=twohop_big_rows.bin \
+//!   C28_STORE=iso C28_ARMS=CHAINN C28_SNAP=entry C28_VISITED=1 \
+//!   C28_STEPS=7500 C28_SEED=0 C28_SAVE=ckpt_c28g ./c28_episodic_write
+//! (add K1 to C28_ARMS for e1's BRAIN-K1 arm: its own writer and reader).
 
 use std::time::Instant;
 
 use modgrad_autograd::{Eager, Ops, Tape, Tensor};
 use modgrad_compute::neuron::SimpleRng;
 use modgrad_ctm::cmm::ctm::settle_penalty;
-use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig, ParamStore};
+use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig};
 use modgrad_lm_memory::brain::{Brain, BrainConfig};
+use modgrad_lm_memory::notes::{self, NoteBrains, NoteSpec, Store as NoteStore};
 use modgrad_lm_memory_bench::pointer::{argsort, cand_scores, certainty, pointer_seed, top};
 use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 
@@ -481,6 +503,7 @@ fn main() {
     let mut all = load(&std::env::var("C28_CACHE").expect("C28_CACHE"));
     let mut extra = load(&std::env::var("C28_EXTRA_CACHE").expect("C28_EXTRA_CACHE"));
     let nd2 = 64usize;
+    let n_extra = extra.len();
     let held = extra.split_off(extra.len() - nd2);
     let test16 = all.split_off(all.len() - 16);
     all.extend(extra);
@@ -511,6 +534,14 @@ fn main() {
     let snap_eval: Vec<Snap> = std::env::var("C28_SNAP_EVAL").ok().map(|v| v.split(',').map(|x| Snap::parse(x.trim())).collect()).unwrap_or_default();
     let visited = std::env::var("C28_VISITED").is_ok();
     assert!(!(visited && std::env::var("C28_INHIBIT").is_ok()), "C28_VISITED masks after the fact: exact only without C28_INHIBIT");
+    // C28_SAVE / C28_LOAD (notes checkpoints, modgrad_lm_memory::notes):
+    // raw and iso only (the stores the library writes). C28_SAVE_K: the
+    // tick at which a loaded reader reads hop 2 (default 4, C28g's primary).
+    if std::env::var("C28_SAVE").is_ok() || std::env::var("C28_LOAD").is_ok() {
+        assert!(matches!(store, Store::Raw | Store::Iso), "C28_SAVE / C28_LOAD: store raw or iso");
+    }
+    let save_k = env("C28_SAVE_K", 4) as usize;
+    assert!(save_k >= 2);
     if visited || arms_s.split(',').any(|a| a.trim() == "CHAINN") || !snap_eval.is_empty() {
         println!("C28g: snap {}, visited mask {}", snap.tag(), if visited { "on" } else { "off" });
     }
@@ -518,14 +549,36 @@ fn main() {
         let chainn = arm == "CHAINN";
         let chain = arm == "CHAIN" || chainn;
         assert!(chain || arm == "K1", "C28_ARMS: K1, CHAIN, CHAINN");
-        let mut rng = SimpleRng::new(0xC28 + seed);
-        let mut store_r = ParamStore::new();
-        let b = Brain::<CmmMemory>::build(brain_cfg(d), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store_r, &mut rng)
-            .with_feed_proj(&mut store_r, &mut rng);
-        // C28e: inhibition of return in the reader's tick loop (C28_INHIBIT=1).
-        let b = if std::env::var("C28_INHIBIT").is_ok() { b.with_return_inhibition(&mut store_r, &mut SimpleRng::new(0xC28E)) } else { b };
-        let mut store_w = ParamStore::new();
-        let w = Brain::<CmmMemory>::build(brain_cfg(d), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store_w, &mut rng);
+        // Built by the library (modgrad_lm_memory::notes), in C28's order:
+        // the reader (+ feed projection) then the writer from one
+        // SimpleRng(0xC28 + seed); C28e's inhibition (C28_INHIBIT=1) from
+        // its own. So a C28_SAVE checkpoint rebuilds exactly.
+        let qt = *QTICKS.get_or_init(|| std::env::var("C28_QTICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(2));
+        let spec = NoteSpec {
+            format: notes::FORMAT, model: "HuggingFaceTB/SmolLM2-360M".into(), layer: 22, writer: brain_cfg(d), reader: brain_cfg(d),
+            memory: CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, seed: 0xC28 + seed,
+            inhibit: std::env::var("C28_INHIBIT").is_ok().then_some(0xC28E), mu: mu.clone(), rms,
+            // seq / frozen / ctx have no library writer: C28_SAVE refuses them.
+            store: if store == Store::Raw { NoteStore::Raw } else { NoteStore::Iso },
+            write_ticks: wticks, question_ticks: qt, read_k: save_k,
+            provenance: serde_json::json!({"bench": "c28_episodic_write", "arm": arm, "store": store_s, "snap": snap.tag(), "visited": visited,
+                "steps": steps, "seed": seed, "episodes": all.len(), "train": n_train, "test_orig": 16, "test_new": nd2,
+                "extra_episodes": n_extra, "cache": std::env::var("C28_CACHE").ok(), "extra_cache": std::env::var("C28_EXTRA_CACHE").ok()}),
+            writer_layout: Vec::new(), reader_layout: Vec::new(),
+        };
+        let NoteBrains { spec, reader: b, rstore: mut store_r, writer: w, wstore: mut store_w } = NoteBrains::build(spec);
+        let ck_name = format!("{store_s}_{arm}{}_seed{seed}", if visited { "vis" } else { "" });
+        // C28_LOAD=<root>: this arm's saved brains (<root>/<name>, as
+        // C28_SAVE wrote them) in place of training; eval only.
+        let loaded = std::env::var("C28_LOAD").ok().map(|root| {
+            let l = NoteBrains::load(&std::path::Path::new(&root).join(&ck_name)).unwrap_or_else(|e| panic!("C28_LOAD {root}/{ck_name}: {e}"));
+            assert_eq!((l.spec.writer_layout.clone(), l.spec.reader_layout.clone()), (spec.writer_layout.clone(), spec.reader_layout.clone()), "C28_LOAD: another build");
+            assert_eq!((l.spec.seed, l.spec.write_ticks, l.spec.question_ticks, l.spec.store), (spec.seed, spec.write_ticks, spec.question_ticks, spec.store), "C28_LOAD: another run's settings");
+            store_r.data = l.rstore.data;
+            store_w.data = l.wstore.data;
+            println!("{arm:5} loaded {root}/{ck_name} (no training)");
+        }).is_some();
+        let steps = if loaded { 0 } else { steps };
         let train_w = matches!(store, Store::Iso | Store::Seq | Store::Ctx);
         let (n_r, n_w) = (store_r.data.len(), store_w.data.len());
         let (mut ar1, mut ar2) = (vec![0.0f32; n_r], vec![0.0f32; n_r]);
@@ -617,9 +670,17 @@ fn main() {
             }
         }
 
-        if visited && chain {
+        if visited && chain && !loaded {
             println!("{arm:5} visited mask removed hop 2 from {n_lost} of {n_seen} training questions ({:.1}%)", 100.0 * n_lost as f32 / n_seen.max(1) as f32);
         }
+        // C28_SAVE=<root>: the trained brains to <root>/<name> (notes
+        // checkpoint: brains.json, writer.bin, reader.bin).
+        let saved = std::env::var("C28_SAVE").ok().map(|root| {
+            let dir = std::path::Path::new(&root).join(&ck_name);
+            notes::save_checkpoint(&dir, &spec, &store_w, &store_r).unwrap_or_else(|e| panic!("C28_SAVE {}: {e}", dir.display()));
+            println!("{arm:5} saved {}", dir.display());
+            dir
+        });
         // Test: each episode written once, then its questions.
         if let Some(e) = store_r.entries.iter().find(|e| e.name == "brain.ptr.inhibit") {
             println!("{arm:5} learned inhibition λ {:.3}", store_r.data[e.offset]);
@@ -709,6 +770,38 @@ fn main() {
                 }
             }
         }
+        // C28_SAVE: reload the checkpoint through the library and check it
+        // writes and reads as this run does, on the first C28_CHECK_N (2)
+        // [new] test episodes: the entries, tick 1's top (hop 1), and the
+        // top at tick C28_SAVE_K fed tick 1's entry with that entry masked
+        // (hop 2: the library's chase vs this eval's hard-own feed with
+        // C28g's after-the-fact mask).
+        if let Some(dir) = &saved {
+            let l = NoteBrains::load(dir).expect("reload the checkpoint");
+            let n = env("C28_CHECK_N", 2) as usize;
+            let (mut same1, mut same2, mut nq, mut ediff) = (0usize, 0usize, 0usize, 0.0f32);
+            for e in n_train + 16..(n_train + 16 + n).min(all.len()) {
+                let ep = &all[e];
+                let entries = write(&mut ea, &pw, &w, ep, d, wticks, store);
+                let lib: Vec<Vec<f32>> = ep.lines.iter().map(|li| l.write(&li.rows, li.n)).collect();
+                for (a, x) in entries.iter().zip(&lib) {
+                    assert_eq!(a.data.len(), x.len());
+                    ediff = ediff.max(a.data.iter().zip(x).map(|(u, v)| (u - v).abs()).fold(0.0, f32::max));
+                }
+                let lib_refs: Vec<&[f32]> = lib.iter().map(|v| v.as_slice()).collect();
+                for q in &ep.qs {
+                    let (atts, _, spans, cn) = ticks(&mut ea, &p, &b, q, &entries, 1, d, Force::Own);
+                    let t1 = top(&cand_scores(&atts[0].data, &spans, cn));
+                    let a2 = ticks(&mut ea, &p, &b, q, &entries, save_k, d, Force::Gold(t1)).0;
+                    let h2 = top(&tick_scores(&a2[save_k - 1].data, &spans, cn, Some(t1)));
+                    let hs = l.read(&q.rows, q.n, &lib_refs, 2);
+                    same1 += (hs[0].pick == t1) as usize;
+                    same2 += (hs[1].pick == h2) as usize;
+                    nq += 1;
+                }
+            }
+            println!("{arm:5} reload check ({nq} questions): entries max |diff| {ediff:.2e}; library hop 1 = tick-1 top {same1}/{nq}, hop 2 = masked top at K{save_k} {same2}/{nq}");
+        }
         if let Ok(dir) = std::env::var("C28_DUMP") {
             std::fs::create_dir_all(&dir).unwrap();
             let arm = if visited { format!("{arm}vis") } else { arm.to_string() };
@@ -746,6 +839,7 @@ fn main() {
 mod tests {
     use super::*;
     use modgrad_lm_memory_bench::pointer::pointer_loss;
+    use modgrad_ctm::cmm::ParamStore;
 
     /// Question rows 0..3, then entries of 4, 4 and 3 rows; 2 slots.
     fn spans() -> Vec<(usize, usize)> { vec![(3, 7), (7, 11), (11, 14)] }
