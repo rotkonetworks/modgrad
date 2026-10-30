@@ -201,6 +201,31 @@
 //!   C29_STORE=raw | C29_STORE=iso | C29_STORE=ctx C29_RQ=1 C29_AUX=1.
 //!   Local: ~0.013 s/step raw, ~0.06 iso / ctx.
 //!
+//! RESULT C29d (2026-10-30; result_c29d_*; bkk07): READER LEARNS YES,
+//! BINDING PAYS NO. Seeds 0 / 1 / 2 / 3.
+//!   Raw tick-1 hop 1: 96.5 / 96.9 / 93.8 / 96.7 → 96.0 (bar 50), 4/4; iso
+//!     92.8 / 93.8 / 92.2 / 87.3; ctx 82.2 / 88.3 / 89.8 / 61.3.
+//!   Hop 2 @1, hop-1-first: ctx 25.0 / 39.8 / 29.9 / 18.2 → 28.2; iso 23.9
+//!     / 14.0 / 25.4 / 21.2 → 21.1; ctx − iso +1.1 / +25.8 / +4.5 / −3.0 →
+//!     +7.1 (bar +15), 1/4. Hop-2-first: ctx 27.8 / 27.0 / 33.1 / 10.1
+//!     (bar ≤ 15, 1/4). Raw (name route only) 25.0 / 26.1 / 26.9 / 25.4.
+//!   Hop 2 all: raw 25.1, iso 19.9, ctx 26.4 (chance 8.3). The fed entry
+//!     stays top at tick 2 on 57–72% (raw), 25–47% (iso), 36–63% (ctx);
+//!     with it masked hop 2 is raw 76–82, iso 23–47, ctx 29–83.
+//!   ctx entries: cosine 0.877 / 0.539 / 0.550 / 0.703 (C29c's ≈ 0.885 at
+//!     1500 steps): the reader's hop-1 gradient partly un-collapses them.
+//!     Link 98.0–98.8, 4/4.
+//! The two-tick reader with a hop-1 loss learns C27's world over written
+//! stores: hop 1 at tick 1 on every store, hop 2 at 3× chance. Binding
+//! does not pay: ctx gains on both orders alike (the name route), and the
+//! bound store beats iso by +15 on one seed only. What holds hop 2 down is
+//! the reader returning to the entry it was fed (top = fed 36–72%); with
+//! that entry masked, raw reaches ~80. That is C27c's tie and what C27d's
+//! inhibition of return was built for. My predictions: READER LEARNS YES
+//! (right; raw 96, I said 97), ctx tick 1 ≈ 15 (it is 80: the writer
+//! un-collapsed under the reader's gradient, as the draft allowed),
+//! BINDING PAYS NO (right).
+//!
 //! DIAGNOSIS C29e (2026-10-30; local CPU, seed 0, 256 test questions, C29d's
 //! reader recipe throughout: C29_READER_K=2 C29_READER_H1=1
 //! C29_READER_RQ=1 C29_READER_FEED=hard; ctx arms C29_RQ=1 C29_AUX=1).

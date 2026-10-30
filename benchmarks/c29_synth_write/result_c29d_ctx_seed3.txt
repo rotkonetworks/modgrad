@@ -1,0 +1,50 @@
+C29 synthetic two-hop, written store ctx, writer ticks 2; 512 test questions; seed 3; 20000 steps
+C29d reader: hop-1 weight 1, hop-2 weight 1, ticks 2, read→query true, fed hard
+step 1000: loss 2.502 link 2.101
+  reader hop-1 loss 2.490
+step 2000: loss 2.506 link 2.007
+  reader hop-1 loss 2.484
+step 3000: loss 2.504 link 1.859
+  reader hop-1 loss 2.482
+step 4000: loss 2.511 link 1.186
+  reader hop-1 loss 2.487
+step 5000: loss 2.494 link 0.646
+  reader hop-1 loss 2.476
+step 6000: loss 2.493 link 0.403
+  reader hop-1 loss 2.487
+step 7000: loss 2.495 link 0.268
+  reader hop-1 loss 2.488
+step 8000: loss 2.495 link 0.188
+  reader hop-1 loss 2.484
+step 9000: loss 2.491 link 0.160
+  reader hop-1 loss 2.485
+step 10000: loss 2.496 link 0.125
+  reader hop-1 loss 2.487
+step 11000: loss 2.494 link 0.109
+  reader hop-1 loss 2.486
+step 12000: loss 2.493 link 0.093
+  reader hop-1 loss 2.485
+step 13000: loss 2.492 link 0.076
+  reader hop-1 loss 2.483
+step 14000: loss 2.503 link 0.074
+  reader hop-1 loss 2.475
+step 15000: loss 2.508 link 0.063
+  reader hop-1 loss 2.448
+step 16000: loss 2.520 link 0.059
+  reader hop-1 loss 2.355
+step 17000: loss 2.512 link 0.058
+  reader hop-1 loss 2.205
+step 18000: loss 2.512 link 0.056
+  reader hop-1 loss 1.949
+step 19000: loss 2.475 link 0.049
+  reader hop-1 loss 1.712
+step 20000: loss 2.424 link 0.042
+  reader hop-1 loss 1.451
+ctx  hop2 @1 all  14.3 | hop1 first (264)  18.2  hop2 first (248)  10.1
+ctx  top=hop1   all  25.6 | hop1 first  21.6  hop2 first  29.8
+ctx  entries: mean pairwise cos 0.703; cos with own line − with others 0.184
+ctx  tick 1 hop1 @1  all  61.3 | hop1 first  59.5  hop2 first  63.3
+ctx  K2 top=fed     all  36.3 | hop1 first  32.6  hop2 first  40.3
+ctx  K2 hop2 excl fed all  28.5 | hop1 first  28.0  hop2 first  29.0
+ctx  write link: slot 0 on the earlier name partner  98.2 (3072 lines)
+ctx  write link: slot 0 share on its own line   0.2; top among earlier entries on the partner  98.3 (chance 16.7)

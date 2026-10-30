@@ -1,0 +1,48 @@
+C29 synthetic two-hop, written store raw, writer ticks 2; 512 test questions; seed 1; 20000 steps
+C29d reader: hop-1 weight 1, hop-2 weight 1, ticks 2, read→query true, fed hard
+step 1000: loss 2.535 link 0.000
+  reader hop-1 loss 2.517
+step 2000: loss 2.531 link 0.000
+  reader hop-1 loss 2.449
+step 3000: loss 2.531 link 0.000
+  reader hop-1 loss 2.369
+step 4000: loss 2.542 link 0.000
+  reader hop-1 loss 2.237
+step 5000: loss 2.550 link 0.000
+  reader hop-1 loss 1.973
+step 6000: loss 2.539 link 0.000
+  reader hop-1 loss 1.619
+step 7000: loss 2.542 link 0.000
+  reader hop-1 loss 1.233
+step 8000: loss 2.515 link 0.000
+  reader hop-1 loss 0.924
+step 9000: loss 2.489 link 0.000
+  reader hop-1 loss 0.673
+step 10000: loss 2.428 link 0.000
+  reader hop-1 loss 0.574
+step 11000: loss 2.371 link 0.000
+  reader hop-1 loss 0.414
+step 12000: loss 2.320 link 0.000
+  reader hop-1 loss 0.356
+step 13000: loss 2.229 link 0.000
+  reader hop-1 loss 0.286
+step 14000: loss 2.144 link 0.000
+  reader hop-1 loss 0.249
+step 15000: loss 2.046 link 0.000
+  reader hop-1 loss 0.244
+step 16000: loss 1.906 link 0.000
+  reader hop-1 loss 0.203
+step 17000: loss 1.779 link 0.000
+  reader hop-1 loss 0.192
+step 18000: loss 1.754 link 0.000
+  reader hop-1 loss 0.176
+step 19000: loss 1.627 link 0.000
+  reader hop-1 loss 0.173
+step 20000: loss 1.577 link 0.000
+  reader hop-1 loss 0.157
+raw  hop2 @1 all  26.6 | hop1 first (264)  26.1  hop2 first (248)  27.0
+raw  top=hop1   all  66.4 | hop1 first  67.8  hop2 first  64.9
+raw  entries: mean pairwise cos 0.024; cos with own line − with others 0.976
+raw  tick 1 hop1 @1  all  96.9 | hop1 first  96.6  hop2 first  97.2
+raw  K2 top=fed     all  69.3 | hop1 first  70.8  hop2 first  67.7
+raw  K2 hop2 excl fed all  76.4 | hop1 first  77.7  hop2 first  75.0
