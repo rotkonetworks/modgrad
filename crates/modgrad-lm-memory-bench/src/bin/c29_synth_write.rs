@@ -116,6 +116,21 @@
 //!   hop-2-first ≤ 15).
 //! - Predictions: link-only ≈ 60, with the reader's loss ≈ 45 (NO, gap 2);
 //!   binding NO.
+//!
+//! RESULT C29c (2026-10-30; result_c29c_*; bkk07): LINK LEARNED YES,
+//! BINDING PAYS NO. aux 1, seeds 0 / 1 / 2 / 3:
+//!   slot 0 top on the partner: 98.7 / 99.0 / 98.1 / 98.7 → 98.6, 4/4 ≥ 60
+//!     (own-line share 0.1–0.2; top among earlier 98.1–99.1, chance 16.7).
+//!   Link-only ceiling (no reader loss), seeds 0 / 1: 98.9 / 99.0.
+//!   Reader, hop 2 @1 on hop-1-first: 10.2 / 7.2 / 12.1 / 8.0 → 9.4 (bar
+//!     ≥ 25 and ≥ iso + 15), hop-2-first 6.5 / 7.7 / 6.5 / 6.5; all 7.2–9.4,
+//!     chance 8.3. Reader loss 2.488 = ln 12 from step 1000 to 20000.
+//! Keyed by the line it writes, the writer binds: slot 0 of nearly every
+//! entry now points at the earlier line sharing its name, as fast with the
+//! reader's loss as without. The store holds the link and the reader
+//! still learns nothing: the bottleneck in C27's world is the reader (C29a:
+//! every store at chance, iso included), not the write. My predictions:
+//! link ≈ 45 with the reader's loss (it is 98.6), binding NO (right).
 
 use std::time::Instant;
 

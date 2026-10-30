@@ -1,0 +1,25 @@
+C29 synthetic two-hop, written store ctx, writer ticks 2; 512 test questions; seed 1; 20000 steps
+step 1000: loss 0.000 link 2.111
+step 2000: loss 0.000 link 2.014
+step 3000: loss 0.000 link 1.896
+step 4000: loss 0.000 link 1.335
+step 5000: loss 0.000 link 0.687
+step 6000: loss 0.000 link 0.357
+step 7000: loss 0.000 link 0.214
+step 8000: loss 0.000 link 0.153
+step 9000: loss 0.000 link 0.119
+step 10000: loss 0.000 link 0.086
+step 11000: loss 0.000 link 0.086
+step 12000: loss 0.000 link 0.063
+step 13000: loss 0.000 link 0.054
+step 14000: loss 0.000 link 0.056
+step 15000: loss 0.000 link 0.049
+step 16000: loss 0.000 link 0.041
+step 17000: loss 0.000 link 0.051
+step 18000: loss 0.000 link 0.037
+step 19000: loss 0.000 link 0.034
+step 20000: loss 0.000 link 0.034
+ctx  hop2 @1 all   9.2 | hop1 first (264)   9.1  hop2 first (248)   9.3
+ctx  top=hop1   all   6.8 | hop1 first   8.0  hop2 first   5.6
+ctx  write link: slot 0 on the earlier name partner  99.0 (3072 lines)
+ctx  write link: slot 0 share on its own line   0.3; top among earlier entries on the partner  99.2 (chance 16.7)
