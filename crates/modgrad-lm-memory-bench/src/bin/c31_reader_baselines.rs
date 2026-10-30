@@ -63,6 +63,24 @@
 //! caches in memory). TFAUX's logged loss includes its 0.5 × hop-1 term, so
 //! it is not TF's loss column. Per-head attention goes through
 //! `linear`/`matmul` (GEMM both ways); the `bmm` kernel was 5× slower.
+//!
+//! RESULT C31 (2026-10-30; result_c31_seed*; bkk07): TICKS EARN THEIR KEEP
+//! NO. [new] 512, hop 2 @1, seeds 0 / 1 / 2 / 3 → mean; "n/4" = seeds at
+//! or under 62.3.
+//!   TF:    62.9 / 78.7 / 64.6 / 61.1 → 66.8, 1/4. 67.3 − TF = +0.5.
+//!   TFAUX: 63.3 / 63.1 / 64.6 / 60.2 → 62.8, 1/4. 67.3 − TFAUX = +4.5.
+//!   BM25x2 16.0: that half was YES before running.
+//!   Against iso's K1 arm (71.1): TF −4.3, TFAUX −8.3, so one trained CTM
+//!   tick on the trained write still leads both. Ticks only (raw rows):
+//!   raw CHAIN K4 59.0 is 7.8 under TF; raw K1 66.9 equals TF.
+//!   Hop-1-first / hop-2-first, [new]: TF 71.0 / 57.0, TFAUX 66.9 / 53.1.
+//!   Hop-2 head's top on hop 1: TF 6.3, TFAUX 8.9; TFAUX's aux head hop 1
+//!   @1 71.4. [orig] TF 71.1, TFAUX 71.5.
+//! TF's seed 1 (78.7, the best reader of any C28–C31 run) is an outlier;
+//! the other three average 62.9, near the predicted 63. The aux hop-1 head
+//! did not help (−4.0 mean). A two-layer transformer over the same rows
+//! does as well as the CTM loop and as one CTM tick on raw rows; what the
+//! brain adds is the trained write (iso), not the ticks.
 
 use std::time::Instant;
 
