@@ -79,7 +79,8 @@
 //! per training token (measured worst case: all 6-grams distinct; 12 GB at
 //! 72M tokens). Each eval runs the val set twice (val, valnohint).
 //!
-//! DRAFT PRE-REGISTRATION G1b (for the lead to fix before running): G1a's
+//! PRE-REGISTERED G1b (2026-10-30, reviewed by the lead, before running;
+//! G1a at step ~3, nothing of it seen past loss 10.7): G1a's
 //! exact config (11 × 512, 4 heads, seq 1024, 65536 tokens/step, 1100
 //! steps, lr 2e-3, warmup 100, cosine, wd 0.1, clip 1.0, seed 0, val = the
 //! first 10,485,760 val tokens every 275 steps) plus hints:
@@ -97,10 +98,10 @@
 //!   record has the same train/val asymmetry); the final site scales;
 //!   tok/s vs G1a; peak RSS; the paired samples verbatim (does the hinted
 //!   sample copy corpus text?).
-//! - Prediction (to be set by the lead): the record's 4.8B index gave it
-//!   3.7454 → 3.583 (−0.16); a weaker base with a 4B index, so ≈ −0.10 to
-//!   −0.15 hinted vs G1a, valnohint ≈ G1a's val + 0.02 (the model leans on
-//!   hints it lacks there).
+//! - Prediction: the record's 4.8B index gave it 3.7454 → 3.583 (−0.16);
+//!   a weaker base with a 4B index: hinted −0.12 vs G1a (HELP YES),
+//!   valnohint ≈ G1a's val + 0.02 (the model leans on hints it lacks
+//!   there); hinted samples copy corpus phrases more often than nohint.
 //!
 //! PRE-REGISTERED G1a (2026-10-30, before running): the no-hint baseline
 //! at the speedrun record's scale, CPU only (bkk07 build-node-07, 24
