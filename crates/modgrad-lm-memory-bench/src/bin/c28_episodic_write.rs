@@ -237,8 +237,9 @@
 //!   B  CHAIN, visited (the mask alone).
 //!   C  CHAINN, snap entry, no mask (own hard training alone).
 //!   Against C28a/c iso: CHAIN hard-own at K4, four-seed mean 67.3; K1 arm
-//!   at K1, 71.1. 12 runs, ~1.2–1.7 h each on bkk07 (CHAINN adds one
-//!   1-tick reader pass per question).
+//!   at K1, 71.1. 12 runs, ~1.2–1.7 h each on bkk07 (estimated, not
+//!   measured: CHAINN's pick pass puts QTICKS + 1 more reader ticks per
+//!   question on the tape, ~+20–25% time and tape memory over CHAIN).
 //! - SNAP CHAINS ON REAL DATA if A's `snap` hop 2 @1 at K4 ≥ CHAIN hard-own
 //!   K4 + 5 (72.3) AND ≥ the K1 arm + 3 (74.1): the loop finally beats one
 //!   tick. Effective bar 74.1.
@@ -387,14 +388,17 @@ fn snap_pick<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, entri
 /// whenever the feed is forced and inhibition is off: then a tick's
 /// pointer attention reaches nothing downstream (brain.rs
 /// `chunk_ticks_swap`: the fed read and `read_query`'s `prev` are `force`),
-/// only this bench's score and loss. Also returns each row's kept mass S_h.
+/// only this bench's score and loss. Also returns each row's kept mass S_h,
+/// floored at 1e-6 so a slot that sits wholly on the masked entry cannot
+/// hand the tape a seed of ~1/S (its row then sums to under 1: the one
+/// place the mask is not exact).
 fn mask_att(a: &[f32], span: (usize, usize), c: usize) -> (Vec<f32>, Vec<f32>) {
     let m = a.len() / c;
     let mut out = vec![0.0f32; a.len()];
     let mut s = vec![0.0f32; m];
     for h in 0..m {
         let row = &a[h * c..(h + 1) * c];
-        s[h] = row.iter().enumerate().filter(|&(j, _)| j < span.0 || j >= span.1).map(|(_, &x)| x).sum::<f32>().max(1e-30);
+        s[h] = row.iter().enumerate().filter(|&(j, _)| j < span.0 || j >= span.1).map(|(_, &x)| x).sum::<f32>().max(1e-6);
         for j in 0..c { if j < span.0 || j >= span.1 { out[h * c + j] = row[j] / s[h]; } }
     }
     (out, s)
@@ -528,6 +532,8 @@ fn main() {
         let (mut aw1, mut aw2) = (vec![0.0f32; n_w], vec![0.0f32; n_w]);
         let mut rng = SimpleRng::new(0xC28_00 + seed);
         let (t1, mut lsum, mut lcount) = (Instant::now(), 0.0f32, 0usize);
+        // C28g: training questions whose hop 2 the visited mask removed.
+        let (mut n_lost, mut n_seen) = (0usize, 0usize);
         for step in 0..steps {
             let e = rng.below(n_train);
             let ep = &all[e];
@@ -568,6 +574,8 @@ fn main() {
                 // A masked hop 2 (tick 1 picked it, or hop 1 = hop 2) has no
                 // hop-2 loss: only tick 1's term is kept.
                 let lost = vis.is_some_and(|v| v == q.hop2);
+                n_lost += lost as usize;
+                n_seen += 1;
                 let weights: Vec<(usize, f32)> = if chain && lost { vec![(0, 0.5)] } else if chain {
                     let ta = (1..k).min_by(|&x, &y| per[x].1.total_cmp(&per[y].1)).unwrap();
                     let tb = (1..k).max_by(|&x, &y| certainty(&per[x].0).total_cmp(&certainty(&per[y].0))).unwrap();
@@ -609,6 +617,9 @@ fn main() {
             }
         }
 
+        if visited && chain {
+            println!("{arm:5} visited mask removed hop 2 from {n_lost} of {n_seen} training questions ({:.1}%)", 100.0 * n_lost as f32 / n_seen.max(1) as f32);
+        }
         // Test: each episode written once, then its questions.
         if let Some(e) = store_r.entries.iter().find(|e| e.name == "brain.ptr.inhibit") {
             println!("{arm:5} learned inhibition λ {:.3}", store_r.data[e.offset]);
@@ -635,7 +646,7 @@ fn main() {
             let (mut on_fed, mut excl) = (vec![vec![0usize; ks.len()]; kinds.len()], vec![vec![0usize; ks.len()]; kinds.len()]);
             let mut hits = vec![vec![0usize; ks.len()]; kinds.len()];
             let (mut fwd_hits, mut fwd_n) = (vec![vec![0usize; ks.len()]; kinds.len()], 0usize);
-            let (mut nq, mut h1) = (0usize, 0usize);
+            let (mut nq, mut h1, mut t1h2) = (0usize, 0usize, 0usize);
             for e in lo..hi {
                 let ep = &all[e];
                 let entries = write(&mut ea, &pw, &w, ep, d, wticks, store);
@@ -646,6 +657,7 @@ fn main() {
                     let top_v = |atts: &[Tensor], kk: usize, vis: Option<usize>| argsort(&tick_scores(&atts[kk - 1].data, &spans, cn, if kk > 1 { vis } else { None }))[0];
                     let t1 = top(&atts, 1);
                     h1 += (t1 == q.hop1) as usize;
+                    t1h2 += (t1 == q.hop2) as usize;
                     let fwd = q.hop1 < q.hop2;
                     nq += 1;
                     fwd_n += fwd as usize;
@@ -685,6 +697,8 @@ fn main() {
             }
             let pc = |x: usize, n: usize| 100.0 * x as f32 / n.max(1) as f32;
             println!("{arm:5} [{group}] {nq} questions, tick 1 hop1 @1 {:5.1}", pc(h1, nq));
+            // C28g: tick 1 already on hop 2 (what the visited mask then removes).
+            if fedstats { println!("{arm:5} [{group}] tick 1 on hop2 @1 {:5.1}", pc(t1h2, nq)); }
             for (kj, kind) in kinds.iter().enumerate() {
                 let fmt = |h: &[usize], n: usize| ks.iter().zip(h).map(|(kk, &x)| format!("K{kk} {:.1}", pc(x, n))).collect::<Vec<_>>().join("  ");
                 println!("{arm:5} [{group}] {kind:8} hop2 @1: {}", fmt(&hits[kj], nq));
