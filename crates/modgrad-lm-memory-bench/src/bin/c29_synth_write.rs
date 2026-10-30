@@ -131,6 +131,72 @@
 //! still learns nothing: the bottleneck in C27's world is the reader (C29a:
 //! every store at chance, iso included), not the write. My predictions:
 //! link ≈ 45 with the reader's loss (it is 98.6), binding NO (right).
+//!
+//! DIAGNOSIS C29d (2026-10-30; local CPU, seed 0, 256 test questions, runs
+//! of 1500–12000 steps, each ≤ 3 min). Two causes, one per hypothesis.
+//! (1) The reader. C29's reader is C27's K1 op for op (same config, feed
+//! projection, 2 question ticks, lr, one tick, loss on hop 2 only), and C27
+//! recorded K1 at ln 12 (ONE TICK CAN'T): raw at chance is that control,
+//! not a broken reader. Nothing in a hop-2-only loss at one tick rewards
+//! matching the question: the entry that matches (hop 1) is always wrong,
+//! so the pointer is pushed off it (raw top=hop1 3.1 at 200 steps, 5.5 at
+//! 2000; C29a's 7.2–8.6 at 20000, chance 8.3). With a hop-1 loss on its tick (C29_READER_H1=1, C29_READER_H2=0,
+//! no hop 2) the same reader learns: raw hop 1 @1 87.5 at 4000 steps (loss
+//! 2.17 at 2000, 1.12 at 4000; C27's H1 arm run here: 2.17, 1.15, 81.2), iso
+//! 71.1 at 3500 (1.59 at 3000): written iso entries keep the attributes.
+//! Both losses on one tick fight (hop-1 loss 2.49 at 2000 vs 2.17 alone).
+//! On two fed ticks (tick 1 hop 1, tick 2 hop 2; C27's CHAIN with
+//! C29_READER_K=2, C29_READER_RQ=1) raw at 12000 steps: tick 1 hop 1 93.0
+//! fed its own soft read, hop 2 9.0 (C27b's CHAIN+RQ own, at chance); fed
+//! tick 1's hard top (C29_READER_FEED=hard, C27c's CHAINH): tick 1 94.9,
+//! hop 2 12.9 and climbing (loss 2.21), top = fed 68.4, hop 2 with the fed
+//! line left out 49.2 (C27c's tie).
+//! (2) The ctx entries. Same hop-1-only reader on ctx at 3000 steps: hop 1
+//! 43.4 (loss 2.27) for C29a's ctx writer, 16.4 (2.47, flat) for C29c's
+//! keyed writer with the link (C29_RQ=1, C29_AUX=1), vs iso 71.1. New eval
+//! line (any C29d switch on), 1500 steps: an episode's entries' mean
+//! pairwise cosine raw 0.024, iso 0.035, ctx 0.840, keyed ctx 0.885; an
+//! entry's cosine with its own line minus with the others raw 0.976, iso
+//! 0.371, ctx 0.078, keyed ctx 0.047. A ctx entry reads at temperature 1
+//! over [line; every earlier entry], each itself such a blend, so the
+//! store collapses to near one vector: the entry that carries the link no
+//! longer carries its line, and no reader can find hop 1 in it. With the
+//! full reader fix on keyed ctx (2500 steps) tick 1's hop-1 loss sits at
+//! 2.488, hop 1 9.0; iso the same 2500 steps 30.1 (loss 2.25, falling).
+//! So: the reader needs a hop-1 signal and a second, fed tick to learn at
+//! all (hypothesis 1, raw and iso); and ctx's written entries erase the
+//! line identity the reader must match (hypothesis 2, ctx only), so binding
+//! can't pay through them as written. The second is a writer change (e.g.
+//! an entry keeps its line's rows beside its slots; C29c's diagnostic
+//! raw-row candidates gave the link 91.4) and is not in C29d.
+//!
+//! DRAFT C29d (2026-10-30; for the lead's review, NOT pre-registered): the
+//! reader fix, C27's CHAINH recipe over the store: C29_READER_K=2 (two
+//! ticks over [question; entries], the loop closed), C29_READER_H1=1 (tick
+//! 1's loss on hop 1, tick 2's on hop 2, equal weight), C29_READER_RQ=1
+//! (the fed read into tick 2's pointer query), C29_READER_FEED=hard (tick 2
+//! fed tick 1's top entry, read uniformly, from a one-tick pass with the
+//! current weights; no gold anywhere). All default off: C29a–c reproduce
+//! bit-identically (score dumps compared). Arms: ctx = C29c's keyed writer
+//! with the link (C29_STORE=ctx C29_RQ=1 C29_AUX=1) + the fix; iso + the
+//! fix; raw + the fix. 20000 steps, lr 3e-4, seeds 0–3, 512 test
+//! questions; a bar holds only if its four-seed mean clears it and ≥ 3 of
+//! 4 seeds do. Reported, no bar: tick 1 hop 1 per store, top = fed, hop 2
+//! excl fed, entries' cosines, the write link.
+//! - READER LEARNS if raw tick 1 hop 1 @1 ≥ 50.
+//! - BINDING PAYS (as C29b) if ctx tick 2 hop 2 @1 on hop-1-first ≥ 25 and
+//!   ≥ iso's + 15, while on hop-2-first it stays ≤ 15. Caveat: a fed
+//!   two-tick reader can reach hop 2 by the name alone in any store (C27's
+//!   mechanism on raw lines, both orders), so "≥ iso + 15" is the clause
+//!   that isolates binding; hop-2-first ≤ 15 may fail in every store for
+//!   that reason and then says nothing about binding.
+//! - Predictions: READER LEARNS YES (raw ≈ 97, iso ≈ 93); ctx tick 1 hop 1
+//!   ≈ 15 (collapsed entries); hop 2 on hop-1-first raw ≈ 20, iso ≈ 18, ctx
+//!   ≈ 9; BINDING PAYS NO, by cause (2).
+//! - Run (per arm, seed s): C29_SEED=s C29_STEPS=20000 C29_READER_K=2
+//!   C29_READER_H1=1 C29_READER_RQ=1 C29_READER_FEED=hard plus
+//!   C29_STORE=raw | C29_STORE=iso | C29_STORE=ctx C29_RQ=1 C29_AUX=1.
+//!   Local: ~0.013 s/step raw, ~0.06 iso / ctx.
 
 use std::time::Instant;
 
@@ -253,9 +319,18 @@ fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, it: &Item, wtic
     (out, links)
 }
 
-/// One tick over [question; entries], after 2 ticks on the question alone
-/// (C27's reader): the pointer attention and the entries' spans.
-fn tick1<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, entries: &[O::Val]) -> (O::Val, Vec<(usize, usize)>, usize) {
+/// What the reader is fed from tick 2 on (C29d; C27's kinds): its own soft
+/// read, or a uniform read of one candidate's rows (`Line`: the gold hop-1
+/// line, or tick 1's top from a one-tick pass with the same weights).
+#[derive(Clone, Copy, PartialEq)]
+enum Feed { Own, Hard, Gold }
+
+/// The reader (C27's): `k` ticks over [question; entries], after 2 ticks on
+/// the question alone, the loop closed (`feed`); with `line` every tick from
+/// 2 on is fed that candidate's rows read uniformly ([`Brain::read_with`]).
+/// Each tick's pointer attention, the entries' spans and c. At k = 1 with
+/// no line this is C29's one-tick reader, op for op.
+fn read_ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, entries: &[O::Val], k: usize, line: Option<usize>) -> (Vec<O::Val>, Vec<(usize, usize)>, usize) {
     let nq = it.q.len() / D;
     let mut parts = vec![o.constant(Tensor::from_slice(&it.q, nq, D))];
     let mut spans = Vec::with_capacity(entries.len());
@@ -270,8 +345,41 @@ fn tick1<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, entri
     let mut st = b.init(o, p, 1);
     let xq = o.constant(Tensor::from_slice(&it.q, nq, D));
     b.chunk_ticks(o, p, &mut st, &xq, 1, nq, 2);
-    let (mut out, _) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, 1, true, None);
-    (out.remove(0).0, spans, c)
+    let force = line.map(|l| {
+        let (lo, hi) = spans[l];
+        let w: Vec<f32> = (0..c).map(|j| if j >= lo && j < hi { 1.0 / (hi - lo) as f32 } else { 0.0 }).collect();
+        b.read_with(o, p, &x, 1, c, &w)
+    });
+    let (out, _) = b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, true, force);
+    (out.into_iter().map(|(a, _)| a).collect(), spans, c)
+}
+
+/// The fed candidate for `feed` at k ≥ 2; `top1` gives tick 1's top from a
+/// one-tick pass (`Hard`; no gradient through the choice).
+fn fed_line(feed: Feed, k: usize, it: &Item, top1: impl FnOnce() -> usize) -> Option<usize> {
+    match (k, feed) {
+        (1, _) | (_, Feed::Own) => None,
+        (_, Feed::Gold) => Some(it.hop1),
+        (_, Feed::Hard) => Some(top1()),
+    }
+}
+
+/// The reader's loss seed over its ticks' attentions (`a`, k slabs of
+/// `[M × c]`): hop 2 at the last tick (weight `h2`; C29's is 1) and, with
+/// `h1 > 0`, hop 1 at tick 1 (weight `h1`; C27's H1 / CHAIN tick 1).
+/// Returns (hop-2 loss, hop-1 loss, seed).
+fn reader_seed(a: &[f32], spans: &[(usize, usize)], c: usize, k: usize, it: &Item, h1: f32, h2: f32) -> (f32, f32, Vec<f32>) {
+    let n = a.len() / k;
+    let mut seed = vec![0.0f32; a.len()];
+    let s2 = cand_scores(&a[(k - 1) * n..], spans, c);
+    if h2 > 0.0 { pointer_seed(&mut seed[(k - 1) * n..], &s2, spans, c, it.hop2, h2); }
+    let mut l1 = 0.0;
+    if h1 > 0.0 {
+        let s1 = cand_scores(&a[..n], spans, c);
+        l1 = pointer_loss(&s1, it.hop1);
+        pointer_seed(&mut seed[..n], &s1, spans, c, it.hop1, h1);
+    }
+    (pointer_loss(&s2, it.hop2), l1, seed)
 }
 
 fn brain_cfg() -> BrainConfig {
@@ -302,6 +410,22 @@ fn main() {
     let rq = env("C29_RQ", 0) != 0;
     // Diagnostic: ctx candidates the earlier lines' raw rows (see `write`).
     let raw_ctx = std::env::var("C29_DIAG_RAWCTX").is_ok();
+    // C29d, the reader (all default off: C29a–c's one-tick reader, loss on
+    // hop 2 only). C29_READER_H1=w: hop-1 cross-entropy on tick 1, weight w
+    // (C27's H1 / CHAIN tick 1). C29_READER_K=k: k ticks over [question;
+    // entries], the loop closed, hop 2 at the last tick. C29_READER_RQ=1:
+    // the fed read straight into the next tick's pointer query
+    // (`Brain::with_read_query`, C27b; no effect at k = 1).
+    // C29_READER_FEED=own|hard|gold: what ticks 2.. are fed (C27's kinds).
+    let h1_w = std::env::var("C29_READER_H1").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+    // Diagnostic C29_READER_H2=w: the hop-2 weight (1; 0 is hop 1 only).
+    let h2_w = std::env::var("C29_READER_H2").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+    let rk = (env("C29_READER_K", 1) as usize).max(1);
+    let reader_rq = env("C29_READER_RQ", 0) != 0;
+    let feed = match std::env::var("C29_READER_FEED").as_deref() {
+        Err(_) | Ok("own") => Feed::Own, Ok("hard") => Feed::Hard, Ok("gold") => Feed::Gold,
+        Ok(s) => panic!("C29_READER_FEED: own|hard|gold, got {s}"),
+    };
     let world = World::new(0xC27);
     let mut trng = SimpleRng::new(0xC27_7E57);
     let test: Vec<Item> = (0..n_test).map(|_| world.item(&mut trng)).collect();
@@ -314,6 +438,12 @@ fn main() {
     let mut store_w = ParamStore::new();
     let w = Brain::<CmmMemory>::build(brain_cfg(), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store_w, &mut rng);
     let w = if rq { w.with_read_query(&mut store_w, &mut rng) } else { w };
+    // Own rng, after the writer: the writer's init is the same with or without.
+    let b = if reader_rq { b.with_read_query(&mut store_r, &mut SimpleRng::new(0xC29D + seed)) } else { b };
+    let c29d = h1_w > 0.0 || h2_w != 1.0 || rk > 1 || reader_rq || feed != Feed::Own;
+    if c29d {
+        println!("C29d reader: hop-1 weight {h1_w}, hop-2 weight {h2_w}, ticks {rk}, read→query {reader_rq}, fed {}", ["own", "hard", "gold"][feed as usize]);
+    }
     let train_w = store != Store::Raw;
     let (n_r, n_w) = (store_r.data.len(), store_w.data.len());
     let (mut ar1, mut ar2) = (vec![0.0f32; n_r], vec![0.0f32; n_r]);
@@ -326,7 +456,7 @@ fn main() {
     let main_on = env("C29_MAIN", 1) != 0;
     let every = env("C29_EVERY", 1000) as usize;
     let fixed_items: Vec<Item> = { let mut frng = SimpleRng::new(0xF1_7ED); (0..fixed).map(|_| world.item(&mut frng)).collect() };
-    let (t0, mut lsum, mut asum, mut an) = (Instant::now(), 0.0f32, 0.0f32, 0usize);
+    let (t0, mut lsum, mut asum, mut an, mut l1sum) = (Instant::now(), 0.0f32, 0.0f32, 0usize, 0.0f32);
     let mut gsum = vec![0.0f32; store_w.entries.len()];
     for step in 0..steps {
         let fresh;
@@ -336,12 +466,16 @@ fn main() {
         let lw_leaves = store_w.lift_tape(&mut tape);
         let (entries, links) = write(&mut tape, &lw_leaves, &w, it, wticks, store, rq, raw_ctx);
         let (mut seed_g, mut root) = if main_on {
-            let (att, spans, cn) = tick1(&mut tape, &lr_leaves, &b, it, &entries);
+            let line = fed_line(feed, rk, it, || {
+                let (a1, sp, cn) = read_ticks(&mut tape, &lr_leaves, &b, it, &entries, 1, None);
+                top(&cand_scores(&tape.vals[a1[0].0].data, &sp, cn))
+            });
+            let (atts, spans, cn) = read_ticks(&mut tape, &lr_leaves, &b, it, &entries, rk, line);
+            let att = if rk == 1 { atts[0] } else { tape.vcat(&atts) };
             let a = tape.vals[att.0].data.clone();
-            let s = cand_scores(&a, &spans, cn);
-            lsum += pointer_loss(&s, it.hop2);
-            let mut seed_g = vec![0.0f32; a.len()];
-            pointer_seed(&mut seed_g, &s, &spans, cn, it.hop2, 1.0);
+            let (l2, l1, seed_g) = reader_seed(&a, &spans, cn, rk, it, h1_w, h2_w);
+            lsum += l2;
+            l1sum += l1;
             (seed_g, Some(tape.reshape(att, 1, a.len())))
         } else { (Vec::new(), None) };
         if aux_w > 0.0 {
@@ -375,6 +509,8 @@ fn main() {
         if (step + 1) % every == 0 {
             eprintln!("step {}: loss {:.3} link {:.3} | {:.3}s/step", step + 1, lsum / every as f32, asum / an.max(1) as f32, t0.elapsed().as_secs_f32() / (step + 1) as f32);
             println!("step {}: loss {:.3} link {:.3}", step + 1, lsum / every as f32, asum / an.max(1) as f32);
+            if h1_w > 0.0 { println!("  reader hop-1 loss {:.3}", l1sum / every as f32); }
+            l1sum = 0.0;
             if std::env::var("C29_GRADS").is_ok() {
                 let g: Vec<String> = store_w.entries.iter().zip(&gsum).filter(|(e, _)| e.name.starts_with("brain.")).map(|(e, g)| format!("{} {:.2e}", e.name, g / every as f32)).collect();
                 println!("  writer |grad| mean: {}", g.join(", "));
@@ -396,6 +532,14 @@ fn main() {
     // Slot 0's share on the line itself (candidate 0), and its top among the
     // earlier entries only (chance there: 1/6 over the partner's position).
     let (mut lself, mut lhit_e) = (0.0f32, 0usize);
+    // C29d, k ≥ 2: tick 1 on hop 1, and the last tick on the fed candidate
+    // and hop 2 with the fed candidate left out, split by order.
+    let (mut t1h1, mut onfed, mut excl) = ([0usize; 2], [0usize; 2], [0usize; 2]);
+    // C29d: how alike an episode's entries are (mean pairwise cosine of the
+    // flattened entries; random lines ≈ 0), and each line's own entry
+    // against the other lines' (cosine of the entry with its line's raw
+    // rows, minus the mean with the other lines' rows).
+    let (mut ecos, mut eself) = (0.0f32, 0.0f32);
     let mut dump = String::new();
     let test = if fixed > 0 { fixed_items } else { test };
     let n_test = test.len();
@@ -408,13 +552,41 @@ fn main() {
             lself += sc[0] / sc.iter().sum::<f32>().max(1e-12);
             lhit_e += (1 + top(&sc[1..]) == l.target) as usize;
         }
-        let (att, spans, cn) = tick1(&mut ea, &p, &b, it, &entries);
-        let s = cand_scores(&att.data, &spans, cn);
+        if c29d {
+            let cos = |a: &[f32], b: &[f32]| {
+                let d: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+                d / (a.iter().map(|x| x * x).sum::<f32>().sqrt() * b.iter().map(|x| x * x).sum::<f32>().sqrt()).max(1e-12)
+            };
+            let ne = entries.len();
+            let (mut sum, mut m) = (0.0f32, 0usize);
+            for a in 0..ne { for b2 in a + 1..ne { sum += cos(&entries[a].data, &entries[b2].data); m += 1; } }
+            ecos += sum / m as f32;
+            let mut own = 0.0f32;
+            for (a, e) in entries.iter().enumerate() {
+                let others: f32 = (0..ne).filter(|&b2| b2 != a).map(|b2| cos(&e.data, &it.lines[b2])).sum::<f32>() / (ne - 1) as f32;
+                own += cos(&e.data, &it.lines[a]) - others;
+            }
+            eself += own / ne as f32;
+        }
+        let line = fed_line(feed, rk, it, || {
+            let (a1, sp, cn) = read_ticks(&mut ea, &p, &b, it, &entries, 1, None);
+            top(&cand_scores(&a1[0].data, &sp, cn))
+        });
+        let (atts, spans, cn) = read_ticks(&mut ea, &p, &b, it, &entries, rk, line);
+        let s = cand_scores(&atts[rk - 1].data, &spans, cn);
         let t = top(&s);
         let o = (it.hop1 > it.hop2) as usize; // 0: hop 1 first
         n[o] += 1;
         h2[o] += (t == it.hop2) as usize;
         on1[o] += (t == it.hop1) as usize;
+        if rk > 1 {
+            t1h1[o] += (top(&cand_scores(&atts[0].data, &spans, cn)) == it.hop1) as usize;
+            // Own feed: the fed read is tick 1's soft read; count its top.
+            let f = line.unwrap_or_else(|| top(&cand_scores(&atts[0].data, &spans, cn)));
+            onfed[o] += (t == f) as usize;
+            let te = (0..s.len()).filter(|&j| j != f).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap();
+            excl[o] += (te == it.hop2) as usize;
+        }
         dump.push_str(&format!("{{\"q\":{i},\"hop1\":{},\"hop2\":{},\"top\":{t},\"scores\":{:?}}}\n", it.hop1, it.hop2, s));
     }
     let pc = |x: usize, n: usize| 100.0 * x as f32 / n.max(1) as f32;
@@ -422,6 +594,15 @@ fn main() {
         pc(h2[0] + h2[1], n_test), n[0], pc(h2[0], n[0]), n[1], pc(h2[1], n[1]));
     println!("{store_s:4} top=hop1   all {:5.1} | hop1 first {:5.1}  hop2 first {:5.1}",
         pc(on1[0] + on1[1], n_test), pc(on1[0], n[0]), pc(on1[1], n[1]));
+    if c29d {
+        println!("{store_s:4} entries: mean pairwise cos {:.3}; cos with own line − with others {:.3}", ecos / n_test as f32, eself / n_test as f32);
+    }
+    if rk > 1 {
+        let row = |v: &[usize; 2]| format!("all {:5.1} | hop1 first {:5.1}  hop2 first {:5.1}", pc(v[0] + v[1], n_test), pc(v[0], n[0]), pc(v[1], n[1]));
+        println!("{store_s:4} tick 1 hop1 @1  {}", row(&t1h1));
+        println!("{store_s:4} K{rk} top=fed     {}", row(&onfed));
+        println!("{store_s:4} K{rk} hop2 excl fed {}", row(&excl));
+    }
     if ln > 0 {
         println!("{store_s:4} write link: slot 0 on the earlier name partner {:5.1} ({ln} lines)", pc(lhit, ln));
         println!("{store_s:4} write link: slot 0 share on its own line {:5.1}; top among earlier entries on the partner {:5.1} (chance 16.7)", 100.0 * lself / ln as f32, pc(lhit_e, ln));
@@ -429,5 +610,104 @@ fn main() {
     if let Ok(d) = std::env::var("C29_DUMP") {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(format!("{d}/{store_s}_aux{aux_w}_seed{seed}.jsonl"), dump).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The C29d reader: `k` ticks over [question; raw lines], tick 1 seeded
+    /// toward hop 1, the last tick toward hop 2, fed `line` (or its own read)
+    /// with the read→query path. Loss and the reader's gradient.
+    fn loss_and_grads(store: &ParamStore, b: &Brain<CmmMemory>, it: &Item, k: usize, line: Option<usize>, mutate: bool) -> (f32, Vec<f32>) {
+        let (h1, h2) = (0.7f32, 1.0f32);
+        let mut t = Tape::new();
+        let leaves = store.lift_tape(&mut t);
+        let entries: Vec<_> = it.lines.iter().map(|l| t.constant(Tensor::from_slice(l, LINE_ROWS, D))).collect();
+        let (atts, spans, c) = read_ticks(&mut t, &leaves, b, it, &entries, k, line);
+        let att = if k == 1 { atts[0] } else { t.vcat(&atts) };
+        let a = t.vals[att.0].data.clone();
+        let (l2, l1, mut seed) = reader_seed(&a, &spans, c, k, it, h1, h2);
+        if mutate {
+            // A wrong seed: tick 1's hop-1 slab written onto the last tick.
+            let n = a.len() / k;
+            let (head, tail) = seed.split_at_mut((k - 1) * n);
+            tail.iter_mut().zip(&head[..n]).for_each(|(s, h)| *s += *h);
+            head[..n].iter_mut().for_each(|h| *h = 0.0);
+        }
+        let root = t.reshape(att, 1, a.len());
+        let g = t.backward_seeded(root, &seed);
+        (h1 * l1 + h2 * l2, store.collect_grads(&g, &leaves))
+    }
+
+    /// The hand seed over two fed ticks (hop 1 at tick 1, hop 2 at tick 2)
+    /// is the gradient of the loss it reports, through the forced read and
+    /// the read→query path, by central differences on each tensor's
+    /// largest-gradient entry; and a seed on the wrong tick is caught.
+    #[test]
+    fn reader_gradients_match_finite_differences() {
+        let world = World::new(0xC27);
+        let it = world.item(&mut SimpleRng::new(5));
+        let mut store = ParamStore::new();
+        let mut rng = SimpleRng::new(7);
+        let b = Brain::<CmmMemory>::build(brain_cfg(), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store, &mut rng)
+            .with_feed_proj(&mut store, &mut rng)
+            .with_read_query(&mut store, &mut rng);
+        // Decays start at 0, the clamp's kink in `exp_neg_clamp` (FD there is
+        // half the one-sided slope); move them off it, as brain.rs's `liven`.
+        for e in &store.entries.clone() {
+            if e.name.ends_with("decay") { store.data[e.offset..e.offset + e.rows * e.cols].iter_mut().for_each(|v| *v = 0.3); }
+        }
+        for line in [Some(it.hop1), None] {
+            let (_, g) = loss_and_grads(&store, &b, &it, 2, line, false);
+            let (_, gm) = loss_and_grads(&store, &b, &it, 2, line, true);
+            let rq = store.entries.iter().find(|e| e.name == "brain.ptr.read_q").unwrap();
+            let gq = g[rq.offset..rq.offset + rq.rows * rq.cols].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(gq > 1e-5, "read→query gets gradient: {gq}");
+            let mut s2 = store.clone();
+            let (mut worst, mut caught) = (0.0f32, 0.0f32);
+            let mut checked = 0;
+            for e in &store.entries {
+                let r = e.offset..e.offset + e.rows * e.cols;
+                let i = r.clone().max_by(|&x, &y| g[x].abs().total_cmp(&g[y].abs())).unwrap();
+                if g[i].abs() < 1e-3 { continue; }
+                checked += 1;
+                let orig = s2.data[i];
+                let mut best = (f32::INFINITY, f32::INFINITY);
+                for eps in [1e-3f32, 3e-3] {
+                    s2.data[i] = orig + eps;
+                    let (lp, _) = loss_and_grads(&s2, &b, &it, 2, line, false);
+                    s2.data[i] = orig - eps;
+                    let (lm, _) = loss_and_grads(&s2, &b, &it, 2, line, false);
+                    s2.data[i] = orig;
+                    let fd = (lp - lm) / (2.0 * eps);
+                    let rel = |x: f32| (fd - x).abs() / fd.abs().max(x.abs()).max(2e-2);
+                    best = (best.0.min(rel(g[i])), best.1.min(rel(gm[i])));
+                }
+                if best.0 > 5e-2 { eprintln!("FD MISMATCH {} (line {line:?}): analytic {}", e.name, g[i]); }
+                worst = worst.max(best.0);
+                caught = caught.max(best.1);
+            }
+            assert!(checked >= 10, "only {checked} tensors with gradient");
+            assert!(worst < 5e-2, "fed {line:?}: worst relative FD error {worst}");
+            assert!(caught > 0.2, "fed {line:?}: a seed on the wrong tick goes unnoticed ({caught})");
+        }
+    }
+
+    /// At k = 1, no fed line and hop 1 off, the seed is C29's (hop 2 only).
+    #[test]
+    fn default_seed_is_c29s() {
+        let world = World::new(0xC27);
+        let it = world.item(&mut SimpleRng::new(9));
+        let (m, c) = (4usize, 3 + 12 * LINE_ROWS);
+        let spans: Vec<(usize, usize)> = (0..12).map(|l| (3 + l * LINE_ROWS, 3 + (l + 1) * LINE_ROWS)).collect();
+        let a: Vec<f32> = (0..m * c).map(|i| 0.01 + ((i * 13 % 17) as f32) * 0.01).collect();
+        let (l2, l1, seed) = reader_seed(&a, &spans, c, 1, &it, 0.0, 1.0);
+        let s = cand_scores(&a, &spans, c);
+        let mut want = vec![0.0f32; a.len()];
+        pointer_seed(&mut want, &s, &spans, c, it.hop2, 1.0);
+        assert_eq!(seed, want);
+        assert_eq!((l2, l1), (pointer_loss(&s, it.hop2), 0.0));
     }
 }
