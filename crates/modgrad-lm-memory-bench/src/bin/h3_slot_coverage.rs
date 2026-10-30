@@ -53,7 +53,22 @@
 //!   depth 20, ≈ 60% at depth 10, ≈ 35% at depth 6; 1B → 4B raises
 //!   match_d20 by ≈ ×1.6. Build ≤ 5 min at 4B on 16 threads.
 //!
-//! RESULT: (pending)
+//! RESULT H3 (2026-10-30; benchmarks/h3_slot_coverage/result_h3_shards*;
+//! bkk07, 16 threads): INDEX FAITHFUL YES, FITS YES. 1B / 4B:
+//!   hash_simd_agree 1 / 1; dropped 2.4% / 2.8%; build 2.5 s / 20.0 s (4
+//!   passes); rss_peak 27.2 / 67.5 GB; query of 10.5M val 0.5 / 1.0 s.
+//!   match_any 11.7 / 17.8%: d6 9.3 / 13.6, d10 1.06 / 1.66, d20 1.32 /
+//!   2.48 (×1.88 from 1B to 4B).
+//!   Top-candidate precision at 4B: d6 32.5%, d10 73.2%, d20 95.5%
+//!   (gold's count-weighted share 27.6 / 72.0 / 95.2); any 45.1%.
+//!   leak20 1.28 / 2.36%, leak32 0.91 / 1.76%; of the depth-20 rows at 4B,
+//!   92.5% are a verbatim 20-gram of the corpus (69.6% a 32-gram).
+//! The index is the record's and fits on one CPU box at 4B. The hints are
+//! sparse: 82% of val positions get none, and the deep, accurate ones
+//! are mostly val text that the corpus already holds verbatim. My
+//! predictions: match_any 60% (it is 17.8: wrong by ×3.4), d20 5% (2.5),
+//! leak20 5% (2.4), precisions 85 / 60 / 35 (95 / 73 / 32), ×1.6 per 4×
+//! (×1.9).
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
