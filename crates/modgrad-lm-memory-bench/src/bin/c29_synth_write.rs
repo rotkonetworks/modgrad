@@ -90,6 +90,15 @@
 //! vector on the line's rows; slot 1 trained onto its own line; writer
 //! pointer temperature 0.3.
 //!
+//! RESULT C29b (2026-10-30; logs only, no eval; bkk07): LINK LEARNED NO,
+//! BINDING PAYS uninformative. Stopped early by the lead once the diagnosis
+//! above showed the floor, to free CPU (bkk07 had reached 85 °C): aux 1
+//! seed 0 at step 14000 `loss 2.489 link 1.947`, seed 1 at 13000 `2.488 /
+//! 1.936`, aux 0.3 seed 0 at 11000 `2.487 / 1.947`; aux 0.3 seed 1 and
+//! aux 3 never started. Every run sat at the self-excluded floor (1.946)
+//! and the reader at ln 12 from step ~2000 on. My prediction (link ≈ 70)
+//! was wrong: the writer could not tell which line it was writing.
+//!
 //! PRE-REGISTERED C29c (2026-10-30, reviewed by the lead, before running;
 //! C29b still running, at the floor above): C29b plus C29_RQ=1, the
 //! writer's uniform read of the line it is writing (`Brain::read_with` on

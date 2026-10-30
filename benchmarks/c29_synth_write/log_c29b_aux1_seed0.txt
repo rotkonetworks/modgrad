@@ -1,0 +1,14 @@
+step 1000: loss 2.486 link 2.105 | 0.065s/step
+step 2000: loss 2.487 link 2.042 | 0.064s/step
+step 3000: loss 2.489 link 1.982 | 0.063s/step
+step 4000: loss 2.489 link 1.950 | 0.061s/step
+step 5000: loss 2.490 link 1.944 | 0.061s/step
+step 6000: loss 2.481 link 1.950 | 0.061s/step
+step 7000: loss 2.488 link 1.943 | 0.061s/step
+step 8000: loss 2.489 link 1.951 | 0.061s/step
+step 9000: loss 2.484 link 1.942 | 0.075s/step
+step 10000: loss 2.488 link 1.943 | 0.074s/step
+step 11000: loss 2.491 link 1.946 | 1.040s/step
+step 12000: loss 2.489 link 1.951 | 0.965s/step
+step 13000: loss 2.489 link 1.946 | 0.902s/step
+step 14000: loss 2.489 link 1.947 | 0.846s/step

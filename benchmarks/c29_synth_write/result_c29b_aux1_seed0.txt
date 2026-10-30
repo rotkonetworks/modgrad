@@ -1,0 +1,15 @@
+C29 synthetic two-hop, written store ctx, writer ticks 2; 512 test questions; seed 0; 20000 steps
+step 1000: loss 2.486 link 2.105
+step 2000: loss 2.487 link 2.042
+step 3000: loss 2.489 link 1.982
+step 4000: loss 2.489 link 1.950
+step 5000: loss 2.490 link 1.944
+step 6000: loss 2.481 link 1.950
+step 7000: loss 2.488 link 1.943
+step 8000: loss 2.489 link 1.951
+step 9000: loss 2.484 link 1.942
+step 10000: loss 2.488 link 1.943
+step 11000: loss 2.491 link 1.946
+step 12000: loss 2.489 link 1.951
+step 13000: loss 2.489 link 1.946
+step 14000: loss 2.489 link 1.947
