@@ -1,0 +1,79 @@
+C31 reader baselines; 2048 episodes (1968 train, 80 test); 16.1 lines/episode, 20.9 rows/line, max percept 706 rows; seed 1; read in 10s
+BM25    [orig] hop2 @1  21.1 | hop1 first (104)  20.2 | hop2 first (24)  25.0
+BM25x2  [orig] hop2 @1  14.8 | hop1 first (104)  13.5 | hop2 first (24)  20.8
+MAXSIM  [orig] hop2 @1  18.0 | hop1 first (104)  12.5 | hop2 first (24)  41.7
+BM25    [orig] hop1 @1  71.9; BM25x2 right with first pick hop 1  14.1
+BM25    [new] hop2 @1  15.6 | hop1 first (359)  15.9 | hop2 first (153)  15.0
+BM25x2  [new] hop2 @1  16.0 | hop1 first (359)  16.2 | hop2 first (153)  15.7
+MAXSIM  [new] hop2 @1  14.5 | hop1 first (359)  10.0 | hop2 first (153)  24.8
+BM25    [new] hop1 @1  75.6; BM25x2 right with first pick hop 1  15.0
+TF    params 551680 (C28's reader brain 914739)
+TF step 250: loss 2.473
+TF step 500: loss 2.102
+TF step 750: loss 1.948
+TF step 1000: loss 1.786
+TF step 1250: loss 1.668
+TF step 1500: loss 1.597
+TF step 1750: loss 1.463
+TF step 2000: loss 1.415
+TF step 2250: loss 1.342
+TF step 2500: loss 1.226
+TF step 2750: loss 1.136
+TF step 3000: loss 1.027
+TF step 3250: loss 1.049
+TF step 3500: loss 0.931
+TF step 3750: loss 0.858
+TF step 4000: loss 0.833
+TF step 4250: loss 0.804
+TF step 4500: loss 0.753
+TF step 4750: loss 0.713
+TF step 5000: loss 0.629
+TF step 5250: loss 0.623
+TF step 5500: loss 0.608
+TF step 5750: loss 0.593
+TF step 6000: loss 0.572
+TF step 6250: loss 0.551
+TF step 6500: loss 0.497
+TF step 6750: loss 0.517
+TF step 7000: loss 0.452
+TF step 7250: loss 0.481
+TF step 7500: loss 0.490
+TF      [orig] hop2 @1  78.9 | hop1 first (104)  78.8 | hop2 first (24)  79.2
+TF      [orig] hop-2 head's top is hop 1   1.6
+TF      [new] hop2 @1  78.7 | hop1 first (359)  82.5 | hop2 first (153)  69.9
+TF      [new] hop-2 head's top is hop 1   4.1
+TFAUX params 568064 (C28's reader brain 914739)
+TFAUX step 250: loss 3.700
+TFAUX step 500: loss 3.153
+TFAUX step 750: loss 2.912
+TFAUX step 1000: loss 2.684
+TFAUX step 1250: loss 2.551
+TFAUX step 1500: loss 2.437
+TFAUX step 1750: loss 2.312
+TFAUX step 2000: loss 2.232
+TFAUX step 2250: loss 2.136
+TFAUX step 2500: loss 2.060
+TFAUX step 2750: loss 1.881
+TFAUX step 3000: loss 1.778
+TFAUX step 3250: loss 1.769
+TFAUX step 3500: loss 1.698
+TFAUX step 3750: loss 1.569
+TFAUX step 4000: loss 1.520
+TFAUX step 4250: loss 1.487
+TFAUX step 4500: loss 1.447
+TFAUX step 4750: loss 1.425
+TFAUX step 5000: loss 1.282
+TFAUX step 5250: loss 1.307
+TFAUX step 5500: loss 1.218
+TFAUX step 5750: loss 1.161
+TFAUX step 6000: loss 1.196
+TFAUX step 6250: loss 1.150
+TFAUX step 6500: loss 1.103
+TFAUX step 6750: loss 1.124
+TFAUX step 7000: loss 1.049
+TFAUX step 7250: loss 1.069
+TFAUX step 7500: loss 1.061
+TFAUX   [orig] hop2 @1  71.1 | hop1 first (104)  71.2 | hop2 first (24)  70.8
+TFAUX   [orig] hop-2 head's top is hop 1   5.5; aux head hop1 @1  73.4
+TFAUX   [new] hop2 @1  63.1 | hop1 first (359)  67.7 | hop2 first (153)  52.3
+TFAUX   [new] hop-2 head's top is hop 1   9.6; aux head hop1 @1  73.0
