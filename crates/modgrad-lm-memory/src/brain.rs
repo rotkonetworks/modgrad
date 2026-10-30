@@ -100,6 +100,15 @@ fn sync_push<O: Ops>(o: &mut O, s: &mut Sync<O::Val>, z: &O::Val, l: &[usize], r
     o.mul_row(s.alpha.as_ref().unwrap(), &inv)
 }
 
+/// What [`Brain::chunk_ticks_steered`]'s steer returns after a tick: the
+/// read fed into the next tick in place of the tick's own read
+/// (`[batch, heads·d_head]`, None = the own read) and an additive mask on
+/// the next tick's pointer logits (`[batch·M, c]`, None = no mask).
+pub struct Steer<V> {
+    pub feed: Option<V>,
+    pub mask: Option<V>,
+}
+
 /// One chunk's output with its intermediates.
 pub struct ChunkOut<V> {
     /// What the LM reads, `[batch·M, d_lm]`.
@@ -441,8 +450,25 @@ impl<M: WorkingMemory> Brain<M> {
     pub fn chunk_ticks_masked<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
                                       batch: usize, c: usize, ticks: usize, feed: bool, force: Option<O::Val>, mask: Option<&O::Val>)
                                       -> (Vec<(O::Val, O::Val)>, Vec<O::Val>) {
-        assert!(ticks >= 1);
         assert!(force.is_none() || feed, "force needs feed");
+        let mask = mask.cloned();
+        self.chunk_ticks_steered(o, p, st, percept, batch, c, ticks, feed,
+                                 &mut |_, _, _, _| Steer { feed: force.clone(), mask: mask.clone() })
+    }
+
+    /// The tick loop of [`Self::chunk_ticks_masked`], steered tick by tick:
+    /// after each tick t (0-based) `steer(o, t, att_t, own_t)` sees that
+    /// tick's pointer attention `[batch·M, c]` and, with `feed`, its own read
+    /// `[batch, heads·d_head]` (None without), and returns what tick t + 1
+    /// is fed in place of its own read (`feed` only) and the additive mask
+    /// on tick t + 1's pointer logits. Tick 1 is never fed nor masked. A
+    /// constant steer is [`Self::chunk_ticks_masked`]; one that follows each
+    /// tick's own pick is [`crate::chase`].
+    pub fn chunk_ticks_steered<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BrainState<O::Val, M>, percept: &O::Val,
+                                       batch: usize, c: usize, ticks: usize, feed: bool,
+                                       steer: &mut dyn FnMut(&mut O, usize, &O::Val, Option<&O::Val>) -> Steer<O::Val>)
+                                       -> (Vec<(O::Val, O::Val)>, Vec<O::Val>) {
+        assert!(ticks >= 1);
         let (fw, fb) = self.feed_proj.unwrap_or((self.wo, self.bo));
         let mut reads = Vec::new();
         let (qw, qb, kw) = self.ptr.expect("chunk_ticks needs the pointer");
@@ -467,6 +493,8 @@ impl<M: WorkingMemory> Brain<M> {
         let mut prev: Option<O::Val> = None;
         // Pointer attention so far × c, for `inhibit`.
         let mut seen: Option<O::Val> = None;
+        // The steer's mask for this tick (none at tick 1).
+        let mut mask: Option<O::Val> = None;
         for tick in 0..ticks {
             let s_a = sync_push(o, &mut act, &st.core.z, &self.act_l, &self.act_r);
             let s_a = o.layer_norm(&s_a, &p[self.q_ln_g.0], &p[self.q_ln_b.0], 1e-5);
@@ -498,20 +526,27 @@ impl<M: WorkingMemory> Brain<M> {
                 }
                 _ => sc,
             };
-            let sc = match mask { Some(mk) if tick > 0 => o.add(&sc, mk), _ => sc };
+            let sc = match mask.take() { Some(mk) => o.add(&sc, &mk), None => sc };
             let att = o.softmax_rows(&sc);
             if self.inhibit.is_some() {
                 let a = o.scalar_mul(&att, c as f32);
                 seen = Some(match seen.take() { Some(h) => o.add(&h, &a), None => a });
             }
-            if let Some(avg) = &avg {
+            let own = avg.as_ref().map(|avg| {
                 let ph = o.bmm(avg, &att, 1, batch * nh, batch * m, c, false);
                 let r = o.bmm(&ph, &v, batch * nh, 1, c, dh, false);
-                let r = o.reshape(&r, batch, nh * dh);
-                let rf = force.clone().unwrap_or_else(|| r.clone());
-                reads.push(r);
-                fed = Some(o.linear(&rf, &p[fw.0], Some(&p[fb.0])));
-                prev = Some(rf);
+                o.reshape(&r, batch, nh * dh)
+            });
+            let s = steer(o, tick, &att, own.as_ref());
+            mask = s.mask;
+            match own {
+                Some(r) => {
+                    let rf = s.feed.unwrap_or_else(|| r.clone());
+                    reads.push(r);
+                    fed = Some(o.linear(&rf, &p[fw.0], Some(&p[fb.0])));
+                    prev = Some(rf);
+                }
+                None => assert!(s.feed.is_none(), "a fed read needs feed"),
             }
             out.push((att, st.core.z.clone()));
         }

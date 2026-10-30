@@ -24,6 +24,7 @@ pub mod model;
 pub mod plastic;
 pub mod chat;
 pub mod brain;
+pub mod chase;
 pub mod rider;
 pub mod rerank;
 
