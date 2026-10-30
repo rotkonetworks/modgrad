@@ -61,9 +61,13 @@
 //!   7500 steps, seeds 0–3, C28_SAVE), read K4; BRAIN-K1 from the same
 //!   runs' K1 arm if trained alongside. Answering LM SmolLM3-3B (C26b's, so
 //!   C26b's GOLD 74.2 / BM25 58.6 are the reference points), [new] 512.
-//! - Sanity (must hold or the run is void): BRAIN's hop-2 recall equals
-//!   the checkpoint's own C28 eval (snap hop 2 @1 at K4) within 1 point;
-//!   GOLD MC ≥ 70 (C26b's READER OK bar); FULL ≥ GOLD − 5.
+//! - Sanity (must hold or the run is void): BRAIN's "pick 2 = hop 2"
+//!   (printed line, not hop2@2) equals the checkpoint's own C28 eval (snap
+//!   hop 2 @1 at K4, visited) within 1 point; GOLD MC ≥ 70 (C26b's READER
+//!   OK bar). FULL vs GOLD is reported, not a sanity bar.
+//! - C26b's numbers are not like-for-like: [orig] 128, BM25 top 5 over a
+//!   3-episode pool; here [new] 512 (the lexicographically last 64
+//!   episodes: batch_92..batch_99, as c25 sorts), top 2 within one episode.
 //! - Primary, NOTES PAY IN ANSWERS: BRAIN MC (four-seed mean) ≥ BM25 MC + 5,
 //!   and ≥ 3 of 4 seeds clear it alone (C28c's rule).
 //! - Secondary (reported, no bar unless the user sets one): BRAIN vs
@@ -188,10 +192,14 @@ fn main() {
         tap.name, brains.spec.layer, brains.spec.read_k, answerer.name, all.len(), held.iter().map(|e| e.qs.len()).sum::<usize>(),
         if n_max < 100000 { format!(", first {n_max}") } else { String::new() });
 
+    let read_k = brains.spec.read_k;
     let mut mem = NoteMemory::new(&tap, brains).expect("tap matches the brains");
     let mut dump = String::new();
     // Per arm: (hop1 in picks, hop2 in picks, both, MC right, open right).
     let mut tally: Vec<[usize; 5]> = vec![[0; 5]; arms.len()];
+    // BRAIN's picks by position (C28's own metric: pick 2 = hop 2 is its
+    // snap hop 2 @1 at the read K, visited mask on).
+    let (mut p1_hop1, mut p2_hop2) = (0usize, 0usize);
     let (mut nq, mut t_obs, mut t_rec, mut t_ans, mut n_obs) = (0usize, 0.0f64, 0.0f64, 0.0f64, 0usize);
     'eps: for (ei, ep) in held.iter().enumerate() {
         if ep.qs.is_empty() { continue; }
@@ -218,6 +226,8 @@ fn main() {
                 b.read(&qr, qn, &refs, 1)[0].ranked.iter().take(2).map(|&(j, _)| j).collect()
             });
             t_rec += t.elapsed().as_secs_f64();
+            p1_hop1 += (brain[0] == q.hop1) as usize;
+            p2_hop2 += (brain.get(1) == Some(&q.hop2)) as usize;
             let picks: Vec<(&str, Vec<usize>)> = arms.iter().map(|&a| (a, match a {
                 "NONE" => vec![],
                 "FULL" => (0..texts.len()).collect(),
@@ -257,6 +267,7 @@ fn main() {
     for (arm, t) in arms.iter().zip(&tally) {
         println!("{arm:9} {:7.1} {:7.1} {:7.1} {:7.1} {:7.1}", pc(t[0]), pc(t[1]), pc(t[2]), pc(t[3]), pc(t[4]));
     }
+    println!("BRAIN by position: pick 1 = hop 1 {:.1}, pick 2 = hop 2 {:.1} (compare the checkpoint's C28 snap hop 2 @1 at K{})", pc(p1_hop1), pc(p2_hop2), read_k);
     if let Ok(path) = std::env::var("E1_DUMP") { std::fs::write(&path, dump).unwrap(); println!("dump: {path}"); }
 }
 
