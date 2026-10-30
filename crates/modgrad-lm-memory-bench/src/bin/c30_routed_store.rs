@@ -93,6 +93,28 @@
 //!   keep every line apart. The router will push the top slot's share of r
 //!   towards 1 (a near-K = 1 write), ~2 lines per written slot.
 //! - Scope: memory within one episode, written once and read back.
+//!
+//! RESULT C30a (2026-10-30; benchmarks/c30_routed_store/result_c30a_*;
+//! bkk07): ROUTED BINDS NO, ROUTED STILL WRITES NO. [new] 512; routed −
+//! iso on the same seed (iso = C28a/c's, seeds 0 / 1 / 2 / 3).
+//!   Reproduction check: C30 iso seed 0 = C28a iso seed 0 exactly (K1 arm
+//!     73.0, CHAIN hard-own K2 59.6), so the bars use C28's iso.
+//!   K1 arm on hop-1-first: −20.6 / −18.1 / −17.5 / −18.4 → −18.6 (bar
+//!     +5), 0/4. Order gap (hop-1-first gain − hop-2-first gain): +16.4 /
+//!     +12.0 / +12.7 / +21.1 → +15.6 (bar +3), 4/4.
+//!   CHAIN hard-own at K4: −27.8 / −26.4 / −26.0 / −23.0 → −25.8 (bar −3),
+//!     0/4. Routed K1 arm (all) 47.5 / 50.8 / 48.8 / 44.1; CHAIN K4 41.0 /
+//!     41.2 / 40.6 / 43.2.
+//!   Write shape at test: 11.5–12.8 of 16 slots written per episode, ~2.1
+//!     lines per written slot, top line's own 0.70–0.76.
+//! Routing binds in the direction predicted, on every seed: a slot written
+//! by hop 1 and then hop 2 is read as hop 2, so hop-1-first questions lose
+//! 16 points less than hop-2-first ones. But two lines per slot blur both,
+//! and every question loses (−19 and −26 at the reader's best). The same
+//! failure as C28b's ctx and C29's collapsed entries: mixing a line into
+//! another line's entry costs more than the link gives. My predictions:
+//! BINDS NO (right; I said hop-1-first −1, it is −19), order gap +1 (it is
+//! +16), STILL WRITES NO at −4 (it is −26).
 //! Cost: the routed write is 16 ticks of `[1 × 960]·[960 × 16]` and an
 //! `[16 × 16]·[16 × 3840]` blend, small beside the reader; the percept is
 //! as large as iso's. Expect C28's speed: ~0.14 s/step K1, ~0.30 s/step
