@@ -575,6 +575,26 @@ mod tests {
         assert_eq!(m.note(1).time, 7);
     }
 
+    /// The chat backend: each user message becomes a note after the reply,
+    /// and a later reply recalls from them.
+    #[test]
+    fn chat_observes_user_messages() {
+        let lm = crate::lm::tiny_lm(5);
+        let d = lm.model.config.model_dim.get();
+        let mem = NoteMemory::new(&lm, NoteBrains::build(spec(d, &lm.name, Store::Iso))).unwrap();
+        let mut chat = NoteChat { memory: mem, answerer: &lm, hops: 2, template: Box::new(crate::plain_template), stop: "\n".into(),
+            context_len: 512, now: Box::new(|| 42) };
+        let msg = |t: &str| ChatMessage { role: Role::User, content: t.into() };
+        for (i, t) in ["a b", "b a a", "a a b b"].iter().enumerate() {
+            let g = chat.generate(&[msg(t)], 3, true, &mut |_| {}).unwrap();
+            assert!(g.prompt_tokens > 0);
+            assert_eq!(chat.memory.len(), i + 1);
+        }
+        assert_eq!(chat.memory.note(2).text, "a a b b");
+        assert_eq!(chat.memory.note(2).time, 42);
+        assert_eq!(chat.memory.recall("a b", 2).len(), 2);
+    }
+
     /// Recall picks distinct notes, ranks every candidate, and agrees with
     /// the brains' own read over the same entries; a reopened store has
     /// the same notes and recalls the same.

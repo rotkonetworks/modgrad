@@ -503,6 +503,7 @@ fn main() {
     let mut all = load(&std::env::var("C28_CACHE").expect("C28_CACHE"));
     let mut extra = load(&std::env::var("C28_EXTRA_CACHE").expect("C28_EXTRA_CACHE"));
     let nd2 = 64usize;
+    let n_extra = extra.len();
     let held = extra.split_off(extra.len() - nd2);
     let test16 = all.split_off(all.len() - 16);
     all.extend(extra);
@@ -562,7 +563,7 @@ fn main() {
             write_ticks: wticks, question_ticks: qt, read_k: save_k,
             provenance: serde_json::json!({"bench": "c28_episodic_write", "arm": arm, "store": store_s, "snap": snap.tag(), "visited": visited,
                 "steps": steps, "seed": seed, "episodes": all.len(), "train": n_train, "test_orig": 16, "test_new": nd2,
-                "cache": std::env::var("C28_CACHE").ok(), "extra_cache": std::env::var("C28_EXTRA_CACHE").ok()}),
+                "extra_episodes": n_extra, "cache": std::env::var("C28_CACHE").ok(), "extra_cache": std::env::var("C28_EXTRA_CACHE").ok()}),
             writer_layout: Vec::new(), reader_layout: Vec::new(),
         };
         let NoteBrains { spec, reader: b, rstore: mut store_r, writer: w, wstore: mut store_w } = NoteBrains::build(spec);
