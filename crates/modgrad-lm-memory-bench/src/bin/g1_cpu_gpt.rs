@@ -30,11 +30,77 @@
 //! G1_HEAD_CHUNK (512). Sampling: G1_CKPT_PATH, G1_TEMP (0.8), G1_TOP_P
 //! (0.95), G1_MAX_NEW (128).
 //!
-//! Hint hook: [`make_hook`] is where an extra `[rows × D]` residual
-//! addition (e.g. n-gram hints) plugs in, after the embedding
-//! (`HookSite::BeforeBlock(0)`), before block G1_MID (default layers/2) and
-//! before the final norm; the gradient w.r.t. each addition comes back
-//! through `ResidualHook::grad`. Unimplemented here: it returns `None`.
+//! N-gram hints (record #367, brunborg.com/n-gram-hinted-lm; its
+//! `track_1_short/model/gpt.py` and `retrieval.py`), on with
+//! G1_HINT_SHARDS > 0 (default 0: none of this runs, output as before).
+//! A position's row (cell + candidate next tokens with counts) gives the
+//! hint `mean · next_scale[cell] + bucket[cell]` (zero where cell 0), with
+//! `mean` the count-weighted mean of the candidates' embeddings read as
+//! constants (no gradient reaches the embedding through a hint). The hint
+//! is added, times a learned scalar per site, after the embedding (init
+//! 0.1), before block G1_MID (8; the record: block 7 of 11) and before the
+//! final norm (8); next_scale starts at 4, bucket at 0. Hint params: AdamW
+//! betas (0.9, 0.99), no decay, lr × 10 for the scales (next_scale and the
+//! three sites), × 1 for bucket; their gradients come from the hook's site
+//! gradients ([`HintHook`]), clipped by the model's factor (the clip norm
+//! is the model's alone). Training rows: a causal [`StreamIndex`] over the
+//! training windows, each step's rows from earlier steps only (replayed on
+//! resume). Val rows and sample rows: a [`SlotIndex`] over the first
+//! G1_HINT_SHARDS train shards, built at startup before any training state
+//! (build peak ≈ table + G1_HINT_ARENA_GB (8) + the corpus as u16; the
+//! corpus is dropped after); the val prefix is queried once as one
+//! BOS-segmented stream (as H3), so a row near a window start may use up to
+//! 19 tokens from before the window. G1_HINT_PART_BITS / G1_HINT_BUCKET_BITS
+//! (14 / 14, the record's table; smaller for tests only). Entries per batch
+//! are checked against the record's capacities (2 per position in training,
+//! 8 at val; the record fails the run past them) and reported, not dropped.
+//! With hints: `step N: loss X val Y valnohint Z | ... | hinted F scales
+//! in mid out` (F = training positions with a row) and samples come in
+//! pairs, `SAMPLE i nohint:` and `SAMPLE i hint:` (same random stream; the
+//! hinted one queries the index at every new token). Checkpoints append the
+//! hint params and their Adam state after the model's (G1a checkpoints
+//! load; their hint params start fresh). `sample` mode uses hints when
+//! G1_HINT_SHARDS is set.
+//!
+//! Deviations from the record's hints: the in site is added to an
+//! un-normed residual (the record adds it before smear + norm, so the
+//! hint's ratio to the embedding is kept, not to the normed stream; at the
+//! mid and out sites the record adds 32·mean(embed std 0.005) to a stream
+//! of norm ≈ √d, here embed std is 0.02 into an un-normed stream, so the
+//! hint is relatively several times stronger at init: watch the `scales`
+//! column early); f32
+//! hints (the record casts to bf16); Adam eps 1e-8 (record 1e-10); the
+//! gradient clip (which the record lacks) uses the model's norm and scales
+//! the hint gradients alike; capacity overflow is a warning (the record
+//! fails); training windows are random, not the record's document stream;
+//! val rows come from one query of the whole val prefix, not per batch.
+//! Memory with hints, beyond G1a's: the table (51.5 GB at 40 shards),
+//! briefly + 8 GB corpus + 8 GB arena at build; the stream index ≤ 167 B
+//! per training token (measured worst case: all 6-grams distinct; 12 GB at
+//! 72M tokens). Each eval runs the val set twice (val, valnohint).
+//!
+//! DRAFT PRE-REGISTRATION G1b (for the lead to fix before running): G1a's
+//! exact config (11 × 512, 4 heads, seq 1024, 65536 tokens/step, 1100
+//! steps, lr 2e-3, warmup 100, cosine, wd 0.1, clip 1.0, seed 0, val = the
+//! first 10,485,760 val tokens every 275 steps) plus hints:
+//! G1_HINT_SHARDS=40 (the 4B-token table of H3) and G1_MID=7 (the record's
+//! mid site). Compared with G1a at the same evals. The record: no-hint
+//! 3.7454 → hinted 3.274 (−0.47), with a 37B-token val index on a heavily
+//! tuned model; H3 at 4B: rows on 17.8% of val positions (d6 13.6, d10
+//! 1.7, d20 2.5%), top-candidate precision 32 / 73 / 95% by depth; the
+//! post's corpus scaling (1.2B → 3.656, 4.8B → 3.583 for the record).
+//! - HINTS HELP if the final `val` (hinted) is ≥ 0.05 below G1a's final
+//!   val, and `val` < `valnohint` at every eval after the first.
+//! - Reported: val, valnohint, G1a's val at each eval; the val hint
+//!   coverage (startup line; H3 says 17.8%) and the hinted training
+//!   fraction (from a 72M-token causal stream, far below val's: the
+//!   record has the same train/val asymmetry); the final site scales;
+//!   tok/s vs G1a; peak RSS; the paired samples verbatim (does the hinted
+//!   sample copy corpus text?).
+//! - Prediction (to be set by the lead): the record's 4.8B index gave it
+//!   3.7454 → 3.583 (−0.16); a weaker base with a 4B index, so ≈ −0.10 to
+//!   −0.15 hinted vs G1a, valnohint ≈ G1a's val + 0.02 (the model leans on
+//!   hints it lacks there).
 //!
 //! PRE-REGISTERED G1a (2026-10-30, before running): the no-hint baseline
 //! at the speedrun record's scale, CPU only (bkk07 build-node-07, 24
@@ -63,12 +129,13 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use modgrad_io::tokenizer::HfTokenizer;
+use modgrad_memory::slot_index::{HintRows, SlotConfig, SlotIndex, StreamIndex, CELLS};
 use modgrad_training::optim::{AdamWState, Scheduler, WarmupCosine, WarmupStableDecay};
 use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 use modgrad_transformer::config::*;
 use modgrad_transformer::dims::*;
 use modgrad_transformer::model::GptModel;
-use modgrad_transformer::seq::{llama_family_model, LayerCache, LlamaLayerWeights, ResidualHook, Segment};
+use modgrad_transformer::seq::{llama_family_model, HookSite, LayerCache, LlamaLayerWeights, ResidualHook, Segment};
 
 const BOS: u32 = 50256;
 const VOCAB: usize = 50257;
@@ -247,6 +314,26 @@ impl Shard {
         self.file.read_exact_at(&mut b, (HEADER_BYTES + 2 * start) as u64).expect("shard read");
         b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]) as u32).collect()
     }
+    /// Every token as u16, read straight into the result (no second copy).
+    fn read_all_u16(&self) -> Vec<u16> {
+        let mut t = vec![0u16; self.n];
+        // SAFETY: u16 has no invalid bit patterns; the byte view covers exactly t's buffer.
+        let bytes = unsafe { std::slice::from_raw_parts_mut(t.as_mut_ptr().cast::<u8>(), 2 * self.n) };
+        self.file.read_exact_at(bytes, HEADER_BYTES as u64).expect("shard read");
+        if cfg!(target_endian = "big") { for x in &mut t { *x = u16::from_le(*x); } }
+        t
+    }
+}
+
+/// The `fineweb_train_*.bin` files of `dir`, sorted.
+fn train_paths(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("fineweb_train_") && n.ends_with(".bin")))
+        .collect();
+    paths.sort();
+    if paths.is_empty() { return Err(format!("no fineweb_train_*.bin in {}", dir.display())); }
+    Ok(paths)
 }
 
 /// Training windows drawn uniformly over all train shards (by token).
@@ -254,12 +341,7 @@ struct Loader { shards: Vec<Shard>, total: usize }
 
 impl Loader {
     fn open(dir: &Path) -> Result<Loader, String> {
-        let mut paths: Vec<PathBuf> = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("fineweb_train_") && n.ends_with(".bin")))
-            .collect();
-        paths.sort();
-        if paths.is_empty() { return Err(format!("no fineweb_train_*.bin in {}", dir.display())); }
+        let paths = train_paths(dir)?;
         let shards = paths.iter().map(|p| Shard::open(p)).collect::<Result<Vec<_>, _>>()?;
         let total = shards.iter().map(|s| s.n).sum();
         Ok(Loader { shards, total })
@@ -306,17 +388,219 @@ fn pack(windows: &[Vec<u32>], docmask: bool) -> Batch {
     b
 }
 
-// ─── Hint hook ──────────────────────────────────────────────
+// ─── Hints ──────────────────────────────────────────────────
 
-/// The hint hook point. Return a [`ResidualHook`] for this micro-batch
-/// (`tokens` packed as `segs`) to add `[rows × D]` residuals at
-/// `HookSite::BeforeBlock(0)` (after the embedding), `BeforeBlock(cfg.mid)`
-/// and `BeforeFinalNorm`; `ResidualHook::grad` then receives dL/d(addition)
-/// at each site that injected. `None` = plain LM (the default).
-fn make_hook(_cfg: &Cfg, _tokens: &[u32], _segs: &[Segment]) -> Option<Box<dyn ResidualHook>> { None }
+/// Candidate entries a batch may hold, per position of the batch (the
+/// record's `TRAIN_ENTRIES` / `VAL_ENTRIES`): a capacity of the whole
+/// batch, not a cap per position. Past it the record fails the run; here
+/// it is reported and nothing is dropped.
+const TRAIN_ENTRIES: usize = 2;
+const VAL_ENTRIES: usize = 8;
+/// Learning-rate multipliers of [`HintParams::parts`] (next_scale, bucket,
+/// site): the record's 10× for every `ret_*scale*`, 1× for the bucket.
+const HINT_LR_MUL: [f32; 3] = [10.0, 1.0, 10.0];
+/// The record's Adam betas for the hint params.
+const HINT_BETAS: (f32, f32) = (0.9, 0.99);
 
-fn hook_ref(h: &mut Option<Box<dyn ResidualHook>>) -> Option<&mut dyn ResidualHook> {
-    h.as_mut().map(|b| b.as_mut() as &mut dyn ResidualHook)
+/// Hint settings (env only: not in [`Cfg`], so checkpoints keep G1a's format).
+#[derive(Debug, Clone)]
+struct HintCfg { shards: usize, slot: SlotConfig }
+
+impl HintCfg {
+    /// `None` unless G1_HINT_SHARDS > 0.
+    fn from_env() -> Option<HintCfg> {
+        let shards = env("G1_HINT_SHARDS", 0usize);
+        (shards > 0).then(|| HintCfg { shards, slot: SlotConfig {
+            part_bits: env("G1_HINT_PART_BITS", 14u32), bucket_bits: env("G1_HINT_BUCKET_BITS", 14u32), slots: None,
+            arena_bytes: (env("G1_HINT_ARENA_GB", 8.0f64) * (1u64 << 30) as f64) as usize,
+        } })
+    }
+}
+
+/// The record's `ret_next_scale [CELLS]`, `ret_bucket_embed [CELLS × D]`
+/// and `ret_site_scale_{in, mid, out}` (here `site`, in that order).
+#[derive(Debug, Clone, PartialEq)]
+struct HintParams { next_scale: Vec<f32>, bucket: Vec<f32>, site: Vec<f32> }
+
+impl HintParams {
+    /// The record's warm init.
+    fn new(d: usize) -> Self { HintParams { next_scale: vec![4.0; CELLS], bucket: vec![0.0; CELLS * d], site: vec![0.1, 8.0, 8.0] } }
+    fn zeros(d: usize) -> Self { HintParams { next_scale: vec![0.0; CELLS], bucket: vec![0.0; CELLS * d], site: vec![0.0; 3] } }
+    fn parts(&self) -> [&Vec<f32>; 3] { [&self.next_scale, &self.bucket, &self.site] }
+    fn parts_mut(&mut self) -> [&mut Vec<f32>; 3] { [&mut self.next_scale, &mut self.bucket, &mut self.site] }
+    /// From checkpoint tensors in [`Self::parts`] order, if they have its shapes.
+    fn from_parts(p: &[Vec<f32>], d: usize) -> Option<Self> {
+        let ok = p.len() == 3 && p[0].len() == CELLS && p[1].len() == CELLS * d && p[2].len() == 3;
+        ok.then(|| HintParams { next_scale: p[0].clone(), bucket: p[1].clone(), site: p[2].clone() })
+    }
+    fn add(&mut self, o: &HintParams) {
+        for (a, b) in self.parts_mut().into_iter().zip(o.parts()) { for (x, y) in a.iter_mut().zip(b) { *x += y; } }
+    }
+}
+
+/// Rows of a run of positions as the model reads them: a cell per
+/// position (0 = no match) and its candidates' tokens, each weighted by its
+/// count over the position's total count.
+#[derive(Debug, Clone, PartialEq)]
+struct Hints { cell: Vec<u16>, off: Vec<u32>, tok: Vec<u32>, w: Vec<f32> }
+
+impl Hints {
+    fn new() -> Self { Hints { cell: vec![], off: vec![0], tok: vec![], w: vec![] } }
+    /// Append positions `range` of `r`.
+    fn extend(&mut self, r: &HintRows, range: std::ops::Range<usize>) {
+        for i in range {
+            let c = r.cell(i);
+            self.cell.push(c as u16);
+            if c > 0 {
+                let total = r.total(i).max(1) as f32;
+                for cand in r.candidates(i) { self.tok.push(cand.token); self.w.push(cand.count as f32 / total); }
+            }
+            self.off.push(self.tok.len() as u32);
+        }
+    }
+    fn from_rows(r: &HintRows) -> Self { let mut h = Hints::new(); h.extend(r, 0..r.len()); h }
+    /// Positions `range` alone.
+    fn slice(&self, range: std::ops::Range<usize>) -> Hints {
+        let (a, b) = (self.off[range.start] as usize, self.off[range.end] as usize);
+        Hints { cell: self.cell[range.clone()].to_vec(), off: self.off[range.start..=range.end].iter().map(|&o| o - a as u32).collect(),
+                tok: self.tok[a..b].to_vec(), w: self.w[a..b].to_vec() }
+    }
+    fn len(&self) -> usize { self.cell.len() }
+    fn matched(&self) -> usize { self.cell.iter().filter(|&&c| c > 0).count() }
+    fn entries(&self) -> usize { self.tok.len() }
+}
+
+/// Per position (`[n × D]` each): the count-weighted mean of its
+/// candidates' embeddings, read as constants (no gradient reaches the
+/// embedding through a hint), and the hint `mean · next_scale[cell] +
+/// bucket[cell]`; both zero at cell 0.
+fn hint_vectors(model: &GptModel, hp: &HintParams, hs: &Hints) -> (Vec<f32>, Vec<f32>) {
+    let d = model.config.model_dim.get();
+    let n = hs.len();
+    let (mut mean, mut hint) = (vec![0.0f32; n * d], vec![0.0f32; n * d]);
+    let embed = &model.embed;
+    mean.par_chunks_mut(d).zip(hint.par_chunks_mut(d)).enumerate().for_each(|(p, (m, h))| {
+        let c = hs.cell[p] as usize;
+        if c == 0 { return; }
+        for j in hs.off[p] as usize..hs.off[p + 1] as usize {
+            let w = hs.w[j];
+            for (a, e) in m.iter_mut().zip(embed.row_f32(hs.tok[j] as usize)) { *a += w * e; }
+        }
+        let (s, be) = (hp.next_scale[c], &hp.bucket[c * d..(c + 1) * d]);
+        for ((h, m), b) in h.iter_mut().zip(m.iter()).zip(be) { *h = m * s + b; }
+    });
+    (mean, hint)
+}
+
+/// The three injection sites, in [`HintParams::site`] order.
+fn hint_sites(mid: usize) -> [HookSite; 3] { [HookSite::BeforeBlock(0), HookSite::BeforeBlock(mid), HookSite::BeforeFinalNorm] }
+
+/// The hints of one batch as a [`ResidualHook`]: adds `site_k · hint` at
+/// each site and turns the site gradients back into [`HintParams`]
+/// gradients ([`Self::grads`]). If `mid` is 0 the first two sites coincide
+/// and their scales add.
+struct HintHook<'a> {
+    hp: &'a HintParams,
+    cell: &'a [u16],
+    d: usize,
+    sites: [HookSite; 3],
+    mean: Vec<f32>,
+    hint: Vec<f32>,
+    any: bool,
+    /// dL/d(hint) summed over sites, and dL/d(site scale).
+    dhint: Vec<f32>,
+    dsite: [f64; 3],
+    /// Test-only mutation: leave site k out of `dhint`.
+    #[cfg(test)]
+    drop_site: Option<usize>,
+}
+
+impl<'a> HintHook<'a> {
+    fn new(model: &GptModel, hp: &'a HintParams, hs: &'a Hints, mid: usize) -> Self {
+        assert!(mid < model.blocks.len(), "G1_MID {mid} must be a block index (< {})", model.blocks.len());
+        let d = model.config.model_dim.get();
+        let (mean, hint) = hint_vectors(model, hp, hs);
+        HintHook { hp, cell: &hs.cell, d, sites: hint_sites(mid), mean, hint, any: hs.cell.iter().any(|&c| c > 0),
+                   dhint: vec![0.0; hs.len() * d], dsite: [0.0; 3], #[cfg(test)] drop_site: None }
+    }
+
+    /// Gradients of the hint params from the site gradients received.
+    fn grads(&self) -> HintParams {
+        let d = self.d;
+        let mut g = HintParams::zeros(d);
+        for k in 0..3 { g.site[k] = self.dsite[k] as f32; }
+        for (p, &c) in self.cell.iter().enumerate() {
+            let c = c as usize;
+            if c == 0 { continue; }
+            let (m, dh) = (&self.mean[p * d..(p + 1) * d], &self.dhint[p * d..(p + 1) * d]);
+            g.next_scale[c] += m.iter().zip(dh).map(|(a, b)| a * b).sum::<f32>();
+            for (a, b) in g.bucket[c * d..(c + 1) * d].iter_mut().zip(dh) { *a += b; }
+        }
+        g
+    }
+}
+
+impl ResidualHook for HintHook<'_> {
+    fn inject(&mut self, site: HookSite, _h: &[f32]) -> Option<Vec<f32>> {
+        if !self.any || !self.sites.contains(&site) { return None; }
+        let s: f32 = (0..3).filter(|&k| self.sites[k] == site).map(|k| self.hp.site[k]).sum();
+        Some(self.hint.par_iter().map(|x| x * s).collect())
+    }
+
+    fn grad(&mut self, site: HookSite, dh: &[f32]) {
+        let d = self.d;
+        for k in (0..3).filter(|&k| self.sites[k] == site) {
+            let cell = self.cell;
+            self.dsite[k] += self.hint.par_chunks(d).zip(dh.par_chunks(d)).zip(cell.par_iter())
+                .filter(|(_, c)| **c > 0)
+                .map(|((h, g), _)| h.iter().zip(g).map(|(a, b)| (a * b) as f64).sum::<f64>()).sum::<f64>();
+            #[cfg(test)]
+            if self.drop_site == Some(k) { continue; }
+            let s = self.hp.site[k];
+            self.dhint.par_chunks_mut(d).zip(dh.par_chunks(d)).zip(cell.par_iter()).filter(|(_, c)| **c > 0)
+                .for_each(|((a, g), _)| for (x, y) in a.iter_mut().zip(g) { *x += s * y; });
+        }
+    }
+}
+
+/// What generation needs to hint: the index, the params and the mid site.
+struct HintCtx<'a> { idx: &'a SlotIndex, hp: &'a HintParams, mid: usize }
+
+impl HintCtx<'_> {
+    /// Hints `[range.len() × D]` of positions `range` of `ctx`.
+    fn vectors(&self, model: &GptModel, ctx: &[u16], range: std::ops::Range<usize>) -> Vec<f32> {
+        let rows = self.idx.query_range(ctx, Some(BOS as u16), range);
+        hint_vectors(model, self.hp, &Hints::from_rows(&rows)).1
+    }
+}
+
+/// `/proc/self/status` field in bytes (0 if unavailable).
+fn status_bytes(field: &str) -> u64 {
+    let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    s.lines().find(|l| l.starts_with(field)).and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok()).map_or(0, |kb| kb * 1024)
+}
+
+/// The [`SlotIndex`] over the first `hc.shards` train shards of `data`,
+/// each shard one stream (the build hashes across BOS, as the record's);
+/// the corpus is dropped before returning.
+fn build_slot_index(data: &Path, hc: &HintCfg) -> SlotIndex {
+    let paths = train_paths(data).expect("train shards");
+    assert!(paths.len() >= hc.shards, "G1_HINT_SHARDS {} but {} train shards in {}", hc.shards, paths.len(), data.display());
+    let t0 = Instant::now();
+    let corpus: Vec<Vec<u16>> = paths[..hc.shards].par_iter().map(|p| Shard::open(p).expect("hint shard").read_all_u16()).collect();
+    let tokens: usize = corpus.iter().map(|s| s.len()).sum();
+    let read_s = t0.elapsed().as_secs_f64();
+    eprintln!("hint index: {} shards, {tokens} tokens read in {read_s:.1}s; table {:.1} GB planned", hc.shards, hc.slot.table_bytes(tokens) as f64 / 1e9);
+    let t0 = Instant::now();
+    let refs: Vec<&[u16]> = corpus.iter().map(|s| s.as_slice()).collect();
+    let idx = SlotIndex::build(&refs, &hc.slot);
+    drop(refs);
+    drop(corpus);
+    let st = idx.stats();
+    println!("  hints: slot index over {} train shards ({:.1}M tokens): {:.2} GB table, {} slots, {:.2}% dropped, read {read_s:.1}s build {:.1}s; rss {:.2} GB (peak {:.2})",
+        hc.shards, tokens as f64 / 1e6, idx.table_bytes() as f64 / 1e9, st.slots, 100.0 * st.dropped as f64 / st.entries.max(1) as f64,
+        t0.elapsed().as_secs_f64(), status_bytes("VmRSS:") as f64 / 1e9, status_bytes("VmHWM:") as f64 / 1e9);
+    idx
 }
 
 // ─── Checkpoints ────────────────────────────────────────────
@@ -348,17 +632,21 @@ fn load_params(model: &mut GptModel, params: &[Vec<f32>]) {
 
 /// Sample up to `max_new` tokens after `prompt` with the KV cache
 /// (temperature `temp`, 0 = greedy; nucleus `top_p`), stopping at BOS or
-/// at the RoPE table's length.
-fn generate(model: &GptModel, prompt: &[u32], max_new: usize, temp: f32, top_p: f32, rng: &mut Rng) -> Vec<u32> {
+/// at the RoPE table's length. With `hint`, every position's hint (the
+/// prompt's at once, then each new token's from the context so far) is
+/// added at the three sites, as in training.
+fn generate(model: &GptModel, prompt: &[u32], max_new: usize, temp: f32, top_p: f32, rng: &mut Rng, hint: Option<&HintCtx>) -> Vec<u32> {
     let d = model.config.model_dim.get();
     let limit = model.rope.max_seq_len();
     let prompt = &prompt[prompt.len().saturating_sub(limit - 1)..];
     let mut caches = vec![LayerCache::default(); model.blocks.len()];
     let mut out = Vec::new();
     let mut h = model.embed_seq(prompt);
+    let mut ctx: Vec<u16> = if hint.is_some() { prompt.iter().map(|&t| t as u16).collect() } else { vec![] };
+    let mut add = hint.map(|hc| hc.vectors(model, &ctx, 0..ctx.len()));
     let mut pos = prompt.len();
     loop {
-        for (b, c) in model.blocks.iter().zip(caches.iter_mut()) { b.forward_incremental(&mut h, &model.rope, &model.lambdas, c, None); }
+        forward_new(model, &mut caches, &mut h, hint.zip(add.as_deref()));
         let n = h.len() / d;
         let logits = model.logits_rows(&h, &[n - 1]).0;
         let tok = sample(&logits, temp, top_p, rng);
@@ -366,9 +654,28 @@ fn generate(model: &GptModel, prompt: &[u32], max_new: usize, temp: f32, top_p: 
         out.push(tok);
         if out.len() >= max_new || pos >= limit { break; }
         h = model.embed_seq(&[tok]);
+        if let Some(hc) = hint {
+            ctx.push(tok as u16);
+            add = Some(hc.vectors(model, &ctx, ctx.len() - 1..ctx.len()));
+        }
         pos += 1;
     }
     out
+}
+
+/// New rows `h` through every block with the KV caches; with `hint`
+/// (`[rows × D]` hints for these rows), `site_k · hint` is added before
+/// block 0, before block `mid` and after the last block.
+fn forward_new(model: &GptModel, caches: &mut [LayerCache], h: &mut [f32], hint: Option<(&HintCtx, &[f32])>) {
+    let axpy = |h: &mut [f32], s: f32, x: &[f32]| for (a, b) in h.iter_mut().zip(x) { *a += s * b; };
+    for (li, (b, c)) in model.blocks.iter().zip(caches.iter_mut()).enumerate() {
+        if let Some((hc, x)) = hint {
+            if li == 0 { axpy(h, hc.hp.site[0], x); }
+            if li == hc.mid { axpy(h, hc.hp.site[1], x); }
+        }
+        b.forward_incremental(h, &model.rope, &model.lambdas, c, None);
+    }
+    if let Some((hc, x)) = hint { axpy(h, hc.hp.site[2], x); }
 }
 
 fn sample(logits: &[f32], temp: f32, top_p: f32, rng: &mut Rng) -> u32 {
@@ -389,15 +696,25 @@ fn escape(s: &str) -> String { s.replace('\\', "\\\\").replace('\n', "\\n").repl
 
 /// One line per prompt: `SAMPLE i: <prompt + continuation>`; fixed seed so
 /// samples are comparable across evals. Prompts start with BOS, as
-/// training documents do.
-fn speak(model: &GptModel, tok: Option<&HfTokenizer>, prompts: &[String], max_new: usize, temp: f32, top_p: f32, seed: u64) {
+/// training documents do. With `hint`, two lines per prompt, `SAMPLE i
+/// nohint:` and `SAMPLE i hint:`, from two copies of the same random
+/// stream (the nohint lines equal the lines without `hint`).
+#[allow(clippy::too_many_arguments)]
+fn speak(model: &GptModel, tok: Option<&HfTokenizer>, prompts: &[String], max_new: usize, temp: f32, top_p: f32, seed: u64, hint: Option<&HintCtx>) {
     let Some(tok) = tok else { return };
-    let mut rng = Rng(seed);
+    let (mut rng, mut rng_h) = (Rng(seed), Rng(seed));
+    let text = |ids: &[u32]| tok.decode(ids).unwrap_or_else(|e| format!("<decode error: {e}>"));
     for (i, p) in prompts.iter().enumerate() {
         let ids: Vec<u32> = std::iter::once(BOS).chain(tok.encode(p).expect("encode")).collect();
-        let cont = generate(model, &ids, max_new, temp, top_p, &mut rng);
-        let text = tok.decode(&cont).unwrap_or_else(|e| format!("<decode error: {e}>"));
-        println!("SAMPLE {i}: {}", escape(&format!("{p}{text}")));
+        let cont = generate(model, &ids, max_new, temp, top_p, &mut rng, None);
+        match hint {
+            None => println!("SAMPLE {i}: {}", escape(&format!("{p}{}", text(&cont)))),
+            Some(hc) => {
+                println!("SAMPLE {i} nohint: {}", escape(&format!("{p}{}", text(&cont))));
+                let cont = generate(model, &ids, max_new, temp, top_p, &mut rng_h, Some(hc));
+                println!("SAMPLE {i} hint: {}", escape(&format!("{p}{}", text(&cont))));
+            }
+        }
     }
 }
 
@@ -412,14 +729,25 @@ fn tokenizer(data: &Path) -> Option<HfTokenizer> {
 // ─── Eval ───────────────────────────────────────────────────
 
 /// Mean loss over the fixed val prefix, in `seq`-token windows, `micro`
-/// windows per forward.
-fn val_loss(model: &GptModel, cfg: &Cfg, val: &[u32], micro: usize) -> f32 {
+/// windows per forward. With `hint`: the hint params and the rows of val
+/// positions `0..windows · seq` (one row per input position).
+fn val_loss(model: &GptModel, cfg: &Cfg, val: &[u32], micro: usize, hint: Option<(&HintParams, &Hints)>) -> f32 {
     let wins: Vec<Vec<u32>> = (0..(val.len() - 1) / cfg.seq).map(|i| val[i * cfg.seq..(i + 1) * cfg.seq + 1].to_vec()).collect();
     let (mut sum, mut n) = (0.0f64, 0usize);
-    for chunk in wins.chunks(micro) {
+    for (ci, chunk) in wins.chunks(micro).enumerate() {
         let b = pack(chunk, cfg.docmask);
-        let mut hook = make_hook(cfg, &b.tokens, &b.segs);
-        let l = model.lm_loss(&b.tokens, &b.segs, &b.rows, &b.targets, hook_ref(&mut hook), cfg.head_chunk);
+        let l = match hint {
+            None => model.lm_loss(&b.tokens, &b.segs, &b.rows, &b.targets, None, cfg.head_chunk),
+            Some((hp, all)) => {
+                let a = ci * micro * cfg.seq;
+                let hs = all.slice(a..a + b.tokens.len());
+                if hs.entries() > VAL_ENTRIES * hs.len() {
+                    eprintln!("warning: val batch {ci} holds {} hint entries, past the record's capacity {}", hs.entries(), VAL_ENTRIES * hs.len());
+                }
+                let mut hk = HintHook::new(model, hp, &hs, cfg.mid);
+                model.lm_loss(&b.tokens, &b.segs, &b.rows, &b.targets, Some(&mut hk), cfg.head_chunk)
+            }
+        };
         sum += l as f64 * b.rows.len() as f64;
         n += b.rows.len();
     }
@@ -428,9 +756,25 @@ fn val_loss(model: &GptModel, cfg: &Cfg, val: &[u32], micro: usize) -> f32 {
 
 // ─── Training ───────────────────────────────────────────────
 
+/// Adam state of the hint params (record betas, no decay).
+fn hint_opt(hp: &HintParams) -> Vec<AdamWState> {
+    hp.parts().iter().map(|p| AdamWState { m: vec![0.0; p.len()], v: vec![0.0; p.len()], t: 0, beta1: HINT_BETAS.0, beta2: HINT_BETAS.1,
+        eps: 1e-8, weight_decay: 0.0 }).collect()
+}
+
+/// Hint params (and their Adam state) stored after the model's `n`
+/// tensors of a checkpoint, if it has them.
+fn ckpt_hints(params: &[Vec<f32>], opt: Option<&[AdamWState]>, n: usize, d: usize) -> Option<(HintParams, Option<Vec<AdamWState>>)> {
+    let hp = HintParams::from_parts(params.get(n..)?, d)?;
+    Some((hp, opt.and_then(|o| o.get(n..)).filter(|o| o.len() == 3).map(|o| o.to_vec())))
+}
+
 fn train() {
     let mut cfg = Cfg::from_env();
+    let hcfg = HintCfg::from_env();
     let data = PathBuf::from(std::env::var("G1_DATA").unwrap_or_else(|_| "data/fineweb10B".into()));
+    // The hint table first: its build peak (table + arena + corpus) comes before any training state.
+    let slot = hcfg.as_ref().map(|hc| build_slot_index(&data, hc));
     let out = PathBuf::from(std::env::var("G1_OUT").unwrap_or_else(|_| "g1_out".into()));
     std::fs::create_dir_all(&out).expect("G1_OUT");
     let ck_path = out.join("ckpt.bin");
@@ -442,6 +786,7 @@ fn train() {
                     micro_tokens: env_cfg.micro_tokens, head_chunk: env_cfg.head_chunk, sample_tokens: env_cfg.sample_tokens, ..ck.cfg.clone() };
         eprintln!("resuming {} at step {}", ck_path.display(), ck.step);
     }
+    if hcfg.is_some() { assert!(cfg.mid < cfg.layers, "G1_MID {} must be < G1_LAYERS {}", cfg.mid, cfg.layers); }
     let mut model = init_model(&cfg, cfg.seed);
     let sizes: Vec<usize> = model.params_mut().iter().map(|p| p.len()).collect();
     let n_params: usize = sizes.iter().sum();
@@ -451,12 +796,27 @@ fn train() {
     }).collect();
     let d = cfg.d;
     for (st, &n) in opt.iter_mut().zip(&sizes) { st.weight_decay = if n == d { 0.0 } else { cfg.wd }; }
+    let mut hp = HintParams::new(d);
+    let mut hopt = hint_opt(&hp);
     let mut rng = Rng(cfg.seed ^ 0xDA7A);
     let mut step0 = 0;
     if let Some(ck) = resume {
-        load_params(&mut model, &ck.params);
-        assert_eq!(ck.opt.len(), opt.len(), "checkpoint optimizer state");
-        opt = ck.opt;
+        let n = sizes.len();
+        assert!(ck.params.len() == n || ck.params.len() == n + 3, "checkpoint parameter count");
+        load_params(&mut model, &ck.params[..n]);
+        let stored = ckpt_hints(&ck.params, Some(&ck.opt), n, d);
+        if hcfg.is_some() {
+            match stored {
+                Some((p, Some(o))) => { hp = p; hopt = o; }
+                _ => eprintln!("checkpoint has no hint params: they start fresh"),
+            }
+        } else if stored.is_some() {
+            eprintln!("warning: checkpoint has hint params but G1_HINT_SHARDS is off: they are dropped");
+        }
+        let mut ck_opt = ck.opt;
+        ck_opt.truncate(n);
+        assert_eq!(ck_opt.len(), opt.len(), "checkpoint optimizer state");
+        opt = ck_opt;
         rng = Rng(ck.rng);
         step0 = ck.step;
     }
@@ -473,17 +833,56 @@ fn train() {
         cfg.steps, (cfg.steps * step_tokens) as f64 / 1e6, cfg.lr, cfg.sched, cfg.warmup, cfg.wd, cfg.clip, rayon::current_num_threads());
     println!("  train {:.1}M tokens in {} shards, val {} tokens; memory {}", loader.total as f64 / 1e6, loader.shards.len(), val.len() - 1, cfg.memory_estimate(n_params));
 
+    // Val rows: the val prefix as one BOS-segmented stream, queried once.
+    let val_hints = slot.as_ref().map(|idx| {
+        let t0 = Instant::now();
+        let v16: Vec<u16> = val.iter().map(|&t| t as u16).collect();
+        let n = (val.len() - 1) / cfg.seq * cfg.seq;
+        let hs = Hints::from_rows(&idx.query_range(&v16, Some(BOS as u16), 0..n));
+        println!("  hints: val rows on {:.2}% of {n} positions ({:.2} entries/position), queried in {:.1}s; mid site before block {}; training rows causal (stream index)",
+            100.0 * hs.matched() as f64 / n.max(1) as f64, hs.entries() as f64 / n.max(1) as f64, t0.elapsed().as_secs_f64(), cfg.mid);
+        hs
+    });
+    let mut stream = hcfg.as_ref().map(|_| StreamIndex::new(Some(BOS)));
+    let draw = |rng: &mut Rng| -> Vec<Vec<u32>> { (0..accum * micro).map(|_| loader.window(cfg.seq + 1, rng)).collect() };
+    if let Some(s) = stream.as_mut().filter(|_| step0 > 0) {
+        // The stream index isn't checkpointed: replay the windows of the steps done.
+        let t0 = Instant::now();
+        let mut r = Rng(cfg.seed ^ 0xDA7A);
+        for _ in 0..step0 { let w = draw(&mut r); s.step(&w.iter().map(Vec::as_slice).collect::<Vec<_>>()); }
+        assert_eq!(r.0, rng.0, "replayed windows do not reach the checkpoint's data position");
+        eprintln!("hint stream index: replayed {step0} steps ({} tokens) in {:.1}s", s.len(), t0.elapsed().as_secs_f64());
+    }
+    let hint_ctx = slot.as_ref().map(|idx| (idx, cfg.mid));
+
     for step in step0..cfg.steps {
         let t0 = Instant::now();
         let mut total: Option<modgrad_transformer::seq::ModelGrads> = None;
         let mut loss_sum = 0.0f64;
-        for _ in 0..accum {
-            let wins: Vec<Vec<u32>> = (0..micro).map(|_| loader.window(cfg.seq + 1, &mut rng)).collect();
-            let b = pack(&wins, cfg.docmask);
-            let mut hook = make_hook(&cfg, &b.tokens, &b.segs);
-            let (l, g) = model.lm_grads_hooked(&b.tokens, &b.segs, &b.rows, &b.targets, None, hook_ref(&mut hook), cfg.head_chunk);
+        // The step's windows in the order the micro-batches use them (the rng's only use).
+        let wins = draw(&mut rng);
+        let rows = stream.as_mut().map(|s| s.step(&wins.iter().map(Vec::as_slice).collect::<Vec<_>>()));
+        let mut hgrad = rows.as_ref().map(|_| HintParams::zeros(d));
+        let (mut matched, mut entries) = (0usize, 0usize);
+        for (mi, chunk) in wins.chunks(micro).enumerate() {
+            let b = pack(chunk, cfg.docmask);
+            let (l, g) = match (&rows, hgrad.as_mut()) {
+                (Some(rows), Some(hg)) => {
+                    let mut hs = Hints::new();
+                    for r in &rows[mi * micro..mi * micro + chunk.len()] { hs.extend(r, 0..cfg.seq); }
+                    (matched, entries) = (matched + hs.matched(), entries + hs.entries());
+                    let mut hk = HintHook::new(&model, &hp, &hs, cfg.mid);
+                    let out = model.lm_grads_hooked(&b.tokens, &b.segs, &b.rows, &b.targets, None, Some(&mut hk), cfg.head_chunk);
+                    hg.add(&hk.grads());
+                    out
+                }
+                _ => model.lm_grads_hooked(&b.tokens, &b.segs, &b.rows, &b.targets, None, None, cfg.head_chunk),
+            };
             loss_sum += l as f64;
             match &mut total { None => total = Some(g), Some(t) => t.add(&g) }
+        }
+        if entries > TRAIN_ENTRIES * step_tokens {
+            eprintln!("warning: step {} holds {entries} hint entries, past the record's capacity {}", step + 1, TRAIN_ENTRIES * step_tokens);
         }
         let g = total.unwrap();
         let parts = g.parts();
@@ -491,42 +890,72 @@ fn train() {
         let norm = (parts.par_iter().map(|p| p.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>()).sum::<f64>()).sqrt() as f32 * inv;
         let scale = inv * if cfg.clip > 0.0 && norm > cfg.clip { cfg.clip / norm } else { 1.0 };
         let lr = cfg.lr_at(step);
+        const C: usize = 1 << 15;
         for ((w, gp), st) in model.params_mut().into_iter().zip(parts).zip(opt.iter_mut()) {
             st.t += 1;
             let (bc1, bc2) = adam_bias_correction(st.beta1, st.beta2, st.t as u32);
             let (b1, b2, eps, wd) = (st.beta1, st.beta2, st.eps, st.weight_decay);
-            const C: usize = 1 << 15;
             w.par_chunks_mut(C).zip(gp.par_chunks(C)).zip(st.m.par_chunks_mut(C).zip(st.v.par_chunks_mut(C)))
                 .for_each(|((w, g), (m, v))| adamw_update(w, g, m, v, lr, b1, b2, eps, wd, bc1, bc2, scale));
+        }
+        if let Some(hg) = &hgrad {
+            for (k, ((w, gp), st)) in hp.parts_mut().into_iter().zip(hg.parts()).zip(hopt.iter_mut()).enumerate() {
+                st.t += 1;
+                let (bc1, bc2) = adam_bias_correction(st.beta1, st.beta2, st.t as u32);
+                adamw_update(w, gp, &mut st.m, &mut st.v, lr * HINT_LR_MUL[k], st.beta1, st.beta2, st.eps, st.weight_decay, bc1, bc2, scale);
+            }
         }
         model.retie();
         let loss = loss_sum / accum as f64;
         let done = step + 1;
         let eval_now = (cfg.eval > 0 && done % cfg.eval == 0) || done == cfg.steps;
         let train_s = t0.elapsed().as_secs_f64();
-        let val_s = if eval_now { format!("{:.4}", val_loss(&model, &cfg, &val, micro)) } else { "-".into() };
-        println!("step {done}: loss {loss:.4} val {val_s} | {train_s:.2}s/step tok/s {:.0} | lr {lr:.2e} gnorm {norm:.3}", step_tokens as f64 / train_s);
+        let val_s = if eval_now { format!("{:.4}", val_loss(&model, &cfg, &val, micro, val_hints.as_ref().map(|h| (&hp, h)))) } else { "-".into() };
+        if val_hints.is_some() {
+            let vn = if eval_now { format!("{:.4}", val_loss(&model, &cfg, &val, micro, None)) } else { "-".into() };
+            println!("step {done}: loss {loss:.4} val {val_s} valnohint {vn} | {train_s:.2}s/step tok/s {:.0} | lr {lr:.2e} gnorm {norm:.3} | hinted {:.4} scales {:.3} {:.3} {:.3}",
+                step_tokens as f64 / train_s, matched as f64 / step_tokens as f64, hp.site[0], hp.site[1], hp.site[2]);
+        } else {
+            println!("step {done}: loss {loss:.4} val {val_s} | {train_s:.2}s/step tok/s {:.0} | lr {lr:.2e} gnorm {norm:.3}", step_tokens as f64 / train_s);
+        }
         if eval_now {
-            speak(&model, tok.as_ref(), &prompts, cfg.sample_tokens, 0.8, 0.95, 0x5A_3B1E);
+            let hc = hint_ctx.map(|(idx, mid)| HintCtx { idx, hp: &hp, mid });
+            speak(&model, tok.as_ref(), &prompts, cfg.sample_tokens, 0.8, 0.95, 0x5A_3B1E, hc.as_ref());
         }
         if (cfg.ckpt > 0 && done % cfg.ckpt == 0) || done == cfg.steps {
-            let ck = Ckpt { cfg: cfg.clone(), step: done, rng: rng.0, params: model.params_mut().iter().map(|p| p.to_vec()).collect(), opt: opt.clone() };
+            let mut params: Vec<Vec<f32>> = model.params_mut().iter().map(|p| p.to_vec()).collect();
+            let mut opts = opt.clone();
+            if hcfg.is_some() { params.extend(hp.parts().iter().map(|p| p.to_vec())); opts.extend(hopt.iter().cloned()); }
+            let ck = Ckpt { cfg: cfg.clone(), step: done, rng: rng.0, params, opt: opts };
             match save_ckpt(&ck_path, &ck) { Ok(()) => eprintln!("checkpoint {} at step {done}", ck_path.display()), Err(e) => eprintln!("checkpoint failed: {e}") }
         }
     }
 }
 
 fn sample_main(args: &[String]) {
+    let hcfg = HintCfg::from_env();
+    let data = PathBuf::from(std::env::var("G1_DATA").unwrap_or_else(|_| "data/fineweb10B".into()));
+    let slot = hcfg.as_ref().map(|hc| build_slot_index(&data, hc));
     let out = PathBuf::from(std::env::var("G1_OUT").unwrap_or_else(|_| "g1_out".into()));
     let path = std::env::var("G1_CKPT_PATH").map(PathBuf::from).unwrap_or_else(|_| out.join("ckpt.bin"));
     let ck = load_ckpt(&path).expect("checkpoint");
     let mut model = init_model(&ck.cfg, ck.cfg.seed);
-    load_params(&mut model, &ck.params);
-    let data = PathBuf::from(std::env::var("G1_DATA").unwrap_or_else(|_| "data/fineweb10B".into()));
+    let n = model.params_mut().len();
+    assert!(ck.params.len() == n || ck.params.len() == n + 3, "checkpoint parameter count");
+    load_params(&mut model, &ck.params[..n]);
+    let hp = match ckpt_hints(&ck.params, None, n, ck.cfg.d) {
+        Some((p, _)) => p,
+        None => {
+            if slot.is_some() { eprintln!("checkpoint has no hint params: hinted samples use the initial ones"); }
+            HintParams::new(ck.cfg.d)
+        }
+    };
     let tok = tokenizer(&data).expect("G1_TOKENIZER");
     let prompts: Vec<String> = if args.is_empty() { PROMPTS.iter().map(|s| s.to_string()).collect() } else { vec![args.join(" ")] };
     eprintln!("{} (step {})", path.display(), ck.step);
-    speak(&model, Some(&tok), &prompts, env("G1_MAX_NEW", 128usize), env("G1_TEMP", 0.8f32), env("G1_TOP_P", 0.95f32), env("G1_SEED", 0u64));
+    if slot.is_some() { assert!(ck.cfg.mid < ck.cfg.layers, "checkpoint mid {} ≥ layers {}", ck.cfg.mid, ck.cfg.layers); }
+    let hc = slot.as_ref().map(|idx| HintCtx { idx, hp: &hp, mid: ck.cfg.mid });
+    speak(&model, Some(&tok), &prompts, env("G1_MAX_NEW", 128usize), env("G1_TEMP", 0.8f32), env("G1_TOP_P", 0.95f32), env("G1_SEED", 0u64), hc.as_ref());
 }
 
 fn main() {
@@ -636,7 +1065,192 @@ mod tests {
     fn generation_stays_in_rope_range() {
         let cfg = tiny_cfg();
         let model = init_model(&cfg, 1);
-        let out = generate(&model, &[BOS, 1, 2], 100, 1.0, 1.0, &mut Rng(4));
+        let out = generate(&model, &[BOS, 1, 2], 100, 1.0, 1.0, &mut Rng(4), None);
         assert!(out.len() <= cfg.seq - 2);
+    }
+
+    // ─── Hints ───
+
+    /// Phrases of a small bank, so 6/10/20-grams repeat with varied continuations.
+    fn phrase_stream(seed: u64, n: usize) -> Vec<u16> {
+        let mut r = Rng(7);
+        let bank: Vec<Vec<u16>> = (0..6).map(|_| (0..8 + r.below(14)).map(|_| 100 + r.below(40) as u16).collect()).collect();
+        let mut r = Rng(seed);
+        let mut t = vec![BOS as u16];
+        while t.len() < n {
+            t.extend_from_slice(&bank[r.below(bank.len())]);
+            if r.below(3) == 0 { t.push(100 + r.below(40) as u16); }
+        }
+        t.truncate(n);
+        t
+    }
+
+    fn tiny_index() -> SlotIndex {
+        let corpus = [phrase_stream(1, 3000), phrase_stream(2, 3000)];
+        let refs: Vec<&[u16]> = corpus.iter().map(|s| s.as_slice()).collect();
+        SlotIndex::build(&refs, &SlotConfig { part_bits: 4, bucket_bits: 4, slots: None, arena_bytes: 1 << 20 })
+    }
+
+    /// A 2-layer model, a 40-token sequence with hints on most positions,
+    /// and hint params away from their init (so every gradient term shows).
+    fn hint_setup() -> (GptModel, Vec<u32>, Hints, HintParams) {
+        let cfg = Cfg { seq: 64, ..tiny_cfg() };
+        let model = init_model(&cfg, 5);
+        let t16 = phrase_stream(9, 40);
+        let hs = Hints::from_rows(&tiny_index().query(&t16, Some(BOS as u16)));
+        assert!(hs.matched() > 20 && hs.cell.iter().collect::<std::collections::HashSet<_>>().len() >= 3, "too few hints: {:?}", hs.cell);
+        let mut hp = HintParams::new(cfg.d);
+        let mut r = Rng(11);
+        for x in hp.bucket.iter_mut() { *x = r.normal() * 0.1; }
+        for x in hp.next_scale.iter_mut() { *x = 2.0 + r.normal(); }
+        hp.site = vec![0.7, 1.5, 2.0];
+        (model, t16.iter().map(|&t| t as u32).collect(), hs, hp)
+    }
+
+    /// Worst violation of the FD tolerance (> 1 fails) over every used
+    /// next_scale, some bucket entries and the three sites, with the hook's
+    /// gradients (`drop_site`: the mutation); asserts unused cells get 0.
+    fn hint_fd_violation(mid: usize, drop_site: Option<usize>) -> f32 {
+        let (model, toks, hs, hp) = hint_setup();
+        let d = model.config.model_dim.get();
+        let n = toks.len() - 1;
+        let (inp, targets) = (&toks[..n], &toks[1..]);
+        let hs = hs.slice(0..n);
+        let segs = segments(inp, 0, true);
+        let rows: Vec<usize> = (0..n).collect();
+        let mut hk = HintHook::new(&model, &hp, &hs, mid);
+        hk.drop_site = drop_site;
+        model.lm_grads_hooked(inp, &segs, &rows, targets, None, Some(&mut hk), 7);
+        let g = hk.grads();
+        let used: std::collections::BTreeSet<usize> = hs.cell.iter().map(|&c| c as usize).filter(|&c| c > 0).collect();
+        for c in 0..CELLS {
+            if !used.contains(&c) {
+                assert_eq!(g.next_scale[c], 0.0, "unused cell {c}");
+                assert!(g.bucket[c * d..(c + 1) * d].iter().all(|&x| x == 0.0), "unused cell {c}");
+            }
+        }
+        let loss = |p: &HintParams| model.lm_loss(inp, &segs, &rows, targets, Some(&mut HintHook::new(&model, p, &hs, mid)), 7);
+        let mut probes: Vec<(usize, usize)> = used.iter().map(|&c| (0, c)).collect();
+        for &c in used.iter().take(3) { for i in [0, 7, d - 1] { probes.push((1, c * d + i)); } }
+        probes.extend((0..3).map(|k| (2, k)));
+        let eps = 1e-2f32;
+        let mut worst = 0.0f32;
+        for (part, i) in probes {
+            let (mut p, mut m) = (hp.clone(), hp.clone());
+            p.parts_mut()[part][i] += eps;
+            m.parts_mut()[part][i] -= eps;
+            let fd = (loss(&p) - loss(&m)) / (2.0 * eps);
+            let an = g.parts()[part][i];
+            worst = worst.max((fd - an).abs() / (2e-2 * (fd.abs() + an.abs()) + 2e-4));
+        }
+        worst
+    }
+
+    /// The hint params' hand-written gradients match finite differences,
+    /// with distinct sites and with the in and mid sites coinciding.
+    #[test]
+    fn hint_grads_match_fd() {
+        for mid in [1, 0] {
+            let v = hint_fd_violation(mid, None);
+            eprintln!("mid {mid}: FD violation {v}");
+            assert!(v < 1.0, "mid {mid}: FD violation {v}");
+        }
+    }
+
+    /// The FD check catches a gradient that leaves out one site's term.
+    #[test]
+    fn hint_fd_catches_a_dropped_site() {
+        for k in 0..3 {
+            let v = hint_fd_violation(1, Some(k));
+            eprintln!("dropped site {k}: FD violation {v}");
+            assert!(v > 1.0, "dropping site {k} went unnoticed (violation {v})");
+        }
+    }
+
+    /// Hinted incremental decoding (prompt at once, and token by token
+    /// with each new token's hint from the context so far) equals a
+    /// full-sequence forward with the hints added at the three sites, whose
+    /// loss equals `lm_loss` with the training hook.
+    #[test]
+    fn hinted_decoding_matches_full_forward() {
+        let (model, toks, _, hp) = hint_setup();
+        let idx = tiny_index();
+        let d = model.config.model_dim.get();
+        let nl = model.blocks.len();
+        let t16: Vec<u16> = toks.iter().map(|&t| t as u16).collect();
+        let n = toks.len();
+        for mid in [1, 0] {
+            let hc = HintCtx { idx: &idx, hp: &hp, mid };
+            let hint = hc.vectors(&model, &t16, 0..n);
+            assert!(hint.iter().any(|&x| x != 0.0));
+            let axpy = |h: &mut [f32], s: f32| for (a, b) in h.iter_mut().zip(&hint) { *a += s * b; };
+            let segs = modgrad_transformer::seq::single_segment(n);
+            let mut full = model.embed_seq(&toks);
+            axpy(&mut full, hp.site[0]);
+            model.forward_blocks_seq(&mut full, &segs, 0..mid);
+            axpy(&mut full, hp.site[1]);
+            model.forward_blocks_seq(&mut full, &segs, mid..nl);
+            axpy(&mut full, hp.site[2]);
+
+            let close = |a: &[f32], b: &[f32], what: &str| {
+                let m = a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+                assert!(m < 1e-3, "mid {mid} {what}: max diff {m}");
+            };
+            let mut caches = vec![LayerCache::default(); nl];
+            let mut h = model.embed_seq(&toks);
+            forward_new(&model, &mut caches, &mut h, Some((&hc, &hint)));
+            close(&h, &full, "all at once");
+
+            let mut caches = vec![LayerCache::default(); nl];
+            for t in 0..n {
+                let mut h = model.embed_seq(&toks[t..t + 1]);
+                let x = hc.vectors(&model, &t16[..t + 1], t..t + 1);
+                forward_new(&model, &mut caches, &mut h, Some((&hc, &x)));
+                close(&h, &full[t * d..(t + 1) * d], "token by token");
+            }
+
+            let rows: Vec<usize> = (0..n - 1).collect();
+            let (logits, _) = model.logits_rows(&full, &rows);
+            let (ce, _) = modgrad_transformer::seq::cross_entropy_rows(&logits, &toks[1..], VOCAB);
+            let hs = Hints::from_rows(&idx.query(&t16, Some(BOS as u16)));
+            let l = model.lm_loss(&toks, &segs, &rows, &toks[1..], Some(&mut HintHook::new(&model, &hp, &hs, mid)), 5);
+            assert!((ce - l).abs() < 1e-4, "mid {mid}: decode CE {ce} vs hooked lm_loss {l}");
+        }
+    }
+
+    /// Positions queried on their own equal the same positions of a whole
+    /// query (full context either way); slices re-base offsets.
+    #[test]
+    fn hint_rows_slice_like_a_range_query() {
+        let idx = tiny_index();
+        let t = phrase_stream(4, 300);
+        let all = Hints::from_rows(&idx.query(&t, Some(BOS as u16)));
+        assert_eq!(all.len(), 300);
+        for (a, b) in [(0, 300), (17, 140), (250, 300), (60, 60)] {
+            assert_eq!(all.slice(a..b), Hints::from_rows(&idx.query_range(&t, Some(BOS as u16), a..b)), "{a}..{b}");
+        }
+        for p in 0..all.len() {
+            let w: f32 = all.w[all.off[p] as usize..all.off[p + 1] as usize].iter().sum();
+            assert!(if all.cell[p] == 0 { w == 0.0 } else { (w - 1.0).abs() < 1e-5 }, "position {p}: weights sum {w}");
+        }
+    }
+
+    /// Hint params ride after the model's tensors in a checkpoint; a
+    /// G1a checkpoint (model tensors only) has none.
+    #[test]
+    fn checkpoint_hint_params() {
+        let d = 32;
+        let model_parts = vec![vec![1.0f32; 5], vec![2.0; 3]];
+        assert!(ckpt_hints(&model_parts, None, 2, d).is_none());
+        let mut hp = HintParams::new(d);
+        hp.site[1] = 3.5;
+        let mut with = model_parts.clone();
+        with.extend(hp.parts().iter().map(|p| p.to_vec()));
+        let mut opt: Vec<AdamWState> = (0..2).map(|_| AdamWState { m: vec![], v: vec![], t: 1, beta1: 0.9, beta2: 0.95, eps: 1e-8, weight_decay: 0.1 }).collect();
+        opt.extend(hint_opt(&hp));
+        let (got, o) = ckpt_hints(&with, Some(&opt), 2, d).unwrap();
+        assert_eq!(got, hp);
+        assert_eq!(o.unwrap().iter().map(|s| (s.beta2, s.weight_decay)).collect::<Vec<_>>(), vec![(0.99, 0.0); 3]);
+        assert!(ckpt_hints(&with, None, 2, d + 1).is_none(), "wrong width");
     }
 }
