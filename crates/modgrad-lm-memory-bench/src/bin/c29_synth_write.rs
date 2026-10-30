@@ -167,8 +167,8 @@
 //! all (hypothesis 1, raw and iso); and ctx's written entries erase the
 //! line identity the reader must match (hypothesis 2, ctx only), so binding
 //! can't pay through them as written. The second is a writer change (e.g.
-//! an entry keeps its line's rows beside its slots; C29c's diagnostic
-//! raw-row candidates gave the link 91.4) and is not in C29d.
+//! an entry keeps its line's rows beside its slots; DIAGNOSIS C29b's
+//! raw-row candidates with C29_RQ gave the link 91.4) and is not in C29d.
 //!
 //! DRAFT C29d (2026-10-30; for the lead's review, NOT pre-registered): the
 //! reader fix, C27's CHAINH recipe over the store: C29_READER_K=2 (two
@@ -192,7 +192,10 @@
 //!   that reason and then says nothing about binding.
 //! - Predictions: READER LEARNS YES (raw ≈ 97, iso ≈ 93); ctx tick 1 hop 1
 //!   ≈ 15 (collapsed entries); hop 2 on hop-1-first raw ≈ 20, iso ≈ 18, ctx
-//!   ≈ 9; BINDING PAYS NO, by cause (2).
+//!   ≈ 9; BINDING PAYS NO, by cause (2). How this fails: here the writer
+//!   gets a hop-1 gradient through the reader for the first time and may
+//!   learn over 20000 steps to keep its line (the cosines above are at
+//!   1500 steps only); the reported entry cosines say which.
 //! - Run (per arm, seed s): C29_SEED=s C29_STEPS=20000 C29_READER_K=2
 //!   C29_READER_H1=1 C29_READER_RQ=1 C29_READER_FEED=hard plus
 //!   C29_STORE=raw | C29_STORE=iso | C29_STORE=ctx C29_RQ=1 C29_AUX=1.
