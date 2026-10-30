@@ -209,8 +209,8 @@
 //! (right), CHAINN ≈ 32 YES (right, 33.4). Next per the draft: CHAINN with
 //! inhibition of return (it still returns to the shared name's line).
 //!
-//! PRE-REGISTRATION C27f — DRAFT for the lead (2026-10-30; not yet
-//! reviewed, nothing run at scale): a hard, structural visited-set mask in
+//! PRE-REGISTERED C27f (2026-10-30, reviewed by the lead; the bar below
+//! was set before any run, the stricter one after the seed-0 smoke): a hard, structural visited-set mask in
 //! place of C27d's learned inhibition (C27_VISITED=1;
 //! `Brain::chunk_ticks_masked`). From tick 2 on, at train and test, the
 //! rows of the lines already visited get −1e4 on the pointer logits before
@@ -232,7 +232,11 @@
 //! bar holds only if the four-seed mean clears it and at least 3 of 4
 //! seeds do. top=fed at K ≥ 2 is 0 by construction (a check, not a result).
 //! - THE RULE FREES HOP 2: CHAINN masked rl-name@1 hop 2 @1 at K4 ≥ 53.4
-//!   (C27e's 33.4 + 20).
+//!   (C27e's 33.4 + 20). Registered bar, unchanged.
+//! - Stricter, set AFTER the seed-0 smoke (83.2 at 7000 steps), so
+//!   weaker evidence: THE LOOP NEARLY SATURATES if CHAINN masked K4 ≥ 0.85
+//!   × its own tick-1 ceiling (the share of questions where the fed
+//!   line's name partner is hop 2), same four-seed rule.
 //! - Reported, no bar: CHAING masked hard-own hop 2 @1 at K4; the gap from
 //!   each to the masked-eval ceiling (C27c/C27d's eval-time "excl fed":
 //!   CHAING 65–88, CHAINH 56.9); the rule-vs-learned gap (CHAING masked
