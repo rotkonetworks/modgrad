@@ -399,7 +399,7 @@
 //! dropped, boost on the wrong entries) and on the index writer's link
 //! loss (`kept_entry_gradients_match_finite_differences`).
 //!
-//! PRE-REGISTERED C29f (DRAFT for the lead, 2026-10-30, before running):
+//! PRE-REGISTERED C29f (2026-10-30, reviewed by the lead, before running):
 //! does following a stored index beat the visited mask alone? Arms, seeds
 //! 0–3, 20000 steps, lr 3e-4, 512 test questions, C29d's reader recipe
 //! (C29_READER_K=2 C29_READER_H1=1 C29_READER_RQ=1 C29_READER_FEED=hard);
@@ -414,8 +414,11 @@
 //!   entries) is on the earlier partner ≥ 60. Reported beside it: C29c's
 //!   own-line-included top and the own-line share. EDGES PAY is
 //!   uninformative if this fails.
-//! - EDGES PAY if index hop 2 @1 under the prior on hop-1-first ≥ the
-//!   control's + 15. Reported: hop-2-first, each direction alone, top = fed
+//! - EDGES PAY (lead's decision on the note below, before running): the
+//!   bar is read on separate 10000-step runs of both arms (C29_STEPS=10000,
+//!   full 512-question eval): index hop 2 @1 under the prior on
+//!   hop-1-first ≥ the control's + 15. The 20000-step runs are reported
+//!   with the same difference, no bar. Reported: hop-2-first, each direction alone, top = fed
 //!   (0 by construction in both arms), tick 1 hop 1, edge reach and fan-out.
 //! NOTE FOR THE LEAD (the bar may not be able to say YES): the control
 //!   reached 55 at 11000 steps and was climbing; C29d's unmasked excl fed
