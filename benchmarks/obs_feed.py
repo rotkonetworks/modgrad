@@ -186,7 +186,12 @@ def main():
                 with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
                     for m in tf.getmembers():
                         bench, name = m.name.split("/", 1)
-                        n = feed(bench, name, tf.extractfile(m).read().decode(errors="replace"), state)
+                        try:
+                            n = feed(bench, name, tf.extractfile(m).read().decode(errors="replace"), state)
+                        except Exception as e:  # one bad file must not stall the others
+                            body = e.read()[:200] if hasattr(e, "read") else b""
+                            print(f"{time.strftime('%H:%M')} {bench}/{name}: failed: {e} {body!r}", flush=True)
+                            continue
                         if n:
                             print(f"{time.strftime('%H:%M')} {bench}/{name}: +{n}", flush=True)
                 save_state(state)
