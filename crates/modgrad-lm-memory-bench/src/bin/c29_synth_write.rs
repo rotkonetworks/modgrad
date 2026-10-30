@@ -90,14 +90,16 @@
 //! vector on the line's rows; slot 1 trained onto its own line; writer
 //! pointer temperature 0.3.
 //!
-//! DRAFT C29c (for review; not yet registered): C29b plus C29_RQ=1, the
+//! PRE-REGISTERED C29c (2026-10-30, reviewed by the lead, before running;
+//! C29b still running, at the floor above): C29b plus C29_RQ=1, the
 //! writer's uniform read of the line it is writing (`Brain::read_with` on
 //! the line's rows) added straight into its slot queries through
 //! `read_query` (`Brain::chunk_out_keyed`, C27b's path at write time; zero
-//! effect with C29_RQ unset, so C29b reproduces). ctx, aux 1 (and 0.3),
-//! seeds 0 and 1, 20000 steps, lr 3e-4 (C29's; 1e-3 learned the link
-//! faster above, the lead's call), two-seed means; also a link-only arm
-//! (C29_MAIN=0) as the writer's ceiling.
+//! effect with C29_RQ unset, so C29b reproduces). ctx, aux 1, lr 3e-4
+//! (C29's, so the key path is the only change), 20000 steps, seeds 0–3;
+//! a bar HOLDS only if its four-seed mean clears it and ≥ 3 of 4 seeds do.
+//! Also a link-only arm (C29_MAIN=0), seeds 0 and 1, as the writer's
+//! ceiling (reported, no bar).
 //! - LINK LEARNED as C29b: slot 0's top (over all candidates, its own line
 //!   included) on the partner ≥ 60% at aux 1. Reported beside it, not a
 //!   criterion: top among earlier entries (chance 16.7) and own-line share.
