@@ -229,7 +229,7 @@
 //! With the switches off, every output is bit-identical to C28f's binary
 //! (fake-cache runs of iso K1,CHAIN and raw with C28_INHIBIT and C28_DUMP).
 //!
-//! DRAFT C28g pre-registration (for the lead; not registered): store iso,
+//! PRE-REGISTERED C28g (2026-10-30, reviewed by the lead, before running): store iso,
 //! seeds 0–3, 7500 steps, [new] 512, fixed K2 and K4 (K4 primary), C28c's
 //! rule: a bar HOLDS only if the four-seed mean clears it and ≥ 3 of 4
 //! seeds do, each seed against its own C28a/c run.
