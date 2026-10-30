@@ -12,6 +12,8 @@
 //!   layer (static, parametric; trained with the model)
 //! - `ngram_hints`: exact n-gram → next-token counts (non-parametric), read
 //!   as hints through the backbone's embedding with learned trust
+//! - `slot_index`: corpus-scale approximate n-gram index returning candidate
+//!   rows (token, count) per position, and its causal streaming twin
 
 // Threading prelude shim: rayon on native, serial fallback on wasm32.
 pub mod rayon_shim;
@@ -36,3 +38,8 @@ pub mod engram;
 // N-gram hints: an exact count-based next-token store (not trained), read by
 // a backbone through its own embedding with a learned per-bucket trust.
 pub mod ngram_hints;
+
+// Slot index: the corpus-scale n-gram row index (6/10/20-gram, two-choice
+// buckets) and the causal stream index. Native only (rayon, std::arch).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod slot_index;
