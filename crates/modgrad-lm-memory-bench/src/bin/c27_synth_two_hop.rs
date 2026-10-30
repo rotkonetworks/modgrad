@@ -120,6 +120,21 @@
 //! - Reported: learned λ, top=fed and top=partner at K4.
 //! - Predictions: CHAING hard-own ≈ 60 (YES); CHAIN own ≈ 18 (NO).
 //!
+//! RESULT C27d (2026-10-30; result_c27d_seed{0,1}; bkk07): TAUGHT LOOP
+//! LETS GO NO, THE LOOP CHAINS ON ITS OWN NO. Seeds 0 / 1, at K4.
+//!   CHAING hard-own hop 2 @1: 19.7 / 13.1 → 16.4 (bar 50); best K2 29.5 /
+//!     27.1 (C27b's best-K 30.3, so no gain). top=fed 59.2 / 43.9; masked
+//!     (excl fed) K2 85.2 / 65.4. Learned λ 0.118 / 0.133.
+//!   CHAIN own hop 2 @1: 9.0 / 10.9 → 10.0 (bar 29.7); tick 1 hop 1 96.7 /
+//!     96.3. Learned λ 0.537 / 0.503.
+//! The learned inhibition stays small where it matters (CHAING's λ ≈ 0.12)
+//! and the loop still returns to the fed line (top=fed 44–59% at K4);
+//! hop 2 falls from K2 to K4 as before. Where λ grew (CHAIN, ≈ 0.5) there
+//! is no hop-2 circuit to free. Learning λ from zero does not find
+//! inhibition: the gradient that would raise it is the same tie it must
+//! break. My predictions: CHAING ≈ 60 YES (wrong, 16), CHAIN ≈ 18 NO
+//! (right, 10).
+//!
 //! PRE-REGISTERED C27e (2026-10-30; reviewed by the lead, before running):
 //! DiscoLoop (arXiv 2607.00341, §3.2 Eq. 3): a looped transformer decodes
 //! the bridge after loop 1 (P(b | H₁) = 1.000) but H₁ sits at cos ≈ 0.3 to
