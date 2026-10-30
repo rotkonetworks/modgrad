@@ -1,0 +1,79 @@
+C28 episodic write, store iso, writer ticks 2; 2048 episodes (1968 train, 80 test); seed 0; read in 9s
+C28g: snap entry, visited mask on
+CHAINN step 250: loss 2.377
+CHAINN step 500: loss 1.991
+CHAINN step 750: loss 1.807
+CHAINN step 1000: loss 1.639
+CHAINN step 1250: loss 1.521
+CHAINN step 1500: loss 1.376
+CHAINN step 1750: loss 1.287
+CHAINN step 2000: loss 1.208
+CHAINN step 2250: loss 1.114
+CHAINN step 2500: loss 1.007
+CHAINN step 2750: loss 0.927
+CHAINN step 3000: loss 0.898
+CHAINN step 3250: loss 0.821
+CHAINN step 3500: loss 0.811
+CHAINN step 3750: loss 0.787
+CHAINN step 4000: loss 0.711
+CHAINN step 4250: loss 0.693
+CHAINN step 4500: loss 0.685
+CHAINN step 4750: loss 0.654
+CHAINN step 5000: loss 0.582
+CHAINN step 5250: loss 0.574
+CHAINN step 5500: loss 0.586
+CHAINN step 5750: loss 0.568
+CHAINN step 6000: loss 0.539
+CHAINN step 6250: loss 0.541
+CHAINN step 6500: loss 0.474
+CHAINN step 6750: loss 0.519
+CHAINN step 7000: loss 0.466
+CHAINN step 7250: loss 0.482
+CHAINN step 7500: loss 0.422
+CHAINN visited mask removed hop 2 from 3220 of 59996 training questions (5.4%)
+CHAINN saved benchmarks/c28_episodic_write/ckpt_v1/iso_CHAINNvis_seed0
+CHAINN [orig] 128 questions, tick 1 hop1 @1  68.8
+CHAINN [orig] tick 1 on hop2 @1   5.5
+CHAINN [orig] own      hop2 @1: K1 5.5  K2 62.5  K4 75.0  K8 71.9  K16 66.4
+CHAINN [orig] own      hop2 @1 (hop1 first, 104): K1 4.8  K2 61.5  K4 74.0  K8 72.1  K16 67.3
+CHAINN [orig] own      top=fed (unmasked): K1 100.0  K2 26.6  K4 14.8  K8 12.5  K16 10.9
+CHAINN [orig] own      hop2 @1 excl fed (unmasked): K1 10.9  K2 60.9  K4 75.0  K8 71.9  K16 65.6
+CHAINN [orig] hard-own hop2 @1: K1 5.5  K2 69.5  K4 71.9  K8 71.1  K16 62.5
+CHAINN [orig] hard-own hop2 @1 (hop1 first, 104): K1 4.8  K2 70.2  K4 71.2  K8 70.2  K16 67.3
+CHAINN [orig] hard-own top=fed (unmasked): K1 100.0  K2 21.1  K4 12.5  K8 9.4  K16 10.9
+CHAINN [orig] hard-own hop2 @1 excl fed (unmasked): K1 10.9  K2 68.8  K4 72.7  K8 73.4  K16 61.7
+CHAINN [orig] gold     hop2 @1: K1 5.5  K2 70.3  K4 74.2  K8 75.0  K16 67.2
+CHAINN [orig] gold     hop2 @1 (hop1 first, 104): K1 4.8  K2 71.2  K4 73.1  K8 76.0  K16 72.1
+CHAINN [orig] gold     top=fed (unmasked): K1 68.8  K2 12.5  K4 7.0  K8 6.2  K16 7.0
+CHAINN [orig] gold     hop2 @1 excl fed (unmasked): K1 14.8  K2 69.5  K4 75.0  K8 75.8  K16 66.4
+CHAINN [orig] blank    hop2 @1: K1 5.5  K2 55.5  K4 76.6  K8 68.0  K16 65.6
+CHAINN [orig] blank    hop2 @1 (hop1 first, 104): K1 4.8  K2 51.9  K4 76.0  K8 66.3  K16 63.5
+CHAINN [orig] blank    top=fed (unmasked): K1 100.0  K2 29.7  K4 15.6  K8 15.6  K16 12.5
+CHAINN [orig] blank    hop2 @1 excl fed (unmasked): K1 10.9  K2 54.7  K4 75.0  K8 68.8  K16 64.1
+CHAINN [orig] snap     hop2 @1: K1 5.5  K2 69.5  K4 71.9  K8 71.1  K16 62.5
+CHAINN [orig] snap     hop2 @1 (hop1 first, 104): K1 4.8  K2 70.2  K4 71.2  K8 70.2  K16 67.3
+CHAINN [orig] snap     top=fed (unmasked): K1 100.0  K2 21.1  K4 12.5  K8 9.4  K16 10.9
+CHAINN [orig] snap     hop2 @1 excl fed (unmasked): K1 10.9  K2 68.8  K4 72.7  K8 73.4  K16 61.7
+CHAINN [new] 512 questions, tick 1 hop1 @1  79.5
+CHAINN [new] tick 1 on hop2 @1   4.1
+CHAINN [new] own      hop2 @1: K1 4.1  K2 65.8  K4 70.1  K8 65.4  K16 59.2
+CHAINN [new] own      hop2 @1 (hop1 first, 359): K1 2.8  K2 66.3  K4 73.3  K8 69.6  K16 65.5
+CHAINN [new] own      top=fed (unmasked): K1 100.0  K2 21.3  K4 12.1  K8 12.3  K16 11.1
+CHAINN [new] own      hop2 @1 excl fed (unmasked): K1 14.6  K2 66.2  K4 69.3  K8 64.8  K16 58.4
+CHAINN [new] hard-own hop2 @1: K1 4.1  K2 68.6  K4 68.8  K8 67.8  K16 56.6
+CHAINN [new] hard-own hop2 @1 (hop1 first, 359): K1 2.8  K2 69.9  K4 71.3  K8 71.0  K16 62.1
+CHAINN [new] hard-own top=fed (unmasked): K1 100.0  K2 18.4  K4 10.2  K8 10.7  K16 10.4
+CHAINN [new] hard-own hop2 @1 excl fed (unmasked): K1 14.6  K2 68.2  K4 68.6  K8 67.2  K16 55.9
+CHAINN [new] gold     hop2 @1: K1 4.1  K2 70.1  K4 72.3  K8 69.9  K16 58.8
+CHAINN [new] gold     hop2 @1 (hop1 first, 359): K1 2.8  K2 69.9  K4 73.0  K8 72.7  K16 64.1
+CHAINN [new] gold     top=fed (unmasked): K1 79.5  K2 13.7  K4 6.6  K8 7.4  K16 7.8
+CHAINN [new] gold     hop2 @1 excl fed (unmasked): K1 17.2  K2 69.7  K4 71.9  K8 68.8  K16 58.0
+CHAINN [new] blank    hop2 @1: K1 4.1  K2 58.6  K4 70.1  K8 65.2  K16 59.8
+CHAINN [new] blank    hop2 @1 (hop1 first, 359): K1 2.8  K2 57.1  K4 71.6  K8 69.4  K16 63.8
+CHAINN [new] blank    top=fed (unmasked): K1 100.0  K2 25.6  K4 13.3  K8 12.9  K16 10.9
+CHAINN [new] blank    hop2 @1 excl fed (unmasked): K1 14.6  K2 58.4  K4 69.1  K8 65.0  K16 59.2
+CHAINN [new] snap     hop2 @1: K1 4.1  K2 68.6  K4 68.8  K8 67.8  K16 56.6
+CHAINN [new] snap     hop2 @1 (hop1 first, 359): K1 2.8  K2 69.9  K4 71.3  K8 71.0  K16 62.1
+CHAINN [new] snap     top=fed (unmasked): K1 100.0  K2 18.4  K4 10.2  K8 10.7  K16 10.4
+CHAINN [new] snap     hop2 @1 excl fed (unmasked): K1 14.6  K2 68.2  K4 68.6  K8 67.2  K16 55.9
+CHAINN reload check (16 questions): entries max |diff| 0.00e0; library hop 1 = tick-1 top 16/16, hop 2 = masked top at K4 16/16

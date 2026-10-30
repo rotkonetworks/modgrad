@@ -257,6 +257,25 @@
 //!   CHAIN ± 2 (C27c: training on its own pick was no better than gold
 //!   once tick 1 is mostly right); snap-row below snap (question echo).
 //!
+//! RESULT C28g (2026-10-30; result_c28g_*; bkk07): SNAP CHAINS ON REAL
+//! DATA NO. [new] 512, hop 2 @1 at K4, seeds 0 / 1 / 2 / 3 → mean; each
+//! seed's bar is max(its CHAIN hard-own K4 + 5, its K1 arm + 3) = 76.0 /
+//! 75.5 / 73.1 / 71.8.
+//!   A snap: 68.8 / 68.6 / 67.2 / 55.9 → 65.1, 0/4. A − CHAIN 0.0 / +1.0 /
+//!     +0.6 / −10.3 → −2.2; A − K1 arm −4.2 / −3.9 / −2.9 / −12.9 → −6.0.
+//!   B − CHAIN (mask alone, hard-own): +4.8 / −0.6 / +3.3 / −0.8 → +1.7.
+//!   C − CHAIN (own training alone, snap): +1.1 / +3.1 / +1.6 / −0.2 → +1.4.
+//!   A − C (the mask on top of own training): −1.1 / −2.1 / −1.0 / −10.1 →
+//!     −3.6. Seed 3's A is the outlier (gold 61.7, so the reader, not the
+//!     feed); seeds 0–2 alone put A at 68.2, still under every bar.
+//!   A's snap-row and snap-shared sit within 1.6 of snap at K4.
+//! Predictions held for B (+2) and C (±2); A came in under its 70. Every
+//! loop arm stays below one trained tick (71.1): on these episodes the loop
+//! does not earn its ticks, and neither ingredient that made C27 chain
+//! (own hard feed, visited mask) moves real data by more than ~2. The v1
+//! checkpoint (arm A, ckpt_v1) is this arm, so E1's BRAIN is a 65-level
+//! hop-2 finder, not a 98 one.
+//!
 //! Checkpoints (2026-10-30; for the notes pipeline, modgrad_lm_memory::notes
 //! and bench e1_memory_answer): the brains are built by the library's
 //! `NoteBrains::build` in C28's order (bit-identical to before on fake-cache
