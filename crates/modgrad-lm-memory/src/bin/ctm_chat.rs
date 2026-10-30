@@ -10,10 +10,14 @@
 //!   else CTM_CHAT_SEED + CTM_CHAT_SLOTS must match its training)
 //! Commands: :on / :off (brain read), :reset (fresh brain), :trace (show
 //! which tokens each slot points at), :quit.
+// A native tool (loads an HF model from disk); on wasm32 (where the
+// library builds for the browser) it is a stub.
+#![cfg_attr(target_arch = "wasm32", allow(unused))]
 
 use std::io::{BufRead, Write};
 
 use modgrad_ctm::cmm::CmmMemory;
+#[cfg(not(target_arch = "wasm32"))]
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::rider::{ChunkTrace, Rider, RiderSpec};
@@ -32,6 +36,10 @@ fn show(lm: &FrozenLm, t: &[ChunkTrace]) {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn main() { panic!("ctm_chat is a native tool"); }
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     // A trained brain's rider.json says how to rebuild it; otherwise the
     // env (and C1's build seed convention: 0xC1 + seed).

@@ -15,9 +15,11 @@
 //!   saved for the browser (modgrad-c27-wasm, obs #view=chase live):
 //!     C27_ARMS=CHAINN C27_SEED=0 C27_RQ=1 C27_VISITED=1 C27_REALIGN=name \
 //!     C27_ALPHAS=1 C27_SAVE=benchmarks/c27_synth_two_hop/brains \
-//!     C27_DUMP=benchmarks/c27_synth_two_hop/dump_c27f \
+//!     C27_DUMP=benchmarks/c27_synth_two_hop/dump_c27f_save \
 //!     cargo run --release -p modgrad-lm-memory-bench --bin c27_synth_two_hop
-//!   → benchmarks/c27_synth_two_hop/brains/CHAINN_seed0.brain (2.7 MB).
+//!   → benchmarks/c27_synth_two_hop/brains/CHAINN_seed0.brain (2.7 MB). The
+//!   dump goes to a fresh dir, not over dump_c27f/ (the registered run's);
+//!   on the same host it should equal dump_c27f/CHAINN_seed0.jsonl.
 //! - C27_LOAD=<file>: start the arm from that brain instead of a fresh one
 //!   (same C27_SEED, C27_RQ, C27_INHIBIT as it was saved with; checked);
 //!   with C27_STEPS=0 the run is its eval alone, and C27_DUMP then matches
