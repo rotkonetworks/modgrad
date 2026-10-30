@@ -3,9 +3,13 @@
 //! stored; the store persists in `MEM_DIR` across restarts.
 //!   cargo run --release -p modgrad-lm-memory --bin memory_serve
 //!   MEM_MODEL (HuggingFaceTB/SmolLM2-360M), MEM_DIR, MEM_ADDR (127.0.0.1:8090), MEM_K (6)
+// A native tool (loads an HF model from disk); on wasm32 (where the
+// library builds for the browser) it is a stub.
+#![cfg_attr(target_arch = "wasm32", allow(unused))]
 
 use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::coref::RecencyCoref;
@@ -23,6 +27,10 @@ const CALIBRATION: &[&str] = &[
     "The meeting was moved to the larger room.", "The road along the river is closed for repairs.",
 ];
 
+#[cfg(target_arch = "wasm32")]
+fn main() { panic!("memory_serve is a native tool"); }
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     let env = |k: &str, v: &str| std::env::var(k).unwrap_or_else(|_| v.to_string());
     let name = env("MEM_MODEL", "HuggingFaceTB/SmolLM2-360M");

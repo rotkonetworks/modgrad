@@ -10,11 +10,15 @@
 //! when absent).
 //! Without the `prompt` capability (sync host, extra tier) it answers the
 //! first line and ends. Brain state lives only as long as the session.
+// A native tool (loads an HF model from disk); on wasm32 (where the
+// library builds for the browser) it is a stub.
+#![cfg_attr(target_arch = "wasm32", allow(unused))]
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
 use modgrad_ctm::cmm::CmmMemory;
+#[cfg(not(target_arch = "wasm32"))]
 use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
 use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::rider::{Rider, RiderSpec};
@@ -40,6 +44,10 @@ fn brain_path() -> PathBuf {
     exe.parent().and_then(|b| b.parent()).map(|f| f.join("brain.bin")).unwrap_or_else(|| "brain.bin".into())
 }
 
+#[cfg(target_arch = "wasm32")]
+fn main() { panic!("ctm_feat is a native tool"); }
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     let first = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
     let mut lines = std::io::stdin().lock().lines().map_while(Result::ok);
