@@ -35,6 +35,24 @@
 //! (`HookSite::BeforeBlock(0)`), before block G1_MID (default layers/2) and
 //! before the final norm; the gradient w.r.t. each addition comes back
 //! through `ResidualHook::grad`. Unimplemented here: it returns `None`.
+//!
+//! PRE-REGISTERED G1a (2026-10-30, before running): the no-hint baseline
+//! at the speedrun record's scale, CPU only (bkk07 build-node-07, 24
+//! threads). The record (#367, n-gram hinted LM) trains 11 layers × d 512
+//! on ~70.8M FineWeb GPT-2 tokens to val 3.274 with hints, 3.7454 without;
+//! it adds Muon, value embeddings, hashed bigram tables and other tuning
+//! that this plain llama-family model (RMSNorm, RoPE, SwiGLU 1408, tied
+//! embeddings, AdamW) lacks. G1a: 11 layers, d 512, 4 heads (head dim
+//! 128), seq 1024, 65536 tokens/step, 1100 steps (72.1M tokens), AdamW lr
+//! 2e-3, warmup 100, cosine, wd 0.1, clip 1.0, seed 0; val on the first
+//! 10,485,760 tokens of fineweb_val_000000 (the record's val) every 275
+//! steps; samples of the fixed prompts at each eval.
+//! - STACK SOUND if the final val loss ≤ 4.20 and the val curve falls at
+//!   every eval (the stack trains a GPT-2-scale LM correctly on CPU).
+//! - Reported: the gap to the record's no-hint 3.7454 (the tuning we
+//!   lack), tok/s, the samples verbatim.
+//! - Prediction: val 4.05; tok/s ≈ 2000; samples grammatical fragments,
+//!   not facts.
 
 use std::fs::File;
 use std::os::unix::fs::FileExt;
