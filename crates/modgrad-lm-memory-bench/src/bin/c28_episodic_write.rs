@@ -131,6 +131,20 @@
 //!   the bar HOLDS only if its four-seed mean clears it and ≥ 3 of 4 seeds
 //!   do (C28c's rule). Bar unchanged: + 3 at K4 over the no-inhibition run.
 //!
+//! PRE-REGISTERED C28f (2026-10-30, before running): does thinking about
+//! the question before looking at the store help? C28_QTICKS question-only
+//! ticks (the reader's state carried, those reads unused) before the ticks
+//! over [question; entries]; every run so far used 2 (C25d's pre-read,
+//! never ablated since). Store iso, arms K1 and CHAIN, QTICKS 0 and 8,
+//! seeds 0–3, [new] 512, against the four C28a/c iso runs (QTICKS 2, same
+//! binary path). Differences on the same seed; a bar HOLDS only if the
+//! four-seed mean clears it and ≥ 3 of 4 seeds do.
+//! - PRE-THINKING HELPS if the K1 arm at 2 ≥ at 0 + 3 (also reported:
+//!   CHAIN hard-own at K4, tick-1 hop 1).
+//! - MORE PRE-THINKING HELPS if the K1 arm at 8 ≥ at 2 + 3.
+//! - Prediction: 0 → −3 on the K1 arm (HELPS NO, borderline; C25d's +5.8
+//!   was two noisy seeds on another setup), 8 → ±1 (NO).
+//!
 //! RESULT C28c (2026-10-30; result_c28c_*; bkk07): C28a's verdicts survive
 //! four seeds, C28b's stay failed. [new] 512, seeds 0 / 1 / 2 / 3 → mean
 //! of the differences; "n/4" = seeds clearing the bar alone.
@@ -220,6 +234,8 @@ fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, ep: &Ep, d: usi
     out
 }
 
+static QTICKS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
 enum Force { Own, Blank, Gold(usize) }
 
 /// The reader's K ticks over [question rows; entries], C25 oP's loop: the
@@ -239,7 +255,9 @@ fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, q: &Q, entries: 
     let x = o.vcat(&parts);
     let mut st = b.init(o, p, 1);
     let xq = o.constant(Tensor::from_slice(&q.rows, q.n, d));
-    b.chunk_ticks(o, p, &mut st, &xq, 1, q.n, 2);
+    // C28f: C28_QTICKS question-only ticks before the store (default 2, C25 oP's).
+    let qt = *QTICKS.get_or_init(|| std::env::var("C28_QTICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(2));
+    if qt > 0 { b.chunk_ticks(o, p, &mut st, &xq, 1, q.n, qt); }
     let force = match force {
         Force::Own => None,
         Force::Blank => Some(o.constant(Tensor::zeros(1, b.cfg.heads * b.cfg.d_head))),
