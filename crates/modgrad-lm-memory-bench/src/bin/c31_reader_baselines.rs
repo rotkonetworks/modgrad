@@ -59,7 +59,9 @@
 //!   episode's store; not parameter-matched (both counts printed: TF
 //!   551,680, TFAUX 568,064, C28's reader brain 914,739).
 //! Smoke (150 steps, 2 threads, nice 19): 0.32 s/step, loss 2.77 → 2.36;
-//! one arm and seed ≈ 40 min at 2 threads. Per-head attention goes through
+//! one arm and seed ≈ 40 min at 2 threads; peak RSS 7.5 GB (the two
+//! caches in memory). TFAUX's logged loss includes its 0.5 × hop-1 term, so
+//! it is not TF's loss column. Per-head attention goes through
 //! `linear`/`matmul` (GEMM both ways); the `bmm` kernel was 5× slower.
 
 use std::time::Instant;
