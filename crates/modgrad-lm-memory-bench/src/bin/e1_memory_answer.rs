@@ -90,6 +90,35 @@
 //! - Run: bkk07, checkpoints from run_v1.sh (c28_episodic_write, C28_SAVE,
 //!   arm-A recipe, seeds 0–3), E1_LM=SmolLM3-3B, E1_ANSWER_CACHE shared
 //!   (seed 0 first). The BRAIN-K1 arm is not run (no K1 checkpoints).
+//!
+//! RESULT E1 (2026-10-31; result_e1_seed*, dump_e1_seed*; bkk07): VOID by
+//! the pre-registered sanity rule: GOLD MC 67.8 < 70 (GOLD is seed-free, so
+//! all four seeds fail it). The brain sanity holds exactly: pick 2 = hop 2
+//! 68.8 / 68.6 / 67.2 / 55.9 against the checkpoints' C28 68.8 / 68.6 /
+//! 67.2 / 55.9. The bar is not moved after the fact; what follows is
+//! descriptive, not a confirmed verdict.
+//!   MC: NONE 29.7, BM25 47.3, FULL 52.0, GOLD 67.8 (seed-free).
+//!   BRAIN 54.7 / 55.3 / 52.5 / 48.8 → 52.8; − BM25 +7.4 / +8.0 / +5.2 /
+//!     +1.5 → +5.5, 3/4 over +5 (the primary would read YES; predicted +3).
+//!   McNemar BRAIN-only vs BM25-only right: 101/63 (p 0.004), 101/60
+//!     (0.002), 91/64 (0.04), 83/75 (0.58). Episode-clustered 95% CI of
+//!     the difference: 2.7..12.3, 3.3..12.7, 1.0..10.0, −3.5..6.8.
+//!   BRAIN-T1 (top 2 after tick 1) 28.1 / 26.6 / 25.8 / 32.4: under NONE;
+//!     the second hop is where all of BRAIN's gain comes from.
+//!   BRAIN vs FULL (the whole ~12-line episode): +2.7 / +3.3 / +0.5 /
+//!     −3.2, none significant (p 0.22–0.88). FULL is 15.8 under GOLD (116
+//!     vs 35 discordant, p < 1e-10): the 3B is distracted by the episode's
+//!     other lines, so FULL was no ceiling (predicted 72).
+//!   Open generation (24 tokens, substring): BM25 34.4, BRAIN 44.5 / 46.5 /
+//!     44.5 / 40.0, FULL 55.3, GOLD 60.4.
+//!   Where BRAIN is wrong (232 / 229 / 243 / 262): hop 2 not picked 111 /
+//!     116 / 127 / 149; both lines picked and still wrong 98 / 100 / 95 /
+//!     87. Given both lines, any arm scores ~67–71, GOLD's level: the 3B
+//!     reader caps the system near 68, and retrieval is about half the
+//!     remaining loss. Seed 3 is C28g's weak reader (55.9) and the one
+//!     seed with no gain.
+//! A rerun that counts needs a reader bar calibrated on [new] (GOLD here is
+//! 67.8, not C26b's 74.2) set before running, or a stronger answering LM.
 
 use std::collections::HashMap;
 use std::time::Instant;
