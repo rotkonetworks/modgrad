@@ -28,6 +28,7 @@ URL = os.environ.get("MODGRAD_URL", "http://127.0.0.1:8790").rstrip("/")
 TOKEN = os.environ.get("MODGRAD_TOKEN")
 STATE = os.path.expanduser("~/.cache/modgrad-obs-feed.json")
 
+SAMPLE = re.compile(r"^SAMPLE (\d+)(?: (\w+))?: (.*)$")
 TRAIN = re.compile(r"^(?:(\S+)\s+)?step (\d+):\s*(.*)$")
 PAIR = re.compile(r"(\S.*?)\s+(-?\d+\.\d+|-?\d+(?:\.\d+)?e-?\d+)(?=\s|$)")
 
@@ -37,8 +38,8 @@ def snake(s):
     return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
 
 
-def post(run, body):
-    req = urllib.request.Request(f"{URL}/api/v1/runs/{run}/log", data=json.dumps(body).encode(),
+def post(run, body, kind="log"):
+    req = urllib.request.Request(f"{URL}/api/v1/runs/{run}/{kind}", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"}, method="POST")
     if TOKEN:
         req.add_header("Authorization", f"Bearer {TOKEN}")
@@ -46,12 +47,19 @@ def post(run, body):
         return json.load(r)
 
 
-def parse(lines):
-    """-> (rows, summary, events) for these lines."""
-    rows, summary, events = {}, {}, []
+def parse(lines, step=0):
+    """-> (rows, summary, events, samples, last step) for these lines.
+    `step` is the last step seen before them (samples are logged at it)."""
+    rows, summary, events, samples = {}, {}, [], []
     for line in lines:
         line = line.rstrip("\n")
         if not line.strip():
+            continue
+        m = SAMPLE.match(line)
+        if m:
+            # "SAMPLE 3 hint: <prompt + continuation>" (\n escaped)
+            samples.append({"step": step, "key": m.group(2) or "default", "prompt": f"#{m.group(1)}",
+                            "completion": m.group(3).replace("\\n", "\n")})
             continue
         m = TRAIN.match(line)
         if m:
@@ -60,9 +68,11 @@ def parse(lines):
             pre = f"{snake(arm)}/" if arm else ""
             for seg in rest.split("|"):
                 seg = seg.strip()
-                if seg.endswith("s/step"):
-                    row[f"{pre}s_per_step"] = float(seg[:-len("s/step")])
-                    continue
+                sp = re.search(r"(-?[\d.]+)s/step", seg)
+                if sp:
+                    row[f"{pre}s_per_step"] = float(sp.group(1))
+                    seg = seg.replace(sp.group(0), "")
+                seg = seg.replace("tok/s", "tok_per_s")
                 for k, v in re.findall(r"([A-Za-z_][\w]*)\s+(-?[\d.]+(?:e-?\d+)?)", seg):
                     row[f"{pre}{snake(k)}"] = float(v)
             continue
@@ -83,7 +93,7 @@ def parse(lines):
                 summary["/".join(snake(p) for p in [head, *k.split("/")])] = float(v)
         else:
             events.append(line)
-    return [rows[s] for s in sorted(rows)], summary, events
+    return [rows[s] for s in sorted(rows)], summary, events, samples, step
 
 
 def config_of(bench, stem):
@@ -105,12 +115,15 @@ def feed(bench, name, text, state):
     done = state.get(run, 0)
     if len(lines) <= done:
         return 0
-    rows, summary, events = parse(lines[done:])
+    rows, summary, events, samples, step = parse(lines[done:], state.get(f"{run}#step", 0))
     body = {"rows": rows, "summary": summary, "events": events}
     if done == 0:
         body["config"] = config_of(bench, stem)
     post(run, body)
+    if samples:
+        post(run, {"samples": samples}, "samples")
     state[run] = len(lines)
+    state[f"{run}#step"] = step
     return len(lines) - done
 
 
