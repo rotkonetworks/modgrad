@@ -323,6 +323,122 @@
 //!   C29_KEEP=line C29_POOL=1 plus C29_STORE=ctx C29_AUX=1 | C29_STORE=iso.
 //!   Local, 2 threads: ~0.05 s/step for the ctx write alone (link only);
 //!   with the reader about the C29d ctx arm's cost.
+//!
+//! C29f: pointers, not values. C29b–e stored the write-time link as a
+//! value (a slot that blends the partner's rows into the entry); a value
+//! carries the partner's name, which every partner holds already (C29e).
+//! Here the link is stored as an index and followed as one. New switches,
+//! all default off (C29a–e's stdout and score dumps compared byte for byte,
+//! 200-step runs of C29a raw, C29c ctx, C29d raw and C29e's ctx arm):
+//! - C29_LINK=index (needs C29_STORE=ctx; C29_RQ=1 C29_AUX=1 as C29c):
+//!   an entry is its line's own 4 rows (no link slot), so the writer's
+//!   output never enters the store and the writer trains on the link loss
+//!   alone (the reader's loss doesn't reach it). The writer's pointer over
+//!   [line; earlier entries] (= earlier raw lines) is C29c's, trained by the
+//!   same C29_AUX loss on the lines whose partner is earlier; at write time
+//!   it is reduced, for every line after the first (whatever its partner:
+//!   which lines carry a true link is the generator's label, not the
+//!   store's), to link[i] = slot 0's top among the earlier entries
+//!   (`link_index`; own line left out, C29c's own-line share is 0.1–0.2%;
+//!   no threshold, so a line whose partner is later stores a false edge).
+//! - The reader is C29d's (two ticks, hop-1 loss on tick 1, tick 2 fed tick
+//!   1's top f). At the last tick, in the hop-2 loss and in the decision,
+//!   the visited entry f is dropped from the candidates (C29_READER_MASK=1;
+//!   implied by C29_LINK) and every entry one edge from f gets
+//!   C29_LINK_BETA (default 1; scores are attention shares summing to ≤ 1,
+//!   so 1 nearly decides among the unvisited) added to its score. No learned
+//!   parameter in either; the boost is a constant, so the seed is
+//!   `pointer_seed` over the kept candidates (`prior_scores`). When f is
+//!   hop 2 itself the hop-2 loss is 0 that step and the eval counts a miss.
+//! - Edge direction: both (C29_LINK_DIR=both|fwd|rev, default both). The
+//!   index points from the later line to the earlier one. On hop-1-first
+//!   hop 2 is written after hop 1, so from f = hop 1 it is reached by the
+//!   reverse edge (the lines whose link is f); on hop-2-first by the
+//!   forward edge link[f]. The pre-registered bar is on hop-1-first, so the
+//!   reverse edge is the one tested; both together make hop-2-first a
+//!   number rather than a structural miss, at the cost of the false edges
+//!   (lines whose partner is later point somewhere earlier, sometimes at
+//!   f), which the reader's own tick-2 scores break. The eval reports each
+//!   direction alone.
+//! - C29_LINK=gold: the edges from the generator's partners, a diagnostic
+//!   of the reader side only (never an arm). C29_EVAL_EVERY=n: the hop-2
+//!   decision under the prior on 64 test questions every n steps.
+//! - Mask-only control: C29_STORE=raw C29_READER_MASK=1. Its entries are
+//!   the index arm's (raw lines), and its reader is the index arm's at the
+//!   same seed op for op except for the boost (the reader's init and the
+//!   episode stream don't depend on the writer), so the two differ only by
+//!   the edges.
+//! New eval lines (with the mask): the hop-2 decision under the prior, its
+//! top on the visited entry (0 by construction), per edge direction; the
+//! index store's link on the earlier partner; with f = hop 1, how often an
+//! edge reaches hop 2 and how many entries the edges reach.
+//!
+//! SMOKE C29f (2026-10-30; local CPU, 2 threads, seed 0, 256 test questions
+//! (128 for ctx), C29d's reader recipe; each run ≤ 3 min; hop 2 @1 on
+//! hop-1-first / hop-2-first; eval64 = the 64-question line).
+//!   raw, no mask (C29d), 11000 steps: hop 2 13.2 / 15.0, excl fed 41.1 /
+//!     40.9, top=fed 56.6, tick 1 hop 1 95.7.
+//!   raw + mask (the control), 11000: under the prior 55.0 / 47.2, tick 1
+//!     95.3; eval64 hop-1-first 17.6 at 8000, 55.9 at 10000. Training with
+//!     the mask alone lifts hop 2 over C29d's excl fed (41 → 51 all).
+//!   raw + mask + gold edges (reader-side ceiling), 11000: 91.5 / 94.5 =
+//!     tick 1's hop 1 exactly (93.0 all); eval64 hop-1-first 61.8 at 4000,
+//!     79.4 at 6000. Fwd only 7.8 / 94.5, rev only 91.5 / 12.6: each order
+//!     needs its own direction, as designed. The reader leans on the edge:
+//!     its unboosted excl-fed top falls to 10.2.
+//!   ctx index (C29_RQ=1 C29_AUX=1), 2400 steps (0.07 s/step): index link
+//!     83.7 (C29c's own-line-included top 24.0, own-line share 42.2); tick
+//!     1 hop 1 36.7; under the prior 15.9 / 30.8 (rev only 28.6 / 12.3, fwd
+//!     only 4.8 / 32.3). From f = hop 1 an edge reaches hop 2 84.0 / 72.7,
+//!     but on hop-1-first 2.52 entries are boosted (hop 1, written early,
+//!     draws the false edges of lines whose partner is later, and its own
+//!     forward edge is false): the reader's scores must break that tie.
+//! Tests: index store and edge-following on a hand example; the index
+//! write = raw entries + one pointer per line, equal to C29e's raw-ctx
+//! write on the linked lines; FD + mutation on the prior's hop-2 seed (mask
+//! dropped, boost on the wrong entries) and on the index writer's link
+//! loss (`kept_entry_gradients_match_finite_differences`).
+//!
+//! PRE-REGISTERED C29f (DRAFT for the lead, 2026-10-30, before running):
+//! does following a stored index beat the visited mask alone? Arms, seeds
+//! 0–3, 20000 steps, lr 3e-4, 512 test questions, C29d's reader recipe
+//! (C29_READER_K=2 C29_READER_H1=1 C29_READER_RQ=1 C29_READER_FEED=hard);
+//! a bar holds only if its four-seed mean clears it and ≥ 3 of 4 seeds do.
+//! - index: C29_STORE=ctx C29_RQ=1 C29_AUX=1 C29_LINK=index (both
+//!   directions, β 1).
+//! - mask-only control: C29_STORE=raw C29_READER_MASK=1 (same entries, same
+//!   reader, same mask, no edges).
+//! - reported, no bar: C29e's pooled ctx (its result files), C29d's raw.
+//! Bars:
+//! - LINK LEARNED if the index store's link (slot 0's top among earlier
+//!   entries) is on the earlier partner ≥ 60. Reported beside it: C29c's
+//!   own-line-included top and the own-line share. EDGES PAY is
+//!   uninformative if this fails.
+//! - EDGES PAY if index hop 2 @1 under the prior on hop-1-first ≥ the
+//!   control's + 15. Reported: hop-2-first, each direction alone, top = fed
+//!   (0 by construction in both arms), tick 1 hop 1, edge reach and fan-out.
+//! NOTE FOR THE LEAD (the bar may not be able to say YES): the control
+//!   reached 55 at 11000 steps and was climbing; C29d's unmasked excl fed
+//!   was 76–82 at 20000. The index arm's ceiling is tick 1 × the link ≈
+//!   0.96 × 0.95 ≈ 91 (gold edges: 93.0 at 11000), less the false-edge ties.
+//!   If the control lands near 80 the +15 bar needs ≥ 95 and reads NO even
+//!   with edges working. Proposed, decided before running: also report,
+//!   with C29_EVAL_EVERY=2000, the eval64 hop-1-first at steps 6000–10000
+//!   and the first step at which it is ≥ 50, per arm (the gold smoke: 61.8
+//!   at 4000; the control: 17.6 at 8000) as the speed reading; or move the
+//!   bar to a step count (e.g. EDGES PAY if at 10000 index ≥ control + 15).
+//! Predictions: LINK LEARNED YES (≈ 95; 83.7 at 2400 steps); tick 1 hop 1
+//! ≈ 95 both arms; index hop-1-first ≈ 85, hop-2-first ≈ 88; control ≈ 78
+//! / 76; EDGES PAY NO at 20000 by the +15 bar (≈ +7), YES at 10000 if that
+//! reading is adopted. How it fails (for me): the false edges into hop 1
+//! (fan-out 2.5 on hop-1-first) are boosted alike and the reader, leaning
+//! on the boost as with gold edges, stops learning the name route that
+//! breaks the tie; then index hop-1-first sits below the control.
+//! Run (per seed s): C29_SEED=s C29_STEPS=20000 C29_EVAL_EVERY=2000
+//!   C29_READER_K=2 C29_READER_H1=1 C29_READER_RQ=1 C29_READER_FEED=hard
+//!   plus C29_STORE=ctx C29_RQ=1 C29_AUX=1 C29_LINK=index |
+//!   C29_STORE=raw C29_READER_MASK=1. Local, 2 threads: ~0.07 s/step index,
+//!   ~0.015 control.
 
 use std::time::Instant;
 
@@ -411,23 +527,28 @@ struct Link<V> { att: V, cands: Vec<(usize, usize)>, c: usize, target: usize }
 /// entry keeps rows that hold only its own line, beside one slot that may
 /// read the earlier entries.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Keep { Off, Line, Slot0 }
+enum Keep { Off, Line, Slot0, Index }
 
 impl Keep {
     /// The link slot's row within an entry.
     fn link_row(self) -> Option<usize> {
-        match self { Keep::Off => None, Keep::Line => Some(LINE_ROWS), Keep::Slot0 => Some(0) }
+        match self { Keep::Off | Keep::Index => None, Keep::Line => Some(LINE_ROWS), Keep::Slot0 => Some(0) }
     }
 }
 
 /// The episode's store, one entry per line in presentation order (C28's
-/// write; the writer never sees the question), and the ctx links.
-#[allow(clippy::too_many_arguments)]
-fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, it: &Item, wticks: usize, store: Store, rq: bool, raw_ctx: bool, keep: Keep, pool: bool) -> (Vec<O::Val>, Vec<Link<O::Val>>) {
+/// write; the writer never sees the question), the ctx links (the lines
+/// whose partner was written earlier, for the link loss), and with
+/// `Keep::Index` (C29f) the writer's pointer for every line after the
+/// first, whatever its partner (`target` 0 when the partner is later), from
+/// which the index store is read ([`link_index`]).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, it: &Item, wticks: usize, store: Store, rq: bool, raw_ctx: bool, keep: Keep, pool: bool) -> (Vec<O::Val>, Vec<Link<O::Val>>, Vec<Link<O::Val>>) {
     if store == Store::Raw {
-        return (it.lines.iter().map(|l| o.constant(Tensor::from_slice(l, LINE_ROWS, D))).collect(), Vec::new());
+        return (it.lines.iter().map(|l| o.constant(Tensor::from_slice(l, LINE_ROWS, D))).collect(), Vec::new(), Vec::new());
     }
     let mut links = Vec::new();
+    let mut ptrs = Vec::new();
     let mut st = w.init(o, pw, 1);
     let mut out: Vec<O::Val> = Vec::with_capacity(it.lines.len());
     // The read of a percept's first LINE_ROWS rows (the line), uniform.
@@ -477,10 +598,16 @@ fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, it: &Item, wtic
             let s0 = o.slice_rows(&co.slots, 0, 1);
             o.add(&s0, &shift)
         });
+        if keep == Keep::Index && i > 0 {
+            let target = if it.partner[i] < i { it.partner[i] + 1 } else { 0 };
+            ptrs.push(Link { att: co.ptr_att.clone().expect("pointer write"), cands: cands.clone(), c, target });
+        }
         if store == Store::Ctx && it.partner[i] < i {
             links.push(Link { att: co.ptr_att.expect("pointer write"), cands, c, target: it.partner[i] + 1 });
         }
-        let entry = if keep == Keep::Off { co.slots } else {
+        // C29f: the entry is the line's own rows; the write leaves only its
+        // pointer (an index, read off outside).
+        let entry = if keep == Keep::Index { line } else if keep == Keep::Off { co.slots } else {
             let s0 = match link0 { Some(v) => v, None => o.slice_rows(&co.slots, 0, 1) };
             match keep {
                 Keep::Line => o.vcat(&[line, s0]),
@@ -502,7 +629,57 @@ fn write<O: Ops>(o: &mut O, pw: &[O::Val], w: &Brain<CmmMemory>, it: &Item, wtic
         };
         out.push(entry);
     }
-    (out, links)
+    (out, links, ptrs)
+}
+
+/// C29f: the index a line's write points at, an earlier entry (candidate j ≥
+/// 1 is entry j − 1): the top of slot 0's candidate scores among the
+/// earlier entries, its own line left out (C29c: slot 0's share on its own
+/// line is 0.1–0.2%). No threshold: every line after the first stores one.
+fn link_index(att: &[f32], cands: &[(usize, usize)], c: usize) -> Option<usize> {
+    let s = cand_scores(&att[..c], cands, c);
+    (s.len() > 1).then(|| top(&s[1..]))
+}
+
+/// C29f: which way an edge is followed from the visited entry `v`. The
+/// writer's index points from a later line to an earlier one, so from `v`
+/// the forward edge is `link[v]` (the partner written before v: hop 2 when
+/// v = hop 1 on hop-2-first) and the reverse edges are the lines whose link
+/// is v (hop 2 when v = hop 1 on hop-1-first).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Dir { Both, Fwd, Rev }
+
+/// The entries reached from `v` by one edge, `v` itself never among them.
+fn followed(link: &[Option<usize>], v: usize, dir: Dir) -> Vec<usize> {
+    let mut f = Vec::new();
+    if dir != Dir::Rev { if let Some(j) = link[v] { if j != v { f.push(j); } } }
+    if dir != Dir::Fwd {
+        for (i, l) in link.iter().enumerate() { if *l == Some(v) && i != v && !f.contains(&i) { f.push(i); } }
+    }
+    f
+}
+
+/// C29f: the last tick's candidate scores after the structural prior: the
+/// visited entry `mask` dropped, `beta` added to each followed entry's
+/// score. Returns the kept candidates' indices, their spans and their
+/// scores (the loss and the decision both read these; their gradient with
+/// respect to the kept scores is `pointer_seed`'s, the boost a constant).
+fn prior_scores(s: &[f32], spans: &[(usize, usize)], mask: Option<usize>, follow: &[usize], beta: f32) -> (Vec<usize>, Vec<(usize, usize)>, Vec<f32>) {
+    let keep: Vec<usize> = (0..s.len()).filter(|&j| Some(j) != mask).collect();
+    let sp = keep.iter().map(|&j| spans[j]).collect();
+    let sc = keep.iter().map(|&j| s[j] + if follow.contains(&j) { beta } else { 0.0 }).collect();
+    (keep, sp, sc)
+}
+
+/// C29f's prior at the last tick: none (C29a–e), or the visited mask and
+/// the followed entries' boost.
+#[derive(Clone, Default)]
+struct Prior { mask: Option<usize>, follow: Vec<usize>, beta: f32 }
+
+/// The last tick's choice under a prior.
+fn decide(s: &[f32], spans: &[(usize, usize)], pr: &Prior) -> usize {
+    let (keep, _, sc) = prior_scores(s, spans, pr.mask, &pr.follow, pr.beta);
+    keep[top(&sc)]
 }
 
 /// What the reader is fed from tick 2 on (C29d; C27's kinds): its own soft
@@ -553,19 +730,32 @@ fn fed_line(feed: Feed, k: usize, it: &Item, top1: impl FnOnce() -> usize) -> Op
 /// The reader's loss seed over its ticks' attentions (`a`, k slabs of
 /// `[M × c]`): hop 2 at the last tick (weight `h2`; C29's is 1) and, with
 /// `h1 > 0`, hop 1 at tick 1 (weight `h1`; C27's H1 / CHAIN tick 1).
+/// C29f: with a `prior` the hop-2 loss is over the prior's scores (the
+/// visited entry out, the followed ones boosted); when the visited entry is
+/// hop 2 itself (tick 1 picked hop 2) the hop-2 loss is 0 that step.
 /// Returns (hop-2 loss, hop-1 loss, seed).
-fn reader_seed(a: &[f32], spans: &[(usize, usize)], c: usize, k: usize, it: &Item, h1: f32, h2: f32) -> (f32, f32, Vec<f32>) {
+fn reader_seed(a: &[f32], spans: &[(usize, usize)], c: usize, k: usize, it: &Item, h1: f32, h2: f32, prior: Option<&Prior>) -> (f32, f32, Vec<f32>) {
     let n = a.len() / k;
     let mut seed = vec![0.0f32; a.len()];
     let s2 = cand_scores(&a[(k - 1) * n..], spans, c);
-    if h2 > 0.0 { pointer_seed(&mut seed[(k - 1) * n..], &s2, spans, c, it.hop2, h2); }
+    let mut l2 = 0.0;
+    if let Some(pr) = prior {
+        let (keep, sp, sc) = prior_scores(&s2, spans, pr.mask, &pr.follow, pr.beta);
+        if let Some(t) = keep.iter().position(|&j| j == it.hop2) {
+            l2 = pointer_loss(&sc, t);
+            if h2 > 0.0 { pointer_seed(&mut seed[(k - 1) * n..], &sc, &sp, c, t, h2); }
+        }
+    } else {
+        l2 = pointer_loss(&s2, it.hop2);
+        if h2 > 0.0 { pointer_seed(&mut seed[(k - 1) * n..], &s2, spans, c, it.hop2, h2); }
+    }
     let mut l1 = 0.0;
     if h1 > 0.0 {
         let s1 = cand_scores(&a[..n], spans, c);
         l1 = pointer_loss(&s1, it.hop1);
         pointer_seed(&mut seed[..n], &s1, spans, c, it.hop1, h1);
     }
-    (pointer_loss(&s2, it.hop2), l1, seed)
+    (l2, l1, seed)
 }
 
 fn brain_cfg() -> BrainConfig {
@@ -623,6 +813,34 @@ fn main() {
         Err(_) | Ok("own") => Feed::Own, Ok("hard") => Feed::Hard, Ok("gold") => Feed::Gold,
         Ok(s) => panic!("C29_READER_FEED: own|hard|gold, got {s}"),
     };
+    // C29f. C29_READER_MASK=1: the visited (fed) entry is out of the last
+    // tick's candidates, in the hop-2 loss and the decision (needs a fed
+    // entry: C29_READER_K ≥ 2, C29_READER_FEED=hard|gold). C29_LINK=index:
+    // entries are the lines' own rows, the keyed writer's pointer (trained by
+    // the C29_AUX link loss as C29c) is stored as an index per line
+    // ([`link_index`]) and the entries one edge from the visited one get
+    // C29_LINK_BETA (default 1; scores are attention shares summing to ≤ 1)
+    // added to their last-tick score, in the loss and the decision; implies
+    // the mask. C29_LINK_DIR=both|fwd|rev (default both, see `Dir`).
+    // C29_LINK=gold: the edges from the generator's partners (diagnostic of
+    // the reader side only, never an arm). C29_EVAL_EVERY=n (n > 0): every n
+    // steps the hop-2 decision on the first 64 test questions.
+    let link_mode = std::env::var("C29_LINK").unwrap_or_else(|_| "off".into());
+    assert!(matches!(link_mode.as_str(), "off" | "index" | "gold"), "C29_LINK: off|index|gold, got {link_mode}");
+    let link_on = link_mode != "off";
+    let mask = link_on || env("C29_READER_MASK", 0) != 0;
+    let beta = std::env::var("C29_LINK_BETA").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+    let dir = match std::env::var("C29_LINK_DIR").as_deref() {
+        Err(_) | Ok("both") => Dir::Both, Ok("fwd") => Dir::Fwd, Ok("rev") => Dir::Rev,
+        Ok(s) => panic!("C29_LINK_DIR: both|fwd|rev, got {s}"),
+    };
+    let eval_every = env("C29_EVAL_EVERY", 0) as usize;
+    if mask { assert!(rk >= 2 && feed != Feed::Own, "C29_READER_MASK / C29_LINK need C29_READER_K ≥ 2 and a fed entry (hard|gold)"); }
+    let keep = if link_mode == "index" {
+        assert!(keep == Keep::Off && !pool, "C29_LINK=index sets the entries itself: no C29_KEEP / C29_POOL");
+        assert!(store == Store::Ctx, "C29_LINK=index needs C29_STORE=ctx");
+        Keep::Index
+    } else { keep };
     let world = World::new(0xC27);
     let mut trng = SimpleRng::new(0xC27_7E57);
     let test: Vec<Item> = (0..n_test).map(|_| world.item(&mut trng)).collect();
@@ -638,6 +856,15 @@ fn main() {
     // Own rng, after the writer: the writer's init is the same with or without.
     let b = if reader_rq { b.with_read_query(&mut store_r, &mut SimpleRng::new(0xC29D + seed)) } else { b };
     let c29d = h1_w > 0.0 || h2_w != 1.0 || rk > 1 || reader_rq || feed != Feed::Own || keep != Keep::Off;
+    if mask { println!("C29f last tick: visited entry masked; links {link_mode}{}", if link_on { format!(", followed {dir:?}, boost {beta}") } else { String::new() }); }
+    // C29f: the stored links of one written episode (`ptrs` from `write`).
+    let links_of = |it: &Item, ptrs: &[(Vec<f32>, &[(usize, usize)], usize)]| -> Vec<Option<usize>> {
+        match link_mode.as_str() {
+            "gold" => (0..it.lines.len()).map(|i| (it.partner[i] < i).then_some(it.partner[i])).collect(),
+            "index" => std::iter::once(None).chain(ptrs.iter().map(|(a, cs, c)| link_index(a, cs, *c))).collect(),
+            _ => vec![None; it.lines.len()],
+        }
+    };
     if keep != Keep::Off { println!("C29e entries: keep {keep:?}, ctx candidates {}, link read pooled per candidate {pool}", if raw_ctx { "earlier raw lines" } else { "earlier entries" }); }
     if c29d {
         println!("C29d reader: hop-1 weight {h1_w}, hop-2 weight {h2_w}, ticks {rk}, read→query {reader_rq}, fed {}", ["own", "hard", "gold"][feed as usize]);
@@ -662,7 +889,8 @@ fn main() {
         let mut tape = Tape::new();
         let lr_leaves = store_r.lift_tape(&mut tape);
         let lw_leaves = store_w.lift_tape(&mut tape);
-        let (entries, links) = write(&mut tape, &lw_leaves, &w, it, wticks, store, rq, raw_ctx, keep, pool);
+        let (entries, links, ptrs) = write(&mut tape, &lw_leaves, &w, it, wticks, store, rq, raw_ctx, keep, pool);
+        let lk = links_of(it, &ptrs.iter().map(|l| (tape.vals[l.att.0].data.clone(), &l.cands[..], l.c)).collect::<Vec<_>>());
         let (mut seed_g, mut root) = if main_on {
             let line = fed_line(feed, rk, it, || {
                 let (a1, sp, cn) = read_ticks(&mut tape, &lr_leaves, &b, it, &entries, 1, None);
@@ -671,7 +899,11 @@ fn main() {
             let (atts, spans, cn) = read_ticks(&mut tape, &lr_leaves, &b, it, &entries, rk, line);
             let att = if rk == 1 { atts[0] } else { tape.vcat(&atts) };
             let a = tape.vals[att.0].data.clone();
-            let (l2, l1, seed_g) = reader_seed(&a, &spans, cn, rk, it, h1_w, h2_w);
+            let prior = mask.then(|| {
+                let f = line.expect("a fed entry");
+                Prior { mask: Some(f), follow: if link_on { followed(&lk, f, dir) } else { Vec::new() }, beta }
+            });
+            let (l2, l1, seed_g) = reader_seed(&a, &spans, cn, rk, it, h1_w, h2_w, prior.as_ref());
             lsum += l2;
             l1sum += l1;
             (seed_g, Some(tape.reshape(att, 1, a.len())))
@@ -718,6 +950,26 @@ fn main() {
             asum = 0.0;
             an = 0;
         }
+        if mask && eval_every > 0 && (step + 1) % eval_every == 0 {
+            // C29f: the hop-2 decision under the prior on 64 test questions.
+            let mut ea = Eager;
+            let (p, pw) = (store_r.lift(&mut ea), store_w.lift(&mut ea));
+            let (mut n, mut h, mut t1) = ([0usize; 2], [0usize; 2], 0usize);
+            for it in test.iter().take(64) {
+                let (entries, _, ptrs) = write(&mut ea, &pw, &w, it, wticks, store, rq, raw_ctx, keep, pool);
+                let lk = links_of(it, &ptrs.iter().map(|l| (l.att.data.clone(), &l.cands[..], l.c)).collect::<Vec<_>>());
+                let (a1, sp, cn) = read_ticks(&mut ea, &p, &b, it, &entries, 1, None);
+                let f = if feed == Feed::Gold { it.hop1 } else { top(&cand_scores(&a1[0].data, &sp, cn)) };
+                let (atts, spans, cn) = read_ticks(&mut ea, &p, &b, it, &entries, rk, Some(f));
+                t1 += (top(&cand_scores(&atts[0].data, &spans, cn)) == it.hop1) as usize;
+                let pr = Prior { mask: Some(f), follow: if link_on { followed(&lk, f, dir) } else { Vec::new() }, beta };
+                let o = (it.hop1 > it.hop2) as usize;
+                n[o] += 1;
+                h[o] += (decide(&cand_scores(&atts[rk - 1].data, &spans, cn), &spans, &pr) == it.hop2) as usize;
+            }
+            let pc = |x: usize, n: usize| 100.0 * x as f32 / n.max(1) as f32;
+            println!("  eval64 hop2 under the prior: hop1 first {:5.1}  hop2 first {:5.1}; tick 1 hop1 {:5.1}", pc(h[0], n[0]), pc(h[1], n[1]), pc(t1, n[0] + n[1]));
+        }
     }
 
     let mut ea = Eager;
@@ -752,11 +1004,22 @@ fn main() {
     // C29e, k ≥ 2: the last tick's top on the fed entry's name partner, and
     // its attention (mean over slots) on the fed entry's link row, by order.
     let (mut onpart, mut linkatt) = ([0usize; 2], [0.0f32; 2]);
+    // C29f: the index store's links on lines whose partner is earlier; the
+    // decision under the prior, its top on the visited entry, the decision
+    // per edge direction (both, fwd, rev); with the visited entry hop 1, how
+    // often an edge reaches hop 2 and how many entries the edges reach.
+    let (mut ixn, mut ixhit) = (0usize, 0usize);
+    let (mut pdec, mut pfed, mut pdir) = ([0usize; 2], [0usize; 2], [[0usize; 2]; 3]);
+    let (mut eon, mut ecov, mut esize) = ([0usize; 2], [0usize; 2], [0usize; 2]);
     let mut dump = String::new();
     let test = if fixed > 0 { fixed_items } else { test };
     let n_test = test.len();
     for (i, it) in test.iter().enumerate() {
-        let (entries, links) = write(&mut ea, &pw, &w, it, wticks, store, rq, raw_ctx, keep, pool);
+        let (entries, links, ptrs) = write(&mut ea, &pw, &w, it, wticks, store, rq, raw_ctx, keep, pool);
+        let lk = links_of(it, &ptrs.iter().map(|l| (l.att.data.clone(), &l.cands[..], l.c)).collect::<Vec<_>>());
+        for (i, l) in lk.iter().enumerate() {
+            if it.partner[i] < i { ixn += 1; ixhit += (*l == Some(it.partner[i])) as usize; }
+        }
         for l in &links {
             ln += 1;
             let sc = cand_scores(&l.att.data[..l.c], &l.cands, l.c);
@@ -788,7 +1051,7 @@ fn main() {
             let lm: Vec<Vec<f32>> = it.lines.iter().map(|l| mean_rows(l)).collect();
             let id: Vec<Vec<f32>> = entries.iter().map(|e| {
                 let r = e.data.len() / D;
-                let (lo, hi) = match keep { Keep::Off => (0, r), Keep::Line => (0, LINE_ROWS), Keep::Slot0 => (1, r) };
+                let (lo, hi) = match keep { Keep::Off | Keep::Index => (0, r), Keep::Line => (0, LINE_ROWS), Keep::Slot0 => (1, r) };
                 mean_rows(&e.data[lo * D..hi * D])
             }).collect();
             let (mut sum, mut own) = (0.0f32, 0.0f32);
@@ -805,7 +1068,8 @@ fn main() {
             let la: Vec<Vec<f32>> = it.lines.iter().map(|l| mean_rows(&l[D..3 * D])).collect();
             let lr = keep.link_row().unwrap_or(0);
             let mut lown = 0.0f32;
-            for a in 0..ne {
+            // No link slot in a C29f entry (`Keep::Index`): nothing to score.
+            for a in (0..ne).filter(|_| keep != Keep::Index) {
                 let row = &entries[a].data[lr * D..(lr + 1) * D];
                 let pa = it.partner[a];
                 let rest: f32 = (0..ne).filter(|&b2| b2 != a && b2 != pa).map(|b2| cos(row, &la[b2])).sum::<f32>() / (ne - 2) as f32;
@@ -840,6 +1104,24 @@ fn main() {
             let a = &atts[rk - 1].data;
             let mm = a.len() / cn;
             linkatt[o] += (0..mm).map(|r| a[r * cn + lr]).sum::<f32>() / mm as f32;
+            if mask {
+                // C29f: the decision under the prior (the arm's rule), and
+                // under each edge direction alone; and the edges from the
+                // visited entry when it is hop 1.
+                let pr = |follow: Vec<usize>| Prior { mask: Some(f), follow, beta };
+                let d = decide(&s, &spans, &pr(if link_on { followed(&lk, f, dir) } else { Vec::new() }));
+                pdec[o] += (d == it.hop2) as usize;
+                pfed[o] += (d == f) as usize;
+                for (k, dk) in [Dir::Both, Dir::Fwd, Dir::Rev].into_iter().enumerate() {
+                    pdir[k][o] += (decide(&s, &spans, &pr(followed(&lk, f, dk))) == it.hop2) as usize;
+                }
+                if f == it.hop1 {
+                    let fl = followed(&lk, f, Dir::Both);
+                    eon[o] += 1;
+                    ecov[o] += fl.contains(&it.hop2) as usize;
+                    esize[o] += fl.len();
+                }
+            }
         }
         dump.push_str(&format!("{{\"q\":{i},\"hop1\":{},\"hop2\":{},\"top\":{t},\"scores\":{:?}}}\n", it.hop1, it.hop2, s));
     }
@@ -856,8 +1138,10 @@ fn main() {
             println!("{store_s:4} entries: mean pairwise cos {:.3}", ecos / n_test as f32);
         }
         println!("{store_s:4} entries' line rows (mean row): pairwise cos {:.3}; own line − others {:.3}", idcos / n_test as f32, idself / n_test as f32);
-        println!("{store_s:4} link slot (row {}) vs attribute rows: partner − others {:.3} (partner earlier) / {:.3} (later); own − others {:.3}",
-            keep.link_row().unwrap_or(0), lkp[0] / lkn[0].max(1) as f32, lkp[1] / lkn[1].max(1) as f32, lkown / n_test as f32);
+        if keep != Keep::Index {
+            println!("{store_s:4} link slot (row {}) vs attribute rows: partner − others {:.3} (partner earlier) / {:.3} (later); own − others {:.3}",
+                keep.link_row().unwrap_or(0), lkp[0] / lkn[0].max(1) as f32, lkp[1] / lkn[1].max(1) as f32, lkown / n_test as f32);
+        }
     }
     if rk > 1 {
         let row = |v: &[usize; 2]| format!("all {:5.1} | hop1 first {:5.1}  hop2 first {:5.1}", pc(v[0] + v[1], n_test), pc(v[0], n[0]), pc(v[1], n[1]));
@@ -865,7 +1149,21 @@ fn main() {
         println!("{store_s:4} K{rk} top=fed     {}", row(&onfed));
         println!("{store_s:4} K{rk} hop2 excl fed {}", row(&excl));
         println!("{store_s:4} K{rk} top=fed's partner {}", row(&onpart));
-        println!("{store_s:4} K{rk} att on fed's link row: hop1 first {:.3}  hop2 first {:.3}", linkatt[0] / n[0].max(1) as f32, linkatt[1] / n[1].max(1) as f32);
+        if keep != Keep::Index {
+            println!("{store_s:4} K{rk} att on fed's link row: hop1 first {:.3}  hop2 first {:.3}", linkatt[0] / n[0].max(1) as f32, linkatt[1] / n[1].max(1) as f32);
+        }
+        if mask {
+            println!("{store_s:4} C29f K{rk} hop2 under the prior ({link_mode}) {}", row(&pdec));
+            println!("{store_s:4} C29f K{rk} prior's top=fed      {}", row(&pfed));
+            if link_on {
+                for (k, nm) in ["both", "fwd", "rev"].iter().enumerate() {
+                    println!("{store_s:4} C29f K{rk} hop2, edges {nm:4}    {}", row(&pdir[k]));
+                }
+                println!("{store_s:4} C29f index store: link on the earlier partner {:5.1} ({ixn} lines)", pc(ixhit, ixn));
+                println!("{store_s:4} C29f edges from hop 1 (fed = hop 1): reach hop 2 hop1 first {:5.1}  hop2 first {:5.1}; entries reached {:.2} / {:.2}",
+                    pc(ecov[0], eon[0]), pc(ecov[1], eon[1]), esize[0] as f32 / eon[0].max(1) as f32, esize[1] as f32 / eon[1].max(1) as f32);
+            }
+        }
     }
     if ln > 0 {
         println!("{store_s:4} write link: slot 0 on the earlier name partner {:5.1} ({ln} lines)", pc(lhit, ln));
@@ -896,7 +1194,7 @@ mod tests {
         let (atts, spans, c) = read_ticks(&mut t, &leaves, b, it, &entries, k, line);
         let att = if k == 1 { atts[0] } else { t.vcat(&atts) };
         let a = t.vals[att.0].data.clone();
-        let (l2, l1, mut seed) = reader_seed(&a, &spans, c, k, it, h1, h2);
+        let (l2, l1, mut seed) = reader_seed(&a, &spans, c, k, it, h1, h2, None);
         if mutate {
             // A wrong seed: tick 1's hop-1 slab written onto the last tick.
             let n = a.len() / k;
@@ -992,12 +1290,12 @@ mod tests {
         let mut t = Tape::new();
         let lr = sr.lift_tape(&mut t);
         let lw = sw.lift_tape(&mut t);
-        let (entries, links) = write(&mut t, &lw, w, it, 2, Store::Ctx, true, raw_ctx, keep, pool);
+        let (entries, links, _) = write(&mut t, &lw, w, it, 2, Store::Ctx, true, raw_ctx, keep, pool);
         assert!(!links.is_empty());
         let (atts, spans, c) = read_ticks(&mut t, &lr, b, it, &entries, 2, Some(it.hop1));
         let att = t.vcat(&atts);
         let a = t.vals[att.0].data.clone();
-        let (l2, l1, mut seed) = reader_seed(&a, &spans, c, 2, it, h1, h2);
+        let (l2, l1, mut seed) = reader_seed(&a, &spans, c, 2, it, h1, h2, None);
         let mut loss = h1 * l1 + h2 * l2;
         let mut root = t.reshape(att, 1, a.len());
         for l in &links {
@@ -1024,7 +1322,7 @@ mod tests {
         let world = World::new(0xC27);
         let it = world.item(&mut SimpleRng::new(3));
         let (sw, w, sr, b) = writer_reader();
-        for (keep, raw_ctx, pool) in [(Keep::Line, false, false), (Keep::Slot0, false, false), (Keep::Line, true, false), (Keep::Line, false, true), (Keep::Slot0, false, true)] {
+        for (keep, raw_ctx, pool) in [(Keep::Index, false, false), (Keep::Line, false, false), (Keep::Slot0, false, false), (Keep::Line, true, false), (Keep::Line, false, true), (Keep::Slot0, false, true)] {
             let (_, g) = write_loss(&sw, &w, &sr, &b, &it, keep, raw_ctx, pool, false);
             let (_, gm) = write_loss(&sw, &w, &sr, &b, &it, keep, raw_ctx, pool, true);
             let mut s2 = sw.clone();
@@ -1066,12 +1364,12 @@ mod tests {
         let (sw, w, _, _) = writer_reader();
         let mut e = Eager;
         let pw = sw.lift(&mut e);
-        let (off, l_off) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Off, false);
+        let (off, l_off, _) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Off, false);
         // The keyed iso write (a kept iso entry is keyed, as Slot0's
         // line-alone write).
-        let (iso, _) = write(&mut e, &pw, &w, &it, 2, Store::Iso, true, false, Keep::Slot0, false);
-        let (line, l_line) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Line, false);
-        let (s0, _) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Slot0, false);
+        let (iso, _, _) = write(&mut e, &pw, &w, &it, 2, Store::Iso, true, false, Keep::Slot0, false);
+        let (line, l_line, _) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Line, false);
+        let (s0, _, _) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Slot0, false);
         // With raw candidates the ctx write of each line doesn't depend on
         // the earlier entries, so all three share their slot 0.
         assert_eq!(l_off.len(), l_line.len());
@@ -1085,7 +1383,7 @@ mod tests {
         }
         // Pooled: the link row is slot 0 with each candidate's per-row read
         // swapped for its mean row at the candidate's total weight.
-        let (pl, _) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Line, true);
+        let (pl, _, _) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Line, true);
         let linked: Vec<usize> = (0..it.lines.len()).filter(|&i| it.partner[i] < i).collect();
         assert_eq!(linked.len(), l_off.len());
         for (l, &i) in l_off.iter().zip(&linked) {
@@ -1105,6 +1403,153 @@ mod tests {
         }
     }
 
+    /// C29f: the reader's loss over two ticks fed `it.hop1`, its hop-2 term
+    /// under `prior` (the visited entry out, the followed ones boosted), and
+    /// the gradient from the seed built with `seed_prior` (the same prior,
+    /// or a wrong one for the mutation check).
+    fn prior_loss_and_grads(store: &ParamStore, b: &Brain<CmmMemory>, it: &Item, prior: &Prior, seed_prior: &Prior) -> (f32, Vec<f32>) {
+        let (h1, h2) = (0.7f32, 1.0f32);
+        let mut t = Tape::new();
+        let leaves = store.lift_tape(&mut t);
+        let entries: Vec<_> = it.lines.iter().map(|l| t.constant(Tensor::from_slice(l, LINE_ROWS, D))).collect();
+        let (atts, spans, c) = read_ticks(&mut t, &leaves, b, it, &entries, 2, Some(it.hop1));
+        let att = t.vcat(&atts);
+        let a = t.vals[att.0].data.clone();
+        let (l2, l1, _) = reader_seed(&a, &spans, c, 2, it, h1, h2, Some(prior));
+        let (_, _, seed) = reader_seed(&a, &spans, c, 2, it, h1, h2, Some(seed_prior));
+        let root = t.reshape(att, 1, a.len());
+        let g = t.backward_seeded(root, &seed);
+        (h1 * l1 + h2 * l2, store.collect_grads(&g, &leaves))
+    }
+
+    /// C29f's new gradient path: the hop-2 loss over the prior's scores (the
+    /// fed entry dropped, followed entries boosted by a constant) is what its
+    /// seed differentiates, by central differences on each reader tensor's
+    /// largest-gradient entry; a seed that forgets the mask, or boosts the
+    /// wrong entries, is caught.
+    #[test]
+    fn prior_gradients_match_finite_differences() {
+        let world = World::new(0xC27);
+        let it = world.item(&mut SimpleRng::new(5));
+        let mut store = ParamStore::new();
+        let mut rng = SimpleRng::new(7);
+        let b = Brain::<CmmMemory>::build(brain_cfg(), &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store, &mut rng)
+            .with_feed_proj(&mut store, &mut rng)
+            .with_read_query(&mut store, &mut rng);
+        liven(&mut store);
+        let other = (0..it.lines.len()).find(|&j| j != it.hop1 && j != it.hop2).unwrap();
+        // (prior, a wrong seed prior, how far off the wrong seed must be). A
+        // dropped mask changes the seed only through the fed entry's ~1/12
+        // share of the normaliser at init, so its bar is lower (still 2× the
+        // FD tolerance).
+        let cases = [
+            (Prior { mask: Some(it.hop1), follow: vec![], beta: 0.3 }, Prior { mask: None, follow: vec![], beta: 0.3 }, 0.1f32),
+            (Prior { mask: Some(it.hop1), follow: vec![], beta: 0.3 }, Prior { mask: Some(it.hop1), follow: vec![it.hop2], beta: 0.3 }, 0.2),
+            (Prior { mask: Some(it.hop1), follow: vec![it.hop2, other], beta: 0.3 }, Prior { mask: Some(it.hop1), follow: vec![], beta: 0.3 }, 0.2),
+            (Prior { mask: Some(it.hop1), follow: vec![other], beta: 0.3 }, Prior { mask: Some(it.hop1), follow: vec![it.hop2], beta: 0.3 }, 0.2),
+        ];
+        for (pr, wrong, bar) in &cases {
+            let (_, g) = prior_loss_and_grads(&store, &b, &it, pr, pr);
+            let (_, gm) = prior_loss_and_grads(&store, &b, &it, pr, wrong);
+            let mut s2 = store.clone();
+            let (mut worst, mut caught, mut checked) = (0.0f32, 0.0f32, 0);
+            for e in &store.entries {
+                let r = e.offset..e.offset + e.rows * e.cols;
+                let i = r.clone().max_by(|&x, &y| g[x].abs().total_cmp(&g[y].abs())).unwrap();
+                if g[i].abs() < 1e-3 { continue; }
+                checked += 1;
+                let orig = s2.data[i];
+                let mut best = (f32::INFINITY, f32::INFINITY);
+                for eps in [1e-3f32, 3e-3] {
+                    s2.data[i] = orig + eps;
+                    let (lp, _) = prior_loss_and_grads(&s2, &b, &it, pr, pr);
+                    s2.data[i] = orig - eps;
+                    let (lm, _) = prior_loss_and_grads(&s2, &b, &it, pr, pr);
+                    s2.data[i] = orig;
+                    let fd = (lp - lm) / (2.0 * eps);
+                    let rel = |x: f32| (fd - x).abs() / fd.abs().max(x.abs()).max(2e-2);
+                    best = (best.0.min(rel(g[i])), best.1.min(rel(gm[i])));
+                }
+                if best.0 > 5e-2 { eprintln!("FD MISMATCH {} (follow {:?}): analytic {}", e.name, pr.follow, g[i]); }
+                worst = worst.max(best.0);
+                caught = caught.max(best.1);
+            }
+            assert!(checked >= 10, "only {checked} tensors with gradient");
+            assert!(worst < 5e-2, "follow {:?}: worst relative FD error {worst}", pr.follow);
+            assert!(caught > *bar, "follow {:?}: a wrong prior in the seed goes unnoticed ({caught})", pr.follow);
+        }
+    }
+
+    /// C29f on a hand example: the index read off a pointer (own line left
+    /// out), the edges followed each way from a visited entry, and the
+    /// prior's decision (visited out, followed boosted).
+    #[test]
+    fn index_store_and_edges_on_a_hand_example() {
+        // Candidates [own line; entries 0, 1, 2], 2 rows each, 2 slots: slot
+        // 0 puts most on its own line, then entry 1; slot 1 half on entry 2.
+        // The index is slot 0's top among the earlier entries (the link
+        // loss's slot; slot 1 is free and would say entry 2).
+        let cands = [(0usize, 2usize), (2, 4), (4, 6), (6, 8)];
+        let c = 8;
+        let mut att = vec![0.0f32; 2 * c];
+        att[..c].copy_from_slice(&[0.3, 0.2, 0.05, 0.05, 0.25, 0.1, 0.0, 0.05]);
+        att[c..].copy_from_slice(&[0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5]);
+        // Slot 0's scores: own 0.5, e0 0.1, e1 0.35, e2 0.05.
+        assert_eq!(link_index(&att, &cands, c), Some(1));
+        assert_eq!(link_index(&att[..2], &cands[..1], 2), None, "the first line points nowhere");
+        // Links: 1 → 0, 2 → 0, 3 → 2, 4 → 1; 0 is first.
+        let link = [None, Some(0), Some(0), Some(2), Some(1)];
+        assert_eq!(followed(&link, 0, Dir::Both), vec![1, 2], "two lines point at 0 (reverse)");
+        assert_eq!(followed(&link, 0, Dir::Fwd), Vec::<usize>::new());
+        assert_eq!(followed(&link, 2, Dir::Both), vec![0, 3]);
+        assert_eq!(followed(&link, 2, Dir::Fwd), vec![0]);
+        assert_eq!(followed(&link, 2, Dir::Rev), vec![3]);
+        assert_eq!(followed(&link, 4, Dir::Rev), Vec::<usize>::new());
+        assert_eq!(followed(&[None, Some(1)], 1, Dir::Both), Vec::<usize>::new(), "a self-link is never followed");
+        // Scores over 5 entries: the visited (2) highest, then 4, then 3.
+        let spans: Vec<(usize, usize)> = (0..5).map(|j| (2 * j, 2 * j + 2)).collect();
+        let s = [0.05, 0.05, 0.5, 0.15, 0.25];
+        let pr = |follow: Vec<usize>, beta: f32| Prior { mask: Some(2), follow, beta };
+        assert_eq!(decide(&s, &spans, &Prior::default()), 2, "no prior: the visited entry wins");
+        assert_eq!(decide(&s, &spans, &pr(vec![], 1.0)), 4, "mask only: the next best");
+        assert_eq!(decide(&s, &spans, &pr(followed(&link, 2, Dir::Both), 1.0)), 3, "edges: 3 beats 0 among the followed");
+        assert_eq!(decide(&s, &spans, &pr(followed(&link, 2, Dir::Fwd), 1.0)), 0, "forward only: 0");
+        assert_eq!(decide(&s, &spans, &pr(vec![0], 0.05)), 4, "a weak boost doesn't override the scores");
+        let (keep, sp, sc) = prior_scores(&s, &spans, Some(2), &[0], 1.0);
+        assert_eq!((keep, sp, sc), (vec![0, 1, 3, 4], vec![(0, 2), (2, 4), (6, 8), (8, 10)], vec![1.05, 0.05, 0.15, 0.25]));
+    }
+
+    /// C29f's store: entries are the raw lines, one pointer per line after
+    /// the first (whatever its partner), and with raw rows as the candidates
+    /// each is the write C29e's `Line` with raw candidates makes.
+    #[test]
+    fn index_write_is_raw_entries_and_every_pointer() {
+        let world = World::new(0xC27);
+        let it = world.item(&mut SimpleRng::new(4));
+        let (sw, w, _, _) = writer_reader();
+        let mut e = Eager;
+        let pw = sw.lift(&mut e);
+        let (ix, links, ptrs) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, false, Keep::Index, false);
+        let (_, l_line, _) = write(&mut e, &pw, &w, &it, 2, Store::Ctx, true, true, Keep::Line, false);
+        for i in 0..it.lines.len() { assert_eq!(&ix[i].data[..], &it.lines[i][..]); }
+        assert_eq!(ptrs.len(), it.lines.len() - 1);
+        assert_eq!(links.len(), l_line.len());
+        let mut k = 0;
+        for (n, p) in ptrs.iter().enumerate() {
+            let i = n + 1;
+            assert_eq!(p.cands.len(), i + 1);
+            assert_eq!(p.target, if it.partner[i] < i { it.partner[i] + 1 } else { 0 });
+            if it.partner[i] < i {
+                assert_eq!(p.att.data, l_line[k].att.data);
+                assert_eq!(p.att.data, links[k].att.data);
+                k += 1;
+            }
+            let j = link_index(&p.att.data, &p.cands, p.c).unwrap();
+            assert!(j < i, "a link points at an earlier entry");
+        }
+        assert_eq!(k, links.len());
+    }
+
     /// At k = 1, no fed line and hop 1 off, the seed is C29's (hop 2 only).
     #[test]
     fn default_seed_is_c29s() {
@@ -1113,7 +1558,7 @@ mod tests {
         let (m, c) = (4usize, 3 + 12 * LINE_ROWS);
         let spans: Vec<(usize, usize)> = (0..12).map(|l| (3 + l * LINE_ROWS, 3 + (l + 1) * LINE_ROWS)).collect();
         let a: Vec<f32> = (0..m * c).map(|i| 0.01 + ((i * 13 % 17) as f32) * 0.01).collect();
-        let (l2, l1, seed) = reader_seed(&a, &spans, c, 1, &it, 0.0, 1.0);
+        let (l2, l1, seed) = reader_seed(&a, &spans, c, 1, &it, 0.0, 1.0, None);
         let s = cand_scores(&a, &spans, c);
         let mut want = vec![0.0f32; a.len()];
         pointer_seed(&mut want, &s, &spans, c, it.hop2, 1.0);
