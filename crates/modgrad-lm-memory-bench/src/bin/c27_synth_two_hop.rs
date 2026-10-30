@@ -260,6 +260,29 @@
 //!   16.0 (excl fed 27.0). top=fed 0.0 at every K ≥ 2 in all masked kinds;
 //!   tape tick-1 top = pre-pass in every step. Training under the mask,
 //!   not just masking at eval, is most of the gain.
+//!
+//! RESULT C27f (2026-10-30; result_c27f_seed{0..3}; bkk07, 20000 steps): THE
+//! RULE FREES HOP 2 YES; THE LOOP NEARLY SATURATES YES (post-smoke bar).
+//! Seeds 0 / 1 / 2 / 3, hop 2 @1 at K4.
+//!   CHAINN masked rl-name@1 97.1 / 97.9 / 98.6 / 98.4 → 98.0 (bar 53.4),
+//!     4/4; K2 96.3 / 97.3 / 95.1 / 97.1. Its tick-1 ceiling (fed line's
+//!     name partner = hop 2) 97.7 / 97.9 / 98.6 / 98.4: K4 is 99–100% of it
+//!     (bar 85%), 4/4; top=partner K4 99.4–100. C27e unmasked: 33.4.
+//!   Reported: CHAING masked hard-own 90.4 / 87.3 / 87.5 / 88.9 → 88.5 (gold
+//!     92.2 / 89.5 / 89.6 / 92.4); rule − learned (C27d λ, 16.4) = +72.1.
+//!     CHAINN fed its whole line (hard-own) 37.9 / 37.7 / 34.6 / 33.4: the
+//!     name-trained loop needs the name, not the line. top=fed 0 at K ≥ 2
+//!     everywhere (check passes); tape tick 1 = pre-pass every step.
+//! Two discrete pieces, a snapped token between ticks and a visited set
+//! that is a rule rather than a learned penalty, take the brain's own
+//! two-tick loop from 33 to 98, i.e. to whatever tick 1 gets right. Caveat
+//! on what this shows: in this world the hop-2 line is the only other line
+//! carrying the fed name, so with the hop-1 line masked the step is "find
+//! the other holder of this token" — the loop learned that lookup cleanly,
+//! it did not have to choose among competing continuations. C28g tests the
+//! same two pieces on real text where it would. My predictions: CHAINN ≈ 58
+//! (YES right, value far low), CHAING ≈ 75 (low; 88.5), rule − learned ≈
+//! +58 (+72).
 
 use std::time::Instant;
 

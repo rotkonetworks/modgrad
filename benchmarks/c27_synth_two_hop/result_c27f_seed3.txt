@@ -1,0 +1,95 @@
+C27 synthetic two-hop; d 128, 12 lines/episode, 512 test questions; seed 3; 20000 steps
+CHAINN step 1000: loss 3.260
+CHAINN step 2000: loss 3.073
+CHAINN step 3000: loss 2.942
+CHAINN step 4000: loss 2.474
+CHAINN step 5000: loss 2.152
+CHAINN step 6000: loss 1.616
+CHAINN step 7000: loss 1.204
+CHAINN step 8000: loss 0.860
+CHAINN step 9000: loss 0.656
+CHAINN step 10000: loss 0.522
+CHAINN step 11000: loss 0.471
+CHAINN step 12000: loss 0.398
+CHAINN step 13000: loss 0.320
+CHAINN step 14000: loss 0.305
+CHAINN step 15000: loss 0.273
+CHAINN step 16000: loss 0.226
+CHAINN step 17000: loss 0.235
+CHAINN step 18000: loss 0.242
+CHAINN step 19000: loss 0.185
+CHAINN step 20000: loss 0.211
+CHAINN visited mask on; tape tick-1 top != pre-pass in 0 of 20000 steps
+CHAINN tick 1 hop1 @1  98.4
+CHAINN fed own      hop2 @1: K1 0.0  K2 9.8  K4 9.6  K8 10.4  K16 10.7
+CHAINN fed own      visited: partner = hop2 98.4, hop2 visited 0.0
+CHAINN fed hard-own hop2 @1: K1 0.0  K2 28.5  K4 33.4  K8 28.3  K16 27.5
+CHAINN fed hard-own visited: partner = hop2 98.4, hop2 visited 0.0
+CHAINN fed hard-own top=fed: K1 100.0  K2 0.0  K4 0.0  K8 0.0  K16 0.0
+CHAINN fed hard-own top=partner: K1 0.0  K2 28.5  K4 34.2  K8 28.5  K16 27.5
+CHAINN fed hard-own hop2 @1 excl fed: K1 9.8  K2 28.5  K4 33.4  K8 28.3  K16 27.5
+CHAINN fed gold     hop2 @1: K1 0.0  K2 29.3  K4 34.2  K8 28.7  K16 27.7
+CHAINN fed gold     visited: partner = hop2 100.0, hop2 visited 0.0
+CHAINN fed gold     top=fed: K1 98.4  K2 0.0  K4 0.0  K8 0.0  K16 0.0
+CHAINN fed gold     top=partner: K1 0.0  K2 29.3  K4 34.2  K8 28.7  K16 27.7
+CHAINN fed gold     hop2 @1 excl fed: K1 9.8  K2 29.3  K4 34.2  K8 28.7  K16 27.7
+CHAINN fed blank    hop2 @1: K1 0.0  K2 10.5  K4 9.0  K8 10.2  K16 9.8
+CHAINN fed blank    visited: partner = hop2 98.4, hop2 visited 0.0
+CHAINN fed wrong    hop2 @1: K1 0.0  K2 8.4  K4 8.8  K8 8.4  K16 8.0
+CHAINN fed wrong    visited: partner = hop2 98.4, hop2 visited 0.0
+CHAINN fed wrong    top=fed: K1 0.2  K2 0.0  K4 0.0  K8 0.0  K16 0.0
+CHAINN fed wrong    top=partner: K1 0.0  K2 30.1  K4 35.7  K8 29.3  K16 29.3
+CHAINN fed wrong    hop2 @1 excl fed: K1 0.0  K2 8.4  K4 8.8  K8 8.4  K16 8.0
+CHAINN fed rl-name@1 hop2 @1: K1 0.0  K2 97.1  K4 98.4  K8 96.7  K16 96.7
+CHAINN fed rl-name@1 visited: partner = hop2 98.4, hop2 visited 0.0
+CHAINN fed rl-name@1 cos(r1, e) 0.007
+CHAINN fed rl-name@1 top=fed: K1 100.0  K2 0.0  K4 0.0  K8 0.0  K16 0.0
+CHAINN fed rl-name@1 top=partner: K1 0.0  K2 98.6  K4 100.0  K8 98.2  K16 98.2
+CHAINN fed rl-name@1 hop2 @1 excl fed: K1 9.8  K2 97.1  K4 98.4  K8 96.7  K16 96.7
+CHAING step 1000: loss 3.209
+CHAING step 2000: loss 3.004
+CHAING step 3000: loss 2.693
+CHAING step 4000: loss 2.451
+CHAING step 5000: loss 2.077
+CHAING step 6000: loss 1.737
+CHAING step 7000: loss 1.482
+CHAING step 8000: loss 1.221
+CHAING step 9000: loss 0.969
+CHAING step 10000: loss 0.774
+CHAING step 11000: loss 0.600
+CHAING step 12000: loss 0.469
+CHAING step 13000: loss 0.395
+CHAING step 14000: loss 0.362
+CHAING step 15000: loss 0.289
+CHAING step 16000: loss 0.331
+CHAING step 17000: loss 0.265
+CHAING step 18000: loss 0.274
+CHAING step 19000: loss 0.250
+CHAING step 20000: loss 0.244
+CHAING visited mask on; tape tick-1 top != pre-pass in 0 of 20000 steps
+CHAING tick 1 hop1 @1  95.5
+CHAING fed own      hop2 @1: K1 0.4  K2 8.8  K4 8.8  K8 7.6  K16 8.0
+CHAING fed own      visited: partner = hop2 95.5, hop2 visited 0.4
+CHAING fed hard-own hop2 @1: K1 0.4  K2 85.2  K4 88.9  K8 87.7  K16 85.2
+CHAING fed hard-own visited: partner = hop2 95.5, hop2 visited 0.4
+CHAING fed hard-own top=fed: K1 100.0  K2 0.0  K4 0.0  K8 0.0  K16 0.0
+CHAING fed hard-own top=partner: K1 0.0  K2 87.9  K4 92.4  K8 91.2  K16 88.7
+CHAING fed hard-own hop2 @1 excl fed: K1 9.4  K2 85.2  K4 88.9  K8 87.7  K16 85.2
+CHAING fed gold     hop2 @1: K1 0.4  K2 88.3  K4 92.4  K8 91.6  K16 88.9
+CHAING fed gold     visited: partner = hop2 100.0, hop2 visited 0.4
+CHAING fed gold     top=fed: K1 95.5  K2 0.0  K4 0.0  K8 0.0  K16 0.0
+CHAING fed gold     top=partner: K1 0.4  K2 88.3  K4 92.4  K8 91.6  K16 88.9
+CHAING fed gold     hop2 @1 excl fed: K1 9.6  K2 88.3  K4 92.4  K8 91.6  K16 88.9
+CHAING fed blank    hop2 @1: K1 0.4  K2 11.1  K4 12.3  K8 12.3  K16 12.1
+CHAING fed blank    visited: partner = hop2 95.5, hop2 visited 0.4
+CHAING fed wrong    hop2 @1: K1 0.4  K2 2.3  K4 1.8  K8 1.4  K16 1.4
+CHAING fed wrong    visited: partner = hop2 95.5, hop2 visited 0.4
+CHAING fed wrong    top=fed: K1 0.6  K2 0.0  K4 0.0  K8 0.0  K16 0.0
+CHAING fed wrong    top=partner: K1 0.0  K2 86.9  K4 90.8  K8 90.0  K16 87.9
+CHAING fed wrong    hop2 @1 excl fed: K1 0.4  K2 2.3  K4 1.8  K8 1.4  K16 1.4
+CHAING fed rl-name@1 hop2 @1: K1 0.4  K2 95.5  K4 95.5  K8 95.5  K16 95.5
+CHAING fed rl-name@1 visited: partner = hop2 95.5, hop2 visited 0.4
+CHAING fed rl-name@1 cos(r1, e) 0.009
+CHAING fed rl-name@1 top=fed: K1 100.0  K2 0.0  K4 0.0  K8 0.0  K16 0.0
+CHAING fed rl-name@1 top=partner: K1 0.0  K2 100.0  K4 100.0  K8 100.0  K16 100.0
+CHAING fed rl-name@1 hop2 @1 excl fed: K1 9.4  K2 95.5  K4 95.5  K8 95.5  K16 95.5
