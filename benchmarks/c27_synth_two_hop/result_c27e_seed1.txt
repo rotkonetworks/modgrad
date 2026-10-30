@@ -1,0 +1,250 @@
+C27 synthetic two-hop; d 128, 12 lines/episode, 512 test questions; seed 1; 20000 steps
+CHAIN step 1000: loss 2.474
+CHAIN step 2000: loss 2.396
+CHAIN step 3000: loss 2.220
+CHAIN step 4000: loss 2.029
+CHAIN step 5000: loss 1.810
+CHAIN step 6000: loss 1.667
+CHAIN step 7000: loss 1.565
+CHAIN step 8000: loss 1.484
+CHAIN step 9000: loss 1.430
+CHAIN step 10000: loss 1.376
+CHAIN step 11000: loss 1.364
+CHAIN step 12000: loss 1.325
+CHAIN step 13000: loss 1.321
+CHAIN step 14000: loss 1.299
+CHAIN step 15000: loss 1.279
+CHAIN step 16000: loss 1.293
+CHAIN step 17000: loss 1.265
+CHAIN step 18000: loss 1.285
+CHAIN step 19000: loss 1.251
+CHAIN step 20000: loss 1.235
+CHAIN  tick 1 hop1 @1  97.7
+CHAIN  fed own      hop2 @1: K1 0.0  K2 6.8  K4 9.4  K8 7.2  K16 5.5
+CHAIN  fed hard-own hop2 @1: K1 0.0  K2 5.5  K4 8.0  K8 6.6  K16 6.1
+CHAIN  fed hard-own top=fed: K1 100.0  K2 5.5  K4 2.0  K8 2.3  K16 3.5
+CHAIN  fed hard-own top=partner: K1 0.0  K2 5.3  K4 8.6  K8 5.7  K16 5.7
+CHAIN  fed hard-own hop2 @1 excl fed: K1 10.0  K2 6.1  K4 8.2  K8 6.8  K16 6.2
+CHAIN  fed gold     hop2 @1: K1 0.0  K2 5.5  K4 8.0  K8 5.9  K16 5.9
+CHAIN  fed gold     top=fed: K1 97.7  K2 5.1  K4 1.8  K8 2.3  K16 3.5
+CHAIN  fed gold     top=partner: K1 0.0  K2 5.5  K4 8.0  K8 5.9  K16 5.9
+CHAIN  fed gold     hop2 @1 excl fed: K1 10.0  K2 6.1  K4 8.2  K8 6.1  K16 6.1
+CHAIN  fed blank    hop2 @1: K1 0.0  K2 7.8  K4 7.2  K8 6.4  K16 6.8
+CHAIN  fed wrong    hop2 @1: K1 0.0  K2 9.0  K4 10.2  K8 8.2  K16 9.4
+CHAIN  fed wrong    top=fed: K1 0.2  K2 1.8  K4 4.9  K8 4.1  K16 5.1
+CHAIN  fed wrong    top=partner: K1 0.0  K2 7.0  K4 8.2  K8 6.2  K16 7.6
+CHAIN  fed wrong    hop2 @1 excl fed: K1 0.0  K2 9.0  K4 10.7  K8 8.2  K16 9.8
+CHAIN  fed rl-line@0.1 hop2 @1: K1 0.0  K2 6.2  K4 7.6  K8 7.4  K16 8.4
+CHAIN  fed rl-line@0.1 cos(r1, e) 0.522
+CHAIN  fed rl-line@0.1 top=fed: K1 100.0  K2 3.1  K4 2.9  K8 2.3  K16 1.6
+CHAIN  fed rl-line@0.1 top=partner: K1 0.0  K2 6.2  K4 7.8  K8 7.4  K16 8.0
+CHAIN  fed rl-line@0.1 hop2 @1 excl fed: K1 10.0  K2 6.8  K4 8.0  K8 8.0  K16 8.4
+CHAIN  fed rl-line@0.5 hop2 @1: K1 0.0  K2 6.4  K4 7.6  K8 6.8  K16 6.1
+CHAIN  fed rl-line@0.5 cos(r1, e) 0.522
+CHAIN  fed rl-line@0.5 top=fed: K1 100.0  K2 1.6  K4 2.0  K8 1.0  K16 1.2
+CHAIN  fed rl-line@0.5 top=partner: K1 0.0  K2 6.2  K4 8.0  K8 6.8  K16 5.7
+CHAIN  fed rl-line@0.5 hop2 @1 excl fed: K1 10.0  K2 6.4  K4 7.8  K8 6.8  K16 6.2
+CHAIN  fed rl-line@1 hop2 @1: K1 0.0  K2 7.8  K4 8.2  K8 7.0  K16 6.4
+CHAIN  fed rl-line@1 cos(r1, e) 0.522
+CHAIN  fed rl-line@1 top=fed: K1 100.0  K2 2.1  K4 1.2  K8 0.4  K16 0.8
+CHAIN  fed rl-line@1 top=partner: K1 0.0  K2 7.8  K4 8.6  K8 6.6  K16 6.1
+CHAIN  fed rl-line@1 hop2 @1 excl fed: K1 10.0  K2 8.0  K4 8.6  K8 7.0  K16 6.4
+CHAIN  fed rl-name@0.1 hop2 @1: K1 0.0  K2 6.6  K4 8.0  K8 7.4  K16 8.2
+CHAIN  fed rl-name@0.1 cos(r1, e) 0.018
+CHAIN  fed rl-name@0.1 top=fed: K1 100.0  K2 3.3  K4 2.7  K8 2.7  K16 1.8
+CHAIN  fed rl-name@0.1 top=partner: K1 0.0  K2 6.6  K4 8.2  K8 7.4  K16 7.8
+CHAIN  fed rl-name@0.1 hop2 @1 excl fed: K1 10.0  K2 7.0  K4 8.2  K8 8.0  K16 8.2
+CHAIN  fed rl-name@0.5 hop2 @1: K1 0.0  K2 7.0  K4 6.4  K8 7.4  K16 5.9
+CHAIN  fed rl-name@0.5 cos(r1, e) 0.018
+CHAIN  fed rl-name@0.5 top=fed: K1 100.0  K2 5.3  K4 2.3  K8 1.8  K16 3.9
+CHAIN  fed rl-name@0.5 top=partner: K1 0.0  K2 6.8  K4 6.8  K8 7.0  K16 5.7
+CHAIN  fed rl-name@0.5 hop2 @1 excl fed: K1 10.0  K2 7.6  K4 6.4  K8 7.4  K16 6.1
+CHAIN  fed rl-name@1 hop2 @1: K1 0.0  K2 7.0  K4 8.2  K8 7.8  K16 7.2
+CHAIN  fed rl-name@1 cos(r1, e) 0.018
+CHAIN  fed rl-name@1 top=fed: K1 100.0  K2 8.8  K4 3.5  K8 3.3  K16 3.9
+CHAIN  fed rl-name@1 top=partner: K1 0.0  K2 7.0  K4 8.2  K8 7.4  K16 7.0
+CHAIN  fed rl-name@1 hop2 @1 excl fed: K1 10.0  K2 8.0  K4 8.4  K8 8.2  K16 7.4
+CHAIN  fed rl-row@0.1 hop2 @1: K1 0.0  K2 7.4  K4 7.2  K8 7.8  K16 8.2
+CHAIN  fed rl-row@0.1 cos(r1, e) 0.949
+CHAIN  fed rl-row@0.1 picked row name/attr/filler 0.0/100.0/0.0
+CHAIN  fed rl-row@0.1 top=fed: K1 99.0  K2 3.3  K4 4.1  K8 3.7  K16 2.7
+CHAIN  fed rl-row@0.1 top=partner: K1 0.0  K2 7.4  K4 7.4  K8 7.8  K16 7.6
+CHAIN  fed rl-row@0.1 hop2 @1 excl fed: K1 10.0  K2 7.8  K4 7.8  K8 8.4  K16 8.4
+CHAIN  fed rl-row@0.5 hop2 @1: K1 0.0  K2 6.4  K4 7.4  K8 7.8  K16 7.6
+CHAIN  fed rl-row@0.5 cos(r1, e) 0.949
+CHAIN  fed rl-row@0.5 picked row name/attr/filler 0.0/100.0/0.0
+CHAIN  fed rl-row@0.5 top=fed: K1 99.0  K2 3.1  K4 3.9  K8 4.7  K16 2.7
+CHAIN  fed rl-row@0.5 top=partner: K1 0.0  K2 6.4  K4 7.6  K8 7.8  K16 7.0
+CHAIN  fed rl-row@0.5 hop2 @1 excl fed: K1 10.0  K2 6.8  K4 8.2  K8 8.4  K16 7.6
+CHAIN  fed rl-row@1 hop2 @1: K1 0.0  K2 6.2  K4 8.2  K8 8.4  K16 8.8
+CHAIN  fed rl-row@1 cos(r1, e) 0.949
+CHAIN  fed rl-row@1 picked row name/attr/filler 0.0/100.0/0.0
+CHAIN  fed rl-row@1 top=fed: K1 99.0  K2 3.3  K4 4.7  K8 3.3  K16 2.3
+CHAIN  fed rl-row@1 top=partner: K1 0.0  K2 6.1  K4 8.2  K8 8.0  K16 8.4
+CHAIN  fed rl-row@1 hop2 @1 excl fed: K1 10.0  K2 6.6  K4 9.0  K8 8.6  K16 9.0
+CHAING step 1000: loss 2.455
+CHAING step 2000: loss 2.378
+CHAING step 3000: loss 2.215
+CHAING step 4000: loss 2.005
+CHAING step 5000: loss 1.784
+CHAING step 6000: loss 1.583
+CHAING step 7000: loss 1.434
+CHAING step 8000: loss 1.319
+CHAING step 9000: loss 1.200
+CHAING step 10000: loss 1.104
+CHAING step 11000: loss 1.060
+CHAING step 12000: loss 0.960
+CHAING step 13000: loss 0.887
+CHAING step 14000: loss 0.843
+CHAING step 15000: loss 0.812
+CHAING step 16000: loss 0.747
+CHAING step 17000: loss 0.742
+CHAING step 18000: loss 0.712
+CHAING step 19000: loss 0.689
+CHAING step 20000: loss 0.668
+CHAING tick 1 hop1 @1  98.2
+CHAING fed own      hop2 @1: K1 0.4  K2 2.1  K4 5.7  K8 7.4  K16 8.4
+CHAING fed hard-own hop2 @1: K1 0.4  K2 30.1  K4 25.2  K8 28.3  K16 25.8
+CHAING fed hard-own top=fed: K1 100.0  K2 58.6  K4 63.9  K8 64.1  K16 65.8
+CHAING fed hard-own top=partner: K1 0.0  K2 30.7  K4 25.8  K8 28.9  K16 26.4
+CHAING fed hard-own hop2 @1 excl fed: K1 10.0  K2 69.9  K4 70.7  K8 80.1  K16 73.2
+CHAING fed gold     hop2 @1: K1 0.4  K2 30.3  K4 25.2  K8 28.5  K16 25.8
+CHAING fed gold     top=fed: K1 98.2  K2 59.0  K4 64.3  K8 64.3  K16 66.4
+CHAING fed gold     top=partner: K1 0.4  K2 30.3  K4 25.2  K8 28.5  K16 25.8
+CHAING fed gold     hop2 @1 excl fed: K1 10.4  K2 70.9  K4 72.3  K8 81.6  K16 74.4
+CHAING fed blank    hop2 @1: K1 0.4  K2 8.8  K4 10.7  K8 10.0  K16 6.1
+CHAING fed wrong    hop2 @1: K1 0.4  K2 2.0  K4 1.6  K8 1.6  K16 1.6
+CHAING fed wrong    top=fed: K1 0.0  K2 61.3  K4 64.5  K8 68.2  K16 66.8
+CHAING fed wrong    top=partner: K1 0.2  K2 24.4  K4 24.6  K8 22.7  K16 22.3
+CHAING fed wrong    hop2 @1 excl fed: K1 0.4  K2 3.3  K4 4.1  K8 2.9  K16 3.1
+CHAING fed rl-line@0.1 hop2 @1: K1 0.4  K2 3.3  K4 2.5  K8 2.0  K16 2.5
+CHAING fed rl-line@0.1 cos(r1, e) 0.493
+CHAING fed rl-line@0.1 top=fed: K1 100.0  K2 70.1  K4 77.1  K8 82.2  K16 81.1
+CHAING fed rl-line@0.1 top=partner: K1 0.0  K2 3.3  K4 2.5  K8 2.3  K16 2.7
+CHAING fed rl-line@0.1 hop2 @1 excl fed: K1 10.0  K2 16.0  K4 14.8  K8 16.4  K16 13.7
+CHAING fed rl-line@0.5 hop2 @1: K1 0.4  K2 12.1  K4 12.9  K8 8.6  K16 9.4
+CHAING fed rl-line@0.5 cos(r1, e) 0.493
+CHAING fed rl-line@0.5 top=fed: K1 100.0  K2 67.0  K4 71.3  K8 77.5  K16 76.8
+CHAING fed rl-line@0.5 top=partner: K1 0.0  K2 12.7  K4 13.1  K8 9.0  K16 9.8
+CHAING fed rl-line@0.5 hop2 @1 excl fed: K1 10.0  K2 45.7  K4 45.3  K8 44.1  K16 38.3
+CHAING fed rl-line@1 hop2 @1: K1 0.4  K2 32.0  K4 28.5  K8 29.5  K16 28.5
+CHAING fed rl-line@1 cos(r1, e) 0.493
+CHAING fed rl-line@1 top=fed: K1 100.0  K2 61.5  K4 65.4  K8 65.8  K16 66.4
+CHAING fed rl-line@1 top=partner: K1 0.0  K2 32.6  K4 29.1  K8 30.1  K16 29.3
+CHAING fed rl-line@1 hop2 @1 excl fed: K1 10.0  K2 79.3  K4 79.5  K8 80.5  K16 75.0
+CHAING fed rl-name@0.1 hop2 @1: K1 0.4  K2 4.5  K4 3.3  K8 3.1  K16 3.1
+CHAING fed rl-name@0.1 cos(r1, e) 0.007
+CHAING fed rl-name@0.1 top=fed: K1 100.0  K2 68.4  K4 76.2  K8 80.9  K16 79.9
+CHAING fed rl-name@0.1 top=partner: K1 0.0  K2 4.5  K4 3.3  K8 3.5  K16 3.5
+CHAING fed rl-name@0.1 hop2 @1 excl fed: K1 10.0  K2 20.3  K4 18.6  K8 20.7  K16 17.0
+CHAING fed rl-name@0.5 hop2 @1: K1 0.4  K2 36.3  K4 32.0  K8 31.4  K16 30.1
+CHAING fed rl-name@0.5 cos(r1, e) 0.007
+CHAING fed rl-name@0.5 top=fed: K1 100.0  K2 60.9  K4 65.2  K8 66.6  K16 66.8
+CHAING fed rl-name@0.5 top=partner: K1 0.0  K2 37.1  K4 32.8  K8 32.0  K16 31.1
+CHAING fed rl-name@0.5 hop2 @1 excl fed: K1 10.0  K2 91.2  K4 88.7  K8 92.8  K16 89.6
+CHAING fed rl-name@1 hop2 @1: K1 0.4  K2 32.8  K4 29.9  K8 30.7  K16 29.3
+CHAING fed rl-name@1 cos(r1, e) 0.007
+CHAING fed rl-name@1 top=fed: K1 100.0  K2 67.0  K4 69.5  K8 68.8  K16 70.1
+CHAING fed rl-name@1 top=partner: K1 0.0  K2 33.0  K4 30.5  K8 31.2  K16 29.9
+CHAING fed rl-name@1 hop2 @1 excl fed: K1 10.0  K2 97.3  K4 97.5  K8 98.0  K16 97.9
+CHAING fed rl-row@0.1 hop2 @1: K1 0.4  K2 2.3  K4 1.6  K8 1.0  K16 0.8
+CHAING fed rl-row@0.1 cos(r1, e) 0.946
+CHAING fed rl-row@0.1 picked row name/attr/filler 0.4/99.6/0.0
+CHAING fed rl-row@0.1 top=fed: K1 99.0  K2 71.1  K4 78.1  K8 82.6  K16 81.4
+CHAING fed rl-row@0.1 top=partner: K1 0.4  K2 2.1  K4 1.8  K8 1.6  K16 1.2
+CHAING fed rl-row@0.1 hop2 @1 excl fed: K1 9.6  K2 11.7  K4 9.6  K8 12.7  K16 11.7
+CHAING fed rl-row@0.5 hop2 @1: K1 0.4  K2 2.0  K4 1.4  K8 1.8  K16 1.2
+CHAING fed rl-row@0.5 cos(r1, e) 0.946
+CHAING fed rl-row@0.5 picked row name/attr/filler 0.4/99.6/0.0
+CHAING fed rl-row@0.5 top=fed: K1 99.0  K2 77.9  K4 83.8  K8 87.5  K16 85.7
+CHAING fed rl-row@0.5 top=partner: K1 0.4  K2 2.0  K4 1.0  K8 1.4  K16 0.8
+CHAING fed rl-row@0.5 hop2 @1 excl fed: K1 9.6  K2 11.3  K4 10.4  K8 13.1  K16 12.1
+CHAING fed rl-row@1 hop2 @1: K1 0.4  K2 2.3  K4 1.2  K8 1.4  K16 1.4
+CHAING fed rl-row@1 cos(r1, e) 0.946
+CHAING fed rl-row@1 picked row name/attr/filler 0.4/99.6/0.0
+CHAING fed rl-row@1 top=fed: K1 99.0  K2 81.1  K4 87.1  K8 90.6  K16 89.3
+CHAING fed rl-row@1 top=partner: K1 0.4  K2 2.0  K4 0.8  K8 1.0  K16 1.0
+CHAING fed rl-row@1 hop2 @1 excl fed: K1 9.6  K2 11.3  K4 10.9  K8 12.3  K16 10.5
+CHAINN step 1000: loss 2.460
+CHAINN step 2000: loss 2.368
+CHAINN step 3000: loss 2.222
+CHAINN step 4000: loss 1.956
+CHAINN step 5000: loss 1.647
+CHAINN step 6000: loss 1.325
+CHAINN step 7000: loss 1.074
+CHAINN step 8000: loss 0.897
+CHAINN step 9000: loss 0.813
+CHAINN step 10000: loss 0.806
+CHAINN step 11000: loss 0.706
+CHAINN step 12000: loss 0.700
+CHAINN step 13000: loss 0.692
+CHAINN step 14000: loss 0.639
+CHAINN step 15000: loss 0.627
+CHAINN step 16000: loss 0.628
+CHAINN step 17000: loss 0.602
+CHAINN step 18000: loss 0.578
+CHAINN step 19000: loss 0.604
+CHAINN step 20000: loss 0.538
+CHAINN tick 1 hop1 @1  97.3
+CHAINN fed own      hop2 @1: K1 0.2  K2 3.7  K4 9.0  K8 8.8  K16 10.0
+CHAINN fed hard-own hop2 @1: K1 0.2  K2 9.2  K4 14.3  K8 14.3  K16 13.3
+CHAINN fed hard-own top=fed: K1 100.0  K2 37.7  K4 34.6  K8 26.8  K16 29.9
+CHAINN fed hard-own top=partner: K1 0.0  K2 9.8  K4 14.3  K8 14.1  K16 13.3
+CHAINN fed hard-own hop2 @1 excl fed: K1 10.7  K2 17.4  K4 23.6  K8 22.3  K16 21.9
+CHAINN fed gold     hop2 @1: K1 0.2  K2 9.6  K4 14.3  K8 14.1  K16 13.7
+CHAINN fed gold     top=fed: K1 97.3  K2 37.1  K4 34.2  K8 26.6  K16 29.5
+CHAINN fed gold     top=partner: K1 0.2  K2 9.6  K4 14.3  K8 14.1  K16 13.7
+CHAINN fed gold     hop2 @1 excl fed: K1 10.9  K2 17.8  K4 23.8  K8 22.7  K16 22.5
+CHAINN fed blank    hop2 @1: K1 0.2  K2 6.2  K4 11.3  K8 10.0  K16 9.4
+CHAINN fed wrong    hop2 @1: K1 0.2  K2 5.3  K4 5.3  K8 7.6  K16 6.2
+CHAINN fed wrong    top=fed: K1 0.6  K2 33.0  K4 42.0  K8 30.3  K16 32.0
+CHAINN fed wrong    top=partner: K1 0.0  K2 12.1  K4 10.5  K8 11.1  K16 10.0
+CHAINN fed wrong    hop2 @1 excl fed: K1 0.2  K2 6.8  K4 9.4  K8 10.5  K16 7.6
+CHAINN fed rl-line@0.1 hop2 @1: K1 0.2  K2 3.5  K4 5.7  K8 6.2  K16 5.7
+CHAINN fed rl-line@0.1 cos(r1, e) 0.523
+CHAINN fed rl-line@0.1 top=fed: K1 100.0  K2 54.9  K4 48.0  K8 37.3  K16 41.6
+CHAINN fed rl-line@0.1 top=partner: K1 0.0  K2 3.5  K4 5.3  K8 6.1  K16 5.7
+CHAINN fed rl-line@0.1 hop2 @1 excl fed: K1 10.7  K2 11.3  K4 12.9  K8 11.7  K16 10.7
+CHAINN fed rl-line@0.5 hop2 @1: K1 0.2  K2 5.5  K4 9.6  K8 10.7  K16 8.4
+CHAINN fed rl-line@0.5 cos(r1, e) 0.523
+CHAINN fed rl-line@0.5 top=fed: K1 100.0  K2 54.7  K4 47.9  K8 39.1  K16 43.4
+CHAINN fed rl-line@0.5 top=partner: K1 0.0  K2 5.7  K4 9.4  K8 10.4  K16 8.2
+CHAINN fed rl-line@0.5 hop2 @1 excl fed: K1 10.7  K2 14.8  K4 21.3  K8 19.3  K16 17.8
+CHAINN fed rl-line@1 hop2 @1: K1 0.2  K2 12.1  K4 14.5  K8 15.8  K16 13.9
+CHAINN fed rl-line@1 cos(r1, e) 0.523
+CHAINN fed rl-line@1 top=fed: K1 100.0  K2 53.9  K4 52.3  K8 46.9  K16 46.9
+CHAINN fed rl-line@1 top=partner: K1 0.0  K2 12.7  K4 14.5  K8 15.6  K16 14.1
+CHAINN fed rl-line@1 hop2 @1 excl fed: K1 10.7  K2 30.5  K4 35.4  K8 34.0  K16 30.9
+CHAINN fed rl-name@0.1 hop2 @1: K1 0.2  K2 4.1  K4 5.7  K8 8.0  K16 7.0
+CHAINN fed rl-name@0.1 cos(r1, e) 0.008
+CHAINN fed rl-name@0.1 top=fed: K1 100.0  K2 53.5  K4 45.1  K8 34.4  K16 40.0
+CHAINN fed rl-name@0.1 top=partner: K1 0.0  K2 4.1  K4 5.9  K8 7.8  K16 7.0
+CHAINN fed rl-name@0.1 hop2 @1 excl fed: K1 10.7  K2 12.9  K4 15.0  K8 14.5  K16 13.3
+CHAINN fed rl-name@0.5 hop2 @1: K1 0.2  K2 16.6  K4 20.1  K8 24.2  K16 22.1
+CHAINN fed rl-name@0.5 cos(r1, e) 0.008
+CHAINN fed rl-name@0.5 top=fed: K1 100.0  K2 48.4  K4 47.3  K8 38.1  K16 44.1
+CHAINN fed rl-name@0.5 top=partner: K1 0.0  K2 17.4  K4 20.7  K8 24.0  K16 21.5
+CHAINN fed rl-name@0.5 hop2 @1 excl fed: K1 10.7  K2 39.5  K4 44.7  K8 42.6  K16 44.3
+CHAINN fed rl-name@1 hop2 @1: K1 0.2  K2 36.9  K4 35.0  K8 33.6  K16 31.2
+CHAINN fed rl-name@1 cos(r1, e) 0.008
+CHAINN fed rl-name@1 top=fed: K1 100.0  K2 58.2  K4 61.5  K8 60.7  K16 62.3
+CHAINN fed rl-name@1 top=partner: K1 0.0  K2 37.9  K4 35.5  K8 34.4  K16 32.0
+CHAINN fed rl-name@1 hop2 @1 excl fed: K1 10.7  K2 80.7  K4 88.3  K8 84.8  K16 83.0
+CHAINN fed rl-row@0.1 hop2 @1: K1 0.2  K2 3.5  K4 5.3  K8 5.5  K16 5.1
+CHAINN fed rl-row@0.1 cos(r1, e) 0.943
+CHAINN fed rl-row@0.1 picked row name/attr/filler 0.4/99.6/0.0
+CHAINN fed rl-row@0.1 top=fed: K1 99.4  K2 56.2  K4 48.0  K8 37.3  K16 41.8
+CHAINN fed rl-row@0.1 top=partner: K1 0.0  K2 3.5  K4 5.1  K8 5.5  K16 4.9
+CHAINN fed rl-row@0.1 hop2 @1 excl fed: K1 10.7  K2 10.5  K4 10.7  K8 10.0  K16 9.6
+CHAINN fed rl-row@0.5 hop2 @1: K1 0.2  K2 3.3  K4 5.3  K8 6.4  K16 5.1
+CHAINN fed rl-row@0.5 cos(r1, e) 0.943
+CHAINN fed rl-row@0.5 picked row name/attr/filler 0.4/99.6/0.0
+CHAINN fed rl-row@0.5 top=fed: K1 99.4  K2 58.8  K4 51.6  K8 40.2  K16 46.5
+CHAINN fed rl-row@0.5 top=partner: K1 0.0  K2 3.1  K4 5.1  K8 6.1  K16 4.9
+CHAINN fed rl-row@0.5 hop2 @1 excl fed: K1 10.7  K2 10.7  K4 11.9  K8 10.7  K16 9.2
+CHAINN fed rl-row@1 hop2 @1: K1 0.2  K2 3.3  K4 5.9  K8 5.3  K16 4.9
+CHAINN fed rl-row@1 cos(r1, e) 0.943
+CHAINN fed rl-row@1 picked row name/attr/filler 0.4/99.6/0.0
+CHAINN fed rl-row@1 top=fed: K1 99.4  K2 61.5  K4 53.1  K8 43.9  K16 48.2
+CHAINN fed rl-row@1 top=partner: K1 0.0  K2 3.1  K4 5.5  K8 5.3  K16 4.7
+CHAINN fed rl-row@1 hop2 @1 excl fed: K1 10.7  K2 10.2  K4 11.1  K8 10.7  K16 9.4

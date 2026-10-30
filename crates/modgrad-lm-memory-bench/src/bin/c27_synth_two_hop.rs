@@ -182,6 +182,32 @@
 //!   without inhibition the ceiling is a coin flip, ~48 at 97% hop 1); `row`
 //!   lands on an attribute most of the time (≥ 60%), feeding the question
 //!   back. If CHAINN clears, C27_INHIBIT=1 on it is the follow-up (C27d).
+//!
+//! RESULT C27e (2026-10-30; result_c27e_seed{0..3}; bkk07): NO CIRCUIT, NO
+//! FIX YES; REALIGNMENT LIFTS THE TAUGHT LOOP NO; THE BRIDGE TOKEN BEATS
+//! THE LINE NO; TRAINED ON THE BRIDGE TOKEN CHAINS YES. Seeds 0 / 1 / 2 / 3,
+//! hop 2 @1 at K4.
+//!   CHAIN, best of the 9 rl cells: 11.1 / 8.2 / 9.4 / 8.2 → 9.2 (bar ≤
+//!     19.7), 4/4. cos(r₁, e) line 0.50, name 0.00, row 0.95 (row lands on
+//!     an attribute 99.8%).
+//!   CHAING rl-line@0.5 12.5 / 12.9 / 11.3 / 15.2 vs fed own 4.5 / 5.7 /
+//!     5.7 / 4.9: +7.8 (bar +15), 0/4. Its hard-own (α = 1) 27.3 / 25.2 /
+//!     27.9 / 32.2.
+//!   CHAING rl-name@1 29.1 / 29.9 / 29.3 / 33.2 vs rl-line@1 26.8 / 28.5 /
+//!     26.8 / 31.1: +2.1 (bar +10), 0/4.
+//!   CHAINN rl-name@1 30.9 / 35.0 / 33.4 / 34.2 → 33.4 (bar 29.7), 4/4; K2
+//!     32.6 / 36.9 / 33.6 / 29.5. Its own soft read 7.2–9.0 (chance).
+//! The paper's premise holds here: realignment does nothing where loop 2
+//! has no b → c circuit (CHAIN), and helps a loop that has one (CHAING),
+//! but in proportion to α — a half-snapped read gets half the hard read's
+//! gain, it does not unlock it. What chains is the discrete step itself:
+//! CHAINN, trained with tick 1's own top line snapped to that line's name
+//! row (its own choice, no teacher at test), reaches hop 2 at 33 on every
+//! seed, 3.4× K1's 9.7. The brain's two-tick loop chains on its own once
+//! the read between ticks is a token, not a blend. My predictions: CHAIN
+//! YES (right), CHAING rl-line@0.5 ≈ 22 (12.97, wrong), name vs line NO
+//! (right), CHAINN ≈ 32 YES (right, 33.4). Next per the draft: CHAINN with
+//! inhibition of return (it still returns to the shared name's line).
 
 use std::time::Instant;
 
