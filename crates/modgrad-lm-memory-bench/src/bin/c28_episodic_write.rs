@@ -175,7 +175,7 @@ use modgrad_compute::neuron::SimpleRng;
 use modgrad_ctm::cmm::ctm::settle_penalty;
 use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig, ParamStore};
 use modgrad_lm_memory::brain::{Brain, BrainConfig};
-use modgrad_lm_memory_bench::pointer::{argsort, cand_scores, certainty, pointer_seed};
+use modgrad_lm_memory_bench::pointer::{argsort, cand_scores, certainty, pointer_seed, top};
 use modgrad_traits::optim::{adam_bias_correction, adamw_update};
 
 struct Line { rows: Vec<f32>, n: usize }
@@ -300,6 +300,7 @@ fn main() {
 
     let ks = [1usize, 2, 4, 8, 16];
     let arms_s = std::env::var("C28_ARMS").unwrap_or_else(|_| "K1,CHAIN".into());
+    let mut record = String::new();
     for arm in arms_s.split(',').map(|x| x.trim()) {
         let chain = arm == "CHAIN";
         assert!(chain || arm == "K1", "C28_ARMS: K1, CHAIN");
@@ -435,6 +436,31 @@ fn main() {
         if let Ok(dir) = std::env::var("C28_DUMP") {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(format!("{dir}/{store_s}_{arm}_seed{seed}.jsonl"), perq.iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
+        }
+        // C28_RECORD=<path>: the reader's own-loop pointer, tick by tick, on
+        // the first C28_RECORD_N (4) test episodes of each group, one JSON
+        // line per question. After all scoring, Eager only: no printed
+        // number or RNG draw moves.
+        if let Ok(path) = std::env::var("C28_RECORD") {
+            let n = env("C28_RECORD_N", 4) as usize;
+            for (group, lo, hi) in [("orig", n_train, n_train + 16), ("new", n_train + 16, all.len())] {
+                for e in lo..hi.min(lo + n) {
+                    let ep = &all[e];
+                    let entries = write(&mut ea, &pw, &w, ep, d, wticks, store);
+                    for (qi, q) in ep.qs.iter().enumerate() {
+                        let (atts, zs, spans, cn) = ticks(&mut ea, &p, &b, q, &entries, 16, d, Force::Own);
+                        let sc: Vec<Vec<f32>> = atts.iter().map(|a| cand_scores(&a.data, &spans, cn)).collect();
+                        record.push_str(&format!("{}\n", serde_json::json!({
+                            "group": group, "episode": e - lo, "e": e, "q": qi, "hop1": q.hop1, "hop2": q.hop2,
+                            "arm": arm, "store": store_s, "seed": seed, "k": atts.len(),
+                            "scores": sc, "certainty": sc.iter().map(|s| certainty(s)).collect::<Vec<_>>(),
+                            "top": sc.iter().map(|s| top(s)).collect::<Vec<_>>(),
+                            "z_norm": zs.iter().map(|z| z.data.iter().map(|x| x * x).sum::<f32>().sqrt()).collect::<Vec<_>>(),
+                        })));
+                    }
+                }
+            }
+            std::fs::write(&path, &record).unwrap();
         }
     }
 }

@@ -12,6 +12,13 @@ become rows keyed "<arm>/<name>"; eval lines ("ARM label: K1 a  K2 b ...",
   obs_feed.py follow <ssh host> <remote benchmarks dir> [--every 60]
       pulls new lines from a remote box over ssh, e.g.
       follow bkk07 "pct exec 977 -- sh -c 'cd /root/modgrad-runs/benchmarks && {cmd}'"
+  obs_feed.py record <run id> <record.jsonl> [--extras]
+      a C28_RECORD file: each question's pointer attention [ticks x entries]
+      becomes the tensor array "att_tick/<arm>/<group>_e<ep>_q<q>_h<hop1>to<hop2>"
+      (step 0; the Arrays view draws it as a tick x entry heatmap), and the
+      summary gets ".../hop1", ".../hop2", ".../top" (last tick) and
+      ".../hit" (top == hop2). --extras also posts per-tick certainty and
+      reader z norm as 1-D arrays "cert_tick/..." and "znorm_tick/...".
 
 Server: $MODGRAD_URL (default http://127.0.0.1:8790), token $MODGRAD_TOKEN if set.
 """
@@ -119,9 +126,34 @@ def save_state(state):
     json.dump(state, open(STATE, "w"), indent=0)
 
 
+def record(run, path, extras):
+    """Post a C28_RECORD file's per-question attention as tensor arrays."""
+    row, summary = {"step": 0}, {}
+    tensor = lambda rows: {"tensor": {"shape": [len(rows), len(rows[0])], "data": [x for r in rows for x in r]}}
+    vector = lambda xs: {"tensor": {"shape": [len(xs)], "data": xs}}
+    n = 0
+    for line in open(path):
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        name = f"{r['arm']}/{r['group']}_e{r['episode']}_q{r['q']}"
+        row[f"att_tick/{name}_h{r['hop1']}to{r['hop2']}"] = tensor(r["scores"])
+        if extras:
+            row[f"cert_tick/{name}"] = vector(r["certainty"])
+            row[f"znorm_tick/{name}"] = vector(r["z_norm"])
+        top = r["top"][-1]
+        summary.update({f"rec/{name}/hop1": r["hop1"], f"rec/{name}/hop2": r["hop2"],
+                        f"rec/{name}/top": top, f"rec/{name}/hit": int(top == r["hop2"])})
+        n += 1
+    out = post(run, {"rows": [row], "summary": summary})
+    print(f"{run}: {n} questions -> {out.get('dashboard', '')}{' ignored ' + str(out['ignored']) if out.get('ignored') else ''}")
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
+    if sys.argv[1] == "record" and len(sys.argv) >= 4:
+        return record(sys.argv[2], sys.argv[3], "--extras" in sys.argv)
     state = load_state()
     if sys.argv[1] == "import":
         for path in sys.argv[2:]:
