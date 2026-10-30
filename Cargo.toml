@@ -13,6 +13,7 @@ members = [
     "crates/modgrad-sheaf",
     "crates/modgrad-autograd",
     "crates/modgrad-wasm",
+    "crates/modgrad-c27-wasm",
     "crates/modgrad-ffn",
     "crates/modgrad-memory",
     "crates/modgrad-codec",

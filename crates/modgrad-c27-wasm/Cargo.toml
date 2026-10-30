@@ -1,0 +1,22 @@
+[package]
+name = "modgrad-c27-wasm"
+version = "0.1.0"
+edition = "2024"
+description = "Browser build of a trained C27 brain: load a .brain checkpoint, regenerate the C27 world, run the pointer chase on any question (obs #view=chase live)"
+license = "MIT"
+
+[lib]
+# cdylib for the wasm artifact; rlib so native tests run the same code.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The C27 world, tick loop and eval (shared with the bench binary), and the
+# brain + its checkpoint format. Kept out of modgrad-wasm (the /play engine)
+# so that engine does not grow by lm-memory's dependency tree.
+modgrad-lm-memory-bench = { path = "../modgrad-lm-memory-bench" }
+modgrad-lm-memory = { path = "../modgrad-lm-memory" }
+modgrad-ctm = { path = "../modgrad-ctm" }
+modgrad-autograd = { path = "../modgrad-autograd" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2.126"
