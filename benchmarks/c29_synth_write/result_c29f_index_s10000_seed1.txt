@@ -1,0 +1,47 @@
+C29 synthetic two-hop, written store ctx, writer ticks 2; 512 test questions; seed 1; 10000 steps
+C29f last tick: visited entry masked; links index, followed Both, boost 1
+C29e entries: keep Index, ctx candidates earlier entries, link read pooled per candidate false
+C29d reader: hop-1 weight 1, hop-2 weight 1, ticks 2, read→query true, fed hard
+step 1000: loss 2.801 link 2.125
+  reader hop-1 loss 2.493
+step 2000: loss 2.770 link 1.921
+  reader hop-1 loss 2.433
+  eval64 hop2 under the prior: hop1 first  20.6  hop2 first   6.7; tick 1 hop1  23.4
+step 3000: loss 2.566 link 1.491
+  reader hop-1 loss 2.280
+step 4000: loss 2.163 link 1.219
+  reader hop-1 loss 1.968
+  eval64 hop2 under the prior: hop1 first  29.4  hop2 first  60.0; tick 1 hop1  60.9
+step 5000: loss 1.702 link 1.107
+  reader hop-1 loss 1.538
+step 6000: loss 1.494 link 1.068
+  reader hop-1 loss 1.135
+  eval64 hop2 under the prior: hop1 first  41.2  hop2 first  73.3; tick 1 hop1  76.6
+step 7000: loss 1.235 link 1.047
+  reader hop-1 loss 0.821
+step 8000: loss 1.133 link 1.023
+  reader hop-1 loss 0.595
+  eval64 hop2 under the prior: hop1 first  32.4  hop2 first  83.3; tick 1 hop1  90.6
+step 9000: loss 1.045 link 1.027
+  reader hop-1 loss 0.476
+step 10000: loss 1.003 link 1.017
+  reader hop-1 loss 0.397
+  eval64 hop2 under the prior: hop1 first  41.2  hop2 first  86.7; tick 1 hop1  93.8
+ctx  hop2 @1 all   1.6 | hop1 first (264)   2.3  hop2 first (248)   0.8
+ctx  top=hop1   all  86.5 | hop1 first  85.2  hop2 first  87.9
+ctx  entries: mean pairwise cos 0.024
+ctx  entries' line rows (mean row): pairwise cos 0.024; own line − others 0.976
+ctx  tick 1 hop1 @1  all  92.4 | hop1 first  90.2  hop2 first  94.8
+ctx  K2 top=fed     all  90.8 | hop1 first  91.3  hop2 first  90.3
+ctx  K2 hop2 excl fed all  10.2 | hop1 first  12.5  hop2 first   7.7
+ctx  K2 top=fed's partner all   1.2 | hop1 first   1.5  hop2 first   0.8
+ctx  C29f K2 hop2 under the prior (index) all  64.1 | hop1 first  43.2  hop2 first  86.3
+ctx  C29f K2 prior's top=fed      all   0.0 | hop1 first   0.0  hop2 first   0.0
+ctx  C29f K2 hop2, edges both    all  64.1 | hop1 first  43.2  hop2 first  86.3
+ctx  C29f K2 hop2, edges fwd     all  46.1 | hop1 first   3.0  hop2 first  91.9
+ctx  C29f K2 hop2, edges rev     all  37.7 | hop1 first  67.0  hop2 first   6.5
+ctx  C29f index store: link on the earlier partner  97.6 (3072 lines)
+ctx  C29f edges from hop 1 (fed = hop 1): reach hop 2 hop1 first  98.7  hop2 first  96.6; entries reached 2.65 / 1.15
+ctx  write link: slot 0 on the earlier name partner  29.9 (3072 lines)
+ctx  write link: slot 0 share on its own line  52.6; top among earlier entries on the partner  97.6 (chance 16.7)
+ctx  write link: slot 0 share on the partner's rows (name, attr, attr, filler, link) 39.1 / 0.2 / 0.2 / 0.2 / 0.0

@@ -442,6 +442,33 @@
 //!   plus C29_STORE=ctx C29_RQ=1 C29_AUX=1 C29_LINK=index |
 //!   C29_STORE=raw C29_READER_MASK=1. Local, 2 threads: ~0.07 s/step index,
 //!   ~0.015 control.
+//!
+//! RESULT C29f, 10000-step runs (2026-10-30; result_c29f_{index,mask}_s10000
+//! _seed{0..3}; bkk07; the 20000-step runs are appended when they finish):
+//! LINK LEARNED YES; EDGES PAY NO. Seeds 0 / 1 / 2 / 3.
+//!   Link on the earlier partner 98.0 / 97.6 / 97.8 / 97.7 (bar 60), 4/4.
+//!   Edges from hop 1 reach hop 2 97–99%, but fan out to 2.6 entries on
+//!   hop-1-first (1.1 on hop-2-first).
+//!   Hop 2 @1 under the prior, hop-1-first: index 38.6 / 43.2 / 33.0 / 33.0
+//!   → 37.0 vs control 43.2 / 45.8 / 41.3 / 29.9 → 40.1: −3.1 (bar +15),
+//!   0/4.
+//!   Reported: hop-2-first index 85.9 / 86.3 / 86.7 / 83.9 → 85.7 vs
+//!   control 39.9 / 49.2 / 38.3 / 31.5 → 39.7 (+46.0); all questions 60.6
+//!   vs 39.9 (+20.7). Each direction alone: forward edges hop-2-first 92.3,
+//!   hop-1-first 2.2; reverse edges hop-1-first 65.9, hop-2-first 7.2.
+//!   Tick 1 hop 1 ≈ 92–95 both arms; top=fed 0 everywhere (check passes).
+//! The edges are right (98%) and pay where the question's order matches
+//! one edge (hop-2-first: +46); on the registered case, hop-1-first, the
+//! extra edges into the hop-1 neighbourhood tie with the right one and the
+//! reader does not break the tie: −3, the failure I wrote down ("false
+//! edges into hop 1 are boosted alike"). The direction split says why:
+//! each order is served by exactly one edge direction (rev 66 on
+//! hop-1-first, fwd 92 on hop-2-first) and "both" adds the wrong
+//! direction's edges as distractors. The follow-up is an edge the reader
+//! picks by direction (typed edges), not more edges. My predictions: LINK
+//! ≈ 95 (98), index hop-1-first ≈ 85 (37, far off), hop-2-first ≈ 88
+//! (85.7), control ≈ 78 / 76 at 20000 (10000: 40 / 40), EDGES PAY YES at
+//! 10000 (NO).
 
 use std::time::Instant;
 
