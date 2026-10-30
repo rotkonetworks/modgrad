@@ -4,6 +4,25 @@
 //! training step is a fresh episode.
 //!   cargo run --release -p modgrad-lm-memory-bench --bin c27_synth_two_hop
 //!
+//! Checkpoints (both off by default; nothing else changes when unset):
+//! - C27_SAVE=<dir>: after each arm's training, write the brain to
+//!   `<dir>/<ARM>_seed<C27_SEED>.brain` (`modgrad_lm_memory::brain_file`:
+//!   b"MGBRAIN1", u64 header length, JSON header {brain config, CMM config,
+//!   build seed, extensions, tensor names/shapes, meta}, then f32 LE). The
+//!   meta carries what the eval needs besides the weights: arm, seed, steps,
+//!   world seed 0xC27, test seed 0xC27_7E57, C27_TEST, and the RQ / INHIBIT /
+//!   VISITED / REALIGN / ALPHAS / REALIGN_RAW flags. C27f's CHAINN seed 0,
+//!   saved for the browser (modgrad-c27-wasm, obs #view=chase live):
+//!     C27_ARMS=CHAINN C27_SEED=0 C27_RQ=1 C27_VISITED=1 C27_REALIGN=name \
+//!     C27_ALPHAS=1 C27_SAVE=benchmarks/c27_synth_two_hop/brains \
+//!     C27_DUMP=benchmarks/c27_synth_two_hop/dump_c27f \
+//!     cargo run --release -p modgrad-lm-memory-bench --bin c27_synth_two_hop
+//!   → benchmarks/c27_synth_two_hop/brains/CHAINN_seed0.brain (2.7 MB).
+//! - C27_LOAD=<file>: start the arm from that brain instead of a fresh one
+//!   (same C27_SEED, C27_RQ, C27_INHIBIT as it was saved with; checked);
+//!   with C27_STEPS=0 the run is its eval alone, and C27_DUMP then matches
+//!   the training run's dump byte for byte (checked on a local smoke).
+//!
 //! World (fixed per run): a vocabulary of random token vectors, N(0, 1) in
 //! d = 128: 200 names, 400 attributes, 50 fillers, 4 question words. Every
 //! occurrence of a token adds N(0, 0.3²) noise (no exact matches).
@@ -286,185 +305,15 @@
 
 use std::time::Instant;
 
-use modgrad_autograd::{Eager, Ops, Tape, Tensor};
+use modgrad_autograd::{Eager, Tape};
 use modgrad_compute::neuron::SimpleRng;
 use modgrad_ctm::cmm::ctm::settle_penalty;
-use modgrad_ctm::cmm::{CmmConfig, CmmMemory, CtmCoreConfig, ParamStore};
-use modgrad_lm_memory::brain::{Brain, BrainConfig};
+use modgrad_ctm::cmm::{CmmMemory, ParamStore};
+use modgrad_lm_memory::brain::Brain;
+use modgrad_lm_memory::brain_file::BrainFile;
+use modgrad_lm_memory_bench::c27::{self, Bridge, Force, World, PER_EP, D, realigned, ticks, visited_set};
 use modgrad_lm_memory_bench::pointer::{cand_scores, certainty, pointer_seed, top};
 use modgrad_traits::optim::{adam_bias_correction, adamw_update};
-
-const D: usize = 128;
-const NAMES: usize = 200;
-const ATTRS: usize = 400;
-const FILLERS: usize = 50;
-const QWORDS: usize = 4;
-const PER_EP: usize = 6;
-const NOISE: f32 = 0.3;
-
-/// The vocabulary's vectors: names, then attributes, fillers, question words.
-struct World { vocab: Vec<Vec<f32>> }
-/// A question's rows, its candidates' rows (12 lines × 4), hop 1 and hop 2.
-/// `partner[i]`: the other line with line i's name.
-struct Item { q: Vec<f32>, lines: Vec<Vec<f32>>, hop1: usize, hop2: usize, partner: Vec<usize> }
-
-fn gauss(rng: &mut SimpleRng) -> f32 {
-    let (u1, u2) = (rng.next_f32().max(1e-7), rng.next_f32());
-    (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
-}
-
-impl World {
-    fn new(seed: u64) -> Self {
-        let mut rng = SimpleRng::new(seed);
-        let vocab = (0..NAMES + ATTRS + FILLERS + QWORDS).map(|_| (0..D).map(|_| gauss(&mut rng)).collect()).collect();
-        Self { vocab }
-    }
-    fn row(&self, id: usize, rng: &mut SimpleRng, out: &mut Vec<f32>) {
-        out.extend(self.vocab[id].iter().map(|&v| v + NOISE * gauss(rng)));
-    }
-    /// One episode and one question on it.
-    fn item(&self, rng: &mut SimpleRng) -> Item {
-        let pick = |rng: &mut SimpleRng, n: usize, k: usize| -> Vec<usize> {
-            let mut v: Vec<usize> = (0..n).collect();
-            for i in 0..k { let j = i + rng.below(n - i); v.swap(i, j); }
-            v.truncate(k);
-            v
-        };
-        let names = pick(rng, NAMES, PER_EP);
-        let attrs = pick(rng, ATTRS, 4 * PER_EP);
-        // Line l: name l / 2, attributes 2l and 2l + 1; then shuffled.
-        let order = pick(rng, 2 * PER_EP, 2 * PER_EP);
-        let mut lines = vec![Vec::new(); 2 * PER_EP];
-        for (l, &slot) in order.iter().enumerate() {
-            let mut r = Vec::with_capacity(4 * D);
-            self.row(names[l / 2], rng, &mut r);
-            self.row(NAMES + attrs[2 * l], rng, &mut r);
-            self.row(NAMES + attrs[2 * l + 1], rng, &mut r);
-            self.row(NAMES + ATTRS + rng.below(FILLERS), rng, &mut r);
-            lines[slot] = r;
-        }
-        let l1 = rng.below(2 * PER_EP);
-        let l2 = l1 ^ 1;
-        let mut q = Vec::with_capacity(3 * D);
-        self.row(NAMES + ATTRS + FILLERS + rng.below(QWORDS), rng, &mut q);
-        self.row(NAMES + attrs[2 * l1], rng, &mut q);
-        self.row(NAMES + attrs[2 * l1 + 1], rng, &mut q);
-        let mut partner = vec![0; 2 * PER_EP];
-        for l in 0..2 * PER_EP { partner[order[l]] = order[l ^ 1]; }
-        Item { q, lines, hop1: order[l1], hop2: order[l2], partner }
-    }
-}
-
-/// `Read` (C27e): a precomputed read `[1, heads·d_head]`, fixed from tick 2 on.
-enum Force { Own, Blank, Line(usize), Read(Vec<f32>) }
-
-/// K ticks over [question; lines], after 2 ticks on the question alone; the
-/// fed read replaced from tick 2 on per `force`; with `visited` (C27f) those
-/// lines masked out of the pointer from tick 2 on. Also each tick's own read.
-fn ticks<O: Ops>(o: &mut O, p: &[O::Val], b: &Brain<CmmMemory>, it: &Item, k: usize, force: Force, visited: Option<&[usize]>)
-                 -> (Vec<O::Val>, Vec<O::Val>, Vec<(usize, usize)>, usize, Vec<O::Val>) {
-    let mut rows = it.q.clone();
-    let mut spans = Vec::new();
-    for l in &it.lines { let a = rows.len() / D; rows.extend_from_slice(l); spans.push((a, rows.len() / D)); }
-    let c = rows.len() / D;
-    let x = o.constant(Tensor::from_slice(&rows, c, D));
-    let mut st = b.init(o, p, 1);
-    let xq = o.constant(Tensor::from_slice(&it.q, it.q.len() / D, D));
-    b.chunk_ticks(o, p, &mut st, &xq, 1, it.q.len() / D, 2);
-    let force = match force {
-        Force::Own => None,
-        Force::Blank => Some(o.constant(Tensor::zeros(1, b.cfg.heads * b.cfg.d_head))),
-        Force::Line(i) => { let (lo, hi) = spans[i]; let w: Vec<f32> = (0..c).map(|j| if j >= lo && j < hi { 1.0 / (hi - lo) as f32 } else { 0.0 }).collect(); Some(b.read_with(o, p, &x, 1, c, &w)) }
-        Force::Read(r) => { let n = r.len(); Some(o.constant(Tensor::from_slice(&r, 1, n))) }
-    };
-    let (out, reads) = match visited {
-        None => b.chunk_ticks_swap(o, p, &mut st, &x, 1, c, k, true, force),
-        Some(v) => {
-            let mk = o.constant(Tensor::from_slice(&visited_mask(v, &spans, c, b.cfg.slots), b.cfg.slots, c));
-            b.chunk_ticks_masked(o, p, &mut st, &x, 1, c, k, true, force, Some(&mk))
-        }
-    };
-    let (atts, zs) = out.into_iter().unzip();
-    (atts, zs, spans, c, reads)
-}
-
-/// C27f: the visited set's additive pointer mask, `[M × c]`: −1e4 (exp
-/// underflows to exactly 0) on every row of each visited line, 0 elsewhere.
-/// A constant, no parameter; applied from tick 2 on.
-fn visited_mask(visited: &[usize], spans: &[(usize, usize)], c: usize, m: usize) -> Vec<f32> {
-    let mut row = vec![0.0f32; c];
-    for &l in visited { let (lo, hi) = spans[l]; for x in &mut row[lo..hi] { *x = -1e4; } }
-    row.repeat(m)
-}
-
-/// C27f: the lines this question's loop has visited by tick 2, the rule's
-/// set: tick 1's own top line and the fed line (the same line for CHAINN
-/// and hard-own; gold hop 1 for CHAING; none for own and blank).
-fn visited_set(t1: usize, fed: Option<usize>) -> Vec<usize> {
-    match fed { Some(l) if l != t1 => vec![t1, l], _ => vec![t1] }
-}
-
-/// C27e: what tick 1 decodes as the bridge (DiscoLoop's b_max), at three
-/// granularities. `Line`: every row of the top line (= C27c's hard-own);
-/// `Name`: the top line's name row (its first; the bridge token proper);
-/// `Row`: the single line row with the most pointer attention (mean over
-/// slots; question rows excluded), no structure assumed.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Bridge { Line, Name, Row }
-
-impl Bridge {
-    fn parse(s: &str) -> Self {
-        match s { "line" => Bridge::Line, "name" => Bridge::Name, "row" => Bridge::Row, _ => panic!("C27_REALIGN: line, name or row, not {s:?}") }
-    }
-    fn tag(self) -> &'static str { match self { Bridge::Line => "line", Bridge::Name => "name", Bridge::Row => "row" } }
-}
-
-/// The decoded bridge as fixed read weights over the c rows (for
-/// `Brain::read_with`), from tick 1's pointer attention `att` (`[M × c]`):
-/// (its line, the row picked (`Line`: the span start), the weights).
-fn bridge_weights(att: &[f32], spans: &[(usize, usize)], c: usize, bridge: Bridge) -> (usize, usize, Vec<f32>) {
-    let mut w = vec![0.0f32; c];
-    let (line, row) = match bridge {
-        Bridge::Line | Bridge::Name => { let l = top(&cand_scores(att, spans, c)); (l, spans[l].0) }
-        Bridge::Row => {
-            let m = att.len() / c;
-            let mean = |j: usize| (0..m).map(|h| att[h * c + j]).sum::<f32>();
-            let (l, j) = spans.iter().enumerate().flat_map(|(l, &(lo, hi))| (lo..hi).map(move |j| (l, j)))
-                .max_by(|a, b| mean(a.1).total_cmp(&mean(b.1))).unwrap();
-            (l, j)
-        }
-    };
-    match bridge {
-        Bridge::Line => { let (lo, hi) = spans[line]; for x in &mut w[lo..hi] { *x = 1.0 / (hi - lo) as f32; } }
-        Bridge::Name | Bridge::Row => w[row] = 1.0,
-    }
-    (line, row, w)
-}
-
-/// DiscoLoop's Eq. 3 on the read fed into tick 2: `(1 − α)·r₁ + α·Norm(e)`,
-/// r₁ tick 1's own read, e the decoded bridge's rows read through the same
-/// values (`Brain::read_with`); Norm scales e to r₁'s norm (`raw`: not).
-/// Returns the fed read and cos(r₁, e) (the paper's Table 1b).
-fn realign(r1: &[f32], e: &[f32], alpha: f32, raw: bool) -> (Vec<f32>, f32) {
-    let norm = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
-    let (n1, ne) = (norm(r1), norm(e).max(1e-12));
-    let cos = r1.iter().zip(e).map(|(a, b)| a * b).sum::<f32>() / (n1.max(1e-12) * ne);
-    let s = if raw { 1.0 } else { n1 / ne };
-    (r1.iter().zip(e).map(|(a, b)| (1.0 - alpha) * a + alpha * s * b).collect(), cos)
-}
-
-/// Tick 1 with the current weights, then Eq. 3: the read to feed from tick 2
-/// on, the decoded line, the picked row's place in it (0 = name), cos(r₁, e).
-fn realigned(ea: &mut Eager, p: &[Tensor], b: &Brain<CmmMemory>, it: &Item, bridge: Bridge, alpha: f32, raw: bool) -> (Vec<f32>, usize, usize, f32) {
-    let (a1, _, spans, c, r1) = ticks(ea, p, b, it, 1, Force::Own, None);
-    let (line, row, w) = bridge_weights(&a1[0].data, &spans, c, bridge);
-    let mut rows = it.q.clone();
-    for l in &it.lines { rows.extend_from_slice(l); }
-    let x = ea.constant(Tensor::from_slice(&rows, c, D));
-    let e = b.read_with(ea, p, &x, 1, c, &w);
-    let (f, cos) = realign(&r1[0].data, &e.data, alpha, raw);
-    (f, line, row - spans[line].0, cos)
-}
 
 fn main() {
     let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
@@ -472,9 +321,8 @@ fn main() {
     let steps = env("C27_STEPS", 20000) as usize;
     let n_test = env("C27_TEST", 512) as usize;
     let lr = 3e-4f32;
-    let world = World::new(0xC27);
-    let mut trng = SimpleRng::new(0xC27_7E57);
-    let test: Vec<Item> = (0..n_test).map(|_| world.item(&mut trng)).collect();
+    let world = World::new(c27::WORLD_SEED);
+    let test = world.test_set(n_test);
     let pc = |x: usize| 100.0 * x as f32 / n_test as f32;
     println!("C27 synthetic two-hop; d {D}, 12 lines/episode, {n_test} test questions; seed {seed}; {steps} steps");
     let arms = std::env::var("C27_ARMS").unwrap_or_else(|_| "H1,K1,CHAIN,CHAING".into());
@@ -487,19 +335,21 @@ fn main() {
     // C27f: the visited-set mask in every loop's tick loop, train and test.
     let visited_on = std::env::var("C27_VISITED").is_ok();
     for arm in arms.split(',').map(|x| x.trim()) {
-        let mut rng = SimpleRng::new(0xC27 + seed);
-        let mut store = ParamStore::new();
-        let cfg = BrainConfig {
-            d_lm: D, heads: 4, d_head: 32, n_action: 64, slots: 4, pairs_per_slot: 16, slot_rank: 16,
-            persist: false, gate_bias: 0.0, pointer: true, ptr_dim: 32, ptr_temp: 1.0, ptr_keep: false,
-            core: CtmCoreConfig { d_in: 64, d: 256, m_s: 4, nlm_hidden: 8, n_sync: 8, out_dims: 1, syn_depth: 1 },
+        // The brain: C25's config, the fed read's own projection; C27b's
+        // read → query path (C27_RQ=1); C27d's inhibition (C27_INHIBIT=1).
+        let ext = c27::extensions(std::env::var("C27_RQ").is_ok(), std::env::var("C27_INHIBIT").is_ok());
+        // C27_LOAD=<file>: start from a saved brain (C27_SAVE) instead of a
+        // fresh one; with C27_STEPS=0 the run is that brain's eval alone.
+        let (b, mut store) = match std::env::var("C27_LOAD") {
+            Ok(path) => {
+                let f = BrainFile::load(&path).unwrap_or_else(|e| panic!("C27_LOAD: {e}"));
+                assert_eq!(f.extensions, ext, "C27_LOAD: {path} was built with other extensions (C27_RQ / C27_INHIBIT)");
+                assert_eq!(f.build_seed, c27::build_seed(seed), "C27_LOAD: {path} is another seed's brain (C27_SEED)");
+                println!("{arm:6} loaded {path} (arm {}, seed {}, {} steps)", f.meta["arm"], f.meta["seed"], f.meta["steps"]);
+                f.build::<CmmMemory>().unwrap_or_else(|e| panic!("C27_LOAD {path}: {e}"))
+            }
+            Err(_) => c27::build_brain(seed, &ext),
         };
-        let b = Brain::<CmmMemory>::build(cfg, &CmmConfig { m_l: 8, blocks: 1, heads: 4, ..Default::default() }, &mut store, &mut rng)
-            .with_feed_proj(&mut store, &mut rng);
-        // C27b: the fed read into the next pointer query (C27_RQ=1).
-        let b = if std::env::var("C27_RQ").is_ok() { b.with_read_query(&mut store, &mut rng) } else { b };
-        // C27d: inhibition of return in the tick loop (C27_INHIBIT=1).
-        let b = if std::env::var("C27_INHIBIT").is_ok() { b.with_return_inhibition(&mut store, &mut rng) } else { b };
         let chain = arm.starts_with("CHAIN");
         let n_p = store.data.len();
         let (mut am1, mut am2) = (vec![0.0f32; n_p], vec![0.0f32; n_p]);
@@ -564,6 +414,21 @@ fn main() {
         if visited_on && chain { println!("{arm:6} visited mask on; tape tick-1 top != pre-pass in {t1_miss} of {steps} steps"); }
         if let Some(e) = store.entries.iter().find(|e| e.name == "brain.ptr.inhibit") {
             println!("{arm:6} learned inhibition λ {:.3}", store.data[e.offset]);
+        }
+        // C27_SAVE=<dir>: the trained brain as <dir>/<ARM>_seed<seed>.brain,
+        // with what its eval needs (world and test seeds, the eval flags).
+        if let Ok(d) = std::env::var("C27_SAVE") {
+            std::fs::create_dir_all(&d).unwrap();
+            let meta = serde_json::json!({
+                "bench": "c27_synth_two_hop", "arm": arm, "seed": seed, "steps": steps, "lr": lr,
+                "world_seed": c27::WORLD_SEED, "test_seed": c27::TEST_SEED, "n_test": n_test,
+                "rq": std::env::var("C27_RQ").is_ok(), "inhibit": std::env::var("C27_INHIBIT").is_ok(),
+                "visited": visited_on, "realign": bridges.iter().map(|b| b.tag()).collect::<Vec<_>>(),
+                "alphas": alphas, "raw": raw,
+            });
+            let path = format!("{d}/{arm}_seed{seed}.brain");
+            BrainFile::capture(&b.cfg, &c27::cmm_config(), c27::build_seed(seed), &ext, &store, meta).save(&path).unwrap();
+            println!("{arm:6} saved {path}");
         }
         let mut ea = Eager;
         let p = store.lift(&mut ea);
@@ -649,75 +514,5 @@ fn main() {
             std::fs::create_dir_all(&d).unwrap();
             std::fs::write(format!("{d}/{arm}_seed{seed}.jsonl"), dump).unwrap();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Question rows 0..3, then two lines of 4 rows; 2 slots.
-    fn spans() -> Vec<(usize, usize)> { vec![(3, 7), (7, 11)] }
-
-    fn att(hot: &[(usize, f32)]) -> Vec<f32> {
-        let c = 11;
-        let mut a = vec![0.01f32; 2 * c];
-        for &(j, v) in hot { a[j] = v; a[c + j] = v; }
-        a
-    }
-
-    #[test]
-    fn bridge_weights_pick_the_decoded_rows() {
-        let (sp, c) = (spans(), 11);
-        // Line 1 wins on the sum (attrs 9, 10), but the single largest row
-        // is a question row (1), then line 0's attr (5).
-        let a = att(&[(1, 0.9), (5, 0.5), (9, 0.3), (10, 0.3)]);
-        let (l, r, w) = bridge_weights(&a, &sp, c, Bridge::Line);
-        assert_eq!((l, r), (1, 7));
-        assert_eq!(w, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.25, 0.25, 0.25, 0.25]);
-        let (l, r, w) = bridge_weights(&a, &sp, c, Bridge::Name);
-        assert_eq!((l, r), (1, 7), "the name is the top line's first row");
-        assert_eq!(w.iter().sum::<f32>(), 1.0);
-        assert_eq!(w[7], 1.0);
-        let (l, r, w) = bridge_weights(&a, &sp, c, Bridge::Row);
-        assert_eq!((l, r), (0, 5), "the top line row, never a question row");
-        assert_eq!(w[5], 1.0);
-        assert_eq!(w.iter().sum::<f32>(), 1.0);
-        // Moving the attention moves the decode.
-        let b = att(&[(1, 0.9), (4, 0.4), (5, 0.45), (6, 0.4)]);
-        assert_eq!(bridge_weights(&b, &sp, c, Bridge::Name), (0, 3, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
-        let b = att(&[(5, 0.5), (8, 0.6)]);
-        assert_eq!(bridge_weights(&b, &sp, c, Bridge::Row).1, 8);
-    }
-
-    #[test]
-    fn visited_mask_covers_the_visited_lines_rows() {
-        let (sp, c) = (spans(), 11);
-        assert_eq!(visited_set(1, None), [1]);
-        assert_eq!(visited_set(1, Some(1)), [1], "CHAINN / hard-own: the fed line is tick 1's");
-        assert_eq!(visited_set(1, Some(0)), [1, 0], "CHAING: gold hop 1 and tick 1's own pick");
-        let mk = visited_mask(&[1], &sp, c, 2);
-        assert_eq!(mk.len(), 2 * c);
-        for h in 0..2 {
-            for j in 0..c { assert_eq!(mk[h * c + j], if (7..11).contains(&j) { -1e4 } else { 0.0 }, "slot {h} row {j}"); }
-        }
-        assert!(visited_mask(&[0, 1], &sp, c, 1)[3..].iter().all(|&x| x == -1e4));
-        assert!(visited_mask(&[0, 1], &sp, c, 1)[..3].iter().all(|&x| x == 0.0), "question rows never masked");
-    }
-
-    #[test]
-    fn realign_is_eq3() {
-        let r1 = [3.0f32, 4.0, 0.0];
-        let e = [0.0f32, 0.0, 10.0];
-        let close = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
-        // α = 0: untouched; α = 1: the bridge, scaled to r₁'s norm (5).
-        assert!(close(&realign(&r1, &e, 0.0, false).0, &r1));
-        assert!(close(&realign(&r1, &e, 1.0, false).0, &[0.0, 0.0, 5.0]));
-        assert!(close(&realign(&r1, &e, 1.0, true).0, &e));
-        // α = 0.5 blends; orthogonal vectors have cos 0, parallel 1.
-        let (f, cos) = realign(&r1, &e, 0.5, false);
-        assert!(close(&f, &[1.5, 2.0, 2.5]));
-        assert!(cos.abs() < 1e-6);
-        assert!((realign(&r1, &[6.0, 8.0, 0.0], 0.3, false).1 - 1.0).abs() < 1e-6);
     }
 }
