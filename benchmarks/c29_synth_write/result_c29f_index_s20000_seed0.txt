@@ -1,0 +1,72 @@
+C29 synthetic two-hop, written store ctx, writer ticks 2; 512 test questions; seed 0; 20000 steps
+C29f last tick: visited entry masked; links index, followed Both, boost 1
+C29e entries: keep Index, ctx candidates earlier entries, link read pooled per candidate false
+C29d reader: hop-1 weight 1, hop-2 weight 1, ticks 2, read→query true, fed hard
+step 1000: loss 2.799 link 2.107
+  reader hop-1 loss 2.496
+step 2000: loss 2.750 link 1.814
+  reader hop-1 loss 2.434
+  eval64 hop2 under the prior: hop1 first  11.8  hop2 first  40.0; tick 1 hop1  28.1
+step 3000: loss 2.402 link 1.305
+  reader hop-1 loss 2.272
+step 4000: loss 1.979 link 1.121
+  reader hop-1 loss 1.941
+  eval64 hop2 under the prior: hop1 first  11.8  hop2 first  66.7; tick 1 hop1  67.2
+step 5000: loss 1.587 link 1.067
+  reader hop-1 loss 1.452
+step 6000: loss 1.320 link 1.040
+  reader hop-1 loss 0.919
+  eval64 hop2 under the prior: hop1 first  47.1  hop2 first  86.7; tick 1 hop1  90.6
+step 7000: loss 1.108 link 1.037
+  reader hop-1 loss 0.663
+step 8000: loss 1.151 link 1.015
+  reader hop-1 loss 0.533
+  eval64 hop2 under the prior: hop1 first  44.1  hop2 first  93.3; tick 1 hop1  93.8
+step 9000: loss 0.945 link 1.010
+  reader hop-1 loss 0.379
+step 10000: loss 0.846 link 0.996
+  reader hop-1 loss 0.311
+  eval64 hop2 under the prior: hop1 first  38.2  hop2 first  93.3; tick 1 hop1  98.4
+step 11000: loss 0.912 link 0.991
+  reader hop-1 loss 0.288
+step 12000: loss 0.844 link 0.993
+  reader hop-1 loss 0.229
+  eval64 hop2 under the prior: hop1 first  38.2  hop2 first  93.3; tick 1 hop1  98.4
+step 13000: loss 0.762 link 0.980
+  reader hop-1 loss 0.173
+step 14000: loss 0.760 link 0.983
+  reader hop-1 loss 0.170
+  eval64 hop2 under the prior: hop1 first  52.9  hop2 first  93.3; tick 1 hop1 100.0
+step 15000: loss 0.762 link 0.985
+  reader hop-1 loss 0.136
+step 16000: loss 0.744 link 0.976
+  reader hop-1 loss 0.127
+  eval64 hop2 under the prior: hop1 first  50.0  hop2 first  90.0; tick 1 hop1  96.9
+step 17000: loss 0.815 link 0.965
+  reader hop-1 loss 0.135
+step 18000: loss 0.750 link 0.969
+  reader hop-1 loss 0.136
+  eval64 hop2 under the prior: hop1 first  47.1  hop2 first  93.3; tick 1 hop1 100.0
+step 19000: loss 0.777 link 0.967
+  reader hop-1 loss 0.104
+step 20000: loss 0.795 link 0.969
+  reader hop-1 loss 0.129
+  eval64 hop2 under the prior: hop1 first  58.8  hop2 first  93.3; tick 1 hop1  96.9
+ctx  hop2 @1 all   1.0 | hop1 first (264)   1.5  hop2 first (248)   0.4
+ctx  top=hop1   all  96.1 | hop1 first  96.6  hop2 first  95.6
+ctx  entries: mean pairwise cos 0.024
+ctx  entries' line rows (mean row): pairwise cos 0.024; own line − others 0.976
+ctx  tick 1 hop1 @1  all  98.0 | hop1 first  97.7  hop2 first  98.4
+ctx  K2 top=fed     all  97.5 | hop1 first  98.1  hop2 first  96.8
+ctx  K2 hop2 excl fed all  15.4 | hop1 first  18.2  hop2 first  12.5
+ctx  K2 top=fed's partner all   0.4 | hop1 first   0.4  hop2 first   0.4
+ctx  C29f K2 hop2 under the prior (index) all  72.1 | hop1 first  53.4  hop2 first  91.9
+ctx  C29f K2 prior's top=fed      all   0.0 | hop1 first   0.0  hop2 first   0.0
+ctx  C29f K2 hop2, edges both    all  72.1 | hop1 first  53.4  hop2 first  91.9
+ctx  C29f K2 hop2, edges fwd     all  49.2 | hop1 first   4.2  hop2 first  97.2
+ctx  C29f K2 hop2, edges rev     all  45.3 | hop1 first  77.3  hop2 first  11.3
+ctx  C29f index store: link on the earlier partner  98.6 (3072 lines)
+ctx  C29f edges from hop 1 (fed = hop 1): reach hop 2 hop1 first  98.1  hop2 first  98.8; entries reached 2.57 / 1.13
+ctx  write link: slot 0 on the earlier name partner  33.3 (3072 lines)
+ctx  write link: slot 0 share on its own line  52.5; top among earlier entries on the partner  98.6 (chance 16.7)
+ctx  write link: slot 0 share on the partner's rows (name, attr, attr, filler, link) 40.6 / 0.2 / 0.2 / 0.1 / 0.0

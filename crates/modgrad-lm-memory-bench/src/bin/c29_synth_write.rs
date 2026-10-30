@@ -469,6 +469,27 @@
 //! ≈ 95 (98), index hop-1-first ≈ 85 (37, far off), hop-2-first ≈ 88
 //! (85.7), control ≈ 78 / 76 at 20000 (10000: 40 / 40), EDGES PAY YES at
 //! 10000 (NO).
+//!
+//! RESULT C29f, 20000-step runs (reported, no bar; result_c29f_{index,mask}
+//! _s20000_seed{0..3}): the control overtakes the edges. Hop 2 @1 under
+//! the prior, seeds 0 / 1 / 2 / 3:
+//!   hop-1-first: index 53.4 / 40.5 / 39.0 / 36.7 → 42.4 vs control 86.0 /
+//!     88.3 / 87.5 / 89.0 → 87.7 (−45.3).
+//!   hop-2-first: index 91.9 / 89.1 / 89.9 / 87.9 → 89.7 vs control 89.1 /
+//!     90.3 / 86.7 / 85.9 → 88.0 (+1.7).
+//!   all: index 65.4 vs control 87.9 (−22.5). Link 98.2–98.6.
+//! Between 10000 and 20000 steps the mask-only reader went from 40 to 88:
+//! it learned the name route on its own, on both orders. The index reader
+//! did not: hop-1-first moved 37 → 42 and hop-2-first stayed where the
+//! forward edge put it. The edges are a crutch: where one is right the
+//! reader leans on it, and the gradient that would have taught the name
+//! route is spent elsewhere; where the edges are ambiguous it has nothing.
+//! This is the failure I wrote down for C29f, larger than I guessed and
+//! visible only with the longer run. For the notes pipeline (E1): no
+//! stored edges in v1; the visited mask alone, trained long enough, is the
+//! better reader. Typed edges are not worth a run unless a reader trained
+//! with them keeps learning the content route (e.g. edges dropped out at
+//! random in training).
 
 use std::time::Instant;
 

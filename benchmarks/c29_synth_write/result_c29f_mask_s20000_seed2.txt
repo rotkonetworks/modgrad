@@ -1,0 +1,65 @@
+C29 synthetic two-hop, written store raw, writer ticks 2; 512 test questions; seed 2; 20000 steps
+C29f last tick: visited entry masked; links off
+C29d reader: hop-1 weight 1, hop-2 weight 1, ticks 2, read→query true, fed hard
+step 1000: loss 2.258 link 0.000
+  reader hop-1 loss 2.481
+step 2000: loss 2.256 link 0.000
+  reader hop-1 loss 2.411
+  eval64 hop2 under the prior: hop1 first   2.9  hop2 first  23.3; tick 1 hop1  23.4
+step 3000: loss 2.303 link 0.000
+  reader hop-1 loss 2.254
+step 4000: loss 2.341 link 0.000
+  reader hop-1 loss 2.011
+  eval64 hop2 under the prior: hop1 first   8.8  hop2 first  13.3; tick 1 hop1  59.4
+step 5000: loss 2.364 link 0.000
+  reader hop-1 loss 1.650
+step 6000: loss 2.330 link 0.000
+  reader hop-1 loss 1.235
+  eval64 hop2 under the prior: hop1 first  20.6  hop2 first  16.7; tick 1 hop1  81.2
+step 7000: loss 2.330 link 0.000
+  reader hop-1 loss 0.896
+step 8000: loss 2.276 link 0.000
+  reader hop-1 loss 0.692
+  eval64 hop2 under the prior: hop1 first  20.6  hop2 first  36.7; tick 1 hop1  93.8
+step 9000: loss 2.161 link 0.000
+  reader hop-1 loss 0.533
+step 10000: loss 1.997 link 0.000
+  reader hop-1 loss 0.411
+  eval64 hop2 under the prior: hop1 first  47.1  hop2 first  56.7; tick 1 hop1 100.0
+step 11000: loss 1.804 link 0.000
+  reader hop-1 loss 0.284
+step 12000: loss 1.601 link 0.000
+  reader hop-1 loss 0.292
+  eval64 hop2 under the prior: hop1 first  76.5  hop2 first  76.7; tick 1 hop1  96.9
+step 13000: loss 1.351 link 0.000
+  reader hop-1 loss 0.272
+step 14000: loss 1.160 link 0.000
+  reader hop-1 loss 0.231
+  eval64 hop2 under the prior: hop1 first  76.5  hop2 first  83.3; tick 1 hop1  98.4
+step 15000: loss 1.005 link 0.000
+  reader hop-1 loss 0.218
+step 16000: loss 0.891 link 0.000
+  reader hop-1 loss 0.199
+  eval64 hop2 under the prior: hop1 first  85.3  hop2 first  76.7; tick 1 hop1  96.9
+step 17000: loss 0.724 link 0.000
+  reader hop-1 loss 0.160
+step 18000: loss 0.697 link 0.000
+  reader hop-1 loss 0.175
+  eval64 hop2 under the prior: hop1 first  91.2  hop2 first  80.0; tick 1 hop1  95.3
+step 19000: loss 0.635 link 0.000
+  reader hop-1 loss 0.148
+step 20000: loss 0.554 link 0.000
+  reader hop-1 loss 0.159
+  eval64 hop2 under the prior: hop1 first  91.2  hop2 first  86.7; tick 1 hop1  98.4
+raw  hop2 @1 all  19.1 | hop1 first (264)  19.7  hop2 first (248)  18.5
+raw  top=hop1   all  76.4 | hop1 first  75.4  hop2 first  77.4
+raw  entries: mean pairwise cos 0.024; cos with own line − with others 0.976
+raw  entries' line rows (mean row): pairwise cos 0.024; own line − others 0.976
+raw  link slot (row 0) vs attribute rows: partner − others 0.002 (partner earlier) / 0.001 (later); own − others 0.002
+raw  tick 1 hop1 @1  all  96.7 | hop1 first  95.8  hop2 first  97.6
+raw  K2 top=fed     all  78.9 | hop1 first  78.8  hop2 first  79.0
+raw  K2 hop2 excl fed all  87.1 | hop1 first  87.5  hop2 first  86.7
+raw  K2 top=fed's partner all  19.3 | hop1 first  19.7  hop2 first  19.0
+raw  K2 att on fed's link row: hop1 first 0.405  hop2 first 0.402
+raw  C29f K2 hop2 under the prior (off) all  87.1 | hop1 first  87.5  hop2 first  86.7
+raw  C29f K2 prior's top=fed      all   0.0 | hop1 first   0.0  hop2 first   0.0
