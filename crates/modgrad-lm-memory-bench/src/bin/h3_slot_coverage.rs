@@ -35,7 +35,23 @@
 //!   each row depth / without a row). Exact: hash hits are verified token
 //!   by token.
 //!
-//! PRE-REGISTRATION (to be written by the lead before the bkk07 run):
+//! PRE-REGISTERED H3 (2026-10-30, before running): the record's slot index
+//! over FineWeb GPT-2 train shards 1..10 (1B tokens) and 1..40 (4B), the
+//! first 10,485,760 val tokens queried (the record's val), leakage n 20, 32.
+//! The record's post: 20-gram matches on 11% of val tokens at 37B (6.6%
+//! after fuzzy dedup); its val gain 3.7454 → 3.274, and 1.2B → 3.656, 4.8B
+//! → 3.583 (corpus scaling, no saturation).
+//! - INDEX FAITHFUL if hash_simd_agree 1 and dropped_frac ≤ 5% at both
+//!   sizes (two-choice buckets rarely overflow below the hot keys).
+//! - FITS if rss_peak at 4B ≤ 90 GB (the container is 128 GB, shared).
+//! - Reported: match_any and match_d6/d10/d20, precision of the top
+//!   candidate and the gold's count-weighted share per depth, the cell
+//!   histogram, leak20/leak32, build and query time, both sizes.
+//! - Predictions (H2's ×1.6 coverage per 4× data, and the post's 11% at
+//!   37B scaled down by (37/4)^(log 1.6 / log 4) ≈ 2.1): at 4B leak20 ≈ 5%,
+//!   match_d20 ≈ 5%, match_any ≈ 60%; top-candidate precision ≈ 85% at
+//!   depth 20, ≈ 60% at depth 10, ≈ 35% at depth 6; 1B → 4B raises
+//!   match_d20 by ≈ ×1.6. Build ≤ 5 min at 4B on 16 threads.
 //!
 //! RESULT: (pending)
 
