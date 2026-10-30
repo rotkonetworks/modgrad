@@ -27,7 +27,7 @@
 //! Training as C28: one episode per step (all its questions, one backward),
 //! 7500 steps, AdamW lr 3e-4, no weight decay, C28's row normalisation.
 //!
-//! DRAFT C31 pre-registration (for the lead; not yet registered):
+//! PRE-REGISTERED C31 (2026-10-30, reviewed by the lead, before the TF/TFAUX runs):
 //! seeds 0–3 for TF and TFAUX (C31_SEED), BM25 seed-free; [new] 512.
 //! The reference is C28c's four-seed means: iso CHAIN hard-own K4 67.3,
 //! iso K1 arm 71.1; raw CHAIN hard-own K4 59.0, raw K1 arm 66.9.
