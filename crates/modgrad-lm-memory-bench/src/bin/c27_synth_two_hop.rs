@@ -120,7 +120,7 @@
 //! - Reported: learned λ, top=fed and top=partner at K4.
 //! - Predictions: CHAING hard-own ≈ 60 (YES); CHAIN own ≈ 18 (NO).
 //!
-//! DRAFT PRE-REGISTRATION C27e (2026-10-30; NOT YET REVIEWED, NOT RUN):
+//! PRE-REGISTERED C27e (2026-10-30; reviewed by the lead, before running):
 //! DiscoLoop (arXiv 2607.00341, §3.2 Eq. 3): a looped transformer decodes
 //! the bridge after loop 1 (P(b | H₁) = 1.000) but H₁ sits at cos ≈ 0.3 to
 //! the bridge's embedding W[b]; between the loops, at the bridge position
