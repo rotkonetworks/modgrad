@@ -9,6 +9,9 @@
 //! This is the foundation for owning GGUF inference end-to-end on the typed
 //! `Tensor<D>` stack — no candle, no architecture hardcoding.
 
+// The GGUF parser lives in modgrad-device's `kfd` module, which is not built
+// on wasm32; the spec itself (and everything else here) is.
+#[cfg(not(target_arch = "wasm32"))]
 use modgrad_device::kfd::gguf::GgufFile;
 
 /// MLP activation / gating shape.
@@ -56,6 +59,7 @@ pub struct TransformerArch {
 
 impl TransformerArch {
     /// Parse the architecture generically from a GGUF file.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn from_gguf(gguf: &GgufFile) -> Result<Self, String> {
         let arch = gguf.architecture().ok_or("GGUF: no general.architecture")?.to_string();
         let mu = |k: &str| gguf.meta_u32(&format!("{arch}.{k}"));
