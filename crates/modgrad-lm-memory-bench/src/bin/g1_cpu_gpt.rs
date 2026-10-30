@@ -7,6 +7,11 @@
 //!   g1_cpu_gpt            train (env below); resumes from G1_OUT/ckpt.bin
 //!   g1_cpu_gpt sample [prompt ...]   load a checkpoint and speak
 //!
+//! Resume takes the model shape, optimizer, schedule, batch, docmask and
+//! seed from the checkpoint; only G1_STEPS / G1_TOKENS, G1_EVAL, G1_CKPT,
+//! G1_VAL_TOKENS, G1_MICRO_TOKENS, G1_HEAD_CHUNK, G1_SAMPLE_TOKENS come from
+//! env (a larger G1_STEPS reshapes the cosine). G1_RESUME=0 starts fresh.
+//!
 //! Output: `step N: loss X val Y | Zs/step tok/s T` per step (`val -` when
 //! not measured that step), and at every eval `SAMPLE i: <text>` lines
 //! (newlines escaped as `\n`).
