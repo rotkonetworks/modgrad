@@ -126,6 +126,10 @@
 //!   and likewise reported for raw (C28a 62.0) and for own-loop hop 2.
 //! - Prediction: +2 (NO): on C25's real lines the loop already lets go by
 //!   K4 (hard-own peaks there), unlike C27's synthetic world.
+//! - Amended before any C28e result (2026-10-30, seeds 0/1 at ~step 3000):
+//!   seeds 2 and 3 too, against C28c's seeds 2 and 3 of the same store;
+//!   the bar HOLDS only if its four-seed mean clears it and ≥ 3 of 4 seeds
+//!   do (C28c's rule). Bar unchanged: + 3 at K4 over the no-inhibition run.
 //!
 //! RESULT C28c (2026-10-30; result_c28c_*; bkk07): C28a's verdicts survive
 //! four seeds, C28b's stay failed. [new] 512, seeds 0 / 1 / 2 / 3 → mean
