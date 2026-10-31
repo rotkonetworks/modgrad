@@ -108,6 +108,18 @@ which removes the bandwidth from the small host.
 
 ## 3. Order of work
 
+Progress (2026-10-31, branch `obs-merge` in the modgrad.com repo, local, not pushed):
+* Base: the obs work (W&B door, chase replay/live, research tab, board summaries) replayed onto
+  `onboarding` (= master + 3); 128 server tests and W&B conformance 25/25 (real SDK) pass.
+* Step 2, first half (7b72d69): the auth store is SQLite (`.obs-meta.sqlite`, WAL, 0600, row diffs
+  per change); `.obs-auth.json` is imported once and kept as `.migrated`. Checked on a copy of a real
+  store (228 runs, tokens, an account, a session). Not done: the run index and sweeps/boards in the DB.
+* Step 3, first half (961d723, 1134b38): quotas on the write path (`--quota-account-mb`,
+  `--quota-anon-mb`, `--quota-runs-per-project`, off by default), 413 `quota_exceeded`, finishing a
+  run never refused; `GET /api/v1/me` reports usage. Checked end to end (1 MiB anonymous limit
+  refused at 1.0 MiB; run cap). Not done: retention (deleting anonymous data), projects-per-account.
+
+
 1. Backup of the live volume (host access; user go).
 2. `Meta` trait plus the chosen DB; migrate `.obs-auth.json`; the run index in the DB.
 3. Usage accounting and quotas (free tier, anonymous limits, retention).
