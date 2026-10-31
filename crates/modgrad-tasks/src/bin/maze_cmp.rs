@@ -74,6 +74,33 @@
 //!   the full 4000 steps as a pipeline check before seeds 0-2 (loss_ema 1.386
 //!   -> 1.229, 11s walk-solve 1.9%); nothing in this header or the code was
 //!   changed after seeing it except adding this paragraph.
+//!
+//! RESULT M-cmp (2026-10-31; results/maze_cmp.jsonl, seeds 0 1 2; 4000 steps x
+//! 16 mazes = 64,000 mazes presented per seed, ~553k path cells; 28,120 params
+//! against S2's 27,522, +2.2%, in band; pools match the reference hashes; all
+//! seeds ran; ~40 s per seed): NO. Valid (no VOID condition).
+//! Walk-solve %, mean (s0 s1 s2); S2 = spatial CTM at 4*side ticks; maze_dt is
+//! an exact-mask metric, so only indicative:
+//!   set   flat                    S2 spatial               maze_dt
+//!   11s   2.7  (2.8 4.0 1.4)      99.4 (99.9 99.8 98.5)    100.0
+//!   17s   0.3  (0.3 0.3 0.3)      96.6 (97.3 97.7 94.9)     99.7
+//!   25a   0.0  (0 0 0)            88.8 (89.3 89.0 88.0)     66.6
+//!   33a   0.0  (0 0 0)            76.6 (77.3 80.0 72.3)     37.2
+//! - Rule: YES needs flat >= 94.4 at 11x11 and >= 91.6 at 17x17; flat is 2.7
+//!   and 0.3, 92 and 96 points short.
+//! - Next-move accuracy at tick 8 (seed mean; chance ~0.25): 11s 0.428, 17s
+//!   0.289, 25a 0.262, 33a 0.254. Per tick 1..8 on 11s: 0.310 0.312 0.332
+//!   0.344 0.345 0.368 0.406 0.428 (ticks 1..7 are unsupervised, yet accuracy
+//!   rises monotonically with ticks, tick 1 already above chance).
+//! - Prediction (NO; "close at 11x11, short at 17x17") was half wrong: the
+//!   verdict held, but the flat arm is not close at 11x11 either (2.7%).
+//! - Read this as "this recipe at this budget", not "a flat core cannot": the
+//!   flat arm is far from converged (final loss_ema 1.12, 1.19, 1.31 against
+//!   ln 4 = 1.386; 11s accuracy 0.34-0.49 across seeds) and 62% of its
+//!   parameters are the position-embedding table. 17x17 and up are out of
+//!   distribution by construction (see the training-sizes note above), so
+//!   their near-zero is as the doc expected; the 11x11 collapse is the
+//!   informative number. Per the rule none of that changes the verdict.
 
 use modgrad_tasks::ctm_core::{CtmModel, CtmSize};
 use modgrad_tasks::model::{eval_by_tick, Model};

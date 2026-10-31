@@ -67,3 +67,37 @@ vector has to carry a longer route; extrapolation to 25/33 collapses. About
 CPU. If one seed takes more than about 3 hours on 4 local threads, the runs
 move to `build-node-07` on bkk07 (pct 977, MODGRAD_BACKEND=cpu, the thermal
 watchdog) and the plan is reported before starting them.
+
+## Result (2026-10-31)
+
+Run by `maze_cmp` (`crates/modgrad-tasks/src/bin/maze_cmp.rs`, whose header
+holds the pre-registered choices and the full RESULT block; raw lines in
+`crates/modgrad-tasks/results/maze_cmp.jsonl`). **NO. Valid, not VOID.**
+
+* Flat arm: 28,120 parameters (core 10,560 + encoder/head 17,560; S2 27,522,
+  +2.2%, in band). S2's mazes reproduced exactly (the pools' hashes equal those
+  printed by running S2's own `data()` from the modgrad-maze worktree). 3 seeds
+  ran, 4000 steps x 16 mazes = 64,000 mazes presented, as S2; about 40 s per
+  seed on 4 CPU threads, so everything ran locally.
+* Walk-solve %, mean (per seed). S2 is its walk-solve at 4 x side ticks;
+  maze_dt is an exact-mask metric, indicative only.
+
+| set | flat | S2 spatial | maze_dt |
+|---|---|---|---|
+| 11x11 (11s) | 2.7 (2.8, 4.0, 1.4) | 99.4 (99.9, 99.8, 98.5) | 100.0 |
+| 17x17 (17s) | 0.3 (0.3, 0.3, 0.3) | 96.6 (97.3, 97.7, 94.9) | 99.7 |
+| 25x25 any | 0.0 | 88.8 (89.3, 89.0, 88.0) | 66.6 |
+| 33x33 any | 0.0 | 76.6 (77.3, 80.0, 72.3) | 37.2 |
+
+* The rule needs flat >= 94.4 at 11x11 and >= 91.6 at 17x17; it is 92 and 96
+  points short. Next-move accuracy at tick 8 on 11s is 0.43 (chance 0.25),
+  rising with tick (0.31 at tick 1).
+* Prediction: NO held, but the reasoning was off. The flat arm is not close at
+  11x11 either (2.7%, not "close").
+* Two things to carry. (1) S2 trains on 11x11 only; the text above calls 17x17
+  a training size, but S2's code holds it out, and the pre-registered "same
+  sizes" was followed as S2 ran it, so the flat arm's 17x17 and larger inputs
+  use position rows it never trained. (2) The flat arm is far from converged
+  at S2's step count (loss 1.12 to 1.31 against ln 4 = 1.386), and 62% of its
+  parameters are the encoder's position table. The NO is for this recipe at
+  this budget, not a ceiling for a flat core.
