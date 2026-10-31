@@ -12,6 +12,7 @@
 //! * [`eval`]        evaluator trait, win-probability model, material search, pool
 //! * [`engine`]      UCI subprocess wrapper (Stockfish)
 //! * [`judge`]       verifier: `is_mistake`, `blundercheck`, restricted comparisons
+//! * [`pgn`]         streaming PGN reader (SAN movetext to legal UCI moves)
 //! * [`policy`]      `Policy` trait (+ optional trace hooks) and baselines
 //! * [`elo`]         match play, MLE ratings with anchors, rollout regret
 //! * [`faithfulness`] trace mask/swap intervention eval
@@ -27,6 +28,7 @@ pub mod env;
 pub mod eval;
 pub mod faithfulness;
 pub mod judge;
+pub mod pgn;
 pub mod policy;
 #[cfg(feature = "syzygy")]
 pub mod tablebase;
