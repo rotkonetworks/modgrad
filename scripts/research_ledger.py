@@ -3,6 +3,12 @@
 bench sources, as one JSON file for the obs research view.
 
     python3 scripts/research_ledger.py [out.json]
+    MODGRAD_TOKEN=obsp_... python3 scripts/research_ledger.py --push <server> <project>
+
+`--push` stores the ledger in <project> as the file research.json of a run
+named `research` (created if missing), so it is read under that project's
+rules: private projects need the owner's session or a token, public ones
+are open. The obs Research tab reads it from the project it is showing.
 
 Reads the `//! RESULT ...` blocks of crates/*/src/bin/*.rs (the doc
 comment each bench keeps its pre-registrations and results in), takes the
@@ -110,8 +116,39 @@ def added_in(path, needle):
     return {"hash": h, "date": d, "subject": s}
 
 
+def push(server, project, path):
+    """PUT the ledger into <project>/research as research.json (a project token in MODGRAD_TOKEN)."""
+    import urllib.request
+    token = os.environ.get("MODGRAD_TOKEN")
+    if not token:
+        sys.exit("--push needs a project token in MODGRAD_TOKEN")
+    base = server.rstrip("/")
+    def req(method, url, body, ctype):
+        r = urllib.request.Request(url, data=body, method=method, headers={"Content-Type": ctype})
+        # not forwarded on a redirect (urllib copies ordinary headers onto one)
+        r.add_unredirected_header("Authorization", "Bearer " + token)
+        with urllib.request.urlopen(r, timeout=60) as x:
+            return x.status
+    run = f"{project}/research"
+    # create the run (200 when it exists: a resume), then store the file in it
+    req("POST", f"{base}/api/v1/runs", json.dumps({"name": run, "config": {"kind": "research ledger"}}).encode(), "application/json")
+    with open(path, "rb") as f:
+        status = req("PUT", f"{base}/api/v1/runs/{run}/files/research.json", f.read(), "application/octet-stream")
+    print(f"pushed {path} to {base} as {run}/files/research.json ({status})")
+
+
 def main():
-    out_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "benchmarks", "research_ledger.json")
+    default = os.path.join(ROOT, "benchmarks", "research_ledger.json")
+    if len(sys.argv) >= 2 and sys.argv[1] == "--push":
+        if len(sys.argv) != 4:
+            sys.exit("usage: research_ledger.py --push <server> <project>")
+        build(default)
+        push(sys.argv[2], sys.argv[3], default)
+        return
+    build(sys.argv[1] if len(sys.argv) > 1 else default)
+
+
+def build(out_path):
     files = sorted(glob.glob(os.path.join(ROOT, "crates", "*", "src", "bin", "*.rs")))
     entries = []
     for path in files:
