@@ -30,7 +30,9 @@
 //! | `result` | Choice | [`RESULT_SPACE`] | `1-0`, `0-1`, `1/2-1/2` |
 //!
 //! * Baseline deciders: [`ChanceDecider`], [`OracleDecider`], [`ExactDecider`]
-//!   and [`NearDecider`].
+//!   and [`NearDecider`]. M3b adds four memories with a measured index size
+//!   ([`Indexed`]): [`NearSubDecider`], [`SketchDecider`], [`EpisodicDecider`]
+//!   and [`ChunksDecider`].
 //!
 //! Invariants:
 //!
@@ -61,6 +63,7 @@ use modgrad_chess::shakmaty::{
     zobrist::Zobrist64, Board, CastlingMode, Chess, Color, EnPassantMode, FromSetup, Piece, Position, Rank, Role,
     Setup, Square,
 };
+use modgrad_memory::episode::IndexProjection;
 use rand::seq::{index::sample, SliceRandom};
 use rand::{Rng, RngCore, SeedableRng};
 use rayon::prelude::*;
@@ -1058,6 +1061,450 @@ impl Decider<RecallView> for NearDecider {
 }
 
 // ---------------------------------------------------------------------------
+// Memories at a fixed byte budget (M3b, docs/design/carlsen-test.md §9)
+// ---------------------------------------------------------------------------
+//
+// Four systems, each a `Decider` that votes for games and reads their metadata
+// like `NearDecider`. Each reports the bytes of its index with [`Indexed`]:
+// the bytes of the codes (`near-sub`, `sketch`, `episodic`: the packed boards,
+// 64-bit codes, u16 unit ids) or of the table (`chunks`: `4 x slots`), nothing
+// else. Not counted, as §9 says: per-game metadata (the answers), and the
+// side tables that attribute a code to its game and ply (per-game offsets;
+// the ply follows from the anchor's ordinal), which every code system needs
+// alike and `chunks` does not.
+
+/// A decider with a measured index.
+pub trait Indexed {
+    /// Bytes of codes or table, as defined in the section comment.
+    fn index_bytes(&self) -> usize;
+    /// Codes (anchors) or table slots held.
+    fn entries(&self) -> usize;
+}
+
+/// `m` of `n` indices, evenly spaced and centred: `(2i + 1) n / 2m`; all of
+/// them when `m >= n`.
+fn evenly(n: usize, m: usize) -> Vec<usize> {
+    if m >= n {
+        return (0..n).collect();
+    }
+    (0..m).map(|i| (2 * i + 1) * n / (2 * m)).collect()
+}
+
+/// At most `m` anchors per game, evenly spaced over the game's anchors, as
+/// indices into `index.anchors` (which are grouped by game, in ply order).
+fn subsample(index: &PositionIndex, m: usize) -> Vec<usize> {
+    let a = &index.anchors;
+    let mut out = Vec::new();
+    let mut s = 0;
+    while s < a.len() {
+        let mut e = s;
+        while e < a.len() && a[e].game == a[s].game {
+            e += 1;
+        }
+        out.extend(evenly(e - s, m).into_iter().map(|i| s + i));
+        s = e;
+    }
+    out
+}
+
+/// The `k` entries of `0..n` with the smallest `dist`, as `(dist, index)`,
+/// nearest first, ties by index. In parallel chunks.
+fn top_k(n: usize, k: usize, dist: impl Fn(usize) -> u32 + Sync) -> Vec<(u32, usize)> {
+    let k = k.max(1);
+    let push = |v: &mut Vec<(u32, usize)>, item: (u32, usize)| {
+        if v.len() < k || item < *v.last().unwrap() {
+            let at = v.partition_point(|x| *x < item);
+            v.insert(at, item);
+            v.truncate(k);
+        }
+    };
+    const CHUNK: usize = 1 << 14;
+    let chunks = n.div_ceil(CHUNK);
+    (0..chunks)
+        .into_par_iter()
+        .map(|c| {
+            let mut v = Vec::with_capacity(k + 1);
+            for i in c * CHUNK..((c + 1) * CHUNK).min(n) {
+                push(&mut v, (dist(i), i));
+            }
+            v
+        })
+        .reduce(Vec::new, |mut a, b| {
+            for item in b {
+                push(&mut a, item);
+            }
+            a
+        })
+}
+
+/// A logistic squash `1 / (1 + exp((d - mid) / scale))` of a distance.
+fn squash(d: f32, mid: f32, scale: f32) -> f32 {
+    1.0 / (1.0 + ((d - mid) / scale).exp())
+}
+
+/// The piece codes of a packed board, by square (see [`pack`]).
+fn squares_of(b: &[u64; 4]) -> [u8; 64] {
+    let mut s = [0u8; 64];
+    for (i, c) in s.iter_mut().enumerate() {
+        *c = ((b[i / 16] >> (4 * (i % 16))) & 0xF) as u8;
+    }
+    s
+}
+
+/// `near`, subsampled: `floor(B / 32)` evenly spaced anchors per game (32 B
+/// each, the packed board), then exactly [`NearDecider`] over them. With room
+/// for every anchor it is `NearDecider`.
+pub struct NearSubDecider {
+    inner: NearDecider,
+    budget: usize,
+}
+
+impl NearSubDecider {
+    pub fn new(store: Arc<RecallStore>, index: &PositionIndex, k: usize, budget: usize, seed: u64) -> Self {
+        let anchors = subsample(index, budget / 32).into_iter().map(|i| index.anchors[i]).collect();
+        let sub = Arc::new(PositionIndex { all: Vec::new(), anchors });
+        Self { inner: NearDecider::new(store, sub, k, seed), budget }
+    }
+}
+
+impl Indexed for NearSubDecider {
+    fn index_bytes(&self) -> usize {
+        self.inner.index.anchors.len() * std::mem::size_of::<[u64; 4]>()
+    }
+    fn entries(&self) -> usize {
+        self.inner.index.anchors.len()
+    }
+}
+
+impl Decider<RecallView> for NearSubDecider {
+    fn name(&self) -> String {
+        format!("near-sub(B={},k={})", self.budget, self.inner.k)
+    }
+    fn decide(&mut self, view: &RecallView, q: &Questions) -> Result<Answers, EpisodeError> {
+        self.inner.decide(view, q)
+    }
+}
+
+/// Features of the piece-square one-hot: `(code - 1) * 64 + square`, 768 of them.
+pub const PIECE_SQUARE_DIM: usize = 768;
+
+fn piece_square_active(b: &[u64; 4]) -> Vec<usize> {
+    squares_of(b).iter().enumerate().filter(|&(_, &c)| c != 0).map(|(s, &c)| (c as usize - 1) * 64 + s).collect()
+}
+
+/// Random-hyperplane code (SimHash) of the 768-dim piece-square one-hot:
+/// bit `j` is the sign of `<h_j, x>`, hyperplanes Gaussian and seeded.
+pub struct SimHash {
+    /// `planes[f * 64 + j]`: component `f` of hyperplane `j`.
+    planes: Vec<f32>,
+}
+
+impl SimHash {
+    pub fn new(seed: u64) -> Self {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(mix64(seed ^ 0x51_4D_48_41_53_48));
+        let mut gauss = || {
+            let (u, v): (f32, f32) = (rng.random_range(f32::EPSILON..1.0), rng.random_range(0.0..1.0));
+            (-2.0 * u.ln()).sqrt() * (std::f32::consts::TAU * v).cos()
+        };
+        Self { planes: (0..PIECE_SQUARE_DIM * 64).map(|_| gauss()).collect() }
+    }
+    pub fn code(&self, board: &[u64; 4]) -> u64 {
+        let mut acc = [0.0f32; 64];
+        for f in piece_square_active(board) {
+            for (a, p) in acc.iter_mut().zip(&self.planes[f * 64..f * 64 + 64]) {
+                *a += p;
+            }
+        }
+        acc.iter().enumerate().fold(0u64, |c, (j, &a)| c | ((a > 0.0) as u64) << j)
+    }
+}
+
+/// Anchors as 64-bit SimHash codes, `B / 8` per game; the top `k` by Hamming
+/// distance vote. `seen` is `squash(nearest distance, 12, 3)`.
+pub struct SketchDecider {
+    store: Arc<RecallStore>,
+    hash: SimHash,
+    codes: Vec<u64>,
+    /// `(game, ply)` of each code (derivable, see the section comment).
+    owner: Vec<(u32, u16)>,
+    k: usize,
+    budget: usize,
+    rng: rand::rngs::StdRng,
+}
+
+impl SketchDecider {
+    pub fn new(store: Arc<RecallStore>, index: &PositionIndex, k: usize, budget: usize, seed: u64) -> Self {
+        let hash = SimHash::new(seed);
+        let pick = subsample(index, budget / 8);
+        let codes: Vec<u64> = pick.par_iter().map(|&i| hash.code(&index.anchors[i].board)).collect();
+        let owner = pick.iter().map(|&i| (index.anchors[i].game, index.anchors[i].ply)).collect();
+        Self { store, hash, codes, owner, k: k.max(1), budget, rng: rand::rngs::StdRng::seed_from_u64(seed) }
+    }
+}
+
+impl Indexed for SketchDecider {
+    fn index_bytes(&self) -> usize {
+        self.codes.len() * std::mem::size_of::<u64>()
+    }
+    fn entries(&self) -> usize {
+        self.codes.len()
+    }
+}
+
+/// Votes of `(distance, entry)` hits, weight 1 each, to `(game, ply, weight)`.
+fn hits_to_matches(owner: &[(u32, u16)], hits: &[(u32, usize)]) -> Vec<(usize, u32, f32)> {
+    hits.iter().map(|&(_, i)| (owner[i].0 as usize, owner[i].1 as u32, 1.0)).collect()
+}
+
+impl Decider<RecallView> for SketchDecider {
+    fn name(&self) -> String {
+        format!("sketch(B={},k={})", self.budget, self.k)
+    }
+    fn decide(&mut self, view: &RecallView, q: &Questions) -> Result<Answers, EpisodeError> {
+        let pos = parse_fen(&view.fen).map_err(EpisodeError::Decider)?;
+        let c = self.hash.code(&pack(pos.board()));
+        let hits = top_k(self.codes.len(), self.k, |i| (self.codes[i] ^ c).count_ones());
+        let seen_p = hits.first().map_or(MISS_P, |&(d, _)| squash(d as f32, 12.0, 3.0));
+        answer_from(&self.store, &hits_to_matches(&self.owner, &hits), seen_p, q, &mut self.rng)
+    }
+}
+
+/// kWTA code length of [`EpisodicDecider`] (u16 unit ids: 2 B each).
+pub const EPISODIC_K: usize = 8;
+/// Index units of [`EpisodicDecider`].
+pub const EPISODIC_DIM: usize = 1024;
+
+/// `modgrad-memory`'s episodic index code: `kWTA(P x)` of the piece-square
+/// one-hot with a fixed random projection `P` ([`IndexProjection`], 768 to
+/// [`EPISODIC_DIM`] units) and `k = EPISODIC_K` winners kept as u16 ids, 16 B
+/// an anchor, `B / 16` anchors per game. Retrieval by code overlap (most
+/// shared units first); `seen` is the best overlap over `k`.
+pub struct EpisodicDecider {
+    store: Arc<RecallStore>,
+    proj: IndexProjection,
+    /// `EPISODIC_K` unit ids per anchor, sorted.
+    codes: Vec<u16>,
+    owner: Vec<(u32, u16)>,
+    top: usize,
+    budget: usize,
+    rng: rand::rngs::StdRng,
+}
+
+impl EpisodicDecider {
+    pub fn new(store: Arc<RecallStore>, index: &PositionIndex, top: usize, budget: usize, seed: u64) -> Self {
+        let proj = IndexProjection::new(PIECE_SQUARE_DIM, EPISODIC_DIM, mix64(seed ^ 0x45_50_49_53));
+        let pick = subsample(index, budget / (2 * EPISODIC_K));
+        let per: Vec<Vec<u32>> =
+            pick.par_iter().map(|&i| proj.code_active(&piece_square_active(&index.anchors[i].board), EPISODIC_K)).collect();
+        let codes = per.iter().flat_map(|c| c.iter().map(|&u| u as u16)).collect();
+        let owner = pick.iter().map(|&i| (index.anchors[i].game, index.anchors[i].ply)).collect();
+        Self { store, proj, codes, owner, top: top.max(1), budget, rng: rand::rngs::StdRng::seed_from_u64(seed) }
+    }
+}
+
+impl Indexed for EpisodicDecider {
+    fn index_bytes(&self) -> usize {
+        self.codes.len() * std::mem::size_of::<u16>()
+    }
+    fn entries(&self) -> usize {
+        self.owner.len()
+    }
+}
+
+impl Decider<RecallView> for EpisodicDecider {
+    fn name(&self) -> String {
+        format!("episodic(B={},k={})", self.budget, EPISODIC_K)
+    }
+    fn decide(&mut self, view: &RecallView, q: &Questions) -> Result<Answers, EpisodeError> {
+        let pos = parse_fen(&view.fen).map_err(EpisodeError::Decider)?;
+        let cue = self.proj.code_active(&piece_square_active(&pack(pos.board())), EPISODIC_K);
+        let mut bits = [0u64; EPISODIC_DIM / 64];
+        for &u in &cue {
+            bits[u as usize / 64] |= 1 << (u % 64);
+        }
+        let hits = top_k(self.owner.len(), self.top, |i| {
+            let shared = self.codes[i * EPISODIC_K..(i + 1) * EPISODIC_K]
+                .iter()
+                .filter(|&&u| bits[u as usize / 64] >> (u % 64) & 1 == 1)
+                .count();
+            (EPISODIC_K - shared) as u32
+        });
+        let seen_p = hits.first().map_or(MISS_P, |&(d, _)| 1.0 - d as f32 / EPISODIC_K as f32);
+        answer_from(&self.store, &hits_to_matches(&self.owner, &hits), seen_p, q, &mut self.rng)
+    }
+}
+
+const CHUNK_PAWNS: u64 = 1;
+const CHUNK_PIECE_KING: u64 = 2;
+const CHUNK_TYPE_SET: u64 = 3;
+/// An unwritten slot of the chunk table.
+const NO_GAME: u32 = u32::MAX;
+
+/// The chunks of a position (Chase and Simon, in their simplest form), as
+/// distinct 64-bit hashes: each side's pawn structure (its pawn set); each
+/// piece's square with its own king's square; each piece type's square set
+/// (per colour). At most 2 + 32 + 12. A chunk depends on its own pieces only,
+/// so moving one piece changes that piece's chunks and its type's set and
+/// leaves the rest.
+pub fn chunk_features(board: &[u64; 4]) -> Vec<u64> {
+    let sq = squares_of(board);
+    let mut sets = [0u64; 13];
+    let mut king = [64u64; 2];
+    for (s, &c) in sq.iter().enumerate() {
+        if c != 0 {
+            sets[c as usize] |= 1 << s;
+            if c == 6 || c == 12 {
+                king[(c == 12) as usize] = s as u64;
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(46);
+    for (c, tag) in [(1usize, 0u64), (7, 1)] {
+        out.push(hash_seq(CHUNK_PAWNS, [tag, sets[c]]));
+    }
+    for (s, &c) in sq.iter().enumerate() {
+        if c != 0 {
+            out.push(hash_seq(CHUNK_PIECE_KING, [c as u64, s as u64, king[(c > 6) as usize]]));
+        }
+    }
+    for c in 1..=12usize {
+        if sets[c] != 0 {
+            out.push(hash_seq(CHUNK_TYPE_SET, [c as u64, sets[c]]));
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// A hashed table of `N * B` bytes: `N * B / 4` slots of u32 game ids, keyed
+/// by position chunks ([`chunk_features`]). A game writes `B / 4` chunks:
+/// the chunks of its anchors seen in the most anchors (ties by a game-keyed
+/// hash), to slot `mulhi(mix(chunk), slots)`; a later write overwrites an
+/// earlier one (games in store order). No ply is stored.
+///
+/// A cue reads the slot of each of its chunks; each written slot votes for
+/// its game. The `k` games with most votes (ties: lower id) are the matches,
+/// weighted by their votes. The ply of a match is its anchor nearest to the
+/// cue by square-wise distance, read by replaying the game's moves (game
+/// metadata, not index). `seen` is `v / (v + 4)` for `v` the top game's votes.
+pub struct ChunksDecider {
+    store: Arc<RecallStore>,
+    table: Vec<u32>,
+    k: usize,
+    budget: usize,
+    rng: rand::rngs::StdRng,
+}
+
+fn slot_of(chunk: u64, slots: usize) -> usize {
+    ((u128::from(mix64(chunk)) * slots as u128) >> 64) as usize
+}
+
+impl ChunksDecider {
+    pub fn new(store: Arc<RecallStore>, index: &PositionIndex, k: usize, budget: usize, seed: u64) -> Self {
+        let slots = store.games.len() * (budget / 4);
+        let per_game = budget / 4;
+        let key = mix64(seed ^ 0x43_48_55_4E_4B);
+        let mut ranges = Vec::with_capacity(store.games.len());
+        let a = &index.anchors;
+        let mut s = 0;
+        while s < a.len() {
+            let mut e = s;
+            while e < a.len() && a[e].game == a[s].game {
+                e += 1;
+            }
+            ranges.push((a[s].game, s, e));
+            s = e;
+        }
+        let picks: Vec<(u32, Vec<u64>)> = ranges
+            .par_iter()
+            .map(|&(g, s, e)| {
+                let mut seen_in: HashMap<u64, u32> = HashMap::new();
+                for an in &a[s..e] {
+                    for c in chunk_features(&an.board) {
+                        *seen_in.entry(c).or_insert(0) += 1;
+                    }
+                }
+                let mut v: Vec<(u32, u64, u64)> =
+                    seen_in.into_iter().map(|(c, n)| (u32::MAX - n, mix64(c ^ key ^ u64::from(g)), c)).collect();
+                v.sort_unstable();
+                v.truncate(per_game);
+                (g, v.into_iter().map(|x| x.2).collect())
+            })
+            .collect();
+        let mut table = vec![NO_GAME; slots];
+        if slots > 0 {
+            for (g, chunks) in &picks {
+                for &c in chunks {
+                    table[slot_of(c, slots)] = *g;
+                }
+            }
+        }
+        Self { store, table, k: k.max(1), budget, rng: rand::rngs::StdRng::seed_from_u64(seed) }
+    }
+
+    /// The `k` games most voted by a cue's chunks, as `(votes, game)`.
+    pub fn vote(&self, board: &[u64; 4]) -> Vec<(u32, u32)> {
+        if self.table.is_empty() {
+            return Vec::new();
+        }
+        let mut games: Vec<u32> = chunk_features(board)
+            .into_iter()
+            .map(|c| self.table[slot_of(c, self.table.len())])
+            .filter(|&g| g != NO_GAME)
+            .collect();
+        games.sort_unstable();
+        let mut votes: Vec<(u32, u32)> = Vec::new();
+        for g in games {
+            match votes.last_mut() {
+                Some(l) if l.1 == g => l.0 += 1,
+                _ => votes.push((1, g)),
+            }
+        }
+        votes.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        votes.truncate(self.k);
+        votes
+    }
+}
+
+impl Indexed for ChunksDecider {
+    fn index_bytes(&self) -> usize {
+        self.table.len() * std::mem::size_of::<u32>()
+    }
+    fn entries(&self) -> usize {
+        self.table.len()
+    }
+}
+
+impl Decider<RecallView> for ChunksDecider {
+    fn name(&self) -> String {
+        format!("chunks(B={},k={})", self.budget, self.k)
+    }
+    fn decide(&mut self, view: &RecallView, q: &Questions) -> Result<Answers, EpisodeError> {
+        let pos = parse_fen(&view.fen).map_err(EpisodeError::Decider)?;
+        let board = pack(pos.board());
+        let votes = self.vote(&board);
+        let seen_p = votes.first().map_or(0.0, |&(v, _)| v as f32 / (v as f32 + 4.0));
+        let matches: Vec<(usize, u32, f32)> = votes
+            .iter()
+            .map(|&(v, g)| {
+                // The game's anchor nearest to the cue gives the ply (none: no `next`).
+                let ply = self.store.games.get(g as usize).and_then(|game| {
+                    game.replay()
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, (_, b))| b.map(|b| (hamming(&board, &b), i as u32 + 1)))
+                        .min()
+                        .map(|(_, p)| p)
+                });
+                (g as usize, ply.unwrap_or(u32::MAX), v as f32)
+            })
+            .collect();
+        answer_from(&self.store, &matches, seen_p, q, &mut self.rng)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Reports
 // ---------------------------------------------------------------------------
 
@@ -1417,6 +1864,118 @@ mod tests {
         assert!(acc(&rep, "near", "white") > 0.3, "{rep}");
         let s = &rep["near"]["seen"];
         assert!(s["auroc_vs_novel"].as_f64().unwrap() > 0.8, "{s}");
+    }
+
+    /// All four budgeted memories over `store`, at budget `b`.
+    fn budgeted(store: &Arc<RecallStore>, index: &PositionIndex, b: usize) -> Vec<(&'static str, Box<dyn Budgeted>)> {
+        vec![
+            ("near-sub", Box::new(NearSubDecider::new(store.clone(), index, NEAR_K, b, 0))),
+            ("sketch", Box::new(SketchDecider::new(store.clone(), index, NEAR_K, b, 0))),
+            ("episodic", Box::new(EpisodicDecider::new(store.clone(), index, NEAR_K, b, 0))),
+            ("chunks", Box::new(ChunksDecider::new(store.clone(), index, NEAR_K, b, 0))),
+        ]
+    }
+
+    trait Budgeted: Decider<RecallView> + Indexed {}
+    impl<T: Decider<RecallView> + Indexed> Budgeted for T {}
+
+    #[test]
+    fn budgeted_indexes_fit_their_budget() {
+        let (store, index) = synthetic(60, 10);
+        for b in [32, 128] {
+            for (name, d) in budgeted(&store, &index, b) {
+                let (bytes, limit) = (d.index_bytes(), b * store.games.len());
+                assert!(bytes <= limit, "{name} B={b}: {bytes} > {limit}");
+                assert!(bytes > 0 && d.entries() > 0, "{name} B={b} holds nothing");
+            }
+        }
+        // The chunk table is exactly N * B bytes; near-sub fills floor(B/32) anchors a game.
+        assert_eq!(ChunksDecider::new(store.clone(), &index, NEAR_K, 128, 0).index_bytes(), 128 * 60);
+        assert_eq!(NearSubDecider::new(store.clone(), &index, NEAR_K, 64, 0).entries(), 2 * 60);
+        // A short game has fewer anchors than fit, so a code system can hold less than B a game.
+        let ep = EpisodicDecider::new(store.clone(), &index, NEAR_K, 128, 0).index_bytes();
+        assert!(ep <= 128 * 60 && ep * 10 >= 128 * 60 * 9, "{ep}");
+        assert_eq!(SketchDecider::new(store.clone(), &index, NEAR_K, 32, 0).index_bytes(), 32 * 60);
+        // Under a budget too small for one entry nothing is held, and nothing fails.
+        for (name, mut d) in budgeted(&store, &index, 3) {
+            assert_eq!(d.index_bytes(), 0, "{name}");
+            let domain = ChessRecall::new(store.clone(), index.clone());
+            let rep = run_all(&domain, &mut *d, 5);
+            assert!(rep["exact"]["n"].as_u64().unwrap() == 5, "{name}");
+        }
+    }
+
+    #[test]
+    fn near_sub_with_room_for_every_anchor_is_near() {
+        let (store, index) = synthetic(80, 10);
+        let domain = ChessRecall::new(store.clone(), index.clone());
+        let near = run_all(&domain, &mut NearDecider::new(store.clone(), index.clone(), NEAR_K, 0), 150);
+        let sub = run_all(&domain, &mut NearSubDecider::new(store.clone(), &index, NEAR_K, 32 * 1000, 0), 150);
+        assert_eq!(near, sub);
+        // With room for one anchor a game, it is a different (smaller) index.
+        let one = NearSubDecider::new(store.clone(), &index, NEAR_K, 32, 0);
+        assert_eq!(one.entries(), 80);
+    }
+
+    #[test]
+    fn evenly_spaces_and_clamps() {
+        assert_eq!(evenly(10, 1), vec![5]);
+        assert_eq!(evenly(10, 4), vec![1, 3, 6, 8]);
+        assert_eq!(evenly(3, 8), vec![0, 1, 2]);
+        assert!(evenly(5, 0).is_empty());
+    }
+
+    #[test]
+    fn budgeted_deciders_answer_every_cue_kind() {
+        let (store, index) = synthetic(80, 20);
+        let domain = ChessRecall::new(store.clone(), index.clone());
+        for (name, mut d) in budgeted(&store, &index, 128) {
+            let rep = run_all(&domain, &mut *d, 40);
+            for kind in KINDS {
+                let s = &rep[kind]["seen"];
+                let p = s["mean_p"].as_f64().unwrap();
+                assert!((0.0..=1.0).contains(&p), "{name} {kind}: p {p}");
+                assert_eq!(rep[kind]["n"], 40, "{name} {kind}");
+            }
+            for kind in ["exact", "near"] {
+                for q in CHOICE_IDS {
+                    let a = acc(&rep, kind, q);
+                    assert!((0.0..=1.0).contains(&a), "{name} {kind} {q}: {a}");
+                }
+            }
+            // Shapes only: a held anchor's own position finds its game for the code systems.
+            if name == "sketch" || name == "episodic" {
+                assert!(acc(&rep, "exact", "white") >= 0.8, "{name}: {}", acc(&rep, "exact", "white"));
+            }
+            if name == "chunks" {
+                assert!(acc(&rep, "exact", "white") > 0.4, "chunks: {}", acc(&rep, "exact", "white"));
+            }
+        }
+    }
+
+    fn board_of(fen: &str) -> [u64; 4] {
+        pack(parse_fen(fen).unwrap().board())
+    }
+
+    #[test]
+    fn chunks_change_only_where_a_piece_moved() {
+        use std::collections::HashSet;
+        let set = |fen: &str| -> HashSet<u64> { chunk_features(&board_of(fen)).into_iter().collect() };
+        let before = set("r1bqkb1r/pppp1ppp/2n2n2/4p3/4P3/2N2N2/PPPP1PPP/R1BQKB1R w KQkq - 0 1");
+        // White's g1-knight (f3) goes to g5: its piece-king chunk and its type's set change, the rest stay.
+        let after = set("r1bqkb1r/pppp1ppp/2n2n2/4p1N1/4P3/2N5/PPPP1PPP/R1BQKB1R w KQkq - 0 1");
+        assert_eq!(before.difference(&after).count(), 2);
+        assert_eq!(after.difference(&before).count(), 2);
+        assert_eq!(before.intersection(&after).count(), before.len() - 2);
+        // A pawn move changes its own chunk, its type's set and its side's pawn structure.
+        let pawn = set("r1bqkb1r/pppp1ppp/2n2n2/4p3/3PP3/2N2N2/PPP2PPP/R1BQKB1R w KQkq - 0 1");
+        assert_eq!(before.difference(&pawn).count(), 3);
+        // Moving a king changes its own chunks and every same-colour piece's (they pair with it).
+        let king = set("r1bqkb1r/pppp1ppp/2n2n2/4p3/4P3/2N2N2/PPPPKPPP/R1BQ1B1R w kq - 0 1");
+        assert!(before.difference(&king).count() > 2);
+        // Identical boards give identical chunks; the list is distinct.
+        let v = chunk_features(&board_of("r1bqkb1r/pppp1ppp/2n2n2/4p3/4P3/2N2N2/PPPP1PPP/R1BQKB1R w KQkq - 0 1"));
+        assert_eq!(v.len(), before.len());
     }
 
     #[test]

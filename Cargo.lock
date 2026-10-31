@@ -4954,6 +4954,7 @@ dependencies = [
  "modgrad-chess",
  "modgrad-ctm",
  "modgrad-device",
+ "modgrad-memory",
  "rand 0.9.2",
  "rayon",
  "serde",

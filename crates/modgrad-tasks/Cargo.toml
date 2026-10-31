@@ -9,6 +9,7 @@ license = "MIT"
 modgrad-ctm = { path = "../modgrad-ctm" }
 modgrad-device = { path = "../modgrad-device" }
 modgrad-chess = { path = "../modgrad-chess" }
+modgrad-memory = { path = "../modgrad-memory" }
 rand = "0.9"
 rayon = "1"
 serde = { version = "1", features = ["derive"] }

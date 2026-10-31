@@ -222,8 +222,8 @@ fn unit(v: &[f32]) -> Vec<f32> {
     if n > 1e-12 { v.iter().map(|x| x / n).collect() } else { v.to_vec() }
 }
 
-/// Indices of the `k` largest entries.
-fn kwta(x: &[f32], k: usize) -> Vec<u32> {
+/// Indices of the `k` largest entries, sorted ascending: the kWTA code.
+pub fn kwta(x: &[f32], k: usize) -> Vec<u32> {
     let mut idx: Vec<u32> = (0..x.len() as u32).collect();
     let k = k.min(x.len());
     if k == 0 { return Vec::new(); }
@@ -234,7 +234,7 @@ fn kwta(x: &[f32], k: usize) -> Vec<u32> {
 }
 
 /// |a ∩ b| for sorted index sets.
-fn overlap(a: &[u32], b: &[u32]) -> usize {
+pub fn overlap(a: &[u32], b: &[u32]) -> usize {
     let (mut i, mut j, mut n) = (0, 0, 0);
     while i < a.len() && j < b.len() {
         match a[i].cmp(&b[j]) {
@@ -244,6 +244,38 @@ fn overlap(a: &[u32], b: &[u32]) -> usize {
         }
     }
     n
+}
+
+/// The store's index code on its own: a fixed random projection `P`
+/// (`[index_dim x in_dim]`, same construction as the store's facet blocks)
+/// and `kWTA(P x)`, for callers that index a vector by content without an
+/// [`EpisodeStore`] (no slots, no pre-activations kept).
+#[derive(Debug, Clone)]
+pub struct IndexProjection { proj: Projection }
+
+impl IndexProjection {
+    pub fn new(in_dim: usize, index_dim: usize, seed: u64) -> Self {
+        Self { proj: Projection::new([in_dim, 0, 0, 0], index_dim, seed) }
+    }
+    pub fn index_dim(&self) -> usize { self.proj.index_dim }
+    /// `kWTA(P x)`: the `k` strongest units, sorted. `x` must have `in_dim` entries.
+    pub fn code(&self, x: &[f32], k: usize) -> Vec<u32> {
+        assert_eq!(x.len(), self.proj.dims[0], "IndexProjection::code: input length");
+        let mut pre = vec![0.0f32; self.proj.index_dim];
+        self.proj.add_into(0, x, &mut pre);
+        kwta(&pre, k)
+    }
+    /// `code` of the 0/1 vector that is 1 at `active` (each `< in_dim`), without
+    /// materialising it. Panics on an index out of range.
+    pub fn code_active(&self, active: &[usize], k: usize) -> Vec<u32> {
+        let d = self.proj.dims[0];
+        assert!(active.iter().all(|&j| j < d), "IndexProjection::code_active: index out of range");
+        let p = &self.proj.blocks[0];
+        let pre: Vec<f32> = (0..self.proj.index_dim)
+            .map(|r| active.iter().map(|&j| p[r * d + j]).sum::<f32>())
+            .collect();
+        kwta(&pre, k)
+    }
 }
 
 impl EpisodeStore {
@@ -727,5 +759,18 @@ mod tests {
             st.get(id).unwrap().strength
         };
         assert!(put(0.9) > put(0.0));
+    }
+
+    #[test]
+    fn index_projection_codes_agree_and_are_fixed() {
+        let p = IndexProjection::new(40, 256, 3);
+        let mut x = vec![0.0f32; 40];
+        for j in [2, 9, 31] { x[j] = 1.0; }
+        let c = p.code(&x, 8);
+        assert_eq!(c.len(), 8);
+        assert!(c.windows(2).all(|w| w[0] < w[1]) && c.iter().all(|&u| (u as usize) < p.index_dim()));
+        assert_eq!(c, p.code_active(&[2, 9, 31], 8));
+        assert_eq!(c, IndexProjection::new(40, 256, 3).code(&x, 8));
+        assert_ne!(c, IndexProjection::new(40, 256, 4).code(&x, 8));
     }
 }

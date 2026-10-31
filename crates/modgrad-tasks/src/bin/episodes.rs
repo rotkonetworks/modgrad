@@ -3,8 +3,9 @@
 //!   episodes chess-game --games N --out DIR [--opponent random|greedy]
 //!                       [--decider random|greedy] [--seed S] [--split train|eval]
 //!   episodes chess-qa   --n N --out DIR [--seed S] [--split train|eval]
-//!   episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near
-//!                   --seed S [--k K] [--out DIR]
+//!   episodes recall --pgn PATH --n N --cues C --seed S [--k K] [--out DIR]
+//!                   --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks
+//!                   [--budget B]
 //!   episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l
 //!               [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR]
 //!               [--max-plies P] [--out DIR]
@@ -13,7 +14,11 @@
 //! Lichess games (built from the plain PGN, cached next to it as
 //! `recall_store_<n>_<seed>.jsonl`), C cues of each kind, one decider; prints
 //! one JSON line with accuracy per (cue kind, question) and `seen` AUROC and
-//! Brier per kind. `--out DIR` also writes one line per cue.
+//! Brier per kind. `--out DIR` also writes one line per cue. The M3b deciders
+//! (`near-sub`, `sketch`, `episodic`, `chunks`) need `--budget B`, the index
+//! bytes allowed per game; the line then has `index` (measured bytes against
+//! `B * N`) and the run exits 3 after printing it if the index is over budget
+//! (VOID).
 //!
 //! `bc` clones the teacher's moves (teacher vs a random opponent, train split)
 //! into a CTM, reading out at tick `train-k` (default K); then reports, on
@@ -98,8 +103,8 @@ use modgrad_tasks::model::{eval_by_tick, Model};
 use modgrad_tasks::tasks::chess_game::{baseline_policy, ChessGame, ChessGameCase, ChessView, PolicyDecider, MOVE_SPACE};
 use modgrad_tasks::tasks::chess_qa::{ChessQa, OracleQaDecider};
 use modgrad_tasks::tasks::chess_recall::{
-    tabulate, ChanceDecider, ChessRecall, ExactDecider, NearDecider, OracleDecider, PositionIndex, RecallStore,
-    RecallView, StoreSpec, DEFAULT_HELDOUT, KINDS, NEAR_K,
+    tabulate, ChanceDecider, ChessRecall, ChunksDecider, EpisodicDecider, ExactDecider, Indexed, NearDecider,
+    NearSubDecider, OracleDecider, PositionIndex, RecallStore, RecallView, SketchDecider, StoreSpec, DEFAULT_HELDOUT, KINDS, NEAR_K,
 };
 use modgrad_tasks::{split_of, Example, Split};
 use rand::seq::SliceRandom;
@@ -110,7 +115,7 @@ use std::path::PathBuf;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near --seed S [--k K] [--out DIR]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR]"
+        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks --seed S [--k K] [--budget B] [--out DIR]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR]"
     );
     std::process::exit(2)
 }
@@ -393,6 +398,7 @@ fn recall(flags: &HashMap<String, String>) {
     let pgn = PathBuf::from(flags.get("pgn").cloned().unwrap_or_else(|| usage()));
     let (n, cues, seed) = (num("n", None) as usize, num("cues", None) as usize, num("seed", Some(0)));
     let k = num("k", Some(NEAR_K as u64)) as usize;
+    let budget = flags.get("budget").map(|v| v.parse::<usize>().unwrap_or_else(|_| usage()));
     let which = flags.get("decider").cloned().unwrap_or_else(|| usage());
     let t0 = std::time::Instant::now();
 
@@ -418,11 +424,33 @@ fn recall(flags: &HashMap<String, String>) {
     let t1 = std::time::Instant::now();
     let index = std::sync::Arc::new(PositionIndex::build(&store));
     let domain = ChessRecall::new(store.clone(), index.clone());
+    // (bytes, entries) of a budgeted index, measured on the built decider.
+    let mut measured: Option<(usize, usize)> = None;
+    let mut budgeted = |which: &str| -> Box<dyn Decider<RecallView>> {
+        let b = budget.unwrap_or_else(|| {
+            eprintln!("--decider {which} needs --budget B");
+            usage()
+        });
+        macro_rules! build {
+            ($d:expr) => {{
+                let d = $d;
+                measured = Some((d.index_bytes(), d.entries()));
+                Box::new(d)
+            }};
+        }
+        match which {
+            "near-sub" => build!(NearSubDecider::new(store.clone(), &index, k, b, seed)),
+            "sketch" => build!(SketchDecider::new(store.clone(), &index, k, b, seed)),
+            "episodic" => build!(EpisodicDecider::new(store.clone(), &index, k, b, seed)),
+            _ => build!(ChunksDecider::new(store.clone(), &index, k, b, seed)),
+        }
+    };
     let mut decider: Box<dyn Decider<RecallView>> = match which.as_str() {
         "chance" => Box::new(ChanceDecider::new(store.clone(), seed)),
         "oracle" => Box::new(OracleDecider::new(store.clone(), seed)),
         "exact" => Box::new(ExactDecider::new(store.clone(), &index, seed)),
         "near" => Box::new(NearDecider::new(store.clone(), index.clone(), k, seed)),
+        "near-sub" | "sketch" | "episodic" | "chunks" => budgeted(&which),
         _ => usage(),
     };
     let t_index = t1.elapsed().as_secs_f64();
@@ -449,8 +477,16 @@ fn recall(flags: &HashMap<String, String>) {
     }
     let t_decide = t2.elapsed().as_secs_f64();
 
+    let void = match (measured, budget) {
+        (Some((bytes, _)), Some(b)) => bytes > b * n,
+        _ => false,
+    };
     let result = serde_json::json!({
         "decider": decider.name(), "n": n, "cues": cues, "seed": seed,
+        "index": measured.map(|(bytes, entries)| serde_json::json!({
+            "budget": budget, "limit": budget.map(|b| b * n), "bytes": bytes,
+            "bytes_per_game": bytes as f64 / n as f64, "entries": entries, "void": void,
+        })),
         "store": {
             "games": store.games.len(), "heldout": store.heldout.len(), "players": store.players.len(),
             "event_kinds": store.event_kinds.len(), "anchors": index.anchors.len(), "build": build,
@@ -462,9 +498,16 @@ fn recall(flags: &HashMap<String, String>) {
 
     if let Some(dir) = flags.get("out").map(PathBuf::from) {
         std::fs::create_dir_all(&dir).expect("create the output dir");
-        let stem = format!("recall_{which}_n{n}_s{seed}");
+        let stem = match budget {
+            Some(b) if measured.is_some() => format!("recall_{which}_b{b}_n{n}_s{seed}"),
+            _ => format!("recall_{which}_n{n}_s{seed}"),
+        };
         std::fs::write(dir.join(format!("{stem}.jsonl")), lines).expect("write the per-cue lines");
         std::fs::write(dir.join(format!("{stem}.json")), format!("{result}\n")).expect("write the summary");
+    }
+    if void {
+        eprintln!("VOID: the index is over budget");
+        std::process::exit(3);
     }
 }
 
