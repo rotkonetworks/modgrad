@@ -1,0 +1,65 @@
+[
+ {
+  "id": "twohop-real",
+  "title": "Two-hop memory on real episodes",
+  "metric": "hop 2 @1, [new] 512 questions",
+  "unit": "%",
+  "higher_better": true,
+  "spec": "C25's 1920 LLM-written episodes, SmolLM2-360M block-22 rows, the reader picks the hop-2 line given the question; 7500 training steps, four seeds; the four-seed mean is the score.",
+  "records": [
+   {"entry": "C28c", "label": "one trained tick (iso K1 arm)", "value": 71.1, "seeds": 4},
+   {"entry": "C28g", "label": "CHAIN + visited mask, 4 ticks (arm B)", "value": 69.0, "seeds": 4},
+   {"entry": "C28g", "label": "CHAINN snap, no mask, 4 ticks (arm C)", "value": 68.7, "seeds": 4},
+   {"entry": "C28c", "label": "CHAIN hard-own, 4 ticks (iso)", "value": 67.3, "seeds": 4},
+   {"entry": "C31", "label": "2-layer transformer reader (TF)", "value": 66.8, "seeds": 4},
+   {"entry": "C28g", "label": "CHAINN snap + visited mask, 4 ticks (arm A)", "value": 65.1, "seeds": 4},
+   {"entry": "C31", "label": "transformer + hop-1 aux head (TFAUX)", "value": 62.8, "seeds": 4},
+   {"entry": "C28c", "label": "CHAIN hard-own, 4 ticks (raw rows)", "value": 59.0, "seeds": 4},
+   {"entry": "C31", "label": "BM25 run twice", "value": 16.0, "seeds": 1},
+   {"entry": "C31", "label": "BM25", "value": 15.6, "seeds": 1}
+  ]
+ },
+ {
+  "id": "twohop-synth",
+  "title": "Two-hop memory, synthetic world",
+  "metric": "hop 2 @1 at 4 ticks",
+  "unit": "%",
+  "higher_better": true,
+  "spec": "C27's 12-line synthetic episodes; the hop-2 line is the only other holder of the bridge name.",
+  "records": [
+   {"entry": "C27f", "label": "CHAINN snap + visited mask (rule)", "value": 98.0, "seeds": 4},
+   {"entry": "C27f", "label": "CHAING + visited mask, hard-own", "value": 88.5, "seeds": 4},
+   {"entry": "C27e", "label": "CHAINN snap to the bridge token", "value": 33.4, "seeds": 4},
+   {"entry": "C27e", "label": "CHAIN, best soft read", "value": 9.2, "seeds": 4}
+  ]
+ },
+ {
+  "id": "answers",
+  "title": "Notes to answers (end to end)",
+  "metric": "multiple-choice accuracy, SmolLM3-3B answering, 512 questions",
+  "unit": "%",
+  "higher_better": true,
+  "spec": "E1: the brain writes notes from the episode, chases two of them at question time, and the 3B answers from those. E1 is void by its own sanity bar (GOLD < 70); these numbers are descriptive.",
+  "void": true,
+  "records": [
+   {"entry": "E1", "label": "GOLD (the two right lines; ceiling)", "value": 67.8, "seeds": 1, "reference": true},
+   {"entry": "E1", "label": "BRAIN (two chased notes)", "value": 52.8, "seeds": 4},
+   {"entry": "E1", "label": "FULL (the whole episode in context)", "value": 52.0, "seeds": 1},
+   {"entry": "E1", "label": "BM25 top 2", "value": 47.3, "seeds": 1},
+   {"entry": "E1", "label": "NONE (no memory)", "value": 29.7, "seeds": 1, "reference": true}
+  ]
+ },
+ {
+  "id": "g1-cpu-gpt",
+  "title": "CPU GPT, 72M tokens",
+  "metric": "validation loss (FineWeb val, 10.5M tokens)",
+  "unit": "nats",
+  "higher_better": false,
+  "spec": "G1: 11 layers × d 512, seq 1024, 1100 steps of 65536 tokens, AdamW, on bkk07's CPU.",
+  "records": [
+   {"entry": "G1b", "label": "n-gram hints (4B-token table)", "value": 4.154, "seeds": 1},
+   {"entry": "G1b", "label": "hint-trained, evaluated without hints", "value": 4.332, "seeds": 1},
+   {"entry": "G1a", "label": "plain AdamW baseline", "value": 4.369, "seeds": 1}
+  ]
+ }
+]
