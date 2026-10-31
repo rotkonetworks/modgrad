@@ -2,6 +2,7 @@
 pub mod addition;
 pub mod chess;
 pub mod maze;
+pub mod maze_pool;
 pub mod sudoku;
 pub mod chess_game;
 pub mod chess_qa;
