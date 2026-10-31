@@ -30,6 +30,7 @@
 use super::chess_game::legal_options;
 use crate::episode::{
     Answer, Answers, Decider, Domain, Ending, EpisodeError, Opt, Outcome, Question, Questions, Space,
+    TokenDomain, TokenSpec, TokenView,
 };
 use crate::{hash_seq, split_of, Split};
 use modgrad_chess::curriculum::{
@@ -124,6 +125,12 @@ pub struct QaView {
     pub fen: String,
     pub task: String,
     pub query: Value,
+}
+
+impl TokenView for QaView {
+    fn tokens(&self) -> &[u32] {
+        &self.tokens
+    }
 }
 
 /// Items from the curriculum, drawn by seed. The bank is generated once, from
@@ -420,6 +427,17 @@ impl Domain for ChessQa {
             _ => 0.0,
         };
         Outcome { score, facts: json!({ "task": case.task, "predicted": s.predicted, "answer": case.answer }) }
+    }
+}
+
+impl TokenDomain for ChessQa {
+    fn token_spec(&self, space: &str) -> Option<TokenSpec> {
+        let space = self.spaces().into_iter().find(|s| s.name == space)?;
+        Some(TokenSpec {
+            space,
+            vocab: modgrad_chess::encode::TOKEN_VOCAB as usize,
+            seq_len: modgrad_chess::encode::NUM_TOKENS,
+        })
     }
 }
 

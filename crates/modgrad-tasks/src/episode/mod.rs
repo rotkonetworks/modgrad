@@ -21,11 +21,13 @@
 //! * This module names no task, encoder or model.
 //! * Every [`crate::Task`] is a one-step domain via [`OneShot`].
 
+mod examples;
 mod oneshot;
 mod replay;
 mod run;
 mod trace;
 
+pub use examples::{step_examples, TokenDomain, TokenSpec, TokenView};
 pub use oneshot::{CaseSplit, OneShot, OneShotCase, OneShotState};
 pub use replay::replay;
 pub use run::{definition_hash, run, Limits, RunResult};

@@ -23,7 +23,8 @@
 //!   are `"draw"`), then `ply >= max_plies` (`"max_plies"`).
 
 use crate::episode::{
-    Answer, Answers, Decider, Domain, Ending, EpisodeError, Opt, Outcome, Question, Questions, Space,
+    Answer, Answers, Decider, Domain, Ending, EpisodeError, Opt, Outcome, Question, Questions, Space, TokenDomain,
+    TokenSpec, TokenView,
 };
 use crate::{hash_seq, split_of, Split};
 use modgrad_chess::encode::{encode, parse_fen, to_fen};
@@ -75,6 +76,12 @@ pub struct ChessGameState {
 pub struct ChessView {
     pub tokens: Vec<u32>,
     pub fen: String,
+}
+
+impl TokenView for ChessView {
+    fn tokens(&self) -> &[u32] {
+        &self.tokens
+    }
 }
 
 /// The game domain. `max_plies` is the cut that [`Domain::sample`] gives its cases.
@@ -297,6 +304,16 @@ impl Domain for ChessGame {
         };
         let reason = if result == "unfinished" { "unfinished" } else { reason };
         Outcome { score, facts: json!({ "result": result, "reason": reason, "plies": s.ply, "fen": s.fen }) }
+    }
+}
+
+impl TokenDomain for ChessGame {
+    fn token_spec(&self, space: &str) -> Option<TokenSpec> {
+        (space == MOVE_SPACE.name).then_some(TokenSpec {
+            space: MOVE_SPACE,
+            vocab: modgrad_chess::encode::TOKEN_VOCAB as usize,
+            seq_len: modgrad_chess::encode::NUM_TOKENS,
+        })
     }
 }
 

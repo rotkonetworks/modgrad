@@ -3,18 +3,35 @@
 //!   episodes chess-game --games N --out DIR [--opponent random|greedy]
 //!                       [--decider random|greedy] [--seed S] [--split train|eval]
 //!   episodes chess-qa   --n N --out DIR [--seed S] [--split train|eval]
+//!   episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l
+//!               [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR]
+//!               [--max-plies P] [--out DIR]
+//!
+//! `bc` clones the teacher's moves (teacher vs a random opponent, train split)
+//! into a CTM, reading out at tick `train-k` (default K); then reports, on
+//! eval-split games, move-match accuracy per tick 1..=K and the mean outcome
+//! of the CTM playing at each of `play-ticks` (default K) against the random
+//! and greedy opponents, next to the teacher's and a random player's, as one
+//! JSON line.
 
-use modgrad_tasks::episode::{run, Decider, Domain, Limits, Trace};
-use modgrad_tasks::tasks::chess_game::{baseline_policy, ChessGame, PolicyDecider};
+use modgrad_tasks::ctm_core::{CtmModel, CtmSize};
+use modgrad_tasks::episode::{
+    run, step_examples, Decider, Domain, Entry, Limits, Question, TokenDomain, Trace,
+};
+use modgrad_tasks::episode_model::ModelDecider;
+use modgrad_tasks::model::{eval_by_tick, Model};
+use modgrad_tasks::tasks::chess_game::{baseline_policy, ChessGame, ChessGameCase, ChessView, PolicyDecider, MOVE_SPACE};
 use modgrad_tasks::tasks::chess_qa::{ChessQa, OracleQaDecider};
-use modgrad_tasks::Split;
+use modgrad_tasks::{split_of, Example, Split};
+use rand::seq::SliceRandom;
+use modgrad_tasks::experiment::EVAL_SEED;
 use rand::SeedableRng;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]"
+        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR]"
     );
     std::process::exit(2)
 }
@@ -34,6 +51,9 @@ fn main() {
         }
     };
     let text = |k: &str, default: &str| flags.get(k).cloned().unwrap_or_else(|| default.to_string());
+    if cmd == "bc" {
+        return bc(&flags);
+    }
     let out = PathBuf::from(flags.get("out").cloned().unwrap_or_else(|| usage()));
     let seed = num("seed", Some(0));
     let split = match text("split", "train").as_str() {
@@ -88,6 +108,194 @@ fn main() {
             }
         }
         _ => usage(),
+    }
+}
+
+/// `n` cases of `split` against `opponent`, drawn from `seed`.
+fn cases(domain: &ChessGame, seed: u64, split: Split, n: u64, opponent: &str) -> Vec<ChessGameCase> {
+    let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+    let mut v = Vec::new();
+    while (v.len() as u64) < n {
+        let mut c = domain.sample(&mut rng, split);
+        c.opponent = opponent.into();
+        // The opponent is part of the key, so the split is checked again.
+        if split_of(domain.key(&c)) == split {
+            v.push(c);
+        }
+    }
+    v
+}
+
+struct Played {
+    mean: f64,
+    results: HashMap<String, usize>,
+    traces: Vec<Trace>,
+    /// Outcome score of each game, in case order.
+    scores: Vec<f64>,
+}
+
+fn play_all(domain: &ChessGame, cs: &[ChessGameCase], d: &mut dyn Decider<ChessView>) -> Played {
+    let (mut sum, mut results, mut traces, mut scores) = (0.0f64, HashMap::<String, usize>::new(), Vec::new(), Vec::new());
+    for c in cs {
+        let mut trace = Trace::new();
+        let r = run(domain, c, d, Limits { steps: Some(c.max_plies as usize) }, &mut trace);
+        assert_eq!(r.error, None, "a legal-move decider cannot fail a game");
+        sum += r.outcome.score as f64;
+        scores.push(r.outcome.score as f64);
+        *results.entry(r.outcome.facts["result"].as_str().unwrap_or("?").to_string()).or_default() += 1;
+        traces.push(trace);
+    }
+    Played { mean: sum / cs.len().max(1) as f64, results, traces, scores }
+}
+
+fn play_json(p: &Played) -> serde_json::Value {
+    serde_json::json!({ "outcome_mean": p.mean, "results": p.results })
+}
+
+/// Teacher games on `cs`: the traces and their move examples.
+fn teacher_games(domain: &ChessGame, teacher: &str, seed: u64, cs: &[ChessGameCase]) -> (Played, Vec<Example>, Vec<usize>) {
+    let mut ex = Vec::new();
+    let mut n_legal = Vec::new();
+    let mut all = Played { mean: 0.0, results: HashMap::new(), traces: Vec::new(), scores: Vec::new() };
+    for (i, c) in cs.iter().enumerate() {
+        let policy = baseline_policy(teacher, seed ^ i as u64).unwrap_or_else(|| usage());
+        let p = play_all(domain, std::slice::from_ref(c), &mut PolicyDecider::new(policy));
+        let t = p.traces.into_iter().next().unwrap();
+        ex.extend(step_examples(domain, &t, MOVE_SPACE.name).expect("teacher trace replays"));
+        for e in &t.entries {
+            if let Entry::Questions { questions, .. } = e {
+                for (_, q) in questions {
+                    if let Question::Choice { space, options, .. } = q {
+                        if space.name == MOVE_SPACE.name {
+                            n_legal.push(options.len());
+                        }
+                    }
+                }
+            }
+        }
+        all.mean += p.mean;
+        all.scores.extend(p.scores);
+        for (k, v) in p.results {
+            *all.results.entry(k).or_default() += v;
+        }
+        all.traces.push(t);
+    }
+    all.mean /= cs.len().max(1) as f64;
+    (all, ex, n_legal)
+}
+
+fn bc(flags: &HashMap<String, String>) {
+    let num = |k: &str, default: Option<u64>| -> u64 {
+        match flags.get(k) {
+            Some(v) => v.parse().unwrap_or_else(|_| usage()),
+            None => default.unwrap_or_else(|| usage()),
+        }
+    };
+    let text = |k: &str, default: &str| flags.get(k).cloned().unwrap_or_else(|| default.to_string());
+    let (games, eval_games, k, steps) = (num("games", None), num("eval-games", None), num("k", None) as usize, num("steps", None) as usize);
+    let (seed, batch) = (num("seed", Some(0)), num("batch", Some(64)) as usize);
+    let train_k = num("train-k", Some(k as u64)) as usize;
+    let lr: f32 = text("lr", "1e-3").parse().unwrap_or_else(|_| usage());
+    let teacher = text("teacher", "greedy");
+    let size = text("size", "s");
+    let play_ticks: Vec<usize> = match flags.get("play-ticks") {
+        Some(v) => v.split(',').map(|t| t.parse().unwrap_or_else(|_| usage())).collect(),
+        None => vec![k],
+    };
+    if k == 0 || train_k == 0 || play_ticks.iter().any(|&t| t == 0 || t > k) || !["s", "m", "l"].contains(&size.as_str()) {
+        usage();
+    }
+    let out = flags.get("out").map(PathBuf::from);
+    let domain = ChessGame::new(num("max-plies", Some(200)) as u32);
+    let spec = domain.token_spec(MOVE_SPACE.name).expect("chess_game declares the move space");
+
+    // Data: the teacher on our side, a random opponent. Train and eval splits are
+    // disjoint by case key.
+    let t0 = std::time::Instant::now();
+    let train_cases = cases(&domain, seed ^ 0x7EAC, Split::Train, games, "random");
+    let (train_play, train_ex, _) = teacher_games(&domain, &teacher, seed, &train_cases);
+    let eval_cases = cases(&domain, EVAL_SEED, Split::Eval, eval_games, "random");
+    let (teacher_vs_random, eval_ex, n_legal) = teacher_games(&domain, &teacher, seed ^ 0xE7A1, &eval_cases);
+    assert!(!train_ex.is_empty() && !eval_ex.is_empty(), "no examples");
+    let chance = n_legal.iter().map(|&n| 1.0 / n as f64).sum::<f64>() / n_legal.len() as f64;
+    eprintln!("bc: {} train / {} eval positions in {:.1}s", train_ex.len(), eval_ex.len(), t0.elapsed().as_secs_f64());
+
+    // Model: one slot for the move space.
+    let mut model = CtmModel::new(CtmSize::preset(&size), seed);
+    let slot = model.add_task(&spec.task_spec(MOVE_SPACE.name), seed ^ 1);
+    let mut rng = rand::rngs::StdRng::seed_from_u64(seed ^ 0xB0C);
+    let (mut order, mut pos) = (Vec::<usize>::new(), 0usize);
+    let (mut ema, mut first) = (f32::NAN, f32::NAN);
+    let t1 = std::time::Instant::now();
+    for step in 1..=steps {
+        let mut mb = Vec::with_capacity(batch);
+        while mb.len() < batch {
+            if pos == order.len() {
+                order = (0..train_ex.len()).collect();
+                order.shuffle(&mut rng);
+                pos = 0;
+            }
+            mb.push(train_ex[order[pos]].clone());
+            pos += 1;
+        }
+        let lr_now = lr * (step as f32 / 100.0).min(1.0);
+        let loss = model.train_step(slot, &mb, train_k, lr_now);
+        if step == 1 {
+            first = loss;
+        }
+        ema = if ema.is_nan() { loss } else { 0.98 * ema + 0.02 * loss };
+        if step % 100 == 0 {
+            eprintln!("bc: step {step}/{steps} loss_ema {ema:.3} ({:.0}s)", t1.elapsed().as_secs_f64());
+        }
+    }
+    let train_secs = t1.elapsed().as_secs_f64();
+
+    // (a) move-match on held-out teacher positions, per tick.
+    let match_by_tick = eval_by_tick(&mut model, slot, &eval_ex, k, 256);
+
+    // (b) playing strength.
+    let slots = HashMap::from([(MOVE_SPACE.name.to_string(), slot)]);
+    let mut strength = serde_json::Map::new();
+    let mut model_traces: Vec<(String, Trace)> = Vec::new();
+    for opp in ["random", "greedy"] {
+        let cs = cases(&domain, EVAL_SEED, Split::Eval, eval_games, opp);
+        let teach = if opp == "random" { teacher_vs_random.mean } else {
+            let p = cs.iter().enumerate().map(|(i, c)| {
+                let policy = baseline_policy(&teacher, seed ^ 0xE7A1 ^ i as u64).unwrap_or_else(|| usage());
+                play_all(&domain, std::slice::from_ref(c), &mut PolicyDecider::new(policy)).mean
+            }).sum::<f64>();
+            p / cs.len().max(1) as f64
+        };
+        let rnd = play_all(&domain, &cs, &mut PolicyDecider::new(baseline_policy("random", seed ^ 0x5EED).unwrap()));
+        let mut entry = serde_json::json!({ "teacher": teach, "random_player": play_json(&rnd) });
+        for &t in &play_ticks {
+            let mut d = ModelDecider::new(&mut model, slots.clone(), t);
+            let p = play_all(&domain, &cs, &mut d);
+            entry[format!("model_k{t}")] = play_json(&p);
+            // Per-game scores, in case order, for paired comparisons across read-outs.
+            entry[format!("model_k{t}")]["per_game"] = p.scores.iter().map(|x| serde_json::json!(x)).collect();
+            model_traces.extend(p.traces.into_iter().enumerate().map(|(i, tr)| (format!("model_{opp}_k{t}_{i:05}"), tr)));
+        }
+        strength.insert(format!("vs_{opp}"), entry);
+    }
+
+    let result = serde_json::json!({
+        "teacher": teacher, "size": size, "seed": seed, "k": k, "train_k": train_k, "steps": steps, "batch": batch,
+        "games": games, "eval_games": eval_games, "train_positions": train_ex.len(), "eval_positions": eval_ex.len(),
+        "teacher_train_outcome_mean": train_play.mean, "loss_first": first, "loss_ema": ema, "train_secs": train_secs,
+        "match_chance": chance, "match_by_tick": match_by_tick, "strength": strength,
+    });
+    println!("{result}");
+
+    if let Some(dir) = out {
+        std::fs::create_dir_all(&dir).expect("create the output dir");
+        for (i, t) in teacher_vs_random.traces.iter().enumerate() {
+            write(&dir, "teacher_random", i as u64, t);
+        }
+        for (name, t) in &model_traces {
+            let path = dir.join(format!("{name}.jsonl"));
+            std::fs::write(&path, t.to_jsonl()).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+        }
     }
 }
 
