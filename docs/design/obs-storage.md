@@ -118,7 +118,16 @@ which removes the bandwidth from the small host.
 
 1–4 run on the current single host with no bucket at all; 5 is what lets data outgrow it.
 
-## 4. Decisions for the user
+## 4. Decisions
+
+Decided 2026-10-31 by the user: **SQLite** (WAL, behind the `Meta` trait); **self-hosted bucket**
+(Garage or MinIO on our own machines; Garage is the lean default: Rust, S3 API, replicates across
+sites); **merge the obs work (obs-wandb-dropin, obs-replay, obs-research) into `product` first**, then
+build storage once there; **anonymous projects stay**, small and expiring. Still open: the free-tier
+numbers, the bucket hosts, and the go for the live-volume backup.
+
+The questions as asked:
+
 
 * Database: SQLite (one host) or Postgres (room for several).
 * Bucket: Cloudflare R2 (DNS is already on Cloudflare; no egress fees), AWS S3, or self-hosted
