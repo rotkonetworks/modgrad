@@ -3,9 +3,17 @@
 //!   episodes chess-game --games N --out DIR [--opponent random|greedy]
 //!                       [--decider random|greedy] [--seed S] [--split train|eval]
 //!   episodes chess-qa   --n N --out DIR [--seed S] [--split train|eval]
+//!   episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near
+//!                   --seed S [--k K] [--out DIR]
 //!   episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l
 //!               [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR]
 //!               [--max-plies P] [--out DIR]
+//!
+//! `recall` is the Carlsen test (docs/design/carlsen-test.md): a store of N
+//! Lichess games (built from the plain PGN, cached next to it as
+//! `recall_store_<n>_<seed>.jsonl`), C cues of each kind, one decider; prints
+//! one JSON line with accuracy per (cue kind, question) and `seen` AUROC and
+//! Brier per kind. `--out DIR` also writes one line per cue.
 //!
 //! `bc` clones the teacher's moves (teacher vs a random opponent, train split)
 //! into a CTM, reading out at tick `train-k` (default K); then reports, on
@@ -89,6 +97,10 @@ use modgrad_tasks::episode_model::ModelDecider;
 use modgrad_tasks::model::{eval_by_tick, Model};
 use modgrad_tasks::tasks::chess_game::{baseline_policy, ChessGame, ChessGameCase, ChessView, PolicyDecider, MOVE_SPACE};
 use modgrad_tasks::tasks::chess_qa::{ChessQa, OracleQaDecider};
+use modgrad_tasks::tasks::chess_recall::{
+    tabulate, ChanceDecider, ChessRecall, ExactDecider, NearDecider, OracleDecider, PositionIndex, RecallStore,
+    RecallView, StoreSpec, DEFAULT_HELDOUT, KINDS, NEAR_K,
+};
 use modgrad_tasks::{split_of, Example, Split};
 use rand::seq::SliceRandom;
 use modgrad_tasks::experiment::EVAL_SEED;
@@ -98,7 +110,7 @@ use std::path::PathBuf;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR]"
+        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near --seed S [--k K] [--out DIR]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR]"
     );
     std::process::exit(2)
 }
@@ -120,6 +132,9 @@ fn main() {
     let text = |k: &str, default: &str| flags.get(k).cloned().unwrap_or_else(|| default.to_string());
     if cmd == "bc" {
         return bc(&flags);
+    }
+    if cmd == "recall" {
+        return recall(&flags);
     }
     let out = PathBuf::from(flags.get("out").cloned().unwrap_or_else(|| usage()));
     let seed = num("seed", Some(0));
@@ -363,6 +378,93 @@ fn bc(flags: &HashMap<String, String>) {
             let path = dir.join(format!("{name}.jsonl"));
             std::fs::write(&path, t.to_jsonl()).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
         }
+    }
+}
+
+/// The Carlsen test (see the module docs). The store key never leaves the
+/// store file; the printed line holds counts only.
+fn recall(flags: &HashMap<String, String>) {
+    let num = |k: &str, default: Option<u64>| -> u64 {
+        match flags.get(k) {
+            Some(v) => v.parse().unwrap_or_else(|_| usage()),
+            None => default.unwrap_or_else(|| usage()),
+        }
+    };
+    let pgn = PathBuf::from(flags.get("pgn").cloned().unwrap_or_else(|| usage()));
+    let (n, cues, seed) = (num("n", None) as usize, num("cues", None) as usize, num("seed", Some(0)));
+    let k = num("k", Some(NEAR_K as u64)) as usize;
+    let which = flags.get("decider").cloned().unwrap_or_else(|| usage());
+    let t0 = std::time::Instant::now();
+
+    let cache = pgn.with_file_name(format!("recall_store_{n}_{seed}.jsonl"));
+    let mut build = serde_json::Value::Null;
+    let store = if cache.exists() {
+        RecallStore::load(&cache).unwrap_or_else(|e| panic!("{e}"))
+    } else {
+        let f = std::fs::File::open(&pgn).unwrap_or_else(|e| panic!("open {}: {e}", pgn.display()));
+        if pgn.extension().is_some_and(|e| e == "zst") {
+            panic!("{} is compressed; decompress it first (zstd -d)", pgn.display());
+        }
+        let spec = StoreSpec { n, heldout: DEFAULT_HELDOUT, seed, max_scan: None };
+        let (store, stats) = RecallStore::from_pgn(std::io::BufReader::new(f), &spec).unwrap_or_else(|e| panic!("{e}"));
+        store.save(&cache).unwrap_or_else(|e| panic!("{e}"));
+        build = serde_json::json!(stats);
+        store
+    };
+    assert_eq!(store.games.len(), n, "the cached store at {} holds {} games, not {n}", cache.display(), store.games.len());
+    let store = std::sync::Arc::new(store);
+    let t_store = t0.elapsed().as_secs_f64();
+
+    let t1 = std::time::Instant::now();
+    let index = std::sync::Arc::new(PositionIndex::build(&store));
+    let domain = ChessRecall::new(store.clone(), index.clone());
+    let mut decider: Box<dyn Decider<RecallView>> = match which.as_str() {
+        "chance" => Box::new(ChanceDecider::new(store.clone(), seed)),
+        "oracle" => Box::new(OracleDecider::new(store.clone(), seed)),
+        "exact" => Box::new(ExactDecider::new(store.clone(), &index, seed)),
+        "near" => Box::new(NearDecider::new(store.clone(), index.clone(), k, seed)),
+        _ => usage(),
+    };
+    let t_index = t1.elapsed().as_secs_f64();
+
+    // Cues depend on (store, seed, kind) only, so every decider sees the same ones.
+    let mut cases = Vec::new();
+    for (ki, kind) in KINDS.iter().enumerate() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(modgrad_tasks::mix64(seed ^ ((ki as u64 + 1) << 40)));
+        for _ in 0..cues {
+            cases.push(domain.cue(&mut rng, kind).unwrap_or_else(|| panic!("the store cannot cue {kind}")));
+        }
+    }
+    let t2 = std::time::Instant::now();
+    let mut facts = Vec::new();
+    let mut lines = String::new();
+    for c in &cases {
+        let mut trace = Trace::new();
+        let r = run(&domain, c, decider.as_mut(), Limits { steps: Some(2) }, &mut trace);
+        assert_eq!(r.error, None, "a baseline decider cannot fail a cue");
+        let mut f = r.outcome.facts;
+        f["score"] = serde_json::json!(r.outcome.score);
+        lines.push_str(&format!("{f}\n"));
+        facts.push(f);
+    }
+    let t_decide = t2.elapsed().as_secs_f64();
+
+    let result = serde_json::json!({
+        "decider": decider.name(), "n": n, "cues": cues, "seed": seed,
+        "store": {
+            "games": store.games.len(), "heldout": store.heldout.len(), "players": store.players.len(),
+            "event_kinds": store.event_kinds.len(), "anchors": index.anchors.len(), "build": build,
+        },
+        "report": tabulate(&facts),
+        "secs": { "store": t_store, "index": t_index, "decide": t_decide, "cues_per_sec": facts.len() as f64 / t_decide.max(1e-9) },
+    });
+    println!("{result}");
+
+    if let Some(dir) = flags.get("out").map(PathBuf::from) {
+        std::fs::create_dir_all(&dir).expect("create the output dir");
+        let stem = format!("recall_{which}_n{n}_s{seed}");
+        std::fs::write(dir.join(format!("{stem}.jsonl")), lines).expect("write the per-cue lines");
+        std::fs::write(dir.join(format!("{stem}.json")), format!("{result}\n")).expect("write the summary");
     }
 }
 
