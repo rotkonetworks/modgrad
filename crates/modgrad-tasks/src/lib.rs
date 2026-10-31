@@ -23,6 +23,7 @@ pub mod transformer;
 pub mod stats;
 pub mod experiment;
 pub mod episode;
+pub mod episode_model;
 
 use rand::RngCore;
 

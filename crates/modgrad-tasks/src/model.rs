@@ -21,6 +21,11 @@ pub trait Model: Send {
     /// `out[t][i]` = answer for example i after t+1 ticks. Fixed-depth models
     /// return a single row (the same answer for every k).
     fn predict_all_ticks(&mut self, slot: usize, batch: &[Example], k_max: usize) -> Vec<Vec<u32>>;
+    /// Raw logits (before any softmax) of each example after `k` ticks
+    /// (1-based, as in `predict_all_ticks`): `out[i]` has one entry per class
+    /// of the task. Fixed-depth models ignore `k`. Its argmax is
+    /// `predict_all_ticks(..)[k - 1][i]`.
+    fn logits_at(&mut self, slot: usize, batch: &[Example], k: usize) -> Vec<Vec<f32>>;
     /// Trainable parameters in the shared core.
     fn core_params(&self) -> usize;
     /// Trainable parameters in one task's encoder + head.

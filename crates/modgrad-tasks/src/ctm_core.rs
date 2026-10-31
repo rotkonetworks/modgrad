@@ -171,6 +171,20 @@ impl CtmModel {
         (a.repeat(batch), t.repeat(batch))
     }
 
+    /// Forward `k_max` ticks and read the head at ticks `first..=k_max`
+    /// (1-based): one flat `[batch × classes]` logits row per tick.
+    fn tick_logits(&mut self, slot: usize, batch: &[Example], k_max: usize, first: usize) -> Vec<Vec<f32>> {
+        assert!(first >= 1 && first <= k_max, "ticks are 1-based: {first}..={k_max}");
+        let bsz = batch.len();
+        let df = self.size.d_feat;
+        self.w.config.iterations = k_max;
+        let obs = self.tasks[slot].enc.forward(batch);
+        let (mut act, mut tr) = self.tiled_state(bsz);
+        let (preds, _) = ctm_forward_typed_batched(&self.w, &mut act, &mut tr, &obs, bsz).unwrap();
+        let head = &self.tasks[slot].head;
+        preds[first - 1..].iter().map(|feat| nn::linear_fwd(feat, &head.w.w, &head.b.w, bsz, df, head.dout)).collect()
+    }
+
     /// Forward + loss + backward; leaves gradients in the returned buffers
     /// and the task adapters. Returns (loss, core grads).
     pub fn loss_and_grads(&mut self, slot: usize, batch: &[Example], k: usize)
@@ -257,17 +271,16 @@ impl Model for CtmModel {
     }
 
     fn predict_all_ticks(&mut self, slot: usize, batch: &[Example], k_max: usize) -> Vec<Vec<u32>> {
-        let bsz = batch.len();
-        let df = self.size.d_feat;
-        self.w.config.iterations = k_max;
-        let obs = self.tasks[slot].enc.forward(batch);
-        let (mut act, mut tr) = self.tiled_state(bsz);
-        let (preds, _) = ctm_forward_typed_batched(&self.w, &mut act, &mut tr, &obs, bsz).unwrap();
-        let head = &self.tasks[slot].head;
-        preds.iter().map(|feat| {
-            let logits = nn::linear_fwd(feat, &head.w.w, &head.b.w, bsz, df, head.dout);
-            logits.chunks(head.dout).map(nn::argmax).collect()
-        }).collect()
+        let head_dout = self.tasks[slot].head.dout;
+        self.tick_logits(slot, batch, k_max, 1).iter()
+            .map(|logits| logits.chunks(head_dout).map(nn::argmax).collect())
+            .collect()
+    }
+
+    fn logits_at(&mut self, slot: usize, batch: &[Example], k: usize) -> Vec<Vec<f32>> {
+        let dout = self.tasks[slot].head.dout;
+        let mut rows = self.tick_logits(slot, batch, k, k);
+        rows.pop().expect("k >= 1").chunks(dout).map(<[f32]>::to_vec).collect()
     }
 
     fn core_params(&self) -> usize { self.w.n_params() }

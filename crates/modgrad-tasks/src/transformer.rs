@@ -81,6 +81,13 @@ impl TransformerModel {
         v
     }
 
+    /// Flat `[batch × classes]` logits of the head on the pooled features.
+    fn logits_flat(&self, slot: usize, batch: &[Example]) -> Vec<f32> {
+        let (feat, ..) = self.forward(slot, batch, false);
+        let head = &self.tasks[slot].head;
+        nn::linear_fwd(&feat, &head.w.w, &head.b.w, batch.len(), self.size.d_feat, head.dout)
+    }
+
     /// Forward to pooled features; returns (feat [B × d_feat], caches).
     fn forward(&self, slot: usize, batch: &[Example], keep: bool)
         -> (Vec<f32>, Vec<BlockCache>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
@@ -297,10 +304,14 @@ impl Model for TransformerModel {
     }
 
     fn predict_all_ticks(&mut self, slot: usize, batch: &[Example], _k_max: usize) -> Vec<Vec<u32>> {
-        let (feat, ..) = self.forward(slot, batch, false);
-        let head = &self.tasks[slot].head;
-        let logits = nn::linear_fwd(&feat, &head.w.w, &head.b.w, batch.len(), self.size.d_feat, head.dout);
-        vec![logits.chunks(head.dout).map(nn::argmax).collect()]
+        let dout = self.tasks[slot].head.dout;
+        let logits = self.logits_flat(slot, batch);
+        vec![logits.chunks(dout).map(nn::argmax).collect()]
+    }
+
+    fn logits_at(&mut self, slot: usize, batch: &[Example], _k: usize) -> Vec<Vec<f32>> {
+        let dout = self.tasks[slot].head.dout;
+        self.logits_flat(slot, batch).chunks(dout).map(<[f32]>::to_vec).collect()
     }
 
     fn core_params(&self) -> usize {
