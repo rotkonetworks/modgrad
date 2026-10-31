@@ -223,7 +223,7 @@ Measured, the reference for M3b:
   a position 1 to 4 plies from an anchor differs from it on 2 to 8 squares and
   middlegame positions are nearly unique. It is not an easy bar for M3b.
 * `near` on the other questions for `near` cues: `day`, `hour`, `event`,
-  `result` 0.81 to 0.94 (they follow the identified game), `next` 0.07 to 0.09
+  `result` 0.81 to 0.96 (they follow the identified game), `next` 0.07 to 0.09
   (about chance, 0.06: the neighbour's move at its own ply is rarely the move
   at the cue's ply).
 * `near`'s `seen`: AUROC vs `novel` 0.992 / 0.980 / 0.963 and vs `shuffled`
