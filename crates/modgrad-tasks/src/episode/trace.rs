@@ -13,6 +13,12 @@
 //! answer also carries `probabilities` (array by level), so a trace
 //! round-trips exactly; `start.case` is the case as JSON *text*.
 //!
+//! Order is explicit, never taken from JSON object order (without serde_json's
+//! `preserve_order` objects are sorted by key): every question's `data.index`
+//! is its position in [`Questions`]; a Subset's bools carry the parent's
+//! `data.subset.index` and their own `data.subset.option`; Choice options are
+//! ordered by label number; answers follow the order of their questions.
+//!
 //! The reader needs the domain's [`Space`]s to turn space names back into
 //! `&'static str` spaces.
 
@@ -140,19 +146,20 @@ fn options_choice_json(options: &[Opt]) -> (Map<String, Value>, Map<String, Valu
 
 fn questions_to_json(qs: &Questions) -> Value {
     let mut m = Map::new();
-    for (id, q) in qs {
+    for (index, (id, q)) in qs.iter().enumerate() {
         match q {
             Question::Bool { prompt } => {
                 m.insert(id.clone(), json!({
                     "type": "bool", "instructions": prompt,
                     "criteria": { "true": "true", "false": "false" },
+                    "data": { "index": index },
                 }));
             }
             Question::Choice { prompt, space, options } => {
                 let (criteria, choices) = options_choice_json(options);
                 m.insert(id.clone(), json!({
                     "type": "choice", "instructions": prompt, "criteria": criteria,
-                    "data": { "choices": choices, "space": space_json(space) },
+                    "data": { "index": index, "choices": choices, "space": space_json(space) },
                 }));
             }
             Question::Subset { prompt, space, options } => {
@@ -162,7 +169,7 @@ fn questions_to_json(qs: &Questions) -> Value {
                         "instructions": format!("{prompt}: {}", o.text),
                         "criteria": { "true": o.text, "false": format!("not {}", o.text) },
                         "data": { "subset": {
-                            "id": id, "prompt": prompt, "space": space_json(space),
+                            "id": id, "index": index, "option": i, "prompt": prompt, "space": space_json(space),
                             "label": label(i), "key": o.key, "class": o.class, "text": o.text,
                         } },
                     }));
@@ -172,7 +179,7 @@ fn questions_to_json(qs: &Questions) -> Value {
                 m.insert(id.clone(), json!({
                     "type": "score", "instructions": prompt,
                     "criteria": (0..*levels).map(|l| l.to_string()).collect::<Vec<_>>(),
-                    "data": { "levels": levels },
+                    "data": { "index": index, "levels": levels },
                 }));
             }
         }
@@ -278,58 +285,81 @@ fn opt_from(m: &Map<String, Value>, text: &str) -> R<Opt> {
     Ok(Opt { key: str_of(m, "key")?.to_string(), text: text.to_string(), class: u64_of(m, "class")? as u32 })
 }
 
+/// The number `n` of a label `o<n>`, zero-based.
+fn label_index(l: &str) -> R<usize> {
+    l.strip_prefix('o')
+        .and_then(|n| n.parse::<usize>().ok())
+        .and_then(|n| n.checked_sub(1))
+        .ok_or_else(|| format!("label {l:?} is not o<n>"))
+}
+
 fn questions_from_json(v: &Value, spaces: &[Space]) -> R<Questions> {
-    let mut out: Questions = Vec::new();
+    // (question index, id, question, subset option indices)
+    let mut out: Vec<(usize, String, Question, Vec<usize>)> = Vec::new();
     let mut subset_at: HashMap<String, usize> = HashMap::new();
     for (id, q) in obj(v)? {
         let q = obj(q)?;
         let prompt = str_of(q, "instructions")?;
         let data = q.get("data").and_then(Value::as_object);
+        let index = |d: Option<&Map<String, Value>>| -> R<usize> {
+            Ok(u64_of(d.ok_or_else(|| format!("{id}: no data"))?, "index")? as usize)
+        };
         match str_of(q, "type")? {
             "bool" => {
                 if let Some(sub) = data.and_then(|d| d.get("subset")) {
                     let sub = obj(sub)?;
                     let parent = str_of(sub, "id")?.to_string();
                     let opt = opt_from(sub, str_of(sub, "text")?)?;
+                    let at = u64_of(sub, "option")? as usize;
                     if let Some(&ix) = subset_at.get(&parent) {
-                        if let Question::Subset { options, .. } = &mut out[ix].1 {
+                        if let Question::Subset { options, .. } = &mut out[ix].2 {
                             options.push(opt);
                         }
+                        out[ix].3.push(at);
                     } else {
                         subset_at.insert(parent.clone(), out.len());
-                        out.push((parent, Question::Subset {
+                        out.push((u64_of(sub, "index")? as usize, parent, Question::Subset {
                             prompt: str_of(sub, "prompt")?.to_string(),
                             space: space_from(field(sub, "space")?, spaces)?,
                             options: vec![opt],
-                        }));
+                        }, vec![at]));
                     }
                 } else {
-                    out.push((id.clone(), Question::Bool { prompt: prompt.to_string() }));
+                    out.push((index(data)?, id.clone(), Question::Bool { prompt: prompt.to_string() }, vec![]));
                 }
             }
             "choice" => {
                 let d = data.ok_or_else(|| format!("{id}: choice without data"))?;
                 let choices = obj(field(d, "choices")?)?;
-                let mut options = Vec::new();
+                let mut labelled = Vec::new();
                 for (lab, text) in obj(field(q, "criteria")?)? {
                     let text = text.as_str().ok_or_else(|| format!("{id}: criterion {lab} is not text"))?;
                     let c = choices.get(lab).ok_or_else(|| format!("{id}: no data for {lab}"))?;
-                    options.push(opt_from(obj(c)?, text)?);
+                    labelled.push((label_index(lab)?, opt_from(obj(c)?, text)?));
                 }
-                out.push((id.clone(), Question::Choice {
+                labelled.sort_by_key(|(i, _)| *i);
+                out.push((index(data)?, id.clone(), Question::Choice {
                     prompt: prompt.to_string(),
                     space: space_from(field(d, "space")?, spaces)?,
-                    options,
-                }));
+                    options: labelled.into_iter().map(|(_, o)| o).collect(),
+                }, vec![]));
             }
             "score" => {
                 let levels = field(q, "criteria")?.as_array().ok_or_else(|| format!("{id}: criteria not a list"))?.len();
-                out.push((id.clone(), Question::Score { prompt: prompt.to_string(), levels: levels as u32 }));
+                out.push((index(data)?, id.clone(), Question::Score { prompt: prompt.to_string(), levels: levels as u32 }, vec![]));
             }
             t => return Err(format!("{id}: unknown question type {t:?}")),
         }
     }
-    Ok(out)
+    for (_, _, q, at) in &mut out {
+        if let Question::Subset { options, .. } = q {
+            let mut paired: Vec<(usize, Opt)> = at.iter().copied().zip(std::mem::take(options)).collect();
+            paired.sort_by_key(|(i, _)| *i);
+            *options = paired.into_iter().map(|(_, o)| o).collect();
+        }
+    }
+    out.sort_by_key(|(i, ..)| *i);
+    Ok(out.into_iter().map(|(_, id, q, _)| (id, q)).collect())
 }
 
 fn answers_from_json(v: &Value, qs: &Questions) -> R<Answers> {
@@ -342,8 +372,9 @@ fn answers_from_json(v: &Value, qs: &Questions) -> R<Answers> {
             Question::Choice { options, .. } => {
                 let a = get(id)?;
                 let pick_label = str_of(a, "choice")?;
-                let pick = (0..options.len())
-                    .find(|&i| label(i) == pick_label)
+                let pick = label_index(pick_label)
+                    .ok()
+                    .filter(|&i| i < options.len())
                     .ok_or_else(|| format!("{id}: label {pick_label:?} is none of the options"))?;
                 let by_label = obj(field(a, "probabilities")?)?;
                 let probs = (0..options.len())
