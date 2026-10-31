@@ -343,8 +343,14 @@ fn trace_has_switch_field_names_and_shapes() {
     let q = of("questions");
     assert_eq!(keys(q), ["questions", "step", "type"]);
     let qs = &q["questions"];
-    let ids: Vec<&String> = qs.as_object().unwrap().keys().collect();
-    assert_eq!(ids, ["dir", "boost", "marks/o1", "marks/o2", "marks/o3", "marks/o4", "bonus"]);
+    let mut ids: Vec<&String> = qs.as_object().unwrap().keys().collect();
+    ids.sort();
+    assert_eq!(ids, ["bonus", "boost", "dir", "marks/o1", "marks/o2", "marks/o3", "marks/o4"]);
+    assert_eq!(qs["dir"]["data"]["index"], 0);
+    assert_eq!(qs["boost"]["data"]["index"], 1);
+    assert_eq!(qs["marks/o3"]["data"]["subset"]["index"], 2);
+    assert_eq!(qs["marks/o3"]["data"]["subset"]["option"], 2);
+    assert_eq!(qs["bonus"]["data"]["index"], 3);
     // choice: labels, option text, data.choices
     assert_eq!(qs["dir"]["type"], "choice");
     assert_eq!(qs["dir"]["instructions"], "where to?");
@@ -586,4 +592,79 @@ fn oneshot_chess_fixture() {
     for head in [ChessHead::Move, ChessHead::Value] {
         oneshot_parity(ChessTask { data: data.clone(), head }, "chess fixture");
     }
+}
+
+/// Order comes from explicit indices: ids that sort against insertion order,
+/// 12 options (o10 sorts before o2 as text), answers in question order.
+#[test]
+fn order_survives_the_round_trip() {
+    const BIG: Space = Space { name: "big", n: 12 };
+    struct Wide;
+    impl Domain for Wide {
+        type Case = ();
+        type State = u32;
+        type View = ();
+        fn name(&self) -> &'static str { "wide" }
+        fn version(&self) -> &'static str { "1" }
+        fn spaces(&self) -> Vec<Space> { vec![BIG] }
+        fn sample(&self, _: &mut dyn RngCore, _: Split) {}
+        fn key(&self, _: &()) -> u64 { 0 }
+        fn initial(&self, _: &()) -> u32 { 0 }
+        fn questions(&self, _: &(), s: &u32) -> Questions {
+            if *s > 0 { return vec![]; }
+            // Reverse key order, classes shuffled, so no sort order matches.
+            let opts = || -> Vec<Opt> {
+                (0..12u32).map(|i| Opt { key: format!("k{}", 11 - i), text: format!("t{i}"), class: (i * 5) % 12 }).collect()
+            };
+            vec![
+                ("z".into(), Question::Choice { prompt: "z".into(), space: BIG, options: opts() }),
+                ("m".into(), Question::Bool { prompt: "m".into() }),
+                ("b".into(), Question::Subset { prompt: "b".into(), space: BIG, options: opts() }),
+                ("a".into(), Question::Score { prompt: "a".into(), levels: 11 }),
+                ("y".into(), Question::Subset { prompt: "y".into(), space: BIG, options: opts() }),
+            ]
+        }
+        fn transition(&self, _: &(), s: &u32, _: &Answers) -> Result<u32, EpisodeError> { Ok(s + 1) }
+        fn view(&self, _: &(), _: &u32) {}
+        fn outcome(&self, _: &(), _: &u32, _: Ending) -> Outcome { Outcome { score: 1.0, facts: Value::Null } }
+    }
+    struct Odd;
+    impl Decider<()> for Odd {
+        fn name(&self) -> String { "odd".into() }
+        fn decide(&mut self, _: &(), qs: &Questions) -> Result<Answers, EpisodeError> {
+            // Distinct probabilities per position, so any reordering shows.
+            Ok(qs.iter().map(|(id, q)| (id.clone(), match q {
+                Question::Bool { .. } => Answer::Bool { p: 0.3 },
+                Question::Choice { options, .. } => {
+                    let n = options.len();
+                    let mut probs: Vec<f32> = (0..n).map(|i| (i + 1) as f32).collect();
+                    let sum: f32 = probs.iter().sum();
+                    probs.iter_mut().for_each(|p| *p /= sum);
+                    Answer::Choice { pick: 10, probs }
+                }
+                Question::Subset { options, .. } => Answer::Subset {
+                    probs: (0..options.len()).map(|i| i as f32 / 16.0).collect(),
+                },
+                Question::Score { levels, .. } => {
+                    let mut probs = vec![0.0; *levels as usize];
+                    probs[9] = 1.0;
+                    Answer::Score { level: 9, probs }
+                }
+            })).collect())
+        }
+    }
+    let mut t = Trace::new();
+    let r = run(&Wide, &(), &mut Odd, Limits::default(), &mut t);
+    assert_eq!(r.ended, Ending::Done);
+    let text = t.to_jsonl();
+    let back = Trace::from_jsonl(&text, &Wide.spaces()).unwrap();
+    assert_eq!(back, t);
+    assert_eq!(back.to_jsonl(), text);
+    let Some(Entry::Questions { questions, .. }) = back.entries.iter().find(|e| matches!(e, Entry::Questions { .. })) else { panic!() };
+    let ids: Vec<&str> = questions.iter().map(|(i, _)| i.as_str()).collect();
+    assert_eq!(ids, ["z", "m", "b", "a", "y"]);
+    let Question::Choice { options, .. } = &questions[0].1 else { panic!() };
+    assert_eq!(options[9].text, "t9");
+    assert_eq!(options[10].text, "t10");
+    assert_eq!(replay(&Wide, &back, None).unwrap().1.entries.len(), t.entries.len());
 }
