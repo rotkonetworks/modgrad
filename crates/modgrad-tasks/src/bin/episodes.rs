@@ -55,6 +55,31 @@
 //!   200 games give a standard error of ~0.03 on a mean outcome per seed.
 //! - Prediction: dMATCH and dPLAY hold (ticks 1..7 are untrained); the
 //!   matched comparison is a toss-up, so YES about 40%.
+//!
+//! RESULT E2 (2026-10-31; results/e2_ticks_bc.jsonl, seeds 0 1 2; 4000 steps,
+//! ~67k train positions, ~9k eval positions, 200 eval games per seed): NO.
+//! Valid: the teacher scores 0.927 mean vs random (>= 0.75), match(A@8) is
+//! 0.086 against chance 0.035 (+0.051 >= +0.02), no run failed.
+//!   seed   match A@1  A@8   B@1  | play vs random A@1  A@8   B@1
+//!   0        0.007  0.095  0.058 |                 0.503 0.558 0.575
+//!   1        0.009  0.085  0.075 |                 0.500 0.555 0.550
+//!   2        0.006  0.078  0.070 |                 0.483 0.535 0.578
+//! - dMATCH +0.079 (all seeds > 0): holds. dPLAY +0.054 (3/3 > 0): holds.
+//! - mMATCH +0.018 (3/3 > 0): holds. mPLAY -0.018 (1/3 > 0): FAILS (bar +0.03);
+//!   the K=1-trained model played as well or better vs random (0.568 vs 0.549).
+//! - So the claim as worded holds, but only because ticks 1..7 of arm A were
+//!   never trained; against a K=1 model trained for K=1, 8 ticks match the
+//!   teacher slightly more often (+1.8 points, same direction in every seed)
+//!   and do not play better vs random. Not "read-out gap only" under the
+//!   rule's wording (mMATCH holds); the verdict is NO because mPLAY fails.
+//! - Reported: play vs greedy A@1 0.062, A@8 0.142, B@1 0.109 (teacher 0.506,
+//!   a random player 0.092). Against random, A@8 wins 66 / draws 182 / loses 7
+//!   of 600 games, B@1 wins 91 / draws 103 / loses 10; most games hit the
+//!   200-ply cut as unfinished (score 0.5), so outcomes sit near 0.5 and the
+//!   play comparison is coarse. Match per tick (A, seed means) rises only
+//!   from tick 5 on (0.007, 0.009, 0.014, 0.020, 0.034, 0.043, 0.068, 0.086).
+//!   Loss EMA at the end: A 4.93, B 5.41; targets are the greedy teacher's
+//!   random tie-breaks, so top-1 match is capped far below 1.
 
 use modgrad_tasks::ctm_core::{CtmModel, CtmSize};
 use modgrad_tasks::episode::{
