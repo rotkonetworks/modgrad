@@ -13,6 +13,48 @@
 //! of the CTM playing at each of `play-ticks` (default K) against the random
 //! and greedy opponents, next to the teacher's and a random player's, as one
 //! JSON line.
+//!
+//! E2 (episodes.md §9 item 3): do more ticks help a CTM that clones a teacher?
+//!   for s in 0 1 2; do
+//!     episodes bc --games 1500 --eval-games 200 --steps 4000 --size s --seed $s --k 8 --train-k 8 --play-ticks 1,8   # arm A
+//!     episodes bc --games 1500 --eval-games 200 --steps 4000 --size s --seed $s --k 1 --train-k 1                    # arm B
+//!   done
+//! Everything else is the default (teacher greedy, opponent random in
+//! training, batch 64, lr 1e-3, warmup 100, max_plies 200); one line of JSON
+//! per run is kept in results/e2_ticks_bc.jsonl. Eval games are the eval split
+//! of ChessGame with the same cases in every run (EVAL_SEED); `match` is
+//! top-1 agreement with the teacher's move on the positions of the teacher's
+//! eval games (chance there = mean 1/legal moves, about 0.034), `play` is the
+//! mean outcome (1 win, 0.5 draw or unfinished, 0 loss) of the model's
+//! eval games.
+//!
+//! PRE-REGISTERED (2026-10-31, before the first run of seeds 0, 1, 2; seed 100
+//! was a pilot of 1500 games / 3000 steps / 100 eval games that only fixed
+//! the sizes above; pilot, arm A: match 0.7% at K=1, 7.9% at K=8, chance 3.4%):
+//! - Claim: a CTM trained by behaviour cloning from the greedy teacher and
+//!   read out at K=8 plays better against `random` and matches the teacher
+//!   more often on held-out positions than the same model read out at K=1.
+//! - Caveat built in: arm A trains the readout at tick 8 only, so ticks 1..7
+//!   are never supervised and "K=8 beats K=1" could be nothing but that.
+//!   Arm B (same recipe, trained and read at K=1, one tick per step) is the
+//!   fair K=1. Claim wording is kept, but YES needs both comparisons.
+//! - Per seed: dMATCH = match(A@8) - match(A@1); dPLAY = play_vs_random(A@8) -
+//!   play_vs_random(A@1); mMATCH = match(A@8) - match(B@1); mPLAY =
+//!   play_vs_random(A@8) - play_vs_random(B@1). Means over the 3 seeds.
+//! - YES if all four hold: mean dMATCH >= +0.02 and > 0 in all 3 seeds; mean
+//!   dPLAY >= +0.05 and > 0 in >= 2 seeds; mean mMATCH >= +0.01 and > 0 in
+//!   >= 2 seeds; mean mPLAY >= +0.03 and > 0 in >= 2 seeds.
+//! - NO if the run is valid and YES fails. If dMATCH and dPLAY hold but
+//!   mMATCH or mPLAY does not: NO, "read-out gap only" (ticks never
+//!   supervised, not ticks that help).
+//! - VOID if any of: a run fails; the teacher's mean outcome vs random on the
+//!   eval games is < 0.75; mean match(A@8) < chance + 0.02 (the model did not
+//!   learn to clone).
+//! - Reported, not decisive: play vs greedy, wins/draws/losses, the teacher's
+//!   and a random player's outcome on the same games, match per tick 1..8.
+//!   200 games give a standard error of ~0.03 on a mean outcome per seed.
+//! - Prediction: dMATCH and dPLAY hold (ticks 1..7 are untrained); the
+//!   matched comparison is a toss-up, so YES about 40%.
 
 use modgrad_tasks::ctm_core::{CtmModel, CtmSize};
 use modgrad_tasks::episode::{
