@@ -268,3 +268,47 @@ Measured, the reference for M3b:
   random per store and saved in the store file. It is not a cryptographic
   hash: whoever has the store file has the key. The store file and PGN stay
   under the git-ignored `data/`.
+
+## 9. Pre-registration: M3b (memory at a fixed byte budget)
+
+Written after M3a, before any M3b code or number. M3a showed that with
+unlimited memory a raw position store answers nearly everything (`near`:
+0.95-0.99 identity on `near` cues). Expert memory is not unlimited storage;
+it is compression. So M3b fixes the **bytes per game of the index** (the
+cue → game part; per-game metadata, the answers themselves, are not counted,
+as they are the same for every system) and asks which memory recalls most
+within it.
+
+* Budgets: B ∈ {32, 128} bytes per game. For scale: one packed position
+  (64 squares x 4 bits) is 32 bytes; M3a's raw anchors were about 12
+  positions, ≈ 384 B per game.
+* Stores: N ∈ {10k, 100k} from `2013-01`, seed 0; the M3a cue sets (same
+  sampler, same seed), 2,000 per (N, kind).
+* Systems (each must report its measured index bytes; over budget = VOID for
+  that system):
+  1. `near-sub`: ⌊B/32⌋ evenly spaced anchors per game, packed boards,
+     Hamming top-5 vote (M3a's `near`, subsampled).
+  2. `sketch`: 64-bit random-hyperplane (SimHash) codes of the 768-dim
+     piece-square one-hot, B/8 anchors per game, Hamming top-5 vote.
+  3. `episodic`: `modgrad-memory`'s kWTA index (fixed random projection,
+     top-k unit ids as u16), k chosen so codes use ≤ B bytes per game at as
+     many anchors as fit (k = 8 → 16 B per anchor); retrieval by code
+     overlap.
+  4. `chunks`: a hashed table of N·B bytes holding u32 game ids, keyed by
+     hashes of position *chunks* (each side's pawn structure; each piece's
+     square with its own king's square; each piece type's square set), B/4
+     slots per game, collisions overwrite; retrieval by vote over the cue's
+     chunks. This is the Chase-Simon / Gobet-Simon idea in its simplest
+     form.
+* Primary measure: identity accuracy (mean of `white` and `black`) on `near`
+  cues. Secondary: `seen` AUROC (`near` vs `novel`), the real-vs-shuffled
+  `seen` gap, `next`, `result`.
+* **YES** if at least one of `sketch`, `episodic`, `chunks` beats `near-sub`
+  by ≥ 0.05 on the primary measure at both budgets and both N. **NO**
+  otherwise. Per-system results are reported either way.
+* Prediction (before running): `sketch` and `episodic` beat `near-sub` at
+  B = 32 (more anchors per byte matter most when one anchor is all `near-sub`
+  gets) and the margin shrinks at B = 128; `chunks` is the most robust to
+  `near` cues and shows the largest real-vs-shuffled gap. Roughly 60% YES.
+* Learned memories (the test-time memory, the CTM brain) are M3c, judged
+  against the same budgets.
