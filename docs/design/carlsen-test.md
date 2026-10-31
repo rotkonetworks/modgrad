@@ -312,3 +312,279 @@ within it.
   `near` cues and shows the largest real-vs-shuffled gap. Roughly 60% YES.
 * Learned memories (the test-time memory, the CTM brain) are M3c, judged
   against the same budgets.
+
+## 10. RESULT M3b (2026-10-31)
+
+Run exactly as pre-registered in §9: B in {32, 128} bytes a game, N in {10k, 100k}
+games from `2013-01`, seed 0 for store and cues, 2,000 cues per (N, kind), the
+M3a cue sets (the same sampler and seeds; the stores are the M3a stores), four
+systems. One JSON line and one line per cue per run are in `data/lichess/m3b/`
+(git-ignored). Code: `modgrad-tasks::tasks::chess_recall` (`NearSubDecider`,
+`SketchDecider`, `EpisodicDecider`, `ChunksDecider`, `Indexed`),
+`modgrad-memory::episode::IndexProjection`,
+`episodes recall --pgn ... --n N --cues 2000 --seed 0 --decider near-sub|sketch|episodic|chunks --budget B`.
+No system was over budget (none VOID).
+
+### What each system is, as built
+
+* **How bytes are counted.** The measured bytes of the *codes or the table*
+  only: `near-sub` 32 B a stored packed board; `sketch` 8 B a 64-bit code;
+  `episodic` 2 B a u16 unit id, 16 B an anchor; `chunks` 4 B a slot of the
+  table, `N * B / 4` slots. Not counted, as §9 says: per-game metadata (the
+  answers), Vec overhead, and the side tables that say which game and ply a
+  code belongs to (per-game offsets, about 4 B a game, with the ply following
+  from the anchor's ordinal). The code systems need that table and `chunks`
+  does not (its slots hold the game id); had it been counted, `near-sub` at
+  B = 32 (exactly one board, 32 B) would be over budget, so the count is the
+  one §9 defines, not a stricter one.
+* **Anchors kept.** `evenly(n, m)` keeps `m` of a game's `n` anchors at
+  indices `(2i + 1) n / 2m` (`m >= n`: all). `near-sub` m = B/32 (1 or 4),
+  `sketch` B/8 (4 or 16), `episodic` B/16 (2 or 8). Games with fewer anchors
+  than fit use less than B: at B = 128 `sketch` holds all of most games'
+  anchors (16 fit, about 11 exist), so its measured size is 88 B a game, not
+  128; `near-sub` 126.6, `episodic` 117.7, `chunks` exactly 128.
+* `near-sub`: M3a's `NearDecider` (k = 5, Hamming on the 64 squares, same
+  `seen` squash) over the kept anchors only.
+* `sketch`: 64 Gaussian hyperplanes (seeded) over the 768-dim piece-square
+  one-hot (`(piece code - 1) * 64 + square`), bit = sign; top 5 anchors by
+  Hamming distance vote; `seen = 1 / (1 + exp((d - 12) / 3))` of the nearest
+  distance `d` (fixed before any run).
+* `episodic`: the kWTA index of `modgrad-memory`, k = 8 winners of 1024 units
+  of a fixed random projection of the same one-hot, stored as u16 ids; the 5
+  anchors with most shared units vote; `seen` = shared / 8 of the best.
+  **API used.** `EpisodeStore` / `EpisodicMemory::store_keyed` do not fit a
+  pure cue to id lookup (`EpisodeStore` keeps the dense pre-activation of every
+  facet per slot, 4 KB a facet here, and ranks by recomputing codes; `store_keyed` is a
+  cosine store of f32 keys), and its projection and kWTA were private. The
+  smallest change that lets M3b use *its* index code: `Projection` is now
+  reachable through a public `IndexProjection { new, code, code_active }`
+  (same construction as the store's facet blocks) and `kwta` and `overlap` are
+  `pub`. The retrieval scan (overlap with each stored code, top 5) is in
+  `chess_recall`, not in `EpisodeStore`, whose `margin`/`min_sim` rule is not
+  used. Index size 1024 (the store's default) and k = 8 (as §9) were fixed
+  before running.
+* `chunks`: per position at most 46 chunk hashes: each side's pawn set (2),
+  each piece's square with its own king's square (up to 32), each piece
+  type's square set per colour (up to 12). A game writes its `B/4` chunks seen
+  in the most of its anchors (ties by a game-keyed hash) into slot
+  `mulhi(mix(chunk), slots)`; a later game overwrites. A cue reads the slot of
+  each of its chunks; each written slot votes for the game id it holds (no
+  check bits); the 5 games with most votes win, weighted by their votes;
+  `seen = v / (v + 4)` for `v` the top vote count. The table stores no ply, so
+  the `next` question uses the voted game's anchor nearest to the cue (square-wise
+  Hamming), found by replaying that game's moves: game metadata, no index
+  bytes. Hence `next` is comparable to the others' (their ply is that of the
+  matched anchor); it is not a measure of the table.
+
+### Primary measure
+
+Identity accuracy on `near` cues, mean of `white` and `black` (chance 0.125;
+one standard error at most 0.011). `margin` is the system's minus `near-sub`'s.
+For reference, M3a's `near` with every anchor (about 384 B a game, 12 anchors)
+scored 0.977 at N = 10k and 0.945 at N = 100k.
+
+| N | B | near-sub | sketch | margin | episodic | margin | chunks | margin |
+|---|---|---|---|---|---|---|---|---|
+| 10,000 | 32 | 0.645 | 0.621 | -0.024 | 0.413 | -0.232 | 0.196 | -0.449 |
+| 10,000 | 128 | 0.926 | 0.822 | -0.105 | 0.652 | -0.274 | 0.308 | -0.618 |
+| 100,000 | 32 | 0.551 | 0.496 | -0.055 | 0.297 | -0.254 | 0.157 | -0.394 |
+| 100,000 | 128 | 0.870 | 0.682 | -0.188 | 0.494 | -0.376 | 0.211 | -0.659 |
+
+### Secondary measures, `near` cues unless stated
+
+`gap` is the mean `seen` probability on `exact` cues minus on `shuffled` cues
+(depends on each system's fixed squash, so also given as AUROC(s), the `seen`
+AUROC of `near` cues against `shuffled` ones). AUROC(n) is against `novel`
+cues. Bytes are measured bytes a game (limit B). cues/s is on 4 threads over
+all 8,000 cues, index build in seconds.
+
+| N | B | system | AUROC(n) | AUROC(s) | gap | next | result | bytes/game | cues/s | build s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 10,000 | 32 | near-sub | 0.736 | 0.954 | 0.134 | 0.081 | 0.612 | 32.0 | 11403 | 0.05 |
+| 10,000 | 32 | sketch | 0.641 | 0.952 | 0.533 | 0.070 | 0.621 | 31.7 | 10354 | 0.05 |
+| 10,000 | 32 | episodic | 0.577 | 0.914 | 0.300 | 0.068 | 0.561 | 32.0 | 5771 | 0.17 |
+| 10,000 | 32 | chunks | 0.523 | 0.937 | 0.198 | 0.056 | 0.454 | 32.0 | 9627 | 0.10 |
+| 10,000 | 128 | near-sub | 0.898 | 0.981 | 0.494 | 0.080 | 0.771 | 126.6 | 7732 | 0.05 |
+| 10,000 | 128 | sketch | 0.732 | 0.977 | 0.639 | 0.074 | 0.742 | 88.3 | 7892 | 0.06 |
+| 10,000 | 128 | episodic | 0.644 | 0.943 | 0.511 | 0.075 | 0.634 | 117.7 | 4054 | 0.55 |
+| 10,000 | 128 | chunks | 0.520 | 0.933 | 0.269 | 0.059 | 0.486 | 128.0 | 9516 | 0.11 |
+| 100,000 | 32 | near-sub | 0.715 | 0.958 | 0.154 | 0.080 | 0.586 | 32.0 | 5109 | 0.46 |
+| 100,000 | 32 | sketch | 0.612 | 0.954 | 0.448 | 0.078 | 0.591 | 31.6 | 4063 | 0.50 |
+| 100,000 | 32 | episodic | 0.564 | 0.917 | 0.293 | 0.074 | 0.525 | 32.0 | 2521 | 1.81 |
+| 100,000 | 32 | chunks | 0.523 | 0.919 | 0.182 | 0.070 | 0.472 | 32.0 | 9171 | 1.10 |
+| 100,000 | 128 | near-sub | 0.868 | 0.979 | 0.491 | 0.092 | 0.740 | 126.6 | 2064 | 0.48 |
+| 100,000 | 128 | sketch | 0.674 | 0.975 | 0.518 | 0.086 | 0.662 | 88.0 | 1798 | 0.57 |
+| 100,000 | 128 | episodic | 0.615 | 0.939 | 0.469 | 0.074 | 0.594 | 117.7 | 809 | 5.19 |
+| 100,000 | 128 | chunks | 0.517 | 0.937 | 0.232 | 0.067 | 0.478 | 128.0 | 9307 | 1.11 |
+
+Cells in the full tables are accuracy (`seen`: the share answered correctly at
+the p > 0.5 threshold), `p` the mean `seen` probability, Brier its squared error
+against the truth, AUROC(n) and AUROC(s) the `seen` AUROC of the kind against
+`novel` and `shuffled` cues, as in §8. Brier depends on each system's fixed
+squash and is not comparable between systems; AUROC is.
+
+#### N = 10,000
+
+B = 32
+
+| system | cue | seen | white | black | day | hour | event | next | result | p | Brier | AUROC(n) | AUROC(s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| near-sub | exact | 0.113 | 0.638 | 0.632 | 0.178 | 0.335 | 0.511 | 0.151 | 0.599 | 0.137 | 0.830 | 0.731 | 0.953 |
+|  | near | 0.072 | 0.646 | 0.644 | 0.184 | 0.332 | 0.496 | 0.081 | 0.612 | 0.120 | 0.823 | 0.736 | 0.954 |
+|  | novel | 1.000 |  |  |  |  |  |  |  | 0.010 | 0.001 |  |  |
+|  | shuffled | 1.000 |  |  |  |  |  |  |  | 0.002 | 0.000 |  |  |
+| sketch | exact | 0.838 | 0.718 | 0.714 | 0.269 | 0.396 | 0.544 | 0.393 | 0.643 | 0.797 | 0.093 | 0.738 | 0.961 |
+|  | near | 0.804 | 0.621 | 0.622 | 0.233 | 0.374 | 0.533 | 0.070 | 0.621 | 0.722 | 0.119 | 0.641 | 0.952 |
+|  | novel | 0.329 |  |  |  |  |  |  |  | 0.629 | 0.440 |  |  |
+|  | shuffled | 0.978 |  |  |  |  |  |  |  | 0.265 | 0.082 |  |  |
+| episodic | exact | 0.485 | 0.457 | 0.448 | 0.122 | 0.288 | 0.446 | 0.234 | 0.550 | 0.619 | 0.200 | 0.623 | 0.912 |
+|  | near | 0.420 | 0.421 | 0.404 | 0.114 | 0.292 | 0.412 | 0.068 | 0.561 | 0.542 | 0.229 | 0.577 | 0.914 |
+|  | novel | 0.704 |  |  |  |  |  |  |  | 0.502 | 0.267 |  |  |
+|  | shuffled | 1.000 |  |  |  |  |  |  |  | 0.319 | 0.107 |  |  |
+| chunks | exact | 0.469 | 0.198 | 0.199 | 0.043 | 0.228 | 0.366 | 0.111 | 0.455 | 0.505 | 0.252 | 0.516 | 0.936 |
+|  | near | 0.488 | 0.203 | 0.189 | 0.037 | 0.235 | 0.355 | 0.056 | 0.454 | 0.507 | 0.250 | 0.523 | 0.937 |
+|  | novel | 0.550 |  |  |  |  |  |  |  | 0.501 | 0.258 |  |  |
+|  | shuffled | 0.997 |  |  |  |  |  |  |  | 0.308 | 0.102 |  |  |
+
+B = 128
+
+| system | cue | seen | white | black | day | hour | event | next | result | p | Brier | AUROC(n) | AUROC(s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| near-sub | exact | 0.460 | 0.926 | 0.924 | 0.603 | 0.645 | 0.725 | 0.370 | 0.770 | 0.503 | 0.415 | 0.902 | 0.982 |
+|  | near | 0.256 | 0.924 | 0.928 | 0.592 | 0.623 | 0.711 | 0.080 | 0.771 | 0.377 | 0.470 | 0.898 | 0.981 |
+|  | novel | 0.995 |  |  |  |  |  |  |  | 0.046 | 0.014 |  |  |
+|  | shuffled | 0.999 |  |  |  |  |  |  |  | 0.009 | 0.003 |  |  |
+| sketch | exact | 0.980 | 0.973 | 0.974 | 0.528 | 0.606 | 0.698 | 0.768 | 0.758 | 0.964 | 0.010 | 0.972 | 0.993 |
+|  | near | 0.932 | 0.822 | 0.822 | 0.487 | 0.572 | 0.671 | 0.074 | 0.742 | 0.812 | 0.058 | 0.732 | 0.977 |
+|  | novel | 0.246 |  |  |  |  |  |  |  | 0.675 | 0.493 |  |  |
+|  | shuffled | 0.952 |  |  |  |  |  |  |  | 0.326 | 0.119 |  |  |
+| episodic | exact | 0.824 | 0.829 | 0.837 | 0.332 | 0.435 | 0.580 | 0.585 | 0.652 | 0.868 | 0.067 | 0.848 | 0.965 |
+|  | near | 0.651 | 0.659 | 0.645 | 0.284 | 0.417 | 0.535 | 0.075 | 0.634 | 0.620 | 0.165 | 0.644 | 0.943 |
+|  | novel | 0.568 |  |  |  |  |  |  |  | 0.547 | 0.315 |  |  |
+|  | shuffled | 1.000 |  |  |  |  |  |  |  | 0.357 | 0.132 |  |  |
+| chunks | exact | 0.735 | 0.323 | 0.327 | 0.060 | 0.200 | 0.366 | 0.213 | 0.489 | 0.621 | 0.163 | 0.521 | 0.940 |
+|  | near | 0.731 | 0.316 | 0.301 | 0.056 | 0.211 | 0.371 | 0.059 | 0.486 | 0.619 | 0.165 | 0.520 | 0.933 |
+|  | novel | 0.278 |  |  |  |  |  |  |  | 0.609 | 0.391 |  |  |
+|  | shuffled | 0.990 |  |  |  |  |  |  |  | 0.352 | 0.130 |  |  |
+
+#### N = 100,000
+
+B = 32
+
+| system | cue | seen | white | black | day | hour | event | next | result | p | Brier | AUROC(n) | AUROC(s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| near-sub | exact | 0.117 | 0.580 | 0.561 | 0.147 | 0.338 | 0.496 | 0.157 | 0.568 | 0.158 | 0.794 | 0.703 | 0.956 |
+|  | near | 0.071 | 0.557 | 0.545 | 0.160 | 0.334 | 0.482 | 0.080 | 0.586 | 0.136 | 0.794 | 0.715 | 0.958 |
+|  | novel | 0.999 |  |  |  |  |  |  |  | 0.026 | 0.004 |  |  |
+|  | shuffled | 1.000 |  |  |  |  |  |  |  | 0.005 | 0.001 |  |  |
+| sketch | exact | 0.892 | 0.608 | 0.605 | 0.172 | 0.348 | 0.480 | 0.371 | 0.608 | 0.832 | 0.063 | 0.712 | 0.955 |
+|  | near | 0.892 | 0.505 | 0.487 | 0.143 | 0.332 | 0.446 | 0.078 | 0.591 | 0.782 | 0.075 | 0.612 | 0.954 |
+|  | novel | 0.169 |  |  |  |  |  |  |  | 0.725 | 0.554 |  |  |
+|  | shuffled | 0.897 |  |  |  |  |  |  |  | 0.384 | 0.161 |  |  |
+| episodic | exact | 0.631 | 0.406 | 0.400 | 0.108 | 0.278 | 0.441 | 0.243 | 0.543 | 0.677 | 0.149 | 0.624 | 0.923 |
+|  | near | 0.601 | 0.304 | 0.289 | 0.079 | 0.240 | 0.398 | 0.074 | 0.525 | 0.605 | 0.175 | 0.564 | 0.917 |
+|  | novel | 0.483 |  |  |  |  |  |  |  | 0.573 | 0.343 |  |  |
+|  | shuffled | 0.997 |  |  |  |  |  |  |  | 0.383 | 0.151 |  |  |
+| chunks | exact | 0.531 | 0.168 | 0.162 | 0.034 | 0.209 | 0.343 | 0.096 | 0.455 | 0.530 | 0.230 | 0.518 | 0.920 |
+|  | near | 0.552 | 0.163 | 0.151 | 0.037 | 0.218 | 0.334 | 0.070 | 0.472 | 0.531 | 0.230 | 0.523 | 0.919 |
+|  | novel | 0.473 |  |  |  |  |  |  |  | 0.524 | 0.284 |  |  |
+|  | shuffled | 0.998 |  |  |  |  |  |  |  | 0.348 | 0.125 |  |  |
+
+B = 128
+
+| system | cue | seen | white | black | day | hour | event | next | result | p | Brier | AUROC(n) | AUROC(s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| near-sub | exact | 0.462 | 0.889 | 0.884 | 0.489 | 0.571 | 0.681 | 0.356 | 0.751 | 0.504 | 0.410 | 0.869 | 0.980 |
+|  | near | 0.268 | 0.873 | 0.867 | 0.473 | 0.564 | 0.661 | 0.092 | 0.740 | 0.394 | 0.444 | 0.868 | 0.979 |
+|  | novel | 0.978 |  |  |  |  |  |  |  | 0.077 | 0.029 |  |  |
+|  | shuffled | 0.997 |  |  |  |  |  |  |  | 0.013 | 0.005 |  |  |
+| sketch | exact | 0.992 | 0.961 | 0.961 | 0.417 | 0.542 | 0.634 | 0.753 | 0.733 | 0.970 | 0.005 | 0.974 | 0.995 |
+|  | near | 0.965 | 0.685 | 0.678 | 0.329 | 0.443 | 0.573 | 0.086 | 0.662 | 0.842 | 0.040 | 0.674 | 0.975 |
+|  | novel | 0.099 |  |  |  |  |  |  |  | 0.762 | 0.603 |  |  |
+|  | shuffled | 0.783 |  |  |  |  |  |  |  | 0.452 | 0.217 |  |  |
+| episodic | exact | 0.867 | 0.794 | 0.792 | 0.257 | 0.431 | 0.553 | 0.601 | 0.643 | 0.882 | 0.054 | 0.841 | 0.962 |
+|  | near | 0.761 | 0.500 | 0.487 | 0.166 | 0.317 | 0.471 | 0.074 | 0.594 | 0.666 | 0.131 | 0.615 | 0.939 |
+|  | novel | 0.374 |  |  |  |  |  |  |  | 0.610 | 0.387 |  |  |
+|  | shuffled | 0.992 |  |  |  |  |  |  |  | 0.413 | 0.174 |  |  |
+| chunks | exact | 0.743 | 0.230 | 0.228 | 0.043 | 0.217 | 0.359 | 0.143 | 0.470 | 0.593 | 0.179 | 0.518 | 0.934 |
+|  | near | 0.740 | 0.219 | 0.202 | 0.040 | 0.223 | 0.346 | 0.067 | 0.478 | 0.593 | 0.178 | 0.517 | 0.937 |
+|  | novel | 0.275 |  |  |  |  |  |  |  | 0.588 | 0.358 |  |  |
+|  | shuffled | 0.995 |  |  |  |  |  |  |  | 0.361 | 0.134 |  |  |
+
+### Verdict: NO
+
+The §9 rule: YES if at least one of `sketch`, `episodic`, `chunks` beats
+`near-sub` by 0.05 or more on the primary measure at both budgets and both N.
+None does at any cell: every margin in the primary table is negative. The best
+is `sketch` at N = 10k, B = 32 (-0.024, close to level); at N = 100k, B = 32 it is -0.055, and at B = 128 it is -0.105 and
+-0.188. `episodic` is 0.23 to 0.38 below, `chunks` 0.39 to 0.66 below. Result:
+**NO**, with `near-sub` the best system at all four (N, B) cells.
+
+The prediction (roughly 60% YES) did not hold, on each of its parts:
+
+* `sketch` and `episodic` do not beat `near-sub` at B = 32: `sketch` is level
+  at N = 10k (-0.024) and below at 100k (-0.055); `episodic` is far below. The
+  margin does not shrink at B = 128, it grows (`sketch` -0.105 and -0.188):
+  with four stored boards `near-sub` is very strong (0.926 and 0.870, not far
+  below M3a's full-anchor 0.977 and 0.945), while the 64-bit and kWTA codes
+  lose the precision that the square-wise comparison keeps.
+* `chunks` is not the most robust to `near` cues: it is the worst, 0.157 to
+  0.308, and it is not the best at telling real from shuffled positions.
+  Its `near` identity equals its `exact` identity (0.308 vs 0.325 at 10k,
+  B = 128): the table is as good (or bad) on a stored position as on a
+  neighbour, so it is robust, but at a low level. Its AUROC(s) is 0.919 to
+  0.937 (the others 0.914 to 0.981) and its mean-`seen` gap is the smallest
+  at B = 128 (0.269 and 0.232 vs 0.47 to 0.64). Its AUROC(n) is about 0.52:
+  with `N * B / 4` slots written, about 60% of slots are occupied and a random
+  chunk lands on a written slot as readily as a real one, so it cannot tell
+  a `novel` position from a stored one by votes.
+
+What is measured, beyond the verdict:
+
+* More anchors per byte did not pay: `sketch` stores 4 to 16 anchors in the
+  space of 1 to 4 boards and its `exact` identity is the best of all
+  (0.973 / 0.961 at B = 128), but its `near` identity falls 0.09 to 0.28 from
+  `exact` (0.973 to 0.822 at 10k, B = 128), so its code is a good key and a
+  poorer similarity; `near-sub`'s `exact` to `near` fall is nil at 10k
+  (0.925 to 0.926 at B = 128) and 0.02 at 100k.
+* A single stored board per game (`near-sub`, B = 32) identifies the game
+  from a cue 1 to 4 plies from a *different* anchor 0.65 (N = 10k) and 0.55
+  (N = 100k) of the time, 4 to 5 times chance.
+* `seen` AUROC(n) (near vs novel): `near-sub` is best at both budgets and N
+  (0.736 / 0.898 at 10k, B = 32 / 128). `sketch` has the largest
+  real-vs-shuffled gap in probability (0.53 to 0.64 at 10k) but its squash is
+  loose: it also calls `novel` positions seen (accuracy on `novel` 0.25 to
+  0.33 at 10k, 0.10 to 0.17 at 100k).
+* `next` on `near` cues is chance-like for every system (0.056 to 0.092 vs
+  about 0.06), as in M3a, because the matched anchor's ply is not the cue's.
+  `result` follows the identified game as in M3a (0.45 to 0.77).
+* Speed (4 threads): `near-sub`, `sketch` and `chunks` run 7,700 to 11,400
+  cues/s at N = 10k and 1,800 to 9,300 at 100k; `episodic` is slower (4,000
+  to 5,800 at 10k, 800 to 2,500 at 100k: its scan checks 8 unit ids a code). The `chunks`
+  lookup does not scan, so its speed does not depend on N (about 9,200 to
+  9,600 cues/s, dominated by the replay that finds the ply); the scanning
+  systems slow with the number of codes held. Index builds take 0.05 to 5.2 s.
+
+### Deviations from §9, and choices it left open
+
+* **Nothing in §9 was changed, and no run deviated from it.** Stores, cue sets,
+  budgets, seed and cue counts are as registered; no system was VOID.
+* `modgrad-memory` was touched (allowed if a small public helper is needed):
+  `IndexProjection` and two `pub` keywords; see the `episodic` entry above.
+* §9 leaves open and this run fixed, before any number was seen: kWTA index
+  size 1024 and k = 8; top-5 vote for `near-sub`, `sketch`, `episodic`
+  (same k as M3a); `chunks` votes for the top 5 games weighted by their vote
+  counts; the chunk-selection rule (most-persistent chunks of a game's
+  anchors); the `seen` squashes of `sketch`, `episodic` and `chunks`; evenly
+  spaced anchors at `(2i + 1) n / 2m`; and the ply rule of `chunks`. None was
+  tuned. A different chunk-selection rule, check bits on the slots, or a
+  learned (rather than random) projection could change the order of
+  `sketch`, `episodic` and `chunks`; they would change the answer to the
+  registered question only if they closed a gap of 0.05 or more to `near-sub`
+  at all four cells.
+* Systems that hold fewer bytes than B (short games have fewer anchors than
+  fit) are not padded; the measured bytes are in the secondary table, and the
+  comparison is therefore at equal *budget*, not equal bytes: at B = 128
+  `sketch` used 88 B a game against `near-sub`'s 127.
+* One seed. The standard error of a cell is at most 0.011; the margins that
+  decide the verdict are 0.02 to 0.66.
