@@ -30,6 +30,7 @@ pub mod planning;
 pub mod synapse;
 pub mod weights;
 pub mod forward;
+pub mod inspect;
 pub mod latent;
 pub mod train;
 pub mod loss;
