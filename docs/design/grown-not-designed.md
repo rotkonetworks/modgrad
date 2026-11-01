@@ -276,6 +276,75 @@ What the numbers say:
 - **Prediction.** I gave YES about 35%; the outcome is NO, with the predicted confound (phase) carrying
   what locality there is.
 
+**T-sink: pre-registration** (claim 6, D7; written and committed 2026-11-02, before any T-sink code or run).
+Question: is the z sink of the chess BC CTM (one neuron carrying a large share of the state's squared value,
+tracking game phase: n23 in T-growth seed 0) an architecture artifact that a normalisation change removes, and
+are the neurons more legible without it?
+
+- **What is already known (stated so the rule can be judged).** The T-growth2 runs *are* the baseline recipe.
+  Their final-checkpoint (step 48000) z sink shares are **19.5% (n23), 10.7% (n75), 15.5% (n11)** for seeds
+  0, 1, 2, down from 44.4%, 9.1%, 22.9% at step 6000; the 35-60% figure is T-growth's young network. So an
+  absolute bar alone cannot say NO (seed 1 is already under 15%, nothing is above 30%), and the rule below is
+  paired per seed against the baseline. The largest sink of any recorded state at step 48000 is the synapse
+  output's in seed 2 (26.5%), so "the sink moved to another state" is a live outcome.
+- **Arm (one change).** A parameter-free LayerNorm on the NLM output at every tick, per example, across the
+  `d_model` = 128 neurons: `z = (a - mean(a)) / sqrt(var(a) + 1e-5)`, `a` the NLM's GLU output. The normed `z`
+  *is* the state: it is what the inspect records as `z`, what both sync accumulators read, and the next tick's
+  synapse input. `start_activated` (tick 0's state) is not normed. Why this one: `z` is the one un-normed state
+  in a path that already normalises its input (`kv_ln`) and every synapse block (LN after each linear); it is
+  the CTM's analogue of the transformer's normed residual read and of the vision work's per-token LN; and the
+  options "LN on the synapse input" would only re-norm what the synapse's first LN already norms after its
+  linear. Why parameter-free: exactly parameter-matched (+0 parameters, core and task counts identical), no
+  change to the checkpoint weight stream, and no learnable bias that could reinstate a constant coordinate by a
+  second mechanism. The metric is not forced down: LN fixes each example's mean and variance across neurons,
+  but one coordinate can still carry up to (d-1)/d of the squared value (one coordinate at ~sqrt(d-1), the rest
+  near -1/sqrt(d)); a sink under LN has to be paid for by squashing the other 127.
+- **Implementation.** A flag on the typed weights (`state_ln`, default off), honoured by
+  `ctm_forward_typed_batched`, `ctm_forward_typed_batched_with_cache` (training, eval match, play, inspect) and
+  `ctm_backward_typed_batched`; every other typed forward/backward entry point refuses a model with the flag on
+  instead of ignoring it. `episodes bc --state-norm ln` sets it; the checkpoint header records it (absent =
+  off) so `episodes inspect` rebuilds the same model. Defaults do not change. Before any real run:
+  `ctm_model_backward_matches_finite_differences` passes with the flag on (a new test), the existing tests pass
+  with it off.
+- **Runs.** Recipe = `benchmarks/t_growth2/run.sh` exactly, plus `--state-norm ln` (`benchmarks/t_sink/run.sh`):
+  `bc --games 6000 --eval-games 200 --steps 48000 --size s --seed S --k 8 --train-k 8 --play-ticks 1,8
+  --ckpt-every 6000`, 8 checkpoints, `inspect --top-k 64 --tick last --eval-games 200 --positions`,
+  `MODGRAD_BACKEND=cpu`, 4 threads, `nice -n 10`, seeds 0, 1, 2. **Baseline:** the flag-off path is meant to be
+  bit-identical to 7d70276 (the T-growth2 binary; nothing in forward/weights changed since). Check: the new
+  binary, flag off, seed 0, `--steps 6000 --ckpt-every 6000`; if its `step_006000.ckpt` is byte-identical to
+  `t_growth2/seed0/ckpt/step_006000.ckpt`, the T-growth2 checkpoints are the baseline arm (re-inspected with the
+  new binary, so both arms have the health fields); if not, the baseline is re-run for all 3 seeds with the new
+  binary. Either way both arms are inspected by the same binary.
+- **Primary (a): z sink share** = the `LayerSink` share of state `z` at the step-48000 checkpoint (share of the
+  dataset's total squared value in the largest single coordinate, `modgrad_ctm::inspect`), per seed,
+  `S_ln(s)` against `S_base(s)`.
+- **Guard (b): held-out move match** at tick 8, final checkpoint (`eval_match` in `bc.log`):
+  `M_ln(s) >= M_base(s) - 0.010` in every seed (baseline 17.3 / 14.4 / 15.4%; SE ~0.4 points on 8459 positions).
+- **Verdict.** **YES** if, in all 3 seeds, `S_ln < 0.15` and `S_ln < S_base`, and the guard holds in all 3.
+  **NO** if `S_ln > 0.30` in any seed, or `S_ln >= S_base` in 2 or more seeds. Otherwise **INCONCLUSIVE**
+  (this includes "the sink falls but the guard fails": removed at a cost, not an artifact removed for free).
+  **VOID** if a run fails or the flag-on gradcheck fails.
+- **Secondary, not in the verdict.** (1) The z sink curve over all 8 checkpoints and its maximum (does LN stop
+  the early 44%?), and the sink neuron's mean top-64 phase (as T-growth2). (2) The sink share of the other
+  recorded states (`synapse`, `sync_out`, `pred`) at step 48000; the largest of the four is reported as "max
+  over states", and a YES on z with a new sink elsewhere above `S_base` is named as a moved sink. (3) Effective
+  rank of `z` (`neurons/z/erank`, inspect health, participation ratio) at step 48000. (4) Legibility: the share
+  of neurons passing T-growth2's primary (POV piece-square Jaccard locality of new top-64 members against the
+  shuffled-neuron control, `benchmarks/t_growth2/analyze.py` unchanged, same PRNG seed) and its phase
+  secondary. (5) Double-negative regime share: mean over the 128 neurons of `regimes[3] / n` (gate < 0 and
+  value < 0 of the NLM's GLU, the readout tick) at step 48000. (6) Play vs random and greedy at ticks 1 and 8.
+  "More legible" is claimed only if the verdict is YES *and* the Jaccard pass share rises by ≥ 10 points in
+  at least 2 seeds; otherwise legibility is reported, not claimed.
+- **Analysis.** `benchmarks/t_sink/analyze.py` (committed with this text; calls the T-growth2 analysis for
+  (4)), one JSON line per (arm, seed) plus a verdict line, in `benchmarks/t_sink/results.jsonl`.
+- **Prediction.** The baseline sink already dissolves with training, and LN makes a dominant coordinate
+  costly, so I expect `S_ln` below baseline in most seeds; but a phase coordinate is useful to the sync
+  readers (a near-constant `z_c` turns the products `z_c z_j` into linear reads of `z_j`), so a phase sink of
+  10-20% can survive LN. YES 35%, INCONCLUSIVE 40%, NO 25%. Erank of z higher under LN (≥ 1.2x) about 60%.
+  Jaccard pass share within ±5 points of baseline about 65% (the T-growth2 sinks passed it anyway).
+- **Smoke.** The arm may be exercised once on a toy run (≤ 50 games, ≤ 300 steps, separate directory,
+  deleted); its numbers are not results. A bug found there is fixed in code and named in the Result.
+
 **M3c (claims 1, 7; D2).** The Carlsen test at the M3b budgets (32 / 128 B per game), plus a new **far** cue
 kind (15-30 plies from any stored position). Arm: a small encoder trained contrastively so positions of the
 same game and the same player map close, codes stored at the budget. YES if it beats `near-sub` on identity
