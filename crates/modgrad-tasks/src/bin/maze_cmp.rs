@@ -101,10 +101,91 @@
 //!   distribution by construction (see the training-sizes note above), so
 //!   their near-zero is as the doc expected; the 11x11 collapse is the
 //!   informative number. Per the rule none of that changes the verdict.
+//!
+//! ===========================================================================
+//! M-CMP2 PRE-REGISTRATION (2026-11-01, before any M-cmp2 number; the claim is
+//! docs/design/grown-not-designed.md §3 "M-cmp2" under decision D1, unchanged):
+//! the flat CTM core fed through a SHARED LOCAL ENCODER, parameter-matched to S2
+//! (+-10% of 27,522 total, band 24,770..=30,274), on S2's exact mazes with the
+//! same walk-solve metric: YES if within 10 points of S2 at 11x11, i.e. mean over
+//! 3 seeds >= 99.4 - 10 = 89.4% walk-solve on the 1000 held-out 11s mazes. NO
+//! otherwise. VOID if the total parameter count misses the band, the pools stop
+//! matching the reference hashes, or any seed fails to run. 17x17 and larger are
+//! reported, not judged. This separates "the core cannot" from "the encoder
+//! starved it": a YES says the M-cmp NO was the position table; a NO says a flat
+//! single-vector core is the limit at this budget even with a fair encoder.
+//! Run with `--encoder shared` (the flat arm, `--encoder flat`, is M-cmp unchanged).
+//!
+//! Everything else is as M-cmp: S2's training mazes (11x11 v1 pool, random
+//! dihedral per draw), 4000 steps x 16 mazes = 64,000 maze presentations, all
+//! shortest-path cells per maze as examples, K = 8 (loss at tick 8 only), AdamW
+//! lr 1e-3 warmup 200 cosine clip 1.0, seeds 0 1 2, the walk definition, the
+//! held-out sets 11s/17s/25a/33a, the 33x33 token canvas (0 wall/pad, 1 open,
+//! 2 current cell, 3 goal) as the encoder's input.
+//!
+//! Encoder design (fixed before any run; `SharedEncoder`):
+//! - Input: the same 33x33 token canvas. The encoder crops to the bounding box
+//!   of the non-wall tokens grown by 1 pixel (= the maze with its border wall),
+//!   so the output does not depend on where the maze sits on the canvas
+//!   (tested: shifting the canvas content leaves the observation unchanged).
+//! - Per-pixel: a shared 4-token embedding (c = 16 channels), then three
+//!   residual 3x3 conv blocks h <- h + GELU(conv(h) + b), dilations 1, 2, 4,
+//!   zero padding at the crop edge, one weight set per block applied identically
+//!   at every pixel. No normalisation layer. Receptive field of a pixel after the
+//!   stack: +-7 pixels = +-3.5 cells, i.e. a cell at the middle of a 5x5-cell
+//!   (11x11-pixel) maze sees the whole maze through the conv stack.
+//! - HOW THE PER-CELL FEATURES REACH THE CORE (the choice the task asked to
+//!   state): a cell-at-marker READ, not attention. The observation is one
+//!   linear map (no nonlinearity) of the concatenation of (a) the final feature
+//!   vector at the CURRENT-cell pixel (token 2), (b) at the GOAL pixel (token 3),
+//!   (c) the mean of the final features over the crop, and (d) the goal-minus-
+//!   current offset (dy, dx) in pixels / 16. (a) and (b) are gathers at the
+//!   markers, (c) is a pool, (d) is translation-INVARIANT (a difference), not a
+//!   position table. Width 3c + 2 = 50 -> d_obs = 32 (1,632 params). The core
+//!   then reads that fixed 32-vector exactly as it read the flat arm's.
+//! - Position code: none. Position-indexed parameters = 0, so the shared
+//!   fraction is 1.000 (D1 needs >= 0.9; asserted by test
+//!   `shared_encoder_is_at_least_ninety_percent_shared` and at the start of
+//!   every `run`, and written into the result JSON).
+//! - Because the core is single-token (ctm_core.rs header), the core cannot
+//!   itself pass messages over the lattice; all lattice computation is the
+//!   encoder's 3 conv blocks. That is the design under test, not a handicap added.
+//! - Core and sizes (chosen from `maze_cmp params shared ...` counts only, before
+//!   any training): CtmSize { d_model 64, d_input 32, d_obs 32, d_feat 32,
+//!   memory_length 4, synapse_depth 1 } + c = 16: core 18,464 + encoder 8,656
+//!   (embed 64, convs 6,960, readout 1,632) + head 132 = 27,252 total, -1.0% vs
+//!   S2's 27,522, in band. The core, not the encoder, gets the freed budget (claim
+//!   6: sharing makes the encoder cheap). Rejected: d_model 32 = 20,244 (-26.4%),
+//!   d_model 48 = 23,492 (-14.6%), d_model 64 with d_input 48 = 34,564 (+25.6%),
+//!   d_model 96 = 36,308, d_model 64 with c = 20 = 31,552 (+14.6%); in band but
+//!   not chosen: d_model 64 memory 8 = 29,556 (+7.4%), d_model 48 c = 20 = 27,792
+//!   (+1.0%; the chosen core:encoder split follows the sentence above).
+//! - Backward: hand-written (conv, residual, gather, pool, readout). Pinned by an
+//!   encoder-only finite-difference test and an end-to-end one through the CTM
+//!   core and head (`shared_*_backward_matches_finite_differences`); a mutation
+//!   of the pool gradient fails both. `SharedCtm` duplicates the glue of
+//!   `ctm_core::CtmModel` (and uses its public weights) instead of editing
+//!   ctm_core.rs, which is under concurrent edit.
+//! - Compute: CPU, `MODGRAD_BACKEND=cpu`, nice 19, RAYON_NUM_THREADS=4, cargo -j2;
+//!   if one seed (train + eval) would exceed about 3 hours the plan is reported
+//!   and nothing is run.
+//! - PREDICTION (written before any run): NO, about 20% YES. The conv stack is
+//!   feed-forward and 3 blocks deep; finding a shortest path across a maze with
+//!   dead ends is a multi-hop computation, which S2 does by iterating ticks over
+//!   the lattice and this arm cannot (its ticks act on one 32-vector). I expect
+//!   the arm to beat the table arm clearly (11x11 walk-solve well above 2.7%,
+//!   next-move accuracy above the table arm's 0.43) and to land in the tens of
+//!   percent, short of 89.4.
+//! ===========================================================================
 
+use modgrad_ctm::forward::{ctm_backward_typed_batched, ctm_forward_typed_batched, ctm_forward_typed_batched_with_cache};
+use modgrad_ctm::synapse::UNetGradsTyped;
+use modgrad_ctm::weights::{CtmGradientsTyped, CtmWeightsTyped};
+use modgrad_device::backend::tensor::{Cpu, Tensor};
 use modgrad_tasks::ctm_core::{CtmModel, CtmSize};
 use modgrad_tasks::model::{eval_by_tick, Model};
-use modgrad_tasks::nn::argmax;
+use modgrad_tasks::nn::{self, argmax, gelu, gelu_grad, AdamHyper, Head, Param};
+use rayon::prelude::*;
 use modgrad_tasks::tasks::maze_pool::{bfs_route, dihedral, s2_pools, verify, Maze, WAIT};
 use modgrad_tasks::{Example, TaskSpec};
 use rand::seq::SliceRandom;
@@ -122,6 +203,9 @@ const WARMUP: usize = 200;
 const S2_PARAMS: usize = 27_522;
 const BAND: (usize, usize) = (24_770, 30_274);
 const SIZE: CtmSize = CtmSize { d_model: 32, d_input: 32, d_obs: 4, d_feat: 32, memory_length: 4, synapse_depth: 1 };
+/// M-cmp2 shared-encoder arm: core size and encoder channels (see the header).
+const SHARED_SIZE: CtmSize = CtmSize { d_model: 64, d_input: 32, d_obs: 32, d_feat: 32, memory_length: 4, synapse_depth: 1 };
+const SHARED_C: usize = 16;
 
 /// S2 walk-solve at 4*side ticks, 3 seeds (report.md): (set, mean, per seed).
 const S2_WALK: [(&str, f64, [f64; 3]); 4] = [
@@ -133,8 +217,438 @@ const S2_WALK: [(&str, f64, [f64; 3]); 4] = [
 /// maze_dt 3-seed EXACT-mask at 4*side iterations (runs/maze_dt/REPORT.md).
 const DT_EXACT: [(&str, f64); 4] = [("11s", 100.0), ("17s", 99.7), ("25a", 66.6), ("33a", 37.2)];
 
+// ---------------------------------------------------------------------------
+// M-cmp2: the shared local encoder (D1) and the CTM that carries it.
+// ---------------------------------------------------------------------------
+
+/// Dilations of the residual conv blocks (3x3 kernels on the pixel lattice).
+const DILS: [usize; 3] = [1, 2, 4];
+/// Scale of the relative goal-minus-current offset fed to the readout (pixels / this).
+const OFFSET_SCALE: f32 = 16.0;
+
+/// Shape of the shared encoder: channels `c`, observation width `d_obs`.
+#[derive(Clone, Copy, Debug)]
+struct EncShape {
+    c: usize,
+    d_obs: usize,
+}
+
+impl EncShape {
+    /// Readout input: [features at the current cell | at the goal cell | mean over the crop | dy, dx].
+    fn d_feat_in(&self) -> usize { 3 * self.c + 2 }
+}
+
+/// Translation-equivariant encoder. Tokens -> per-cell embedding -> residual
+/// dilated 3x3 convs (shared weights, applied identically at every pixel of
+/// the maze crop) -> gather at the current-cell and goal-cell markers, mean
+/// over the crop, and the goal-minus-current offset -> one linear map to the
+/// fixed-size `d_obs` observation. There is NO per-position table (the
+/// position-code budget, <= 10% of encoder params, is spent at 0).
+#[derive(Clone)]
+struct SharedEncoder {
+    shape: EncShape,
+    embed: Param,       // [4 tokens x c]
+    conv_w: Vec<Param>, // per layer [9 taps x c_in x c_out]
+    conv_b: Vec<Param>, // per layer [c]
+    read_w: Param,      // [d_obs x d_feat_in]
+    read_b: Param,      // [d_obs]
+    /// Parameters that are indexed by absolute position (the allowed small additive code). Always 0 here.
+    pos_code: usize,
+}
+
+struct EncCache {
+    h: usize,
+    w: usize,
+    ids: Vec<u8>,
+    hs: Vec<Vec<f32>>, // hs[0] embedding, hs[l+1] after block l
+    zs: Vec<Vec<f32>>, // pre-activation of block l
+    cur: usize,
+    goal: usize,
+}
+
+struct EncGrads {
+    embed: Vec<f32>,
+    conv_w: Vec<Vec<f32>>,
+    conv_b: Vec<Vec<f32>>,
+}
+
+impl EncGrads {
+    fn zeros(e: &SharedEncoder) -> Self {
+        Self {
+            embed: vec![0.0; e.embed.len()],
+            conv_w: e.conv_w.iter().map(|p| vec![0.0; p.len()]).collect(),
+            conv_b: e.conv_b.iter().map(|p| vec![0.0; p.len()]).collect(),
+        }
+    }
+    fn add(mut self, o: Self) -> Self {
+        let add = |a: &mut [f32], b: &[f32]| a.iter_mut().zip(b).for_each(|(x, y)| *x += y);
+        add(&mut self.embed, &o.embed);
+        for (a, b) in self.conv_w.iter_mut().zip(&o.conv_w) { add(a, b); }
+        for (a, b) in self.conv_b.iter_mut().zip(&o.conv_b) { add(a, b); }
+        self
+    }
+}
+
+/// The bounding box (y0, x0, h, w) of the non-wall tokens, grown by one pixel
+/// (the maze's border wall), so the crop is exactly the maze and independent
+/// of where on the canvas it sits.
+fn crop(tokens: &[u32]) -> (usize, usize, usize, usize) {
+    let (mut y0, mut y1, mut x0, mut x1) = (CANVAS, 0, CANVAS, 0);
+    for (i, &t) in tokens.iter().enumerate() {
+        if t != 0 {
+            let (y, x) = (i / CANVAS, i % CANVAS);
+            y0 = y0.min(y); y1 = y1.max(y); x0 = x0.min(x); x1 = x1.max(x);
+        }
+    }
+    assert!(y1 >= y0, "empty canvas");
+    let (y0, x0) = (y0.saturating_sub(1), x0.saturating_sub(1));
+    let (y1, x1) = ((y1 + 1).min(CANVAS - 1), (x1 + 1).min(CANVAS - 1));
+    (y0, x0, y1 - y0 + 1, x1 - x0 + 1)
+}
+
+/// out[p] = b + sum over the 9 dilated taps in bounds of x[p + tap] . W[tap]   (zero padding).
+fn conv_fwd(x: &[f32], wt: &[f32], b: &[f32], h: usize, w: usize, c: usize, dil: usize, out: &mut [f32]) {
+    for y in 0..h {
+        for xx in 0..w {
+            let o = &mut out[(y * w + xx) * c..][..c];
+            o.copy_from_slice(b);
+            for ky in 0..3usize {
+                let yy = y as isize + (ky as isize - 1) * dil as isize;
+                if yy < 0 || yy >= h as isize { continue; }
+                for kx in 0..3usize {
+                    let xs = xx as isize + (kx as isize - 1) * dil as isize;
+                    if xs < 0 || xs >= w as isize { continue; }
+                    let xi = &x[(yy as usize * w + xs as usize) * c..][..c];
+                    let tw = &wt[(ky * 3 + kx) * c * c..][..c * c];
+                    for ci in 0..c {
+                        let v = xi[ci];
+                        let row = &tw[ci * c..][..c];
+                        for co in 0..c { o[co] += v * row[co]; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Backward of `conv_fwd`: accumulates dW, db and dx from dz.
+#[allow(clippy::too_many_arguments)]
+fn conv_bwd(x: &[f32], wt: &[f32], dz: &[f32], h: usize, w: usize, c: usize, dil: usize,
+            dw: &mut [f32], db: &mut [f32], dx: &mut [f32]) {
+    for y in 0..h {
+        for xx in 0..w {
+            let d = &dz[(y * w + xx) * c..][..c];
+            for co in 0..c { db[co] += d[co]; }
+            for ky in 0..3usize {
+                let yy = y as isize + (ky as isize - 1) * dil as isize;
+                if yy < 0 || yy >= h as isize { continue; }
+                for kx in 0..3usize {
+                    let xs = xx as isize + (kx as isize - 1) * dil as isize;
+                    if xs < 0 || xs >= w as isize { continue; }
+                    let base = (yy as usize * w + xs as usize) * c;
+                    let xi = &x[base..][..c];
+                    let tw = &wt[(ky * 3 + kx) * c * c..][..c * c];
+                    let tdw = &mut dw[(ky * 3 + kx) * c * c..][..c * c];
+                    let dxi = &mut dx[base..][..c];
+                    for ci in 0..c {
+                        let v = xi[ci];
+                        let row = &tw[ci * c..][..c];
+                        let drow = &mut tdw[ci * c..][..c];
+                        let mut acc = 0.0f32;
+                        for co in 0..c { drow[co] += v * d[co]; acc += row[co] * d[co]; }
+                        dxi[ci] += acc;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl SharedEncoder {
+    fn new(shape: EncShape, rng: &mut impl Rng) -> Self {
+        let c = shape.c;
+        let embed = Param::new((0..4 * c).map(|_| rng.random_range(-1.0f32..1.0)).collect(), true);
+        let conv_w = DILS.iter().map(|_| Param::uniform(9 * c * c, 9 * c, rng)).collect();
+        let conv_b = DILS.iter().map(|_| Param::zeros(c)).collect();
+        let read_w = Param::uniform(shape.d_obs * shape.d_feat_in(), shape.d_feat_in(), rng);
+        Self { shape, embed, conv_w, conv_b, read_w, read_b: Param::zeros(shape.d_obs), pos_code: 0 }
+    }
+
+    fn params_mut(&mut self) -> Vec<&mut Param> {
+        let mut v: Vec<&mut Param> = vec![&mut self.embed];
+        v.extend(self.conv_w.iter_mut());
+        v.extend(self.conv_b.iter_mut());
+        v.push(&mut self.read_w);
+        v.push(&mut self.read_b);
+        v
+    }
+
+    #[cfg(test)]
+    fn params_mut_len_max(&mut self) -> usize { self.params_mut().iter().map(|p| p.len()).max().unwrap() }
+
+    fn n_params(&self) -> usize {
+        self.embed.len() + self.conv_w.iter().chain(&self.conv_b).map(Param::len).sum::<usize>() + self.read_w.len() + self.read_b.len()
+    }
+
+    /// D1: the share of encoder parameters that are position-independent.
+    fn shared_fraction(&self) -> f64 { 1.0 - self.pos_code as f64 / self.n_params() as f64 }
+
+    fn forward_one(&self, tokens: &[u32]) -> (Vec<f32>, EncCache) {
+        let c = self.shape.c;
+        let (y0, x0, h, w) = crop(tokens);
+        let n = h * w;
+        let mut ids = vec![0u8; n];
+        let (mut cur, mut goal) = (usize::MAX, usize::MAX);
+        for y in 0..h {
+            for x in 0..w {
+                let t = tokens[(y0 + y) * CANVAS + x0 + x];
+                ids[y * w + x] = t as u8;
+                if t == 2 { cur = y * w + x; }
+                if t == 3 { goal = y * w + x; }
+            }
+        }
+        assert!(cur != usize::MAX && goal != usize::MAX, "canvas without a current-cell or goal marker");
+        let mut h0 = vec![0.0f32; n * c];
+        for p in 0..n { h0[p * c..][..c].copy_from_slice(&self.embed.w[ids[p] as usize * c..][..c]); }
+        let (mut hs, mut zs) = (vec![h0], Vec::new());
+        for (l, &dil) in DILS.iter().enumerate() {
+            let mut z = vec![0.0f32; n * c];
+            conv_fwd(&hs[l], &self.conv_w[l].w, &self.conv_b[l].w, h, w, c, dil, &mut z);
+            let mut hn = hs[l].clone();
+            for i in 0..n * c { hn[i] += gelu(z[i]); }
+            hs.push(hn);
+            zs.push(z);
+        }
+        let last = &hs[DILS.len()];
+        let mut feat = Vec::with_capacity(self.shape.d_feat_in());
+        feat.extend_from_slice(&last[cur * c..][..c]);
+        feat.extend_from_slice(&last[goal * c..][..c]);
+        feat.extend((0..c).map(|j| (0..n).map(|p| last[p * c + j]).sum::<f32>() / n as f32));
+        feat.push(((goal / w) as f32 - (cur / w) as f32) / OFFSET_SCALE);
+        feat.push(((goal % w) as f32 - (cur % w) as f32) / OFFSET_SCALE);
+        (feat, EncCache { h, w, ids, hs, zs, cur, goal })
+    }
+
+    /// batch -> (observation [B x d_obs], readout inputs [B x d_feat_in], caches)
+    fn forward(&self, batch: &[Example]) -> (Vec<f32>, Vec<f32>, Vec<EncCache>) {
+        let (fi, d) = (self.shape.d_feat_in(), self.shape.d_obs);
+        let outs: Vec<(Vec<f32>, EncCache)> = batch.par_iter().map(|e| self.forward_one(&e.tokens)).collect();
+        let mut feats = Vec::with_capacity(batch.len() * fi);
+        let mut caches = Vec::with_capacity(batch.len());
+        for (f, c) in outs { feats.extend(f); caches.push(c); }
+        let obs = nn::linear_fwd(&feats, &self.read_w.w, &self.read_b.w, batch.len(), fi, d);
+        (obs, feats, caches)
+    }
+
+    fn backward_one(&self, cache: &EncCache, dfeat: &[f32], g: &mut EncGrads) {
+        let c = self.shape.c;
+        let n = cache.h * cache.w;
+        let l = DILS.len();
+        let mut dh = vec![0.0f32; n * c];
+        for j in 0..c {
+            dh[cache.cur * c + j] += dfeat[j];
+            dh[cache.goal * c + j] += dfeat[c + j];
+        }
+        for p in 0..n { for j in 0..c { dh[p * c + j] += dfeat[2 * c + j] / n as f32; } }
+        for i in (0..l).rev() {
+            let z = &cache.zs[i];
+            let dz: Vec<f32> = (0..n * c).map(|k| dh[k] * gelu_grad(z[k])).collect();
+            // dh_i = dh_{i+1} (residual) + conv^T dz
+            conv_bwd(&cache.hs[i], &self.conv_w[i].w, &dz, cache.h, cache.w, c, DILS[i], &mut g.conv_w[i], &mut g.conv_b[i], &mut dh);
+        }
+        for p in 0..n {
+            let t = cache.ids[p] as usize;
+            for j in 0..c { g.embed[t * c + j] += dh[p * c + j]; }
+        }
+    }
+
+    /// Accumulates parameter gradients from d_obs [B x d_obs].
+    fn backward(&mut self, feats: &[f32], caches: &[EncCache], d_obs: &[f32]) {
+        let (fi, d) = (self.shape.d_feat_in(), self.shape.d_obs);
+        let b = caches.len();
+        let dfeats = nn::linear_bwd(d_obs, feats, &self.read_w.w, &mut self.read_w.g, &mut self.read_b.g, b, fi, d, true);
+        let this = &*self;
+        let g = (0..b).into_par_iter()
+            .fold(|| EncGrads::zeros(this), |mut g, i| { this.backward_one(&caches[i], &dfeats[i * fi..][..fi], &mut g); g })
+            .reduce(|| EncGrads::zeros(this), EncGrads::add);
+        for (a, b) in self.embed.g.iter_mut().zip(&g.embed) { *a += b; }
+        for l in 0..DILS.len() {
+            for (a, b) in self.conv_w[l].g.iter_mut().zip(&g.conv_w[l]) { *a += b; }
+            for (a, b) in self.conv_b[l].g.iter_mut().zip(&g.conv_b[l]) { *a += b; }
+        }
+    }
+}
+
+/// (weight, grad) pairs of every core tensor the batched backward trains
+/// (a copy of `ctm_core::core_pairs`, which is private there and under edit).
+fn core_pairs<'a>(w: &'a mut CtmWeightsTyped<Cpu>, g: &'a CtmGradientsTyped<Cpu>, ug: &'a UNetGradsTyped<Cpu>)
+    -> Vec<(&'a mut Tensor<Cpu>, &'a Tensor<Cpu>)> {
+    let mut v: Vec<(&mut Tensor<Cpu>, &Tensor<Cpu>)> = Vec::new();
+    let s = &mut w.synapse;
+    v.push((&mut s.first_projection.linear.weight, &ug.first.d_w));
+    v.push((&mut s.first_projection.linear.bias, &ug.first.d_b));
+    v.push((&mut s.first_projection.ln_gamma, &ug.first.d_gamma));
+    v.push((&mut s.first_projection.ln_beta, &ug.first.d_beta));
+    for (blk, gb) in s.down_blocks.iter_mut().zip(&ug.downs).chain(s.up_blocks.iter_mut().zip(&ug.ups)) {
+        v.push((&mut blk.linear.weight, &gb.d_w));
+        v.push((&mut blk.linear.bias, &gb.d_b));
+        v.push((&mut blk.ln_gamma, &gb.d_gamma));
+        v.push((&mut blk.ln_beta, &gb.d_beta));
+    }
+    for (t, gt) in s.skip_ln_gamma.iter_mut().zip(&ug.skip_d_gamma) { v.push((t, gt)); }
+    for (t, gt) in s.skip_ln_beta.iter_mut().zip(&ug.skip_d_beta) { v.push((t, gt)); }
+    v.push((&mut w.nlm_stage1.weights, &g.nlm_s1_w));
+    v.push((&mut w.nlm_stage1.biases, &g.nlm_s1_b));
+    if let (Some(s2), Some(gw), Some(gb)) = (w.nlm_stage2.as_mut(), g.nlm_s2_w.as_ref(), g.nlm_s2_b.as_ref()) {
+        v.push((&mut s2.weights, gw));
+        v.push((&mut s2.biases, gb));
+    }
+    v.push((&mut w.kv_proj.weight, &g.kv_proj_w));
+    v.push((&mut w.kv_proj.bias, &g.kv_proj_b));
+    v.push((&mut w.kv_ln_gamma, &g.kv_ln_d_gamma));
+    v.push((&mut w.kv_ln_beta, &g.kv_ln_d_beta));
+    v.push((&mut w.q_proj.weight, &g.q_proj_w));
+    v.push((&mut w.q_proj.bias, &g.q_proj_b));
+    v.push((&mut w.mha_in_proj.weight, &g.mha_in_w));
+    v.push((&mut w.mha_in_proj.bias, &g.mha_in_b));
+    v.push((&mut w.mha_out_proj.weight, &g.mha_out_w));
+    v.push((&mut w.mha_out_proj.bias, &g.mha_out_b));
+    v.push((&mut w.output_proj.weight, &g.out_proj_w));
+    v.push((&mut w.output_proj.bias, &g.out_proj_b));
+    v
+}
+
+/// The same single-pool CTM core as `ctm_core::CtmModel` (its weights are
+/// built by `CtmModel::new` and used through the public `w`), with the shared
+/// encoder in place of `FlatEncoder`. One task slot. Same optimiser, clip and
+/// readout as the flat arm. Duplicated glue (not a change to `ctm_core.rs`)
+/// because that file is under concurrent edit.
+struct SharedCtm {
+    core: CtmModel,
+    core_m: Vec<(Vec<f32>, Vec<f32>)>,
+    enc: Option<SharedEncoder>,
+    head: Option<Head>,
+    shape: EncShape,
+    hyper: AdamHyper,
+}
+
+impl SharedCtm {
+    fn new(size: CtmSize, c: usize, seed: u64) -> Self {
+        let mut s = Self { core: CtmModel::new(size, seed), core_m: Vec::new(), enc: None, head: None, shape: EncShape { c, d_obs: size.d_obs }, hyper: AdamHyper::new(1e-3) };
+        s.reset_optimizer();
+        s
+    }
+
+    fn tiled_state(&self, batch: usize) -> (Vec<f32>, Vec<f32>) {
+        (self.core.w.start_activated.to_vec().unwrap().repeat(batch), self.core.w.start_trace.to_vec().unwrap().repeat(batch))
+    }
+
+    fn tick_logits(&mut self, batch: &[Example], k_max: usize, first: usize) -> Vec<Vec<f32>> {
+        assert!(first >= 1 && first <= k_max, "ticks are 1-based: {first}..={k_max}");
+        let (bsz, df) = (batch.len(), self.core.size.d_feat);
+        self.core.w.config.iterations = k_max;
+        let (obs, _, _) = self.enc.as_ref().expect("add_task first").forward(batch);
+        let (mut act, mut tr) = self.tiled_state(bsz);
+        let (preds, _) = ctm_forward_typed_batched(&self.core.w, &mut act, &mut tr, &obs, bsz).unwrap();
+        let head = self.head.as_ref().unwrap();
+        preds[first - 1..].iter().map(|feat| nn::linear_fwd(feat, &head.w.w, &head.b.w, bsz, df, head.dout)).collect()
+    }
+
+    fn loss_and_grads(&mut self, batch: &[Example], k: usize) -> (f32, CtmGradientsTyped<Cpu>, UNetGradsTyped<Cpu>) {
+        let (bsz, df, d_obs_n) = (batch.len(), self.core.size.d_feat, self.core.size.d_obs);
+        self.core.w.config.iterations = k;
+        let (obs, feats, caches) = self.enc.as_ref().expect("add_task first").forward(batch);
+        let (mut act, mut tr) = self.tiled_state(bsz);
+        let (preds, cache) = ctm_forward_typed_batched_with_cache(&self.core.w, &mut act, &mut tr, &obs, bsz).unwrap();
+        let feat = &preds[k - 1];
+        let head = self.head.as_mut().unwrap();
+        let logits = nn::linear_fwd(feat, &head.w.w, &head.b.w, bsz, df, head.dout);
+        let targets: Vec<u32> = batch.iter().map(|e| e.target).collect();
+        let (loss, dlog, _) = nn::softmax_ce(&logits, &targets, head.dout);
+        let d_feat = nn::linear_bwd(&dlog, feat, &head.w.w, &mut head.w.g, &mut head.b.g, bsz, df, head.dout, true);
+        let mut d_preds: Vec<Vec<f32>> = (0..k).map(|_| vec![0.0f32; bsz * df]).collect();
+        d_preds[k - 1] = d_feat;
+        let mut g = CtmGradientsTyped::<Cpu>::zeros(&self.core.w).unwrap();
+        let mut ug = UNetGradsTyped::<Cpu>::zeros(&self.core.w.synapse).unwrap();
+        let mut d_obs = Tensor::<Cpu>::zeros(bsz * d_obs_n).unwrap();
+        ctm_backward_typed_batched(&self.core.w, &cache, &d_preds, &mut g, &mut ug, &mut d_obs).unwrap();
+        let d_obs_h = d_obs.to_vec().unwrap();
+        self.enc.as_mut().unwrap().backward(&feats, &caches, &d_obs_h);
+        (loss, g, ug)
+    }
+
+    fn adapters(&mut self) -> Vec<&mut Param> {
+        let mut v = self.enc.as_mut().unwrap().params_mut();
+        let h = self.head.as_mut().unwrap();
+        v.push(&mut h.w);
+        v.push(&mut h.b);
+        v
+    }
+}
+
+impl Model for SharedCtm {
+    fn name(&self) -> String { format!("ctm-d{}-shared-enc", self.core.size.d_model) }
+
+    fn add_task(&mut self, spec: &TaskSpec, seed: u64) -> usize {
+        assert!(self.enc.is_none(), "SharedCtm has one task slot");
+        let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+        self.enc = Some(SharedEncoder::new(self.shape, &mut rng));
+        self.head = Some(Head::new(self.core.size.d_feat, spec.n_classes, &mut rng));
+        0
+    }
+
+    fn reset_task(&mut self, _slot: usize, seed: u64) {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+        let n = self.head.as_ref().unwrap().dout;
+        self.enc = Some(SharedEncoder::new(self.shape, &mut rng));
+        self.head = Some(Head::new(self.core.size.d_feat, n, &mut rng));
+    }
+
+    fn reset_optimizer(&mut self) {
+        let g = CtmGradientsTyped::<Cpu>::zeros(&self.core.w).unwrap();
+        let ug = UNetGradsTyped::<Cpu>::zeros(&self.core.w.synapse).unwrap();
+        self.core_m = core_pairs(&mut self.core.w, &g, &ug).iter().map(|(t, _)| (vec![0.0; t.len()], vec![0.0; t.len()])).collect();
+        if self.enc.is_some() { for p in self.adapters() { p.reset_moments(); } }
+        self.hyper.t = 0;
+    }
+
+    fn train_step(&mut self, _slot: usize, batch: &[Example], k: usize, lr: f32) -> f32 {
+        for p in self.adapters() { p.zero_grad(); }
+        let (loss, g, ug) = self.loss_and_grads(batch, k);
+        let mut sq = 0.0f64;
+        let pairs = core_pairs(&mut self.core.w, &g, &ug);
+        for (_, gt) in &pairs { sq += gt.buffer().as_slice().iter().map(|&x| (x as f64).powi(2)).sum::<f64>(); }
+        drop(pairs);
+        for p in self.adapters() { sq += p.grad_sq(); }
+        let norm = sq.sqrt() as f32;
+        let scale = if norm > self.core.clip { self.core.clip / norm } else { 1.0 };
+        self.hyper.t += 1;
+        self.hyper.lr = lr;
+        let h = self.hyper;
+        for p in self.adapters() { p.adamw(&h, scale); }
+        let pairs = core_pairs(&mut self.core.w, &g, &ug);
+        for ((wt, gt), (m, v)) in pairs.into_iter().zip(self.core_m.iter_mut()) {
+            nn::adamw_slice(wt.buffer_mut().as_mut_slice(), gt.buffer().as_slice(), m, v, &h, scale, false);
+        }
+        loss
+    }
+
+    fn predict_all_ticks(&mut self, _slot: usize, batch: &[Example], k_max: usize) -> Vec<Vec<u32>> {
+        let dout = self.head.as_ref().unwrap().dout;
+        self.tick_logits(batch, k_max, 1).iter().map(|l| l.chunks(dout).map(nn::argmax).collect()).collect()
+    }
+
+    fn logits_at(&mut self, _slot: usize, batch: &[Example], k: usize) -> Vec<Vec<f32>> {
+        let dout = self.head.as_ref().unwrap().dout;
+        self.tick_logits(batch, k, k).pop().expect("k >= 1").chunks(dout).map(<[f32]>::to_vec).collect()
+    }
+
+    fn core_params(&self) -> usize { self.core.core_params() }
+    fn task_params(&self, _slot: usize) -> usize { self.enc.as_ref().unwrap().n_params() + self.head.as_ref().unwrap().n_params() }
+}
+
 fn usage() -> ! {
-    eprintln!("usage:\n  maze_cmp params\n  maze_cmp run --seed S [--steps N] [--out DIR]\n  maze_cmp report DIR");
+    eprintln!("usage:\n  maze_cmp params [flat|shared [d_model d_input d_obs d_feat mem depth c]]\n  maze_cmp run --seed S [--encoder flat|shared] [--steps N] [--out DIR]\n  maze_cmp report DIR [flat|shared]");
     std::process::exit(2)
 }
 
@@ -183,7 +697,7 @@ struct WalkStats {
 }
 
 /// The doc's walk, all mazes of the set stepped together in batches.
-fn walk_solve(model: &mut CtmModel, slot: usize, set: &[Maze]) -> WalkStats {
+fn walk_solve(model: &mut dyn Model, slot: usize, set: &[Maze]) -> WalkStats {
     let limit: Vec<usize> = set.iter().map(|m| 2 * bfs_route(m, 100_000).iter().take_while(|&&r| r != WAIT).count()).collect();
     let mut cur: Vec<(usize, usize)> = set.iter().map(|m| m.start).collect();
     let mut seen: Vec<Vec<bool>> = set.iter().map(|m| { let mut v = vec![false; m.k * m.k]; v[m.start.0 * m.k + m.start.1] = true; v }).collect();
@@ -216,35 +730,85 @@ fn walk_solve(model: &mut CtmModel, slot: usize, set: &[Maze]) -> WalkStats {
 }
 
 /// Next-move accuracy on every shortest-path cell of the set: (cells, acc per tick 1..=K).
-fn cell_accuracy(model: &mut CtmModel, slot: usize, set: &[Maze]) -> (usize, Vec<f64>) {
+fn cell_accuracy(model: &mut dyn Model, slot: usize, set: &[Maze]) -> (usize, Vec<f64>) {
     let ex: Vec<Example> = set.iter().flat_map(path_examples).collect();
     (ex.len(), eval_by_tick(model, slot, &ex, K, 256))
 }
 
-fn count(model: &CtmModel, slot: usize) -> (usize, usize, usize) {
+#[cfg(test)]
+fn count(model: &dyn Model, slot: usize) -> (usize, usize, usize) {
     (model.core_params(), model.task_params(slot), model.core_params() + model.task_params(slot))
 }
 
-fn params() {
-    let mut m = CtmModel::new(SIZE, 0);
-    let slot = m.add_task(&spec(), 1);
-    let (core, task, total) = count(&m, slot);
+/// Which encoder the CtmModel core is fed through.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Arm { Flat, Shared }
+
+impl Arm {
+    fn parse(s: &str) -> Self { match s { "flat" => Arm::Flat, "shared" => Arm::Shared, _ => usage() } }
+    fn tag(self) -> &'static str { match self { Arm::Flat => "flat", Arm::Shared => "shared" } }
+    /// Output file stem; the flat arm keeps M-cmp's names so its report is unchanged.
+    fn stem(self) -> &'static str { match self { Arm::Flat => "maze_cmp", Arm::Shared => "maze_cmp2_shared" } }
+}
+
+fn build(arm: Arm, size: CtmSize, c: usize, seed: u64) -> (Box<dyn Model>, usize) {
+    match arm {
+        Arm::Flat => {
+            let mut m = CtmModel::new(size, seed);
+            let slot = m.add_task(&spec(), seed ^ 1);
+            (Box::new(m), slot)
+        }
+        Arm::Shared => {
+            let mut m = SharedCtm::new(size, c, seed);
+            let slot = m.add_task(&spec(), seed ^ 1);
+            (Box::new(m), slot)
+        }
+    }
+}
+
+fn params(arm: Arm, over: &[usize]) {
+    let (mut size, mut c) = match arm { Arm::Flat => (SIZE, 0), Arm::Shared => (SHARED_SIZE, SHARED_C) };
+    if over.len() == 7 {
+        size = CtmSize { d_model: over[0], d_input: over[1], d_obs: over[2], d_feat: over[3], memory_length: over[4], synapse_depth: over[5] };
+        c = over[6];
+    }
+    let (m, slot) = build(arm, size, c, 0);
+    let (core, task, total) = (m.core_params(), m.task_params(slot), m.core_params() + m.task_params(slot));
     let verdict = if (BAND.0..=BAND.1).contains(&total) { "in band" } else { "OUT OF BAND" };
-    println!("{SIZE:?}\ncore {core} + task {task} (encoder table {} + bias {} + head) = {total} vs S2 {S2_PARAMS} ({:+.1}%), band {}..={}: {verdict}",
-        1089 * 4 * SIZE.d_obs, SIZE.d_obs, 100.0 * (total as f64 / S2_PARAMS as f64 - 1.0), BAND.0, BAND.1);
+    let enc = match arm {
+        Arm::Flat => format!("encoder table {} + bias {} + head", 1089 * 4 * size.d_obs, size.d_obs),
+        Arm::Shared => {
+            let e = SharedEncoder::new(EncShape { c, d_obs: size.d_obs }, &mut rand::rngs::StdRng::seed_from_u64(0));
+            format!("shared encoder {} (embed {} + convs {} + readout {}; position code {}, shared fraction {:.3}) + head {}",
+                e.n_params(), e.embed.len(), e.conv_w.iter().chain(&e.conv_b).map(Param::len).sum::<usize>(), e.read_w.len() + e.read_b.len(),
+                e.pos_code, e.shared_fraction(), size.d_feat * 4 + 4)
+        }
+    };
+    println!("{arm:?} {size:?} c={c}\ncore {core} + task {task} ({enc}) = {total} vs S2 {S2_PARAMS} ({:+.1}%), band {}..={}: {verdict}",
+        100.0 * (total as f64 / S2_PARAMS as f64 - 1.0), BAND.0, BAND.1);
 }
 
 fn run(flags: &BTreeMap<String, String>) {
     let seed: u64 = flags.get("seed").and_then(|v| v.parse().ok()).unwrap_or_else(|| usage());
     let steps: usize = flags.get("steps").map(|v| v.parse().unwrap_or_else(|_| usage())).unwrap_or(STEPS);
+    let arm = flags.get("encoder").map(|s| Arm::parse(s)).unwrap_or(Arm::Flat);
     let pilot = steps != STEPS;
     let t0 = std::time::Instant::now();
     let pools = s2_pools();
-    let mut model = CtmModel::new(SIZE, seed);
-    let slot = model.add_task(&spec(), seed ^ 1);
-    let (core, task, total) = count(&model, slot);
+    let (size, c) = match arm { Arm::Flat => (SIZE, 0), Arm::Shared => (SHARED_SIZE, SHARED_C) };
+    let (mut model, slot) = build(arm, size, c, seed);
+    let (core, task, total) = (model.core_params(), model.task_params(slot), model.core_params() + model.task_params(slot));
     assert!((BAND.0..=BAND.1).contains(&total), "VOID: {total} params outside the +-10% band");
-    eprintln!("maze_cmp: seed {seed} steps {steps}{} params core {core} + task {task} = {total}", if pilot { " (PILOT)" } else { "" });
+    let shared_fraction = match arm {
+        Arm::Flat => 0.0,
+        Arm::Shared => {
+            let f = SharedEncoder::new(EncShape { c, d_obs: size.d_obs }, &mut rand::rngs::StdRng::seed_from_u64(seed)).shared_fraction();
+            assert!(f >= 0.9, "D1 violated: shared fraction {f}");
+            f
+        }
+    };
+    eprintln!("maze_cmp: encoder {} seed {seed} steps {steps}{} params core {core} + task {task} = {total} (shared fraction {shared_fraction:.3})",
+        arm.tag(), if pilot { " (PILOT)" } else { "" });
 
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed ^ 0xBA7C);
     let (mut ema, mut cells_seen) = (f32::NAN, 0usize);
@@ -269,8 +833,8 @@ fn run(flags: &BTreeMap<String, String>) {
     let t2 = std::time::Instant::now();
     let mut evals = serde_json::Map::new();
     for (name, set) in &pools.evals {
-        let w = walk_solve(&mut model, slot, set);
-        let (cells, acc) = cell_accuracy(&mut model, slot, set);
+        let w = walk_solve(&mut *model, slot, set);
+        let (cells, acc) = cell_accuracy(&mut *model, slot, set);
         eprintln!("maze_cmp: {name} walk-solve {}/{} = {:.1}%  next-move acc@{K} {:.3}", w.solved, w.n, 100.0 * w.solved as f64 / w.n as f64, acc[K - 1]);
         evals.insert(name.to_string(), serde_json::json!({
             "n": w.n, "solved": w.solved, "walk_solve": 100.0 * w.solved as f64 / w.n as f64,
@@ -278,7 +842,8 @@ fn run(flags: &BTreeMap<String, String>) {
         }));
     }
     let result = serde_json::json!({
-        "seed": seed, "pilot": pilot, "steps": steps, "batch_mazes": BATCH_MAZES, "k": K, "size": format!("{SIZE:?}"),
+        "encoder": arm.tag(), "shared_fraction": shared_fraction, "shared_c": c,
+        "seed": seed, "pilot": pilot, "steps": steps, "batch_mazes": BATCH_MAZES, "k": K, "size": format!("{size:?}"),
         "params_core": core, "params_task": task, "params": total, "s2_params": S2_PARAMS,
         "mazes_presented": steps * BATCH_MAZES, "cells_seen": cells_seen, "loss_ema": ema,
         "train_secs": train_secs, "eval_secs": t2.elapsed().as_secs_f64(), "total_secs": t0.elapsed().as_secs_f64(), "evals": evals,
@@ -287,15 +852,20 @@ fn run(flags: &BTreeMap<String, String>) {
     if let Some(dir) = flags.get("out").map(PathBuf::from) {
         std::fs::create_dir_all(&dir).expect("create the output dir");
         let tag = if pilot { "pilot" } else { "s" };
-        let path = dir.join(format!("maze_cmp_{tag}{seed}.json"));
+        let path = dir.join(format!("{}_{tag}{seed}.json", arm.stem()));
         std::fs::write(&path, serde_json::to_string_pretty(&result).unwrap()).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
     }
 }
 
-fn report(dir: &str) {
+/// M-cmp's flat-arm walk-solve means (results/maze_cmp.jsonl; docs/design/maze-flat-vs-spatial.md).
+const FLAT_MCMP: [(&str, f64); 4] = [("11s", 2.7), ("17s", 0.3), ("25a", 0.0), ("33a", 0.0)];
+/// M-cmp2: YES if the shared arm is within this many points of S2 at 11x11.
+const M2_MARGIN: f64 = 10.0;
+
+fn report(arm: Arm, dir: &str) {
     let mut runs: Vec<serde_json::Value> = Vec::new();
     for seed in 0..3 {
-        let p = PathBuf::from(dir).join(format!("maze_cmp_s{seed}.json"));
+        let p = PathBuf::from(dir).join(format!("{}_s{seed}.json", arm.stem()));
         match std::fs::read_to_string(&p) {
             Ok(s) => runs.push(serde_json::from_str(&s).unwrap_or_else(|e| panic!("parse {}: {e}", p.display()))),
             Err(e) => println!("VOID: seed {seed} did not run ({}: {e})", p.display()),
@@ -303,27 +873,33 @@ fn report(dir: &str) {
     }
     let params_ok = runs.iter().all(|r| (BAND.0..=BAND.1).contains(&(r["params"].as_u64().unwrap() as usize)));
     let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
-    let mut flat_mean: BTreeMap<String, f64> = BTreeMap::new();
+    let mut arm_mean: BTreeMap<String, f64> = BTreeMap::new();
     for (i, (set, s2, s2_seeds)) in S2_WALK.iter().enumerate() {
         let walk: Vec<f64> = runs.iter().map(|r| r["evals"][*set]["walk_solve"].as_f64().unwrap()).collect();
         let acc: Vec<f64> = runs.iter().map(|r| 100.0 * r["evals"][*set]["next_move_acc"].as_f64().unwrap()).collect();
         let fm = mean(&walk);
-        flat_mean.insert(set.to_string(), fm);
+        arm_mean.insert(set.to_string(), fm);
         println!("\n{set}: walk-solve % (mean, per seed)   next-move acc % @8");
         println!("| arm | mean | s0 | s1 | s2 |\n|---|---|---|---|---|");
-        println!("| flat CtmModel | {fm:.1} | {} |", walk.iter().map(|x| format!("{x:.1}")).collect::<Vec<_>>().join(" | "));
+        println!("| {} | {fm:.1} | {} |", match arm { Arm::Flat => "flat CtmModel (table)", Arm::Shared => "flat CtmModel + shared encoder (M-cmp2)" },
+            walk.iter().map(|x| format!("{x:.1}")).collect::<Vec<_>>().join(" | "));
+        if arm == Arm::Shared { println!("| flat CtmModel, position table (M-cmp) | {:.1} | | | |", FLAT_MCMP[i].1); }
         println!("| S2 spatial (4*side ticks) | {s2:.1} | {} |", s2_seeds.iter().map(|x| format!("{x:.1}")).collect::<Vec<_>>().join(" | "));
         println!("| maze_dt (exact-mask, not walk-solve) | {:.1} | | | |", DT_EXACT[i].1);
-        println!("flat next-move acc %: mean {:.1}, per seed {}", mean(&acc), acc.iter().map(|x| format!("{x:.1}")).collect::<Vec<_>>().join(", "));
+        println!("next-move acc %: mean {:.1}, per seed {}", mean(&acc), acc.iter().map(|x| format!("{x:.1}")).collect::<Vec<_>>().join(", "));
         let ticks: Vec<String> = (0..K).map(|t| format!("{:.3}", mean(&runs.iter().map(|r| r["evals"][*set]["acc_by_tick"][t].as_f64().unwrap()).collect::<Vec<_>>()))).collect();
-        println!("flat next-move acc per tick 1..{K} (seed mean): {}", ticks.join(" "));
+        println!("next-move acc per tick 1..{K} (seed mean): {}", ticks.join(" "));
     }
     let params: Vec<String> = runs.iter().map(|r| r["params"].to_string()).collect();
-    println!("\nparams flat {} vs S2 {S2_PARAMS} (band {}..={})", params.join("/"), BAND.0, BAND.1);
+    println!("\nparams {} vs S2 {S2_PARAMS} (band {}..={})", params.join("/"), BAND.0, BAND.1);
     let verdict = if runs.len() < 3 || !params_ok {
         "VOID".to_string()
+    } else if arm == Arm::Shared {
+        let a = arm_mean["11s"];
+        let thr = 99.4 - M2_MARGIN;
+        format!("{} (11x11 {a:.1} vs S2 99.4, needs >= {thr:.1})", if a >= thr { "YES" } else { "NO" })
     } else {
-        let (a, b) = (flat_mean["11s"], flat_mean["17s"]);
+        let (a, b) = (arm_mean["11s"], arm_mean["17s"]);
         let yes = a >= 99.4 - 5.0 && b >= 96.6 - 5.0;
         format!("{} (11x11 {a:.1} vs {:.1}, 17x17 {b:.1} vs {:.1})", if yes { "YES" } else { "NO" }, 99.4 - 5.0, 96.6 - 5.0)
     };
@@ -334,8 +910,16 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let cmd = args.next().unwrap_or_else(|| usage());
     match cmd.as_str() {
-        "params" => params(),
-        "report" => report(&args.next().unwrap_or_else(|| usage())),
+        "params" => {
+            let arm = args.next().map(|s| Arm::parse(&s)).unwrap_or(Arm::Flat);
+            let over: Vec<usize> = args.map(|a| a.parse().unwrap_or_else(|_| usage())).collect();
+            params(arm, &over);
+        }
+        "report" => {
+            let dir = args.next().unwrap_or_else(|| usage());
+            let arm = args.next().map(|s| Arm::parse(&s)).unwrap_or(Arm::Flat);
+            report(arm, &dir);
+        }
         "run" => {
             let mut flags = BTreeMap::new();
             while let Some(k) = args.next() {
@@ -373,9 +957,128 @@ mod tests {
 
     #[test]
     fn size_is_inside_the_band() {
-        let mut m = CtmModel::new(SIZE, 0);
-        let slot = m.add_task(&spec(), 1);
-        let (_, _, total) = count(&m, slot);
-        assert!((BAND.0..=BAND.1).contains(&total), "{total}");
+        for (arm, size, c) in [(Arm::Flat, SIZE, 0), (Arm::Shared, SHARED_SIZE, SHARED_C)] {
+            let (m, slot) = build(arm, size, c, 0);
+            let (_, _, total) = count(&*m, slot);
+            assert!((BAND.0..=BAND.1).contains(&total), "{arm:?}: {total}");
+        }
+    }
+
+    fn demo_examples(n: usize) -> Vec<Example> {
+        let pools = s2_pools();
+        pools.evals[0].1.iter().take(n).flat_map(|m| path_examples(m).into_iter().take(2)).collect()
+    }
+
+    /// D1 (invariant, grown-not-designed.md): at least 90% of the encoder's
+    /// parameters are position-independent; here the position code is 0.
+    #[test]
+    fn shared_encoder_is_at_least_ninety_percent_shared() {
+        let mut e = SharedEncoder::new(EncShape { c: SHARED_C, d_obs: SHARED_SIZE.d_obs }, &mut rand::rngs::StdRng::seed_from_u64(0));
+        assert!(e.shared_fraction() >= 0.9, "{}", e.shared_fraction());
+        assert_eq!(e.pos_code, 0);
+        // No parameter tensor is sized by canvas position: every one is independent of the 33x33 extent.
+        assert!(e.params_mut_len_max() < CANVAS * CANVAS * 4, "a tensor as large as a position table");
+    }
+
+    /// Translation equivariance: the same maze at a different canvas offset
+    /// gives an identical observation.
+    #[test]
+    fn shared_encoder_is_translation_invariant() {
+        let e = SharedEncoder::new(EncShape { c: 4, d_obs: 6 }, &mut rand::rngs::StdRng::seed_from_u64(3));
+        for ex in demo_examples(6) {
+            let mut shifted = vec![0u32; CANVAS * CANVAS];
+            let (sy, sx) = (4usize, 8usize);
+            for y in 0..CANVAS - sy { for x in 0..CANVAS - sx { shifted[(y + sy) * CANVAS + x + sx] = ex.tokens[y * CANVAS + x]; } }
+            let (a, _, _) = e.forward(std::slice::from_ref(&ex));
+            let sh = Example { tokens: shifted, ..ex.clone() };
+            let (b, _, _) = e.forward(std::slice::from_ref(&sh));
+            assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-5), "{a:?} vs {b:?}");
+        }
+    }
+
+    /// FD check of the encoder alone: loss = obs . r for a fixed random r.
+    #[test]
+    fn shared_encoder_backward_matches_finite_differences() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(9);
+        let mut e = SharedEncoder::new(EncShape { c: 3, d_obs: 4 }, &mut rng);
+        for p in e.params_mut() { for x in p.w.iter_mut() { if *x == 0.0 { *x = rng.random_range(-0.2..0.2); } } }
+        let batch = demo_examples(2);
+        let r: Vec<f32> = (0..batch.len() * 4).map(|_| rng.random_range(-1.0..1.0)).collect();
+        let loss = |e: &SharedEncoder| -> f64 { e.forward(&batch).0.iter().zip(&r).map(|(a, b)| (*a as f64) * (*b as f64)).sum() };
+        for p in e.params_mut() { p.zero_grad(); }
+        let (_, feats, caches) = e.forward(&batch);
+        e.backward(&feats, &caches, &r);
+        let eps = 1e-2f32;
+        let n_par = e.params_mut().len();
+        let (mut checked, mut bad) = (0, Vec::new());
+        for pi in 0..n_par {
+            let len = e.params_mut()[pi].len();
+            for probe in 0..4usize {
+                let idx = (probe * 7 + pi * 3 + 1) % len;
+                let (orig, an) = { let p = &e.params_mut()[pi]; (p.w[idx], p.g[idx] as f64) };
+                e.params_mut()[pi].w[idx] = orig + eps; let lp = loss(&e);
+                e.params_mut()[pi].w[idx] = orig - eps; let lm = loss(&e);
+                e.params_mut()[pi].w[idx] = orig;
+                let num = (lp - lm) / (2.0 * eps as f64);
+                checked += 1;
+                if (num - an).abs() > 2e-3 + 5e-2 * num.abs() { bad.push(format!("param{pi}[{idx}] an {an:.5} fd {num:.5}")); }
+            }
+        }
+        assert!(bad.is_empty(), "{checked} probes, mismatches:\n{}", bad.join("\n"));
+    }
+
+    /// End-to-end FD check: shared encoder -> batched CTM core (readout at
+    /// tick k) -> head, probing every adapter tensor and every trained core tensor.
+    #[test]
+    fn shared_ctm_backward_matches_finite_differences() {
+        let size = CtmSize { d_model: 8, d_input: 8, d_obs: 6, d_feat: 5, memory_length: 3, synapse_depth: 2 };
+        let mut m = SharedCtm::new(size, 3, 11);
+        m.add_task(&spec(), 5);
+        let batch = demo_examples(3);
+        let k = 4;
+        let loss_only = |m: &mut SharedCtm| -> f64 {
+            let logits = m.tick_logits(&batch, k, k).pop().unwrap();
+            let tg: Vec<u32> = batch.iter().map(|e| e.target).collect();
+            nn::softmax_ce(&logits, &tg, 4).0 as f64
+        };
+        for p in m.adapters() { p.zero_grad(); }
+        let (_, g, ug) = m.loss_and_grads(&batch, k);
+        let eps = 1e-2f32;
+        let (mut checked, mut bad) = (0, Vec::new());
+        let n_ad = m.adapters().len();
+        for pi in 0..n_ad {
+            let len = m.adapters()[pi].len();
+            for probe in 0..3usize {
+                let idx = (probe * 5 + pi * 3 + 1) % len;
+                let (orig, an) = { let p = &m.adapters()[pi]; (p.w[idx], p.g[idx] as f64) };
+                m.adapters()[pi].w[idx] = orig + eps; let lp = loss_only(&mut m);
+                m.adapters()[pi].w[idx] = orig - eps; let lm = loss_only(&mut m);
+                m.adapters()[pi].w[idx] = orig;
+                let num = (lp - lm) / (2.0 * eps as f64);
+                checked += 1;
+                if (num - an).abs() > 2e-3 + 5e-2 * num.abs() { bad.push(format!("adapter{pi}[{idx}] an {an:.5} fd {num:.5}")); }
+            }
+        }
+        let n_pairs = core_pairs(&mut m.core.w, &g, &ug).len();
+        for pi in 0..n_pairs {
+            for probe in 0..2usize {
+                let (len, an) = {
+                    let pairs = core_pairs(&mut m.core.w, &g, &ug);
+                    let (wt, gt) = &pairs[pi];
+                    let idx = (probe * 5 + pi) % wt.len();
+                    (wt.len(), gt.buffer().as_slice()[idx] as f64)
+                };
+                let idx = (probe * 5 + pi) % len;
+                let orig = { let mut p = core_pairs(&mut m.core.w, &g, &ug); p[pi].0.buffer_mut().as_mut_slice()[idx] };
+                let mut set = |m: &mut SharedCtm, v: f32| { let mut p = core_pairs(&mut m.core.w, &g, &ug); p[pi].0.buffer_mut().as_mut_slice()[idx] = v; };
+                set(&mut m, orig + eps); let lp = loss_only(&mut m);
+                set(&mut m, orig - eps); let lm = loss_only(&mut m);
+                set(&mut m, orig);
+                let num = (lp - lm) / (2.0 * eps as f64);
+                checked += 1;
+                if (num - an).abs() > 2e-3 + 5e-2 * num.abs() { bad.push(format!("core{pi}[{idx}] an {an:.5} fd {num:.5}")); }
+            }
+        }
+        assert!(bad.is_empty(), "{checked} probes, mismatches:\n{}", bad.join("\n"));
     }
 }
