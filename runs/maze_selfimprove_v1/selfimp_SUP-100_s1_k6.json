@@ -1,0 +1,59 @@
+{
+  "ckpt": "/steam/rotko/modgrad-maze/runs/maze_label_fraction/SUP-100_s1.ckpt.json",
+  "k": 6,
+  "curve": [
+    [
+      0,
+      {
+        "n": 1000,
+        "solve": 0.149,
+        "first_move": 0.93,
+        "mean_tick": 15.768
+      },
+      0
+    ],
+    [
+      250,
+      {
+        "n": 1000,
+        "solve": 0.199,
+        "first_move": 0.938,
+        "mean_tick": 15.611
+      },
+      393
+    ],
+    [
+      500,
+      {
+        "n": 1000,
+        "solve": 0.222,
+        "first_move": 0.926,
+        "mean_tick": 15.326
+      },
+      873
+    ],
+    [
+      1000,
+      {
+        "n": 1000,
+        "solve": 0.231,
+        "first_move": 0.929,
+        "mean_tick": 15.203
+      },
+      1150
+    ],
+    [
+      2000,
+      {
+        "n": 1000,
+        "solve": 0.261,
+        "first_move": 0.929,
+        "mean_tick": 15.154
+      },
+      1377
+    ]
+  ],
+  "wall_s": 63.540552429,
+  "train_step_s": 0.02735368311699994,
+  "decode_s_per_maze": 0.000421688016625
+}

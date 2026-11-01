@@ -1,0 +1,25 @@
+step 5000 loss 0.9928 prefix 4.32 gnorm 1.734 lr 9.97e-4 | probe256 solve 0.082 first 0.781 tick 13.2 | 138s
+step 10000 loss 0.7267 prefix 6.53 gnorm 1.538 lr 9.84e-4 | probe256 solve 0.148 first 0.871 tick 15.4 | 278s
+step 15000 loss 0.6084 prefix 7.77 gnorm 1.088 lr 9.64e-4 | probe256 solve 0.184 first 0.891 tick 15.8 | 423s
+step 20000 loss 0.5288 prefix 8.69 gnorm 2.503 lr 9.36e-4 | probe256 solve 0.203 first 0.949 tick 15.6 | 561s
+step 25000 loss 0.4716 prefix 9.36 gnorm 1.001 lr 9.00e-4 | probe256 solve 0.230 first 0.930 tick 15.6 | 701s
+step 30000 loss 0.4232 prefix 9.99 gnorm 1.747 lr 8.57e-4 | probe256 solve 0.266 first 0.953 tick 15.2 | 842s
+step 35000 loss 0.3856 prefix 10.47 gnorm 1.575 lr 8.08e-4 | probe256 solve 0.312 first 0.957 tick 15.0 | 992s
+step 40000 loss 0.3510 prefix 10.95 gnorm 0.750 lr 7.54e-4 | probe256 solve 0.332 first 0.965 tick 15.3 | 1139s
+step 45000 loss 0.3213 prefix 11.37 gnorm 0.835 lr 6.95e-4 | probe256 solve 0.352 first 0.988 tick 15.1 | 1281s
+step 50000 loss 0.2963 prefix 11.77 gnorm 1.231 lr 6.33e-4 | probe256 solve 0.352 first 0.992 tick 15.1 | 1422s
+step 55000 loss 0.2751 prefix 12.09 gnorm 1.396 lr 5.69e-4 | probe256 solve 0.395 first 0.992 tick 15.2 | 1569s
+step 60000 loss 0.2549 prefix 12.42 gnorm 0.805 lr 5.03e-4 | probe256 solve 0.422 first 0.988 tick 15.3 | 1718s
+step 65000 loss 0.2362 prefix 12.70 gnorm 0.787 lr 4.38e-4 | probe256 solve 0.426 first 0.988 tick 15.1 | 1866s
+step 70000 loss 0.2222 prefix 12.95 gnorm 1.339 lr 3.73e-4 | probe256 solve 0.434 first 0.992 tick 15.3 | 2015s
+step 75000 loss 0.2055 prefix 13.21 gnorm 1.407 lr 3.11e-4 | probe256 solve 0.438 first 0.992 tick 15.4 | 2161s
+step 80000 loss 0.1921 prefix 13.44 gnorm 1.209 lr 2.52e-4 | probe256 solve 0.434 first 0.992 tick 15.3 | 2308s
+step 85000 loss 0.1797 prefix 13.64 gnorm 1.579 lr 1.97e-4 | probe256 solve 0.449 first 0.988 tick 15.2 | 2456s
+step 90000 loss 0.1703 prefix 13.81 gnorm 1.413 lr 1.48e-4 | probe256 solve 0.469 first 0.988 tick 15.3 | 2605s
+step 95000 loss 0.1625 prefix 13.96 gnorm 1.494 lr 1.04e-4 | probe256 solve 0.469 first 0.992 tick 15.3 | 2750s
+step 100000 loss 0.1547 prefix 14.07 gnorm 0.510 lr 6.75e-5 | probe256 solve 0.465 first 0.988 tick 15.1 | 2899s
+step 105000 loss 0.1501 prefix 14.16 gnorm 0.956 lr 3.84e-5 | probe256 solve 0.469 first 0.992 tick 15.1 | 3045s
+step 110000 loss 0.1458 prefix 14.24 gnorm 0.772 lr 1.72e-5 | probe256 solve 0.449 first 0.992 tick 15.1 | 3196s
+step 115000 loss 0.1432 prefix 14.26 gnorm 0.995 lr 4.32e-6 | probe256 solve 0.453 first 0.992 tick 15.1 | 3345s
+step 120000 loss 0.1427 prefix 14.26 gnorm 0.759 lr 0.00e0 | probe256 solve 0.445 first 0.992 tick 15.1 | 3497s
+FINAL test EvalRes { n: 1000, solve: 0.457, optimal: 0.457, opt_ratio: 1.0, first_move: 0.992, mean_tick: 15.187 } ood EvalRes { n: 1000, solve: 0.08, optimal: 0.08, opt_ratio: 1.0, first_move: 0.839, mean_tick: 16.348 }
