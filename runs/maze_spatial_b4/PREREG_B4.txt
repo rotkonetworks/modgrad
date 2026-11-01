@@ -1,0 +1,23 @@
+
+PRE-REGISTRATION B4 (2026-10-11, before any B4 run).
+It is identical to B3 (see PREREG_B3: 41×41 any distance; T = 164 for decode
+and eval; training ticks uniform in [82, 164]; 3 starts = S2 s0, s1, s2;
+verifier-only labels on a 2,000-maze pool; AdamW lr 1e-4 constant, clip
+1.0; steps 0, 50, 100, 150, 250; rule at 250) except for one change:
+REPLAY: 8 of the 16 mazes in every batch are drawn from the ORIGINAL
+supervised 11×11 pool (the v1 10k pool S2 was trained on, with its BFS path
+masks and random dihedral transforms). The other 8 come from the
+verifier-labelled 41×41 pool. No BFS is ever run on the 41×41 pool.
+Justification (PILOTS, start s0, 150 steps; runs/maze_spatial_b3_pilot/PILOTS.md):
+B3 as registered went 70.3 → 54.7 → 4.7 → 1.3. With lr 1e-5 + warmup it went
+70.3 → 73.0 → 75.3 → 73.7. With lr 1e-4 + 50% replay it went
+70.3 → 75.0 → 74.7 → 84.0.
+B3 itself (3 starts) DEGRADED: −59.4 ± 14.0 at 250.
+Rule (unchanged): SELF-IMPROVES if solve@250 − solve@0 > 10 points AND > 2×
+the std across starts of that difference; DEGRADES on the mirror; else FLAT.
+Report the per-start curves.
+SECONDARY (no-forgetting check): after step 250, walk-solve and mask-exact
+on the exact v1 11×11 and 17×17 sets (1,000 each) at 4·side ticks (44 and 68),
+compared with each start's S2 numbers (11s @44: 99.9 / 99.8 / 98.5;
+17s @68: 97.3 / 97.7 / 94.9). FORGETS if the mean drops by > 5 points on
+either set; otherwise NO FORGETTING.
