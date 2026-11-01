@@ -19,6 +19,7 @@ pub mod model;
 pub mod nn;
 pub mod tasks;
 pub mod ctm_core;
+pub mod ctm_inspect;
 pub mod transformer;
 pub mod stats;
 pub mod experiment;

@@ -8,7 +8,9 @@
 //!                   [--budget B]
 //!   episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l
 //!               [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR]
-//!               [--max-plies P] [--out DIR]
+//!               [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]
+//!   episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N]
+//!                    [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--shown N]
 //!
 //! `recall` is the Carlsen test (docs/design/carlsen-test.md): a store of N
 //! Lichess games (built from the plain PGN, cached next to it as
@@ -26,6 +28,20 @@
 //! of the CTM playing at each of `play-ticks` (default K) against the random
 //! and greedy opponents, next to the teacher's and a random player's, as one
 //! JSON line.
+//!
+//! `--ckpt-dir DIR` makes `bc` write `DIR/step_<n>.ckpt` every `--ckpt-every`
+//! steps (default: only the last) with `CtmModel::save`.
+//!
+//! `inspect` is D6/D7 of docs/design/grown-not-designed.md: it loads `bc`
+//! checkpoints (in the order given, e.g. training order), regenerates the same
+//! held-out teacher positions `bc` evaluates on (eval split, EVAL_SEED; the
+//! teacher, seed and sizes come from the checkpoint), runs
+//! `modgrad_ctm::inspect` on them at the chosen readout tick (default: the
+//! last of the model's `train_k`), writes JSONL (one `checkpoint` line, then
+//! one line per neuron, per checkpoint) to `--out` and prints a short summary.
+//! Exemplar id = the example's key, label = the teacher's move (from-to in the
+//! side-to-move frame, as the vocabulary has it), context = the move number
+//! within the game.
 //!
 //! E2 (episodes.md §9 item 3): do more ticks help a CTM that clones a teacher?
 //!   for s in 0 1 2; do
@@ -115,7 +131,7 @@ use std::path::PathBuf;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks --seed S [--k K] [--budget B] [--out DIR]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR]"
+        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks --seed S [--k K] [--budget B] [--out DIR]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--shown N]"
     );
     std::process::exit(2)
 }
@@ -137,6 +153,9 @@ fn main() {
     let text = |k: &str, default: &str| flags.get(k).cloned().unwrap_or_else(|| default.to_string());
     if cmd == "bc" {
         return bc(&flags);
+    }
+    if cmd == "inspect" {
+        return inspect_cmd(&flags);
     }
     if cmd == "recall" {
         return recall(&flags);
@@ -293,7 +312,13 @@ fn bc(flags: &HashMap<String, String>) {
         usage();
     }
     let out = flags.get("out").map(PathBuf::from);
-    let domain = ChessGame::new(num("max-plies", Some(200)) as u32);
+    let ckpt_dir = flags.get("ckpt-dir").map(PathBuf::from);
+    let ckpt_every = num("ckpt-every", Some(0)) as usize;
+    if let Some(dir) = &ckpt_dir {
+        std::fs::create_dir_all(dir).expect("create the checkpoint dir");
+    }
+    let max_plies = num("max-plies", Some(200));
+    let domain = ChessGame::new(max_plies as u32);
     let spec = domain.token_spec(MOVE_SPACE.name).expect("chess_game declares the move space");
 
     // Data: the teacher on our side, a random opponent. Train and eval splits are
@@ -333,6 +358,13 @@ fn bc(flags: &HashMap<String, String>) {
         ema = if ema.is_nan() { loss } else { 0.98 * ema + 0.02 * loss };
         if step % 100 == 0 {
             eprintln!("bc: step {step}/{steps} loss_ema {ema:.3} ({:.0}s)", t1.elapsed().as_secs_f64());
+        }
+        if let Some(dir) = &ckpt_dir {
+            if step == steps || (ckpt_every > 0 && step % ckpt_every == 0) {
+                let meta = serde_json::json!({ "step": step, "teacher": teacher, "seed": seed, "k": k, "train_k": train_k,
+                    "max_plies": max_plies, "loss_ema": ema });
+                model.save(&dir.join(format!("step_{step:06}.ckpt")), meta).expect("write the checkpoint");
+            }
         }
     }
     let train_secs = t1.elapsed().as_secs_f64();
@@ -383,6 +415,69 @@ fn bc(flags: &HashMap<String, String>) {
             let path = dir.join(format!("{name}.jsonl"));
             std::fs::write(&path, t.to_jsonl()).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
         }
+    }
+}
+
+/// A vocabulary class as `from``to` squares in the side-to-move frame.
+fn move_name(class: u32) -> String {
+    let v = modgrad_chess::vocab::entry(class as u16);
+    let sq = |s: u8| format!("{}{}", (b'a' + s % 8) as char, s / 8 + 1);
+    let promo = v.underpromotion.map_or(String::new(), |r| format!("={r:?}").to_lowercase());
+    format!("{}{}{}", sq(v.from), sq(v.to), promo)
+}
+
+/// `inspect` (see the module docs): the per-neuron export on `bc` checkpoints.
+fn inspect_cmd(flags: &HashMap<String, String>) {
+    use modgrad_ctm::inspect::{inspect, Config, TickSelect};
+    use modgrad_tasks::ctm_inspect::{inputs, CtmProbe};
+    let num = |k: &str, default: Option<u64>| -> u64 {
+        match flags.get(k) {
+            Some(v) => v.parse().unwrap_or_else(|_| usage()),
+            None => default.unwrap_or_else(|| usage()),
+        }
+    };
+    let ckpts: Vec<PathBuf> = flags.get("ckpt").unwrap_or_else(|| usage()).split(',').map(PathBuf::from).collect();
+    let eval_games = num("eval-games", None);
+    let readers = num("readers", Some(4)) as usize;
+    let shown = num("shown", Some(12)) as usize;
+    let mut cfg = Config { top_k: num("top-k", Some(16)) as usize, bins: num("bins", Some(32)) as usize, ..Config::default() };
+    let tick = flags.get("tick").cloned();
+
+    // The held-out positions are the ones `bc` evaluates on, rebuilt from the first checkpoint's meta.
+    let (m0, meta0) = CtmModel::load(&ckpts[0]).unwrap_or_else(|e| panic!("{e}"));
+    drop(m0);
+    let teacher = meta0["teacher"].as_str().unwrap_or("greedy").to_string();
+    let seed = meta0["seed"].as_u64().unwrap_or(0);
+    let domain = ChessGame::new(meta0["max_plies"].as_u64().unwrap_or(200) as u32);
+    let eval_cases = cases(&domain, EVAL_SEED, Split::Eval, eval_games, "random");
+    let (_, eval_ex, _) = teacher_games(&domain, &teacher, seed ^ 0xE7A1, &eval_cases);
+    assert!(!eval_ex.is_empty(), "no eval positions");
+    let data = inputs(&eval_ex, |e| move_name(e.target), |e| e.tag + 1);
+    eprintln!("inspect: {} held-out positions from {} eval games ({teacher} teacher, seed {seed})", data.len(), eval_cases.len());
+
+    let mut sink: Option<std::io::BufWriter<std::fs::File>> = flags.get("out").map(|p| {
+        std::io::BufWriter::new(std::fs::File::create(p).unwrap_or_else(|e| panic!("create {p}: {e}")))
+    });
+    for path in &ckpts {
+        let (mut model, meta) = CtmModel::load(path).unwrap_or_else(|e| panic!("{e}"));
+        let k = meta["train_k"].as_u64().unwrap_or(model.w.config.iterations as u64) as usize;
+        cfg.tick = match tick.as_deref() {
+            None | Some("last") => TickSelect::Last,
+            Some("certain") => TickSelect::MostCertain,
+            Some(t) => TickSelect::At(t.parse().unwrap_or_else(|_| usage())),
+        };
+        let name = path.file_stem().map_or("ckpt".to_string(), |s| s.to_string_lossy().into_owned());
+        let slot = 0;
+        let mut probe = CtmProbe { model: &mut model, slot, k, readers };
+        let ins = inspect(&mut probe, &data, &name, &cfg).unwrap_or_else(|e| panic!("{e}"));
+        if let Some(w) = sink.as_mut() {
+            ins.write_jsonl(w).unwrap_or_else(|e| panic!("{e}"));
+        }
+        println!("{}", ins.summary(shown));
+        let c = &ins.cost;
+        println!("cost: {} inputs x {} passes; {:.3} ms/input (forward {:.3}, collector {:.3}); collector state {} B ({:.0} B/neuron); probe {} B/input",
+            c.inputs, c.passes, c.secs_per_input() * 1e3, c.probe_us as f64 * 1e-3 / c.inputs as f64, c.observe_us as f64 * 1e-3 / c.inputs as f64,
+            c.state_bytes, c.state_bytes as f64 / ins.neurons.len() as f64, c.probe_bytes_per_input);
     }
 }
 
