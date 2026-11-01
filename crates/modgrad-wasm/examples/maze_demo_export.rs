@@ -2,7 +2,10 @@
 //! the page offers, with the code the page runs (`conv_maze::ConvMaze::forward`, compiled
 //! natively here and to wasm32 for the page).
 //!
-//!   cargo run --release -p modgrad-wasm --example maze_demo_export -- CKPT.ckpt.json OUT_DIR [THREADS]
+//!   cargo run --release -p modgrad-wasm --example maze_demo_export -- CKPT.ckpt.json OUT_DIR [THREADS] [TAG]
+//!
+//! With TAG (e.g. `seed0`) the weights and results are `s2_<TAG>.bin` / `results_<TAG>.json`,
+//! so several checkpoints can share one OUT_DIR (the mazes are the same for all).
 //!
 //! The mazes are `maze_spatial`'s own eval sets, regenerated with its seeds and exclusions
 //! (examples/maze_spatial.rs `eval_specs` / `data`): 11s (1,000 mazes, 5×5 cells, distance
@@ -12,21 +15,21 @@
 //! causal in ticks, so one run gives every budget), as in `maze_spatial`.
 //!
 //! Writes to OUT_DIR:
-//! * `s2.bin`      the weights (`pack_conv_ckpt`, bit-identical to the checkpoint);
+//! * `s2[_TAG].bin` the weights (`pack_conv_ckpt`, bit-identical to the checkpoint);
 //! * `mazes.bin`   the sets: "MZS1", u32 n_sets; per set: u8 name_len, name, u16 side,
 //!                 u16 count, then per maze u8 sy, sx, gy, gx and side² bits (row-major,
 //!                 LSB first) of open pixels;
-//! * `results.json` walk-solve per set and budget, and per maze the 160-tick verdict and
+//! * `results[_TAG].json` walk-solve per set and budget, and per maze the 160-tick verdict and
 //!                 most-certain tick (the page checks its own run against these).
 
 use modgrad_compute::neuron::SimpleRng;
-use modgrad_ctm::maze::{gen_set, Maze};
+use modgrad_ctm::maze::{bfs_route, gen_set, Maze, DX, DY, WAIT};
 use modgrad_wasm::conv_maze::{pack_conv_ckpt, ConvMaze};
 use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
 
 const TICKS: usize = 160;
-const BUDGETS: [usize; 5] = [20, 40, 80, 120, 160];
+const BUDGETS: [usize; 9] = [20, 40, 44, 68, 80, 100, 120, 132, 160];
 /// The sets the page offers (a subset of `eval_specs`, which must still be generated in
 /// full order for the exclusions to match).
 const SHIPPED: [&str; 4] = ["11s", "17a", "25a", "33a"];
@@ -62,15 +65,31 @@ fn sets() -> Vec<(String, Vec<Maze>)> {
     out
 }
 
+/// `maze_spatial::path_mask`: the BFS path's pixels (cells and the gaps between them).
+fn path_mask(m: &Maze) -> Vec<u8> {
+    let s = m.side();
+    let mut mask = vec![0u8; s * s];
+    let mut c = m.start;
+    mask[(2 * c.0 + 1) * s + 2 * c.1 + 1] = 1;
+    for &mv in bfs_route(m, 100_000).iter().take_while(|&&x| x != WAIT) {
+        let (gy, gx) = ((2 * c.0 + 1) as i64 + DY[mv as usize], (2 * c.1 + 1) as i64 + DX[mv as usize]);
+        mask[gy as usize * s + gx as usize] = 1;
+        c = m.can_move(c, mv as usize).unwrap();
+        mask[(2 * c.0 + 1) * s + 2 * c.1 + 1] = 1;
+    }
+    mask
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let ckpt = a.get(1).expect("CKPT.ckpt.json");
     let out = std::path::PathBuf::from(a.get(2).expect("OUT_DIR"));
     let threads: usize = a.get(3).and_then(|t| t.parse().ok()).unwrap_or(4);
+    let tag = a.get(4).map(|t| format!("_{t}")).unwrap_or_default();
     std::fs::create_dir_all(&out).unwrap();
     let json_s = std::fs::read_to_string(ckpt).unwrap();
     let bin = pack_conv_ckpt(&json_s).unwrap();
-    std::fs::write(out.join("s2.bin"), &bin).unwrap();
+    std::fs::write(out.join(format!("s2{tag}.bin")), &bin).unwrap();
     let model = ConvMaze::from_bytes(&bin).unwrap();
     assert_eq!(model.store.data, ConvMaze::from_ckpt_json(&json_s).unwrap().store.data);
 
@@ -99,7 +118,7 @@ fn main() {
 
         // run every maze, `threads` at a time
         let t0 = std::time::Instant::now();
-        let per: Vec<(Vec<bool>, Vec<f32>)> = std::thread::scope(|s| {
+        let per: Vec<(Vec<bool>, Vec<f32>, Vec<bool>)> = std::thread::scope(|s| {
             let chunk = set.len().div_ceil(threads);
             let hs: Vec<_> = set
                 .chunks(chunk)
@@ -110,7 +129,13 @@ fn main() {
                             .map(|m| {
                                 let open: Vec<u8> = m.open.iter().map(|&b| b as u8).collect();
                                 let o = model.forward(m.side(), &open, m.start, m.goal, TICKS).unwrap();
-                                (o.solved, o.entropy)
+                                // mask-exact per tick (maze_spatial's secondary metric)
+                                let mask = path_mask(m);
+                                let n = mask.len();
+                                let exact = (0..TICKS)
+                                    .map(|t| o.p_path[t * n..(t + 1) * n].iter().zip(&mask).all(|(q, &y)| (*q > 0.5) == (y == 1)))
+                                    .collect();
+                                (o.solved, o.entropy, exact)
                             })
                             .collect::<Vec<_>>()
                     })
@@ -130,15 +155,18 @@ fn main() {
             b
         };
         let mut budgets = serde_json::Map::new();
+        let mut exacts = serde_json::Map::new();
         for &t in &BUDGETS {
-            let solved = per.iter().filter(|(s, e)| s[best(e, t)]).count();
+            let solved = per.iter().filter(|(s, e, _)| s[best(e, t)]).count();
             budgets.insert(t.to_string(), json!(solved as f64 / set.len() as f64));
+            let exact = per.iter().filter(|(_, e, x)| x[best(e, t)]).count();
+            exacts.insert(t.to_string(), json!(exact as f64 / set.len() as f64));
         }
-        let mazes: Vec<_> = per.iter().map(|(s, e)| { let b = best(e, TICKS); json!([s[b] as u8, b]) }).collect();
+        let mazes: Vec<_> = per.iter().map(|(s, e, _)| { let b = best(e, TICKS); json!([s[b] as u8, b]) }).collect();
         eprintln!("{name}: side {side}, {} mazes, solve@160 {}, {:.1}s ({:.0} ms a maze on {threads} threads)",
             set.len(), budgets["160"], secs, 1000.0 * secs * threads as f64 / set.len() as f64);
         res_sets.insert(name.clone(), json!({
-            "side": side, "cells": set[0].k, "n": set.len(), "solve": budgets,
+            "side": side, "cells": set[0].k, "n": set.len(), "solve": budgets, "exact": exacts,
             "mazes_solved_and_tick_at_160": mazes, "secs": secs, "threads": threads,
         }));
     }
@@ -150,5 +178,5 @@ fn main() {
         "what": "walk-solve: the route walked from the start on the model's path mask alone (never the walls), at the most certain tick within the budget, verified by the maze rules",
         "sets": res_sets,
     });
-    std::fs::write(out.join("results.json"), serde_json::to_string_pretty(&res).unwrap()).unwrap();
+    std::fs::write(out.join(format!("results{tag}.json")), serde_json::to_string_pretty(&res).unwrap()).unwrap();
 }
