@@ -4,8 +4,9 @@
 //!                       [--decider random|greedy] [--seed S] [--split train|eval]
 //!   episodes chess-qa   --n N --out DIR [--seed S] [--split train|eval]
 //!   episodes recall --pgn PATH --n N --cues C --seed S [--k K] [--out DIR]
-//!                   --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks
-//!                   [--budget B]
+//!                   --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned
+//!                   [--budget B] [--encoder PATH]
+//!   episodes recall --pgn PATH --train-encoder OUT [--n N] [--seed S] [--steps T] [--lr LR] [--hidden H] [--p-same-game P] [--players-out FILE]
 //!   episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l
 //!               [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR]
 //!               [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]
@@ -20,7 +21,13 @@
 //! (`near-sub`, `sketch`, `episodic`, `chunks`) need `--budget B`, the index
 //! bytes allowed per game; the line then has `index` (measured bytes against
 //! `B * N`) and the run exits 3 after printing it if the index is over budget
-//! (VOID).
+//! (VOID). With `--budget`, a fifth cue kind `far` (carlsen-test.md §11) is
+//! added, and the line has `far` (share of games with a far ply, mean distance
+//! of a far cue to near-sub's and to the decider's own nearest kept anchor).
+//! `learned` (M3c) reads the encoder `--train-encoder` wrote; that mode trains
+//! it on the training split (the games after the first `N + 4000` of the
+//! seeded order, so none is a stored, held-out or cue game of a store of up
+//! to N games), prints one JSON line and writes the encoder.
 //!
 //! `bc` clones the teacher's moves (teacher vs a random opponent, train split)
 //! into a CTM, reading out at tick `train-k` (default K); then reports, on
@@ -121,7 +128,9 @@ use modgrad_tasks::tasks::chess_qa::{ChessQa, OracleQaDecider};
 use modgrad_tasks::tasks::chess_recall::{
     tabulate, ChanceDecider, ChessRecall, ChunksDecider, EpisodicDecider, ExactDecider, Indexed, NearDecider,
     NearSubDecider, OracleDecider, PositionIndex, RecallStore, RecallView, SketchDecider, StoreSpec, DEFAULT_HELDOUT, KINDS, NEAR_K,
+    held_anchor_plies,
 };
+use modgrad_tasks::tasks::recall_encoder::{dev_report, train as train_recall_encoder, RecallEncoder, TrainCfg, TrainGame};
 use modgrad_tasks::{split_of, Example, Split};
 use rand::seq::SliceRandom;
 use modgrad_tasks::experiment::EVAL_SEED;
@@ -131,7 +140,7 @@ use std::path::PathBuf;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks --seed S [--k K] [--budget B] [--out DIR]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--shown N]"
+        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--shown N]"
     );
     std::process::exit(2)
 }
@@ -484,6 +493,9 @@ fn inspect_cmd(flags: &HashMap<String, String>) {
 /// The Carlsen test (see the module docs). The store key never leaves the
 /// store file; the printed line holds counts only.
 fn recall(flags: &HashMap<String, String>) {
+    if let Some(out) = flags.get("train-encoder") {
+        return train_encoder(flags, PathBuf::from(out));
+    }
     let num = |k: &str, default: Option<u64>| -> u64 {
         match flags.get(k) {
             Some(v) => v.parse().unwrap_or_else(|_| usage()),
@@ -536,6 +548,14 @@ fn recall(flags: &HashMap<String, String>) {
         match which {
             "near-sub" => build!(NearSubDecider::new(store.clone(), &index, k, b, seed)),
             "sketch" => build!(SketchDecider::new(store.clone(), &index, k, b, seed)),
+            "learned" => {
+                let path = flags.get("encoder").unwrap_or_else(|| {
+                    eprintln!("--decider learned needs --encoder PATH");
+                    usage()
+                });
+                let enc = RecallEncoder::load(std::path::Path::new(path)).unwrap_or_else(|e| panic!("{e}"));
+                build!(SketchDecider::with_coder(store.clone(), &index, k, b, seed, Box::new(enc), "learned"))
+            }
             "episodic" => build!(EpisodicDecider::new(store.clone(), &index, k, b, seed)),
             _ => build!(ChunksDecider::new(store.clone(), &index, k, b, seed)),
         }
@@ -545,7 +565,7 @@ fn recall(flags: &HashMap<String, String>) {
         "oracle" => Box::new(OracleDecider::new(store.clone(), seed)),
         "exact" => Box::new(ExactDecider::new(store.clone(), &index, seed)),
         "near" => Box::new(NearDecider::new(store.clone(), index.clone(), k, seed)),
-        "near-sub" | "sketch" | "episodic" | "chunks" => budgeted(&which),
+        "near-sub" | "sketch" | "episodic" | "chunks" | "learned" => budgeted(&which),
         _ => usage(),
     };
     let t_index = t1.elapsed().as_secs_f64();
@@ -557,6 +577,36 @@ fn recall(flags: &HashMap<String, String>) {
         for _ in 0..cues {
             cases.push(domain.cue(&mut rng, kind).unwrap_or_else(|| panic!("the store cannot cue {kind}")));
         }
+    }
+    // M3c: with a budget, 2,000 `far` cues of their own rng stream.
+    let mut far = serde_json::Value::Null;
+    if let Some(b) = budget {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(modgrad_tasks::mix64(seed ^ (5u64 << 40)));
+        let far_cases: Vec<_> = (0..cues)
+            .map(|_| domain.cue_far(&mut rng, b).unwrap_or_else(|| panic!("the store cannot cue far at B = {b}")))
+            .collect();
+        let mean_dist = |m: Option<usize>| -> serde_json::Value {
+            let Some(m) = m else { return serde_json::Value::Null };
+            let ds: Vec<f64> = far_cases
+                .iter()
+                .map(|c| {
+                    let plies = c.game.as_deref().and_then(|id| store.game(id)).map_or(0, |g| g.plies());
+                    held_anchor_plies(plies, m).iter().map(|a| a.abs_diff(c.ply)).min().unwrap_or(0) as f64
+                })
+                .collect();
+            serde_json::json!(ds.iter().sum::<f64>() / ds.len().max(1) as f64)
+        };
+        let own = match which.as_str() {
+            "near-sub" => Some(b / 32),
+            "sketch" | "learned" => Some(b / 8),
+            _ => None,
+        };
+        far = serde_json::json!({
+            "share_of_games_with_a_far_ply": domain.far_share(b),
+            "mean_dist_to_near_sub_anchor": mean_dist(Some(b / 32)),
+            "mean_dist_to_own_anchor": mean_dist(own),
+        });
+        cases.extend(far_cases);
     }
     let t2 = std::time::Instant::now();
     let mut facts = Vec::new();
@@ -586,6 +636,7 @@ fn recall(flags: &HashMap<String, String>) {
             "games": store.games.len(), "heldout": store.heldout.len(), "players": store.players.len(),
             "event_kinds": store.event_kinds.len(), "anchors": index.anchors.len(), "build": build,
         },
+        "far": far,
         "report": tabulate(&facts),
         "secs": { "store": t_store, "index": t_index, "decide": t_decide, "cues_per_sec": facts.len() as f64 / t_decide.max(1e-9) },
     });
@@ -609,4 +660,70 @@ fn recall(flags: &HashMap<String, String>) {
 fn write(dir: &std::path::Path, prefix: &str, i: u64, trace: &Trace) {
     let path = dir.join(format!("{prefix}_{i:05}.jsonl"));
     std::fs::write(&path, trace.to_jsonl()).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+}
+
+/// Train the M3c encoder (carlsen-test.md §11.2) on the training split: the
+/// games after the first `n + DEFAULT_HELDOUT` of the store's seeded order,
+/// pseudonymised with the cached store's key. The last 500 are a dev set.
+fn train_encoder(flags: &HashMap<String, String>, out: PathBuf) {
+    let get = |k: &str| flags.get(k).map(|v| v.parse::<f64>().unwrap_or_else(|_| usage()));
+    let pgn = PathBuf::from(flags.get("pgn").cloned().unwrap_or_else(|| usage()));
+    let n = get("n").map_or(100_000, |v| v as usize);
+    let seed = get("seed").map_or(0, |v| v as u64);
+    let mut cfg = TrainCfg { seed, ..Default::default() };
+    if let Some(v) = get("steps") {
+        cfg.steps = v as usize;
+    }
+    if let Some(v) = get("lr") {
+        cfg.lr = v as f32;
+    }
+    if let Some(v) = get("p-same-game") {
+        cfg.p_same_game = v;
+    }
+    if let Some(v) = get("hidden") {
+        cfg.hidden = v as usize;
+    }
+    let t0 = std::time::Instant::now();
+    let cache = pgn.with_file_name(format!("recall_store_{n}_{seed}.jsonl"));
+    let big = RecallStore::load(&cache).unwrap_or_else(|e| panic!("{e}"));
+    let f = std::fs::File::open(&pgn).unwrap_or_else(|e| panic!("open {}: {e}", pgn.display()));
+    let spec = StoreSpec { n: n + DEFAULT_HELDOUT, heldout: 200_000, seed, max_scan: None };
+    let (rest, stats) = RecallStore::from_pgn_keyed(std::io::BufReader::new(f), &spec, big.pseudonyms()).unwrap_or_else(|e| panic!("{e}"));
+    // The order reproduces the store's: the first n are its games, the next its held-out games.
+    assert!(rest.games.iter().zip(big.games.iter().chain(&big.heldout)).all(|(a, b)| a.id == b.id), "the seeded order does not reproduce the store's");
+    let used: std::collections::HashSet<&str> = big.games.iter().chain(&big.heldout).map(|g| g.id.as_str()).collect();
+    let mut ids = std::collections::HashSet::new();
+    let mut intern = HashMap::new();
+    let all: Vec<TrainGame> = rest
+        .heldout
+        .iter()
+        .filter(|g| !used.contains(g.id.as_str()) && ids.insert(g.id.as_str()))
+        .filter_map(|g| TrainGame::new(g, &mut intern))
+        .collect();
+    assert!(all.len() > 1000, "only {} training games", all.len());
+    let (train_games, dev) = all.split_at(all.len() - 500);
+    eprintln!("training split: {} games ({} dev), {} players, read in {:.1}s", all.len(), dev.len(), intern.len(), t0.elapsed().as_secs_f64());
+    // Diagnostic: the pseudonyms of the players the encoder trains on (one per line).
+    if let Some(path) = flags.get("players-out") {
+        let seen: std::collections::HashSet<u32> = train_games.iter().flat_map(|g| g.players).collect();
+        let mut names: Vec<&String> = intern.iter().filter(|(_, id)| seen.contains(id)).map(|(n, _)| n).collect();
+        names.sort();
+        std::fs::write(path, names.iter().map(|n| format!("{n}\n")).collect::<String>()).unwrap_or_else(|e| panic!("{path}: {e}"));
+    }
+    let t1 = std::time::Instant::now();
+    let enc = train_recall_encoder(train_games, &cfg, |step, total, nce, gn| {
+        eprintln!("step {step:5}/{} loss {total:.4} infonce {nce:.4} gnorm {gn:.4} ({:.0}s)", cfg.steps, t1.elapsed().as_secs_f64());
+    });
+    let train_secs = t1.elapsed().as_secs_f64();
+    let dev_rep = dev_report(&enc, dev, seed);
+    enc.save(&out).unwrap_or_else(|e| panic!("{e}"));
+    println!(
+        "{}",
+        serde_json::json!({
+            "encoder": out.display().to_string(), "params": enc.n_params(), "hidden": enc.hidden,
+            "cfg": format!("{cfg:?}"), "train_games": train_games.len(), "dev_games": dev.len(),
+            "positions_per_game": train_games.iter().map(|g| g.boards.len()).sum::<usize>() as f64 / train_games.len() as f64,
+            "players": intern.len(), "build": stats, "train_secs": train_secs, "dev": dev_rep,
+        })
+    );
 }

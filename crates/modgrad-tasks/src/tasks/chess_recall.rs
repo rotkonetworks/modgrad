@@ -84,6 +84,12 @@ pub const RESULT_SPACE: Space = Space { name: "recall_result", n: 3 };
 pub const CANDIDATES: usize = 8;
 /// The cue kinds, in the order reports use.
 pub const KINDS: [&str; 4] = ["exact", "near", "novel", "shuffled"];
+/// [`KINDS`] and the M3c `far` kind (carlsen-test.md §11), the kinds
+/// [`tabulate`] reports. `far` is not sampled by `Domain::sample`.
+pub const ALL_KINDS: [&str; 5] = ["exact", "near", "far", "novel", "shuffled"];
+/// A `far` cue is this many plies (inclusive) from the nearest kept anchor.
+pub const FAR_MIN: u32 = 15;
+pub const FAR_MAX: u32 = 30;
 /// The Choice questions, in asking order after `seen`.
 pub const CHOICE_IDS: [&str; 7] = ["white", "black", "day", "hour", "event", "next", "result"];
 /// First anchor ply and spacing between anchors: the plies a memory studies.
@@ -219,6 +225,35 @@ pub fn anchor_plies(plies: usize) -> Vec<u32> {
 
 fn is_anchor(ply: u32) -> bool {
     ply >= ANCHOR_FIRST && (ply - ANCHOR_FIRST) % ANCHOR_STRIDE == 0
+}
+
+/// The anchor plies `near-sub` keeps at byte budget `budget`: `floor(budget /
+/// 32)` of a game's anchors, evenly spaced (carlsen-test.md §10, §11.1).
+pub fn kept_anchor_plies(plies: usize, budget: usize) -> Vec<u32> {
+    held_anchor_plies(plies, budget / 32)
+}
+
+/// The `m` anchor plies a memory that holds `m` anchors a game keeps (all of
+/// them if fewer exist): what [`subsample`] picks.
+pub fn held_anchor_plies(plies: usize, m: usize) -> Vec<u32> {
+    let a = anchor_plies(plies);
+    evenly(a.len(), m).into_iter().map(|i| a[i]).collect()
+}
+
+/// The plies a `far` cue of a game of `plies` plies at `budget` may take:
+/// `ANCHOR_FIRST <= q <= plies - 1` and the distance to the nearest of
+/// [`kept_anchor_plies`] in `[FAR_MIN, FAR_MAX]` (§11.1).
+pub fn far_plies(plies: usize, budget: usize) -> Vec<u32> {
+    let kept = kept_anchor_plies(plies, budget);
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    (ANCHOR_FIRST..plies as u32)
+        .filter(|&q| {
+            let d = kept.iter().map(|&a| a.abs_diff(q)).min().unwrap_or(0);
+            (FAR_MIN..=FAR_MAX).contains(&d)
+        })
+        .collect()
 }
 
 /// What building a store skipped, and why.
@@ -390,6 +425,11 @@ impl RecallStore {
         self.by_id.get(id).map(|&i| &self.games[i])
     }
 
+    /// The store's pseudonym key (to pseudonymise other games the same way).
+    pub fn pseudonyms(&self) -> Pseudonyms {
+        self.pseudo.clone()
+    }
+
     /// The pseudonym of a username under this store's key.
     pub fn pseudonym(&self, name: &str) -> String {
         self.pseudo.apply(name)
@@ -536,7 +576,7 @@ pub struct RecallCase {
 impl RecallCase {
     /// Does the cue come from a stored game (`seen` is true)?
     pub fn from_store(&self) -> bool {
-        matches!(self.kind.as_str(), "exact" | "near")
+        matches!(self.kind.as_str(), "exact" | "near" | "far")
     }
 }
 
@@ -694,6 +734,38 @@ impl ChessRecall {
             }
             _ => None,
         }
+    }
+
+    /// A `far` cue at byte budget `budget` (carlsen-test.md §11.1): a ply of a
+    /// random stored game that is 15..=30 plies from the nearest anchor
+    /// `near-sub` keeps, and whose position is no anchor position of the game.
+    /// Games with no such ply are redrawn. `None` if none turns up in 100,000
+    /// draws.
+    pub fn cue_far(&self, rng: &mut dyn RngCore, budget: usize) -> Option<RecallCase> {
+        let games = &self.store.games;
+        for _ in 0..100_000 {
+            let g = games.get(rng.random_range(0..games.len().max(1)))?;
+            let ok = far_plies(g.plies(), budget);
+            if ok.is_empty() {
+                continue;
+            }
+            let q = ok[rng.random_range(0..ok.len())];
+            let keys = g.replay();
+            let key_at = |ply: u32| keys.get(ply as usize - 1).map(|k| k.0);
+            let Some(cue) = key_at(q) else { continue };
+            if anchor_plies(g.plies()).into_iter().any(|a| key_at(a) == Some(cue)) {
+                continue;
+            }
+            let pos = g.position_at(q as usize)?;
+            return Some(RecallCase { kind: "far".into(), fen: to_fen(&pos), game: Some(g.id.clone()), ply: q, seed: rng.next_u64() });
+        }
+        None
+    }
+
+    /// Share of stored games that have a `far` ply at `budget`.
+    pub fn far_share(&self, budget: usize) -> f64 {
+        let n = self.store.games.iter().filter(|g| !far_plies(g.plies(), budget).is_empty()).count();
+        n as f64 / self.store.games.len().max(1) as f64
     }
 
     /// An anchor ply of a random stored game.
@@ -1083,7 +1155,7 @@ pub trait Indexed {
 
 /// `m` of `n` indices, evenly spaced and centred: `(2i + 1) n / 2m`; all of
 /// them when `m >= n`.
-fn evenly(n: usize, m: usize) -> Vec<usize> {
+pub(crate) fn evenly(n: usize, m: usize) -> Vec<usize> {
     if m >= n {
         return (0..n).collect();
     }
@@ -1143,7 +1215,7 @@ fn squash(d: f32, mid: f32, scale: f32) -> f32 {
 }
 
 /// The piece codes of a packed board, by square (see [`pack`]).
-fn squares_of(b: &[u64; 4]) -> [u8; 64] {
+pub(crate) fn squares_of(b: &[u64; 4]) -> [u8; 64] {
     let mut s = [0u8; 64];
     for (i, c) in s.iter_mut().enumerate() {
         *c = ((b[i / 16] >> (4 * (i % 16))) & 0xF) as u8;
@@ -1188,7 +1260,7 @@ impl Decider<RecallView> for NearSubDecider {
 /// Features of the piece-square one-hot: `(code - 1) * 64 + square`, 768 of them.
 pub const PIECE_SQUARE_DIM: usize = 768;
 
-fn piece_square_active(b: &[u64; 4]) -> Vec<usize> {
+pub(crate) fn piece_square_active(b: &[u64; 4]) -> Vec<usize> {
     squares_of(b).iter().enumerate().filter(|&(_, &c)| c != 0).map(|(s, &c)| (c as usize - 1) * 64 + s).collect()
 }
 
@@ -1219,11 +1291,26 @@ impl SimHash {
     }
 }
 
-/// Anchors as 64-bit SimHash codes, `B / 8` per game; the top `k` by Hamming
-/// distance vote. `seen` is `squash(nearest distance, 12, 3)`.
+/// A map from a packed board to a 64-bit code (8 B), compared by Hamming
+/// distance.
+pub trait BoardCoder: Send + Sync {
+    fn code(&self, board: &[u64; 4]) -> u64;
+}
+
+impl BoardCoder for SimHash {
+    fn code(&self, board: &[u64; 4]) -> u64 {
+        SimHash::code(self, board)
+    }
+}
+
+/// Anchors as 64-bit codes, `B / 8` per game; the top `k` by Hamming
+/// distance vote. `seen` is `squash(nearest distance, 12, 3)`. The code is a
+/// SimHash ([`SketchDecider::new`], arm `sketch`) or any [`BoardCoder`]
+/// ([`SketchDecider::with_coder`], arm `learned` of M3c).
 pub struct SketchDecider {
     store: Arc<RecallStore>,
-    hash: SimHash,
+    hash: Box<dyn BoardCoder>,
+    label: &'static str,
     codes: Vec<u64>,
     /// `(game, ply)` of each code (derivable, see the section comment).
     owner: Vec<(u32, u16)>,
@@ -1234,11 +1321,22 @@ pub struct SketchDecider {
 
 impl SketchDecider {
     pub fn new(store: Arc<RecallStore>, index: &PositionIndex, k: usize, budget: usize, seed: u64) -> Self {
-        let hash = SimHash::new(seed);
+        Self::with_coder(store, index, k, budget, seed, Box::new(SimHash::new(seed)), "sketch")
+    }
+
+    pub fn with_coder(
+        store: Arc<RecallStore>,
+        index: &PositionIndex,
+        k: usize,
+        budget: usize,
+        seed: u64,
+        hash: Box<dyn BoardCoder>,
+        label: &'static str,
+    ) -> Self {
         let pick = subsample(index, budget / 8);
         let codes: Vec<u64> = pick.par_iter().map(|&i| hash.code(&index.anchors[i].board)).collect();
         let owner = pick.iter().map(|&i| (index.anchors[i].game, index.anchors[i].ply)).collect();
-        Self { store, hash, codes, owner, k: k.max(1), budget, rng: rand::rngs::StdRng::seed_from_u64(seed) }
+        Self { store, hash, label, codes, owner, k: k.max(1), budget, rng: rand::rngs::StdRng::seed_from_u64(seed) }
     }
 }
 
@@ -1258,7 +1356,7 @@ fn hits_to_matches(owner: &[(u32, u16)], hits: &[(u32, usize)]) -> Vec<(usize, u
 
 impl Decider<RecallView> for SketchDecider {
     fn name(&self) -> String {
-        format!("sketch(B={},k={})", self.budget, self.k)
+        format!("{}(B={},k={})", self.label, self.budget, self.k)
     }
     fn decide(&mut self, view: &RecallView, q: &Questions) -> Result<Answers, EpisodeError> {
         let pos = parse_fen(&view.fen).map_err(EpisodeError::Decider)?;
@@ -1543,7 +1641,7 @@ pub fn tabulate(facts: &[Value]) -> Value {
         by_kind.get(kind).map_or(Vec::new(), |v| v.iter().filter_map(|f| f["seen_p"].as_f64()).collect())
     };
     let mut out = serde_json::Map::new();
-    for kind in KINDS {
+    for kind in ALL_KINDS {
         let Some(fs) = by_kind.get(kind) else { continue };
         let mut acc = BTreeMap::<String, (usize, usize, f64)>::new();
         for f in fs {
@@ -1714,6 +1812,36 @@ mod tests {
             let pos = parse_fen(&sh.fen).unwrap();
             assert!(!pos.legal_moves().is_empty() && !index.contains(position_key(&pos)));
         }
+    }
+
+    #[test]
+    fn far_cues_are_15_to_30_plies_from_the_kept_anchors() {
+        // 60 plies: anchors 10..=55; one kept at B = 32 (ply 35), four at B = 128.
+        assert_eq!(kept_anchor_plies(60, 32), vec![35]);
+        assert_eq!(kept_anchor_plies(60, 128).len(), 4);
+        assert!(kept_anchor_plies(60, 31).is_empty() && far_plies(60, 31).is_empty());
+        let f = far_plies(60, 32);
+        assert!(!f.is_empty() && f.iter().all(|&q| (10..60).contains(&q) && (15..=30).contains(&q.abs_diff(35))));
+        assert_eq!(f, (10..=20).chain(50..60).collect::<Vec<u32>>());
+        // Four anchors 10 plies apart leave no ply 15 away in a 60-ply game.
+        assert!(far_plies(60, 128).is_empty());
+        // A long game has far plies past its last kept anchor.
+        let anchors = held_anchor_plies(90, 4);
+        assert!(far_plies(90, 128).iter().all(|&q| anchors.iter().map(|a| a.abs_diff(q)).min().unwrap() >= 15));
+
+        let (store, index) = synthetic(60, 20);
+        let domain = ChessRecall::new(store.clone(), index);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(2);
+        for _ in 0..40 {
+            let c = domain.cue_far(&mut rng, 32).unwrap();
+            let g = store.game(c.game.as_ref().unwrap()).unwrap();
+            assert_eq!(c.kind, "far");
+            assert!(c.from_store() && far_plies(g.plies(), 32).contains(&c.ply));
+            assert_eq!(c.fen, to_fen(&g.position_at(c.ply as usize).unwrap()));
+            let keys: Vec<u64> = anchor_plies(g.plies()).iter().map(|&a| position_key(&g.position_at(a as usize).unwrap())).collect();
+            assert!(!keys.contains(&position_key(&parse_fen(&c.fen).unwrap())));
+        }
+        assert!((domain.far_share(32) - 1.0).abs() < 1e-9 && domain.far_share(128) == 0.0);
     }
 
     #[test]
