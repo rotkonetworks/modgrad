@@ -6,7 +6,7 @@
 //!   episodes recall --pgn PATH --n N --cues C --seed S [--k K] [--out DIR]
 //!                   --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned
 //!                   [--budget B] [--encoder PATH]
-//!   episodes recall --pgn PATH --train-encoder OUT [--n N] [--seed S] [--steps T] [--lr LR] [--hidden H] [--train-seed T] [--p-same-game P] [--players-out FILE]
+//!   episodes recall --pgn PATH --train-encoder OUT [--n N] [--seed S] [--steps T] [--lr LR] [--hidden H] [--ctm 1 [--size s|m|l] [--k K] [--batch M]] [--train-seed T] [--p-same-game P] [--players-out FILE]
 //!   episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l
 //!               [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR]
 //!               [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]
@@ -141,6 +141,7 @@ use modgrad_tasks::tasks::chess_recall::{
     NearSubDecider, OracleDecider, PositionIndex, RecallStore, RecallView, SketchDecider, StoreSpec, DEFAULT_HELDOUT, KINDS, NEAR_K,
     held_anchor_plies,
 };
+use modgrad_tasks::tasks::recall_ctm::{train as train_ctm_key, CtmKey};
 use modgrad_tasks::tasks::recall_encoder::{dev_report, train as train_recall_encoder, RecallEncoder, TrainCfg, TrainGame};
 use modgrad_tasks::{split_of, Example, Split};
 use rand::seq::SliceRandom;
@@ -151,7 +152,7 @@ use std::path::PathBuf;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--train-seed T] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--format jsonl|bin|both] [--shown N] [--positions FILE.jsonl]"
+        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--ctm 1 [--size s|m|l] [--k K] [--batch M]] [--train-seed T] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--format jsonl|bin|both] [--shown N] [--positions FILE.jsonl]"
     );
     std::process::exit(2)
 }
@@ -617,6 +618,18 @@ fn recall(flags: &HashMap<String, String>) {
         match which {
             "near-sub" => build!(NearSubDecider::new(store.clone(), &index, k, b, seed)),
             "sketch" => build!(SketchDecider::new(store.clone(), &index, k, b, seed)),
+            "ctm-key" => {
+                let path = flags.get("encoder").unwrap_or_else(|| {
+                    eprintln!("--decider ctm-key needs --encoder PATH");
+                    usage()
+                });
+                let mut m = CtmKey::load(std::path::Path::new(path)).unwrap_or_else(|e| panic!("{e}"));
+                if let Some(t) = flags.get("read-tick") {
+                    m.read_tick = t.parse().unwrap_or_else(|_| usage());
+                    assert!((1..=m.k).contains(&m.read_tick), "--read-tick must be in 1..={}", m.k);
+                }
+                build!(SketchDecider::with_coder(store.clone(), &index, k, b, seed, Box::new(m), "ctm-key"))
+            }
             "learned" => {
                 let path = flags.get("encoder").unwrap_or_else(|| {
                     eprintln!("--decider learned needs --encoder PATH");
@@ -634,7 +647,7 @@ fn recall(flags: &HashMap<String, String>) {
         "oracle" => Box::new(OracleDecider::new(store.clone(), seed)),
         "exact" => Box::new(ExactDecider::new(store.clone(), &index, seed)),
         "near" => Box::new(NearDecider::new(store.clone(), index.clone(), k, seed)),
-        "near-sub" | "sketch" | "episodic" | "chunks" | "learned" => budgeted(&which),
+        "near-sub" | "sketch" | "episodic" | "chunks" | "learned" | "ctm-key" => budgeted(&which),
         _ => usage(),
     };
     let t_index = t1.elapsed().as_secs_f64();
@@ -667,7 +680,7 @@ fn recall(flags: &HashMap<String, String>) {
         };
         let own = match which.as_str() {
             "near-sub" => Some(b / 32),
-            "sketch" | "learned" => Some(b / 8),
+            "sketch" | "learned" | "ctm-key" => Some(b / 8),
             _ => None,
         };
         far = serde_json::json!({
@@ -783,6 +796,29 @@ fn train_encoder(flags: &HashMap<String, String>, out: PathBuf) {
         std::fs::write(path, names.iter().map(|n| format!("{n}\n")).collect::<String>()).unwrap_or_else(|e| panic!("{path}: {e}"));
     }
     let t1 = std::time::Instant::now();
+    if flags.contains_key("ctm") {
+        // M3d: the CTM as the encoder (carlsen-test.md §13).
+        let size = CtmSize::preset(flags.get("size").map_or("s", |s| s.as_str()));
+        let ticks = get("k").map_or(4, |v| v as usize);
+        if let Some(v) = get("batch") {
+            cfg.batch = v as usize;
+        }
+        let mut m = train_ctm_key(train_games, size, ticks, &cfg, |step, total, nce, gn| {
+            eprintln!("step {step:5}/{} loss {total:.4} infonce {nce:.4} gnorm {gn:.4} ({:.0}s)", cfg.steps, t1.elapsed().as_secs_f64());
+        });
+        let train_secs = t1.elapsed().as_secs_f64();
+        let dev_rep = dev_report(&m, dev, seed);
+        m.save(&out).unwrap_or_else(|e| panic!("{e}"));
+        println!(
+            "{}",
+            serde_json::json!({
+                "encoder": out.display().to_string(), "kind": "ctm-key", "params": m.n_params(), "size": format!("{:?}", m.size), "k": m.k,
+                "cfg": format!("{cfg:?}"), "pairs_seen": cfg.steps * cfg.batch, "train_games": train_games.len(), "dev_games": dev.len(),
+                "train_secs": train_secs, "dev": dev_rep,
+            })
+        );
+        return;
+    }
     let enc = train_recall_encoder(train_games, &cfg, |step, total, nce, gn| {
         eprintln!("step {step:5}/{} loss {total:.4} infonce {nce:.4} gnorm {gn:.4} ({:.0}s)", cfg.steps, t1.elapsed().as_secs_f64());
     });
