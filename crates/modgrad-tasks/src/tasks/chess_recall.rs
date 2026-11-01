@@ -1295,6 +1295,10 @@ impl SimHash {
 /// distance.
 pub trait BoardCoder: Send + Sync {
     fn code(&self, board: &[u64; 4]) -> u64;
+    /// Codes of many boards (a coder with a batched forward overrides this).
+    fn codes(&self, boards: &[[u64; 4]]) -> Vec<u64> {
+        boards.iter().map(|b| self.code(b)).collect()
+    }
 }
 
 impl BoardCoder for SimHash {
@@ -1334,7 +1338,8 @@ impl SketchDecider {
         label: &'static str,
     ) -> Self {
         let pick = subsample(index, budget / 8);
-        let codes: Vec<u64> = pick.par_iter().map(|&i| hash.code(&index.anchors[i].board)).collect();
+        let boards: Vec<[u64; 4]> = pick.iter().map(|&i| index.anchors[i].board).collect();
+        let codes: Vec<u64> = boards.par_chunks(256).map(|c| hash.codes(c)).collect::<Vec<_>>().concat();
         let owner = pick.iter().map(|&i| (index.anchors[i].game, index.anchors[i].ply)).collect();
         Self { store, hash, label, codes, owner, k: k.max(1), budget, rng: rand::rngs::StdRng::seed_from_u64(seed) }
     }

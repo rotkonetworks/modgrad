@@ -156,9 +156,9 @@ impl TrainGame {
 
 /// Labels of one training pair: its games and its players.
 #[derive(Clone, Copy, Default)]
-struct PairLabel {
-    games: [u32; 2],
-    players: [u32; 4],
+pub(crate) struct PairLabel {
+    pub games: [u32; 2],
+    pub players: [u32; 4],
 }
 
 fn conflict(a: &PairLabel, b: &PairLabel) -> bool {
@@ -272,8 +272,28 @@ impl Net {
     /// loss and its InfoNCE part.
     fn loss_grad(&mut self, x: &[f32], labels: &[PairLabel], cfg: &TrainCfg) -> (f32, f32) {
         let m = labels.len();
-        let (hpre, h, z) = self.forward(x, 2 * m);
-        let (za, zp) = z.split_at(m * CODE_BITS);
+        let rows = 2 * m;
+        let (hpre, h, z) = self.forward(x, rows);
+        let (total, nce, dz) = contrastive_loss(&z, labels, cfg);
+        // Through tanh, then the two linear layers.
+        let du: Vec<f32> = dz.iter().zip(&z).map(|(d, zv)| d * (1.0 - zv * zv)).collect();
+        let dh = linear_bwd(&du, &h, &self.w2.w, &mut self.w2.g, &mut self.b2.g, rows, self.hidden, CODE_BITS, true);
+        let dhpre: Vec<f32> = dh.iter().zip(&hpre).map(|(d, p)| d * gelu_grad(*p)).collect();
+        linear_bwd(&dhpre, x, &self.w1.w, &mut self.w1.g, &mut self.b1.g, rows, IN, self.hidden, false);
+        (total, nce)
+    }
+
+    fn into_encoder(self) -> RecallEncoder {
+        RecallEncoder::from_parts(self.hidden, self.w1.w, self.b1.w, self.w2.w, self.b2.w)
+    }
+}
+
+/// The contrastive loss of `m` pairs on the `tanh` codes `z` (`2m x CODE_BITS`,
+/// anchors then positives): symmetric InfoNCE with masking, plus the saturation
+/// and bit-balance terms (§11.2). Returns (total, InfoNCE, dLoss/dz).
+pub(crate) fn contrastive_loss(z: &[f32], labels: &[PairLabel], cfg: &TrainCfg) -> (f32, f32, Vec<f32>) {
+    let m = labels.len();
+    let (za, zp) = z.split_at(m * CODE_BITS);
         let scale = 1.0 / (CODE_BITS as f32 * cfg.tau);
         let mut s = vec![0.0f32; m * m];
         gemm(m, CODE_BITS, m, za, CODE_BITS as isize, 1, zp, 1, CODE_BITS as isize, &mut s, false);
@@ -327,17 +347,7 @@ impl Net {
                     + cfg.lam_bal * 2.0 * mean[j] / (CODE_BITS * rows) as f32;
             }
         }
-        // Through tanh, then the two linear layers.
-        let du: Vec<f32> = dz.iter().zip(&z).map(|(d, zv)| d * (1.0 - zv * zv)).collect();
-        let dh = linear_bwd(&du, &h, &self.w2.w, &mut self.w2.g, &mut self.b2.g, rows, self.hidden, CODE_BITS, true);
-        let dhpre: Vec<f32> = dh.iter().zip(&hpre).map(|(d, p)| d * gelu_grad(*p)).collect();
-        linear_bwd(&dhpre, x, &self.w1.w, &mut self.w1.g, &mut self.b1.g, rows, IN, self.hidden, false);
-        (nce + cfg.lam_sat * sat + cfg.lam_bal * bal, nce)
-    }
-
-    fn into_encoder(self) -> RecallEncoder {
-        RecallEncoder::from_parts(self.hidden, self.w1.w, self.b1.w, self.w2.w, self.b2.w)
-    }
+    (nce + cfg.lam_sat * sat + cfg.lam_bal * bal, nce, dz)
 }
 
 fn fill_one_hot(x: &mut [f32], board: &[u64; 4]) {
@@ -347,24 +357,27 @@ fn fill_one_hot(x: &mut [f32], board: &[u64; 4]) {
     }
 }
 
-/// Train an encoder on `games`. `log(step, total, infonce, grad norm)` is called every
-/// 250 steps.
-pub fn train(games: &[TrainGame], cfg: &TrainCfg, mut log: impl FnMut(usize, f32, f32, f32)) -> RecallEncoder {
-    assert!(games.len() >= 2, "training needs games");
-    let mut rng = rand::rngs::StdRng::seed_from_u64(cfg.seed ^ 0x454E_43);
-    let mut net = Net::new(cfg.hidden, &mut rng);
+/// Players' games: player id to the games they played.
+pub(crate) fn games_by_player(games: &[TrainGame]) -> HashMap<u32, Vec<u32>> {
     let mut by_player: HashMap<u32, Vec<u32>> = HashMap::new();
     for (i, g) in games.iter().enumerate() {
         for &p in &g.players {
             by_player.entry(p).or_default().push(i as u32);
         }
     }
-    let m = cfg.batch;
-    let mut x = vec![0.0f32; 2 * m * IN];
-    let mut h = AdamHyper::new(cfg.lr);
-    h.wd = cfg.wd;
-    for step in 0..cfg.steps {
-        // A batch of pairs.
+    by_player
+}
+
+/// `m` training pairs (§11.2): an anchor position of a random game and its
+/// positive, from the same game with probability `p_same_game`, else from
+/// another game of a shared player.
+pub(crate) fn sample_pairs(
+    games: &[TrainGame],
+    by_player: &HashMap<u32, Vec<u32>>,
+    m: usize,
+    p_same_game: f64,
+    rng: &mut rand::rngs::StdRng,
+) -> (Vec<PairLabel>, Vec<([u64; 4], [u64; 4])>) {
         let mut labels = Vec::with_capacity(m);
         let mut picks: Vec<([u64; 4], [u64; 4])> = Vec::with_capacity(m);
         for _ in 0..m {
@@ -372,7 +385,7 @@ pub fn train(games: &[TrainGame], cfg: &TrainCfg, mut log: impl FnMut(usize, f32
             let g = &games[gi];
             let a = rng.random_range(0..g.boards.len());
             let (pj, pb) = 'pos: {
-                if !rng.random_bool(cfg.p_same_game) {
+                if !rng.random_bool(p_same_game) {
                     let who = g.players[rng.random_range(0..2)];
                     let others: &Vec<u32> = &by_player[&who];
                     if others.len() > 1 {
@@ -395,6 +408,22 @@ pub fn train(games: &[TrainGame], cfg: &TrainCfg, mut log: impl FnMut(usize, f32
             labels.push(PairLabel { games: [gi as u32, pj as u32], players: [g.players[0], g.players[1], pg.players[0], pg.players[1]] });
             picks.push((g.boards[a], pb));
         }
+    (labels, picks)
+}
+
+/// Train an encoder on `games`. `log(step, total, infonce, grad norm)` is called every
+/// 250 steps.
+pub fn train(games: &[TrainGame], cfg: &TrainCfg, mut log: impl FnMut(usize, f32, f32, f32)) -> RecallEncoder {
+    assert!(games.len() >= 2, "training needs games");
+    let mut rng = rand::rngs::StdRng::seed_from_u64(cfg.seed ^ 0x454E_43);
+    let mut net = Net::new(cfg.hidden, &mut rng);
+    let by_player = games_by_player(games);
+    let m = cfg.batch;
+    let mut x = vec![0.0f32; 2 * m * IN];
+    let mut h = AdamHyper::new(cfg.lr);
+    h.wd = cfg.wd;
+    for step in 0..cfg.steps {
+        let (labels, picks) = sample_pairs(games, &by_player, m, cfg.p_same_game, &mut rng);
         for (i, (a, p)) in picks.iter().enumerate() {
             fill_one_hot(&mut x[i * IN..(i + 1) * IN], a);
             fill_one_hot(&mut x[(m + i) * IN..(m + i + 1) * IN], p);
@@ -426,7 +455,7 @@ pub fn train(games: &[TrainGame], cfg: &TrainCfg, mut log: impl FnMut(usize, f32
 /// Top-1 game retrieval on a small store made of `dev` games, for `near-sub`,
 /// `sketch` and the encoder, at B = 32 and 128: a proxy that the codes work,
 /// never the verdict. Cues: 2 `near` and 2 `far` (§11.1 definition) per game.
-pub fn dev_report(enc: &RecallEncoder, dev: &[TrainGame], seed: u64) -> Value {
+pub fn dev_report(enc: &dyn BoardCoder, dev: &[TrainGame], seed: u64) -> Value {
     let sim = SimHash::new(0);
     let mut out = serde_json::Map::new();
     for budget in [32usize, 128] {
