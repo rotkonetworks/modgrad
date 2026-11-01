@@ -134,6 +134,38 @@ top-64 data; the only inspect output seen before this was the K=8 demo summary).
   separate recursive generalization from a selectivity that is merely stable. A YES supports claim 3 only
   together with the fact that the sets do change (new-member counts).
 
+**T-growth result (2026-11-01): NO. Valid, not VOID.** Seed 0, primary measure: 128/128 neurons eligible,
+**64 pass (50.0%)**, which is the NO side of the rule (≤ 50%). The replications agree: seed 1 64/128
+(50.0%), seed 2 60/128 (46.9%), both NO. Run by `benchmarks/t_growth/run.sh` (binary from d7931d9),
+analysed by `benchmarks/t_growth/analyze.py`; one line per seed in `benchmarks/t_growth/results.jsonl`.
+The runs reproduce E2 arm A (seed 0: loss_ema 4.859, tick-8 move match 9.5% vs chance 3.4%).
+
+| seed | primary pass | own sim | control sim | own > control mean | median p | exact-move pass | neg pole (neg-dominant) |
+|---|---|---|---|---|---|---|---|
+| 0 | 64/128 (50.0%) NO | 0.504 | 0.478 | 90.6% | 0.052 | 69/128 (53.9%) | 37/65 (56.9%) |
+| 1 | 64/128 (50.0%) NO | 0.496 | 0.471 | 87.5% | 0.052 | 75/128 (58.6%) | 34/67 (50.7%) |
+| 2 | 60/128 (46.9%) NO | 0.489 | 0.468 | 94.5% | 0.060 | 72/128 (56.3%) | 29/70 (41.4%) |
+
+What the numbers say:
+- **The direction is there, the size is not.** In ~90% of neurons the new members sit closer to the
+  neuron's own set than to the average other neuron's, but by ~0.025 on a [0, 1] scale where any two moves
+  score ~0.47; p sits at the 0.05 line for the median neuron. Locality of growth is weak, not absent; by the
+  pre-registered rule this is NO, and nothing here licenses calling it YES.
+- **Top sets turn over, they do not grow.** Every neuron has new members at every transition; on average
+  ~40 of 64 exemplars are replaced every 500 steps (283 new per neuron over 7 transitions, of 448
+  possible), and turnover barely slows late (seed 0: 52 per neuron at 500→1000, 34 at 3500→4000). Per
+  single transition only 9-23% of neurons pass. This is replacement more than outward growth.
+- **Limits that bear on the reading.** The model is weak (9.5% move match), so this is a young network, not a
+  converged one; and the only non-network feature in the export is the teacher's move, so a neuron whose
+  idea is about the board (phase, material) is invisible to this measure (see the sink below). A board-feature
+  similarity needs the positions in the export (or a positions dump from `episodes`); that is the next
+  instrument, not a reason to re-score this run.
+- **Sink neuron (D7).** Seed 0's z sink is neuron 23 at every checkpoint (35-60% of squared z): always
+  positive (range ≈ [+2, +17]), and over training its top set drifts to the opening (mean move number of
+  its top-64 falls from 12-17 to 4.6; top moves b2b4, c2c3, a2a4, g1f3). A "game phase" unit; it fails the
+  move-geometry test (p = 0.065), as expected of a measure that cannot see phase. Seeds 1 and 2 have
+  different, weaker sinks (n36 at 13%, n81 at 26%), which pass.
+
 **M3c (claims 1, 7; D2).** The Carlsen test at the M3b budgets (32 / 128 B per game), plus a new **far** cue
 kind (15-30 plies from any stored position). Arm: a small encoder trained contrastively so positions of the
 same game and the same player map close, codes stored at the budget. YES if it beats `near-sub` on identity
