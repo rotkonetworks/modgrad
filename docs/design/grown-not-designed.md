@@ -94,6 +94,46 @@ similarity (same task-level label, or embedding cosine of exemplars) between its
 the *new* members at t+1, against a shuffled-neuron control. Prediction: new members are significantly closer
 to the existing set than the control (recursive generalization), in ≥ 80% of neurons; **NO** if ≤ 50%.
 
+**T-growth: fixed choices** (written and committed 2026-11-01, before any T-growth run or look at
+top-64 data; the only inspect output seen before this was the K=8 demo summary).
+
+- **Run.** The E2 arm-A recipe, seed 0: `episodes bc --games 1500 --eval-games 200 --steps 4000 --size s
+  --seed 0 --k 8 --train-k 8 --play-ticks 1,8 --ckpt-dir benchmarks/t_growth/seed0/ckpt --ckpt-every 500`,
+  binary built from d7931d9, `MODGRAD_BACKEND=cpu`, 4 threads. Checkpoints: steps 500, 1000, ..., 4000
+  (8, evenly spaced; init is not one of them). Export: `episodes inspect --top-k 64 --tick last
+  --eval-games 200` on all 8, one JSONL. Every checkpoint is read on the **same** 8459 held-out positions,
+  so an exemplar id (the position's key) means the same input at every t; that is what makes "new member"
+  well defined. Seeds 1 and 2 (same recipe) are run as a **replication**, reported next to seed 0; the
+  verdict is seed 0's, and a seed that disagrees is reported as such (README rule 7 asks for 3 seeds).
+- **Primary similarity (not the network).** The export carries per exemplar only the teacher's move (from-to
+  in the side-to-move frame) and its move number; the board and piece type are not in it, and the code that
+  regenerates the positions is private to `episodes.rs`. So the primary measure is move geometry, a
+  task-level label: `sim(a, b) = 1 - (cheb(from_a, from_b) + cheb(to_a, to_b)) / 14`, `cheb` the Chebyshev
+  (king-move) distance between squares, on the first 4 characters of the label (an under-promotion suffix
+  is dropped). In [0, 1], 1 for the same move, deterministic, computed from the teacher, not from any
+  activation. Secondary, reported only: exact-move match rate (`sim = 1[label_a = label_b]`), the same
+  pipeline otherwise.
+- **New members.** `new(n, t) = ids(pos_top64(n, t+1)) \ ids(pos_top64(n, t))`, for the 7 transitions.
+  Each new member's score is its mean `sim` to the 64 members of `pos_top64(n, t)`; a neuron's **own** score
+  pools all its new members over the 7 transitions (mean over members, so a transition weighs by its
+  count). **Eligible:** ≥ 8 pooled new members; the excluded count is reported. **VOID** if fewer than 64 of
+  the 128 neurons are eligible.
+- **Shuffled-neuron control.** One draw: for each transition t, a neuron `m ≠ n` drawn uniformly (seeded
+  PRNG, Python `random.Random(20261101)`, draws in neuron order), and n's new members at t scored against
+  `pos_top64(m, t)`; pooled exactly like the own score. S = 200 draws per neuron.
+- **Per-neuron rule.** `p = (1 + #{draws with control ≥ own}) / (S + 1)`; the neuron **passes** if p < 0.05.
+- **Verdict.** YES if ≥ 80% of eligible neurons pass, NO if ≤ 50%, else INCONCLUSIVE.
+- **Prediction.** YES: a neuron's new members sit closer (in move geometry) to its own existing top set than
+  to another neuron's, at p < 0.05, in ≥ 80% of eligible neurons.
+- **Secondary, not in the verdict.** (a) Exact-move match as the similarity. (b) The negative pole, for
+  neurons with |min| > |max| over the data (negative-dominant: their positive top-64 is the top of a noise
+  floor), same pipeline on `neg`. (c) Per-transition pass rates and new-member counts (if top sets stop
+  changing late in training, that is a result, not a reason to loosen the threshold). (d) The sink neuron(s)
+  of the D7 check, reported by name.
+- **Known limit.** The control separates "grows near its own set" from "grows at random"; it does not
+  separate recursive generalization from a selectivity that is merely stable. A YES supports claim 3 only
+  together with the fact that the sets do change (new-member counts).
+
 **M3c (claims 1, 7; D2).** The Carlsen test at the M3b budgets (32 / 128 B per game), plus a new **far** cue
 kind (15-30 plies from any stored position). Arm: a small encoder trained contrastively so positions of the
 same game and the same player map close, codes stored at the budget. YES if it beats `near-sub` on identity
