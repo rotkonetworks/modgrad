@@ -358,6 +358,10 @@ order. It is analysed by `benchmarks/t_offramp/analyze.py`, one line per (pool, 
 | synthetic names, 0 (surface control) | 12.42 | 4.83 | 5.00 | 2.57 (2.26-2.88) | VOID (8 capped) | 8 | 6.7 | 2.48 / 2.67 |
 
 (The base rate is K/M = 5.3% for known entities, so 3.4 of 64 units. For the 64 synthetic names it is 7.8%.)
+Departures from the fixed choices, both minor: the "random units" column is the analytic expectation (k x the
+share of units with e in their top-K), not a draw of 64 units, which is the same in expectation. The synthetic arm
+was pre-registered as a secondary. `analyze.py` applies the primary cap rule to every arm, which is why that
+arm is labelled VOID in `results.jsonl`. Its number is used here only as the secondary it is.
 
 What the numbers say:
 - **Writes are local; on the cap rule, writes are not diffuse (not NO).** The top-64 changed units hold the
@@ -369,7 +373,7 @@ What the numbers say:
   This is INCONCLUSIVE, close to the line, and not a YES.
 - **The null-space projection does not push later writes off entity neurons.** The half-split has no
   consistent sign (2.89/2.24, 2.54/3.38, 3.12/3.03).
-- **The surface control matches (the main surprise).** Novel synthetic names the LM has never seen ("Pemar",
+- **The surface control matches (the main surprise).** Synthetic names the LM has never seen as names, though every subword piece is familiar ("Pemar",
   "Zosel") give the same enrichment, 2.57x, with the same k/K profile. So what this measure sees is
   name-token selectivity: neurons that respond to these name tokens are the ones the write moves. That is
   claim 4's mechanism at the token level ("rides what already fires for this input"). It is not evidence that a
