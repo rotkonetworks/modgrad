@@ -588,3 +588,126 @@ What is measured, beyond the verdict:
   `sketch` used 88 B a game against `near-sub`'s 127.
 * One seed. The standard error of a cell is at most 0.011; the margins that
   decide the verdict are 0.02 to 0.66.
+
+## 11. Pre-registration: M3c (a trained encoder, and a far cue)
+
+Written after M3b, before any M3c code or number. This is M3c of
+`grown-not-designed.md` §3 (decision D2). The claim there is unchanged:
+**YES** if a contrastively trained encoder beats `near-sub` on identity (mean
+of `white` and `black`) by >= 0.05 on **far** cues at both budgets and both N
+(10k, 100k), while losing no more than 0.05 on `near` cues; the real-vs-shuffled
+gap is also reported. This section only makes the choices that note left open.
+Everything is fixed here, before a number is seen.
+
+### 11.1 The far cue
+
+15-30 plies from *every* stored anchor of the game cannot exist: anchors are
+5 plies apart (`ANCHOR_STRIDE`), so no ply is more than 2 from an anchor. The
+fallback of the note is used, and fixed as follows.
+
+* **The anchor set of a budget** is `near-sub`'s: for a game with anchors
+  `anchor_plies(plies)` (10, 15, ... up to `plies - 2`), the `floor(B / 32)`
+  anchors `evenly(n, m)` keeps (§10): one anchor at B = 32, four at B = 128. It
+  is the baseline's set and the only one of the three arms' sets in which a
+  15-30 ply gap can exist (`sketch` and the learned arm keep 4 / 16 anchors,
+  i.e. at B = 128 every anchor of most games). Hence a far cue is **far from
+  `near-sub`'s anchors; it is not far from `sketch`'s and the learned arm's**, and
+  the more anchors an arm keeps the nearer its own nearest anchor is. This is
+  stated, not hidden: the report gives, per arm, the mean distance of a far
+  cue to the arm's own nearest kept anchor of that game, and the comparison
+  of the learned arm with `sketch` (same anchors, same code length, a random
+  rather than a trained projection) is reported next to the registered one
+  (learned vs `near-sub`) as the contrast that isolates the training.
+* **Far cue**: a position after ply `q` of a stored game with
+  `10 <= q <= plies - 1` (it has a next move; the same floor as the other
+  kinds), `min over a in kept(game, B) of |q - a|` in `[15, 30]`, and whose
+  position key differs from every anchor position of the game (all anchors,
+  not only the kept ones; as `near`). Sampling: a stored game uniformly,
+  rejected if it has no such `q`; then `q` uniform among the eligible plies.
+  So the games are those long enough to have a far ply, and (B = 128) mostly
+  the ones that run well past their last kept anchor. The share of games
+  that have one is reported per B. Because `kept` depends on B, the far cues
+  of B = 32 and B = 128 differ; for one (N, B) all arms see the same far cues.
+  `exact`, `near`, `novel`, `shuffled` cues are the M3a/M3b ones (same sampler,
+  same seeds, same 2,000), so they are comparable with §10 to the cue.
+  `far` has its own rng stream (`seed ^ 5 << 40`), 2,000 cues per (N, B).
+* `far` is a stored-game kind: `seen` is true, all questions are graded
+  (`from_store`), `seen` is not included in the `KINDS` of `Domain::sample`.
+
+### 11.2 The encoder (arm `learned`)
+
+* **Input**: the 768-dim piece-square one-hot of the board
+  (`(piece code - 1) * 64 + square`), the same input as `sketch`.
+* **Net**: `Linear(768 -> 512)`, GELU, `Linear(512 -> 64)`, `tanh`;
+  426,560 parameters (393,728 + 32,832). The **code** is the sign of the
+  pre-`tanh` output: 64 bits = 8 bytes, the same code as `sketch`'s, so bytes
+  are counted as in M3b (8 B a stored code, `B / 8` anchors a game: 4 and
+  16, evenly spaced by the same rule, side tables not counted) and the only
+  difference from `sketch` is the projection. Retrieval: Hamming distance,
+  top-5 vote, `seen = squash(nearest d, 12, 3)` -- all as `sketch`, no tuning.
+  The encoder's own 426,560 f32 (1.7 MB) are a fixed cost of the system, not
+  per-game (as `sketch`'s 768 x 64 planes were not counted in §10); they are
+  reported.
+* **Training data: training-split games only.** The M3a/M3b stores are the
+  first 10,000 / 100,000 games of the seed-0 order of the filtered 2013-01
+  games, with 4,000 held-out games following; the **training split** is every
+  filtered, parseable game after position 104,000 of that order (about 11,000
+  games), pseudonymised with the store's key so that "same player" is the
+  same label as in the store. None of them is a stored game, a held-out game
+  or a cue's game at any N (the ids are checked disjoint from the 100k
+  store's, held-out ones included). The last 500 of them are a **dev set**,
+  not trained on; the rest train. Players of the training games may also
+  occur in the stores (they are the same population); the encoder never sees
+  a store game.
+* **Loss**: pairs `(x, x+)`. The anchor `x` is a position (ply in
+  `[10, plies - 1]`) of a random training game. Its positive `x+` is, with
+  probability 1/2, another ply of the same game (ply != the anchor's), else a
+  random ply of another training game that shares a player with it (either
+  colour; if the game's players have no other game, the same-game rule). A
+  symmetric InfoNCE over a batch of M = 1,024 pairs, temperature 0.1,
+  similarity `z . z+ / 64` (z the `tanh` outputs): the negatives of an anchor
+  are the other pairs' positives (and anchors, for the reverse direction),
+  except those that share a game or a player with it (masked, so a
+  same-player pair is never a negative). Plus two small terms: `0.05 *
+  mean(1 - z^2)` (pull towards +-1, so signs lose little) and `0.1 * mean_j
+  (mean_i z_ij)^2` (bit balance).
+* **Optimiser**: `modgrad-tasks::nn` (manual backward, `matrixmultiply`
+  GEMMs, `Param` + AdamW through `modgrad-device`), the stack the other
+  `modgrad-tasks` models train with. The autograd tape crates are made for
+  the typed-tensor / GPU path; for a 2-layer MLP with a fixed loss the manual
+  backward is the simplest correct trainer and gradient-checks against finite
+  differences (a test). AdamW lr 1e-3, 200 warmup steps then cosine to 0,
+  weight decay 0.01, gradient clip 1.0, 6,000 steps, seed 0. Init: uniform
+  `+-1/sqrt(fan_in)`.
+* **Dev set use.** The dev games (500) are a store of their own: a proxy
+  checks that the trained codes retrieve better than `sketch`'s on far and
+  `near` cues of that store. If it does not, nothing is changed silently:
+  any change to the settings above after the dev check is a deviation
+  and goes in §12. The dev set never decides the verdict.
+* Frozen, then used: encode the store's kept anchors once; no training on the
+  store or on cues, and nothing is tuned on them.
+
+### 11.3 Run and verdict
+
+* Arms: `near-sub`, `sketch`, `learned`; B in {32, 128}; N in {10k, 100k};
+  seed 0; 2,000 cues of each of `exact`, `near`, `far`, `novel`, `shuffled` per
+  (N, B). `episodic` and `chunks` are not rerun (they lost in M3b).
+  `episodes recall --decider near-sub|sketch|learned --budget B ...`.
+* Primary: identity (mean of `white`, `black`) on `far` cues, learned minus
+  `near-sub`, at the four (N, B) cells. Guard: identity on `near` cues, learned
+  minus `near-sub`, at the same four cells.
+* **YES** if the primary margin is >= +0.05 at all four cells and the guard
+  margin is >= -0.05 at all four cells. **NO** otherwise. (One standard error
+  of a cell is at most 0.011.) Reported besides: both margins for `sketch`;
+  the learned-vs-`sketch` margin on `far`; `seen` AUROC (`near` and `far` vs
+  `novel`, vs `shuffled`) and the mean-`seen` gap `exact` - `shuffled`; `next`,
+  `result`; the share of games with a far ply; the mean distance of a far cue
+  to each arm's own nearest kept anchor.
+* **Prediction (before running)**: `learned` beats `near-sub` on `far` at B = 32
+  (four trained codes against one board, and the training is aimed at exactly
+  this) by more than 0.05, but the `near` guard fails at B = 128, where
+  `near-sub` keeps four packed boards (0.93 / 0.87 on `near` in §10) and a
+  64-bit code is coarser than the squares it keeps: it is the guard, not the
+  far margin, that decides. About 30% YES.
+* Cost estimate (CPU, 4 threads, nice 19): training about 30 minutes, the 12
+  evaluation runs about 30 minutes in all; under the 4 hour limit.
