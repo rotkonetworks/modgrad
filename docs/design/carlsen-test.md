@@ -985,3 +985,64 @@ for n in 10000 100000; for b in 32 128; for d in near-sub sketch learned:
       --encoder data/lichess/m3c/encoder.bin --out data/lichess/m3c
 ```
 
+
+### 12.1 Addendum (2026-11-01, after the verdict): second training seed, and the squash
+
+Both are diagnostics added after §12; the verdict stands.
+
+* **Second training seed** (`--train-seed 1`; same training split, same stores
+  and cues; `data/lichess/m3c/seed1/`). Far identity, seed 0 / seed 1:
+  0.866 / 0.863 (N = 10k, B = 32), 0.788 / 0.774 (10k, 128), 0.745 / 0.732
+  (100k, 32), 0.652 / 0.629 (100k, 128); near: 0.882 / 0.876, 0.955 / 0.954,
+  0.772 / 0.766, 0.891 / 0.889. The seeds differ by at most 0.023, far
+  margins over `near-sub` for seed 1 are +0.484, +0.350, +0.454, +0.299; the
+  verdict is the same with either seed.
+* **The squash does not hide a gap.** The `seen` AUROC is rank-based, so a
+  better squash cannot change it; and the best possible threshold on the
+  recorded `seen` p of far cues against shuffled cues scores `learned` 0.851 /
+  0.875 / 0.818 / 0.848 against `near-sub`'s 0.880 / 0.907 / 0.883 / 0.909.
+  `learned` is no better at telling real from shuffled positions (AUROC of
+  `exact` against `shuffled` 0.949 / 0.998 / 0.937 / 0.996 vs 0.953 / 0.982 /
+  0.956 / 0.980). It is better at far-vs-`novel` (best-threshold accuracy
+  0.71 / 0.74 / 0.67 / 0.68 vs 0.53 / 0.73 / 0.52 / 0.71). The "no real-vs-
+  shuffled gap" finding of §12 stands.
+
+## 13. Pre-registration: M3d (the CTM as the key encoder)
+
+Written after M3c (§12), before any M3d code or number. §12 shows that a trained
+64-bit code beats designed ones. The project's question is whether the recurrent
+CTM can be that encoder, so the memory key is the organism's own state. Nothing
+here changes §11's cue sets, budgets, arms or training split.
+
+* **Arm `ctm-key`**: the board goes in as the 64 squares, each a learned
+  embedding of its piece code plus a learned square embedding (D1: a shared
+  per-square embedding, not the 768 one-hot), summed over squares to the core's
+  `d_obs`. A `CtmModel` core of size `s` (d_model 128) runs `K = 4` ticks;
+  the tick-K feature (`d_feat` 128) goes through `Linear(128 -> 64)`, `tanh`,
+  and the code is its sign: the same 64 bits, 8 B a code, `B / 8` anchors, Hamming
+  top-5 vote and `seen` squash as `sketch` and `learned`.
+* **Training**: the §11.2 loss, positive rule, masking, regularisers, optimiser
+  and training split, unchanged. Batch and steps are set by cost: a speed
+  measurement comes first and the budget is at most 2 hours of CPU; the number
+  of training pairs seen is reported against `learned`'s 6.1M (6,000 x 1,024).
+  If fewer, a `learned` encoder trained on the same number of pairs is added as
+  the matched control (a deviation to be recorded either way).
+* **Cells and measures**: those of §11.3 (B in {32, 128}, N in {10k, 100k}, seed 0,
+  2,000 cues per kind), arms `near-sub`, `sketch`, `learned`, `ctm-key`.
+  Also: the code read at tick 1 instead of tick K, same weights (do extra ticks
+  help `far`?).
+* **Claim (non-inferiority, then ticks)**: **YES** if `ctm-key` is within 0.05 of
+  `learned` (or of the matched-pairs `learned`) on `far` identity, i.e. margin
+  >= -0.05, at all four cells, and beats `sketch` by >= 0.05 on `far` at all
+  four. A second, separate claim: the tick-K code beats the tick-1 code by >= 0.03
+  on `far` at all four cells. **NO** otherwise, each claim reported on its own.
+* **Prediction (before running)**: the first claim about 45% YES (a CTM with a
+  flat token input is weak at spatial board structure, M-cmp: 2.7% against the
+  spatial S2 on mazes); the second about 35% (the extra ticks add little to a
+  contrastive code that only needs persistent structure).
+* **Needs**: a contrastive step on `CtmModel` (forward with cache, loss on the
+  tick-K feature, `ctm_backward_typed_batched`, the AdamW step over `core_pairs`).
+  `loss_and_grads` is task-loss only, and `core_pairs` and the optimiser are
+  private to `ctm_core.rs`, which other work is editing. It is not started until
+  that file is free or a hook (`loss_and_grads` over a caller-supplied
+  `d_feat`) is agreed.
