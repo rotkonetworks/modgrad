@@ -1280,6 +1280,10 @@ impl SimHash {
         };
         Self { planes: (0..PIECE_SQUARE_DIM * 64).map(|_| gauss()).collect() }
     }
+    /// The hyperplanes, `planes[f * 64 + j]`: component `f` of hyperplane `j`.
+    pub fn planes(&self) -> &[f32] {
+        &self.planes
+    }
     pub fn code(&self, board: &[u64; 4]) -> u64 {
         let mut acc = [0.0f32; 64];
         for f in piece_square_active(board) {
