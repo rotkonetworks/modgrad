@@ -711,3 +711,277 @@ fallback of the note is used, and fixed as follows.
   far margin, that decides. About 30% YES.
 * Cost estimate (CPU, 4 threads, nice 19): training about 30 minutes, the 12
   evaluation runs about 30 minutes in all; under the 4 hour limit.
+
+## 12. RESULT M3c (2026-11-01)
+
+Run as pre-registered in §11: arms `near-sub`, `sketch`, `learned`; B in {32, 128};
+N in {10k, 100k}; seed 0; 2,000 cues of each of `exact`, `near`, `far`, `novel`,
+`shuffled` per (N, B). The `exact`, `near`, `novel`, `shuffled` cues are the M3a/M3b
+ones (the `near-sub` and `sketch` rows reproduce §10 to the digit, e.g. `near`
+identity 0.645 / 0.621 at N = 10k, B = 32). One JSON line and one line per cue per
+run are in `data/lichess/m3c/` (git-ignored); the encoder is
+`data/lichess/m3c/encoder.bin`, its training log `train.log` / `train.json`. Code:
+`modgrad-tasks::tasks::recall_encoder` (encoder, trainer, dev proxy; the loss
+gradient is finite-difference checked in a test), `chess_recall` (`far_plies`,
+`ChessRecall::cue_far`, `BoardCoder`, `SketchDecider::with_coder`),
+`episodes recall --train-encoder OUT` and
+`episodes recall --decider learned --encoder OUT --budget B ...`. No arm was over
+budget (none VOID). Commands: see the end of this section.
+
+### Verdict: YES
+
+The §11.3 rule: `learned` beats `near-sub` on `far` identity by >= 0.05 at all four
+(N, B) cells (+0.488, +0.364, +0.467, +0.322) and loses nothing on `near` (the
+guard margins are +0.237, +0.029, +0.221, +0.022; the floor was -0.05). One standard
+error of a cell is at most 0.011.
+
+The prediction (about 30% YES; `learned` beats `near-sub` on `far` at B = 32, but
+the `near` guard fails at B = 128, "it is the guard, not the far margin, that
+decides") **half held**: the far margin at B = 32 was right, and was larger than I
+expected (+0.47 to +0.49). The guard prediction was wrong: at B = 128 `learned`
+does not lose to four packed boards on `near` cues, it edges them (0.955 vs 0.926
+at 10k, 0.891 vs 0.870 at 100k), where `sketch`, the same code length with a random
+projection, lost 0.105 and 0.188. The trained projection removes the loss that a
+random 64-bit code had.
+
+### What the arms are, as built
+
+* **Encoder.** As §11.2, unchanged: `768 -> 512 (GELU) -> 64`, tanh, code = sign;
+  **426,560 parameters** (1.7 MB of f32, a fixed cost, not counted in the per-game
+  bytes, as `sketch`'s planes were not in §10). Trained 6,000 steps, batch 1,024
+  pairs, AdamW lr 1e-3, 200 warmup, cosine, wd 0.01, clip 1.0, seed 0, tau 0.1;
+  281 s on 4 CPU threads. InfoNCE fell 6.92 (chance, ln 1024 = 6.93) to 5.12;
+  the loss stays high, probably because many opening-like positions occur in
+  several games and the player positives are weak (not examined).
+* **Training data.** 10,949 training games (plus 500 dev games not trained on),
+  from the 11,449 filtered games after position 104,000 of the seed-0 order,
+  2,838 distinct players, 59.9 positions a game (plies 10 .. plies-1). Checked in
+  code, at run time: the seeded order reproduces the 100k store's games and its
+  held-out games exactly (first 104,000), and no training game is a stored game,
+  a held-out game or (hence) a cue game at either N. Pseudonymised with the 100k
+  store's key. **Overlap of players:** 93% of the 100k store's games have both
+  players in the training games, 99.7% at least one (4,634 store players, 2,714 of
+  them in training). The 10k store has its own pseudonym key, so its players
+  cannot be matched by name; its games are the first 10k of the 100k store's, so
+  the figures carry over by game id.
+* **Bytes.** `learned` and `sketch` store 8 B a code, `B / 8` anchors a game
+  (4 and 16, evenly spaced), measured 31.7 / 88.3 B a game at N = 10k and 31.6 /
+  88.0 at 100k (B = 128 holds every anchor of most games: about 11 exist).
+  `near-sub` 32.0 / 126.6.
+* **Far cue, as built (§11.1).** `far_plies` = plies q in [10, plies-1] with
+  distance to the nearest of `near-sub`'s kept anchors in [15, 30]. The share of
+  stored games with such a ply is **0.891 at B = 32** and **0.131 / 0.127 at B =
+  128** (N = 10k / 100k): at B = 128 `near-sub`'s four anchors are about 14 plies
+  apart, so a far ply exists only past the last kept anchor of a long game
+  (a ply past the last kept anchor, 15 or more plies on). Far cues at B = 128 are therefore cues from long games (mean
+  distance to `near-sub`'s nearest anchor 16.1 / 16.2, at B = 32 20.7 / 20.9); this
+  is a different, harder-to-compare population from B = 32's, and from `near`'s.
+
+### Primary measure and guard
+
+Identity accuracy (mean of `white` and `black`; chance 0.125), `margin` an arm
+minus `near-sub`.
+
+| N | B | cue | near-sub | sketch | margin | learned | margin |
+|---|---|---|---|---|---|---|---|
+| 10,000 | 32 | far | 0.379 | 0.595 | +0.217 | 0.866 | +0.488 |
+| 10,000 | 32 | near | 0.645 | 0.621 | -0.024 | 0.882 | +0.237 |
+| 10,000 | 128 | far | 0.424 | 0.551 | +0.127 | 0.788 | +0.364 |
+| 10,000 | 128 | near | 0.926 | 0.822 | -0.105 | 0.955 | +0.029 |
+| 100,000 | 32 | far | 0.278 | 0.484 | +0.206 | 0.745 | +0.467 |
+| 100,000 | 32 | near | 0.551 | 0.496 | -0.055 | 0.772 | +0.221 |
+| 100,000 | 128 | far | 0.330 | 0.453 | +0.123 | 0.652 | +0.322 |
+| 100,000 | 128 | near | 0.870 | 0.682 | -0.188 | 0.891 | +0.022 |
+
+
+### Secondary measures
+
+`gap` = mean `seen` p on `exact` minus on `shuffled`; AUROC(n)/AUROC(s) of the `seen` p of the kind against `novel` / `shuffled`. `own` = mean distance (plies) of a far cue to the arm's own nearest kept anchor of its game.
+
+| N | B | system | far AUROC(n) | far AUROC(s) | near AUROC(n) | near AUROC(s) | gap | far next | far result | bytes/game | own | cues/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10,000 | 32 | near-sub | 0.532 | 0.919 | 0.736 | 0.954 | 0.134 | 0.102 | 0.531 | 32.0 | 20.7 | 9763 |
+| 10,000 | 32 | sketch | 0.552 | 0.937 | 0.641 | 0.952 | 0.533 | 0.102 | 0.598 | 31.7 | 4.8 | 7801 |
+| 10,000 | 32 | learned | 0.777 | 0.920 | 0.816 | 0.940 | 0.349 | 0.090 | 0.710 | 31.7 | 4.8 | 6938 |
+| 10,000 | 128 | near-sub | 0.791 | 0.960 | 0.898 | 0.981 | 0.494 | 0.130 | 0.470 | 126.6 | 16.1 | 6717 |
+| 10,000 | 128 | sketch | 0.258 | 0.711 | 0.732 | 0.977 | 0.639 | 0.138 | 0.557 | 88.3 | 3.7 | 7195 |
+| 10,000 | 128 | learned | 0.818 | 0.949 | 0.912 | 0.979 | 0.379 | 0.131 | 0.723 | 88.3 | 3.7 | 6105 |
+| 100,000 | 32 | near-sub | 0.523 | 0.928 | 0.715 | 0.958 | 0.154 | 0.103 | 0.527 | 32.0 | 20.9 | 4549 |
+| 100,000 | 32 | sketch | 0.534 | 0.939 | 0.612 | 0.954 | 0.448 | 0.083 | 0.572 | 31.6 | 4.6 | 3926 |
+| 100,000 | 32 | learned | 0.705 | 0.902 | 0.750 | 0.926 | 0.236 | 0.087 | 0.649 | 31.6 | 4.6 | 3527 |
+| 100,000 | 128 | near-sub | 0.768 | 0.962 | 0.868 | 0.979 | 0.491 | 0.146 | 0.474 | 126.6 | 16.2 | 1937 |
+| 100,000 | 128 | sketch | 0.228 | 0.715 | 0.674 | 0.975 | 0.518 | 0.127 | 0.542 | 88.0 | 3.7 | 1807 |
+| 100,000 | 128 | learned | 0.745 | 0.922 | 0.849 | 0.963 | 0.254 | 0.123 | 0.667 | 88.0 | 3.7 | 1690 |
+
+Far cues: share of stored games that have a far ply, and mean distance to `near-sub`'s anchor.
+
+| N | B | share of games | mean dist to near-sub anchor |
+|---|---|---|---|
+| 10,000 | 32 | 0.891 | 20.7 |
+| 10,000 | 128 | 0.131 | 16.1 |
+| 100,000 | 32 | 0.891 | 20.9 |
+| 100,000 | 128 | 0.127 | 16.2 |
+
+### Full tables (accuracy per question; `seen`: the share answered correctly at p > 0.5)
+
+#### N = 10,000
+
+B = 32
+
+| system | cue | seen | white | black | day | hour | event | next | result | p | Brier | AUROC(n) | AUROC(s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| near-sub | exact | 0.113 | 0.638 | 0.632 | 0.178 | 0.335 | 0.511 | 0.151 | 0.599 | 0.137 | 0.830 | 0.731 | 0.953 |
+|  | near | 0.072 | 0.646 | 0.644 | 0.184 | 0.332 | 0.496 | 0.081 | 0.612 | 0.120 | 0.823 | 0.736 | 0.954 |
+|  | far | 0.001 | 0.384 | 0.373 | 0.096 | 0.265 | 0.427 | 0.102 | 0.531 | 0.011 | 0.979 | 0.532 | 0.919 |
+|  | novel | 1.000 |  |  |  |  |  |  |  | 0.010 | 0.001 |  |  |
+|  | shuffled | 1.000 |  |  |  |  |  |  |  | 0.002 | 0.000 |  |  |
+| sketch | exact | 0.838 | 0.718 | 0.714 | 0.269 | 0.396 | 0.544 | 0.393 | 0.643 | 0.797 | 0.093 | 0.738 | 0.961 |
+|  | near | 0.804 | 0.621 | 0.622 | 0.233 | 0.374 | 0.533 | 0.070 | 0.621 | 0.722 | 0.119 | 0.641 | 0.952 |
+|  | far | 0.695 | 0.596 | 0.595 | 0.192 | 0.340 | 0.483 | 0.102 | 0.598 | 0.663 | 0.159 | 0.552 | 0.937 |
+|  | novel | 0.329 |  |  |  |  |  |  |  | 0.629 | 0.440 |  |  |
+|  | shuffled | 0.978 |  |  |  |  |  |  |  | 0.265 | 0.082 |  |  |
+| learned | exact | 0.970 | 0.904 | 0.898 | 0.500 | 0.586 | 0.673 | 0.403 | 0.715 | 0.873 | 0.036 | 0.853 | 0.949 |
+|  | near | 0.967 | 0.880 | 0.883 | 0.503 | 0.563 | 0.681 | 0.063 | 0.725 | 0.833 | 0.044 | 0.816 | 0.940 |
+|  | far | 0.945 | 0.862 | 0.871 | 0.393 | 0.507 | 0.620 | 0.090 | 0.710 | 0.812 | 0.055 | 0.777 | 0.920 |
+|  | novel | 0.193 |  |  |  |  |  |  |  | 0.667 | 0.463 |  |  |
+|  | shuffled | 0.582 |  |  |  |  |  |  |  | 0.525 | 0.291 |  |  |
+
+B = 128
+
+| system | cue | seen | white | black | day | hour | event | next | result | p | Brier | AUROC(n) | AUROC(s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| near-sub | exact | 0.460 | 0.926 | 0.924 | 0.603 | 0.645 | 0.725 | 0.370 | 0.770 | 0.503 | 0.415 | 0.902 | 0.982 |
+|  | near | 0.256 | 0.924 | 0.928 | 0.592 | 0.623 | 0.711 | 0.080 | 0.771 | 0.377 | 0.470 | 0.898 | 0.981 |
+|  | far | 0.042 | 0.418 | 0.430 | 0.137 | 0.282 | 0.438 | 0.130 | 0.470 | 0.176 | 0.716 | 0.791 | 0.960 |
+|  | novel | 0.995 |  |  |  |  |  |  |  | 0.046 | 0.014 |  |  |
+|  | shuffled | 0.999 |  |  |  |  |  |  |  | 0.009 | 0.003 |  |  |
+| sketch | exact | 0.980 | 0.973 | 0.974 | 0.528 | 0.606 | 0.698 | 0.768 | 0.758 | 0.964 | 0.010 | 0.972 | 0.993 |
+|  | near | 0.932 | 0.822 | 0.822 | 0.487 | 0.572 | 0.671 | 0.074 | 0.742 | 0.812 | 0.058 | 0.732 | 0.977 |
+|  | far | 0.367 | 0.552 | 0.549 | 0.245 | 0.401 | 0.483 | 0.138 | 0.557 | 0.483 | 0.316 | 0.258 | 0.711 |
+|  | novel | 0.246 |  |  |  |  |  |  |  | 0.675 | 0.493 |  |  |
+|  | shuffled | 0.952 |  |  |  |  |  |  |  | 0.326 | 0.119 |  |  |
+| learned | exact | 1.000 | 0.993 | 0.994 | 0.778 | 0.797 | 0.843 | 0.787 | 0.873 | 0.977 | 0.001 | 0.993 | 0.998 |
+|  | near | 0.998 | 0.956 | 0.955 | 0.765 | 0.809 | 0.847 | 0.064 | 0.871 | 0.910 | 0.014 | 0.912 | 0.979 |
+|  | far | 0.998 | 0.788 | 0.788 | 0.460 | 0.552 | 0.636 | 0.131 | 0.723 | 0.863 | 0.028 | 0.818 | 0.949 |
+|  | novel | 0.076 |  |  |  |  |  |  |  | 0.725 | 0.540 |  |  |
+|  | shuffled | 0.338 |  |  |  |  |  |  |  | 0.598 | 0.372 |  |  |
+
+#### N = 100,000
+
+B = 32
+
+| system | cue | seen | white | black | day | hour | event | next | result | p | Brier | AUROC(n) | AUROC(s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| near-sub | exact | 0.117 | 0.580 | 0.561 | 0.147 | 0.338 | 0.496 | 0.157 | 0.568 | 0.158 | 0.794 | 0.703 | 0.956 |
+|  | near | 0.071 | 0.557 | 0.545 | 0.160 | 0.334 | 0.482 | 0.080 | 0.586 | 0.136 | 0.794 | 0.715 | 0.958 |
+|  | far | 0.003 | 0.284 | 0.273 | 0.065 | 0.235 | 0.420 | 0.103 | 0.527 | 0.029 | 0.947 | 0.523 | 0.928 |
+|  | novel | 0.999 |  |  |  |  |  |  |  | 0.026 | 0.004 |  |  |
+|  | shuffled | 1.000 |  |  |  |  |  |  |  | 0.005 | 0.001 |  |  |
+| sketch | exact | 0.892 | 0.608 | 0.605 | 0.172 | 0.348 | 0.480 | 0.371 | 0.608 | 0.832 | 0.063 | 0.712 | 0.955 |
+|  | near | 0.892 | 0.505 | 0.487 | 0.143 | 0.332 | 0.446 | 0.078 | 0.591 | 0.782 | 0.075 | 0.612 | 0.954 |
+|  | far | 0.841 | 0.480 | 0.488 | 0.134 | 0.295 | 0.436 | 0.083 | 0.572 | 0.741 | 0.097 | 0.534 | 0.939 |
+|  | novel | 0.169 |  |  |  |  |  |  |  | 0.725 | 0.554 |  |  |
+|  | shuffled | 0.897 |  |  |  |  |  |  |  | 0.384 | 0.161 |  |  |
+| learned | exact | 0.999 | 0.811 | 0.803 | 0.355 | 0.474 | 0.612 | 0.383 | 0.695 | 0.904 | 0.018 | 0.805 | 0.937 |
+|  | near | 0.999 | 0.773 | 0.771 | 0.335 | 0.462 | 0.595 | 0.076 | 0.659 | 0.875 | 0.023 | 0.750 | 0.926 |
+|  | far | 0.997 | 0.748 | 0.742 | 0.262 | 0.415 | 0.568 | 0.087 | 0.649 | 0.861 | 0.028 | 0.705 | 0.902 |
+|  | novel | 0.009 |  |  |  |  |  |  |  | 0.793 | 0.638 |  |  |
+|  | shuffled | 0.113 |  |  |  |  |  |  |  | 0.668 | 0.457 |  |  |
+
+B = 128
+
+| system | cue | seen | white | black | day | hour | event | next | result | p | Brier | AUROC(n) | AUROC(s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| near-sub | exact | 0.462 | 0.889 | 0.884 | 0.489 | 0.571 | 0.681 | 0.356 | 0.751 | 0.504 | 0.410 | 0.869 | 0.980 |
+|  | near | 0.268 | 0.873 | 0.867 | 0.473 | 0.564 | 0.661 | 0.092 | 0.740 | 0.394 | 0.444 | 0.868 | 0.979 |
+|  | far | 0.131 | 0.334 | 0.326 | 0.106 | 0.267 | 0.432 | 0.146 | 0.474 | 0.245 | 0.629 | 0.768 | 0.962 |
+|  | novel | 0.978 |  |  |  |  |  |  |  | 0.077 | 0.029 |  |  |
+|  | shuffled | 0.997 |  |  |  |  |  |  |  | 0.013 | 0.005 |  |  |
+| sketch | exact | 0.992 | 0.961 | 0.961 | 0.417 | 0.542 | 0.634 | 0.753 | 0.733 | 0.970 | 0.005 | 0.974 | 0.995 |
+|  | near | 0.965 | 0.685 | 0.678 | 0.329 | 0.443 | 0.573 | 0.086 | 0.662 | 0.842 | 0.040 | 0.674 | 0.975 |
+|  | far | 0.544 | 0.458 | 0.448 | 0.180 | 0.309 | 0.452 | 0.127 | 0.542 | 0.584 | 0.205 | 0.228 | 0.715 |
+|  | novel | 0.099 |  |  |  |  |  |  |  | 0.762 | 0.603 |  |  |
+|  | shuffled | 0.783 |  |  |  |  |  |  |  | 0.452 | 0.217 |  |  |
+| learned | exact | 1.000 | 0.977 | 0.974 | 0.631 | 0.691 | 0.772 | 0.787 | 0.817 | 0.978 | 0.001 | 0.987 | 0.996 |
+|  | near | 1.000 | 0.892 | 0.890 | 0.617 | 0.668 | 0.745 | 0.071 | 0.785 | 0.925 | 0.009 | 0.849 | 0.963 |
+|  | far | 1.000 | 0.653 | 0.651 | 0.346 | 0.487 | 0.548 | 0.123 | 0.667 | 0.896 | 0.016 | 0.745 | 0.922 |
+|  | novel | 0.001 |  |  |  |  |  |  |  | 0.829 | 0.694 |  |  |
+|  | shuffled | 0.024 |  |  |  |  |  |  |  | 0.724 | 0.534 |  |  |
+
+
+### Reading the result
+
+* **Most of the far margin of `learned` over `near-sub` is not the encoder.**
+  Far is defined against `near-sub`'s anchors (§11.1); `sketch` and `learned`
+  keep 4 or 16 anchors, so a far cue is only 3.7 to 4.8 plies from their
+  nearest anchor against 16 to 21 for `near-sub` (column `own`). `sketch` alone
+  gains +0.12 to +0.22 on far for that reason. The effect of *training* is
+  learned minus `sketch` (same anchors, same code length, same bytes): on far
+  **+0.271 / +0.237 / +0.261 / +0.199** (N = 10k B = 32 / 128, 100k B = 32 / 128), and
+  on near **+0.261 / +0.133 / +0.276 / +0.209**. That is the number the YES
+  should be credited to; it is smaller than the registered margin but still
+  well above 0.05 at every cell.
+* **`learned` is a better similarity, not only a better key.** In M3b `sketch`'s
+  `exact` identity (0.97 at B = 128) fell on `near` cues to 0.82 / 0.68; the
+  trained code does not fall (0.955 / 0.891 on near).
+* **The real-vs-shuffled gap did not grow.** The `exact` minus `shuffled` mean
+  `seen` p of `learned` is 0.349 / 0.379 / 0.236 / 0.254, below `sketch`'s 0.533 /
+  0.639 / 0.448 / 0.518 and, at B = 32, above `near-sub`'s 0.134 / 0.154 only; the
+  AUROC of `near` against `shuffled` is 0.940 / 0.979 / 0.926 / 0.963, level with
+  or a little below `near-sub`'s 0.954 / 0.981 / 0.958 / 0.979. The prediction in
+  the note ("a grown code should show it") did not materialise: the trained code
+  recalls the game of a real position better but does not separate real from
+  shuffled positions better. (The `seen` squash is `sketch`'s, untuned.) On
+  `novel` positions `learned` is better than `sketch` at telling stored from
+  unseen for far cues (AUROC(n) 0.78 / 0.82 / 0.71 / 0.75 vs 0.55 / 0.26 / 0.53 /
+  0.23) and for near cues at B = 32.
+* **Not an artefact of player overlap, mostly.** The same-player positives
+  teach the encoder about players that also occur in the stores (above). A
+  post-hoc control, trained after seeing the verdict, same everything but
+  same-game positives only (`--p-same-game 1.0`, no player information at
+  all; encoder `data/lichess/m3c/encoder_gameonly.bin`, outputs in
+  `data/lichess/m3c/gameonly/`): far identity 0.844 / 0.742 / 0.695 / 0.619 and
+  near 0.864 / 0.945 / 0.731 / 0.868 (N = 10k B = 32 / 128, 100k B = 32 / 128), i.e.
+  far margins over `near-sub` of +0.465 / +0.318 / +0.417 / +0.289 and near
+  margins of +0.219 / +0.019 / +0.180 / -0.002. Players cost the verdict
+  nothing, and are worth 0.02 to 0.05 of far identity: most of the gain is
+  within-game structure. (This ablation is a diagnostic; it is not part
+  of the registered verdict, and at 100k B = 128 its near margin of -0.002 would
+  still pass the -0.05 guard.)
+* `next` on far cues is chance-like for all arms (0.08 to 0.15, as in M3a/M3b,
+  because the matched anchor's ply is not the cue's). `result` follows the
+  identified game: 0.65 to 0.72 for `learned`, 0.47 to 0.60 for the others.
+
+### Deviations from §11, and limits
+
+* **Nothing registered was changed.** The encoder settings are those of §11.2;
+  the dev set (500 games) was used as the §11.2 proxy only: before the full
+  run, a 40-step and a 300-step smoke run were made to check the timing and that
+  the loss moved (the dev proxy of the 40-step encoder was printed; nothing
+  was changed after it). The trained encoder's dev proxy (top-1 game among 500
+  dev games, B = 32 / 128) was `learned` far 0.90 / 0.91, near 0.93 / 0.98, against
+  `near-sub` 0.32 / 0.63 and 0.65 / 0.96 and `sketch` 0.64 / 0.69 and 0.69 / 0.88.
+* Unrequested extras, all after the verdict: the game-only control above, and
+  a `--players-out` flag that writes the training players' pseudonyms (used
+  for the overlap figures). Neither touches the registered arms.
+* Far at B = 128 is a long-game population (13% of games) and its cues differ
+  from B = 32's; margins are not comparable across B, only within a cell.
+* Far is defined against `near-sub`'s anchors (§11.1), which favours the
+  arms that keep more anchors; see the first point of "Reading the result".
+* One training seed and one cue seed; one standard error of a cell is at most
+  0.011, the registered margins are 0.32 to 0.49. The encoder's 1.7 MB is
+  outside the per-game bytes. Training positions are from the same month and
+  population as the stores (the same site and time, and a small pool of
+  prolific players), as §11.2 stated.
+* Speed (4 threads): `learned` 1,690 to 6,938 cues/s, like `sketch`; encoding
+  the store at build takes seconds.
+
+Commands (CPU only: `MODGRAD_BACKEND=cpu RAYON_NUM_THREADS=4 nice -n 19`):
+
+```
+episodes recall --pgn data/lichess/lichess_db_standard_rated_2013-01.pgn --train-encoder data/lichess/m3c/encoder.bin
+for n in 10000 100000; for b in 32 128; for d in near-sub sketch learned:
+  episodes recall --pgn <pgn> --n $n --cues 2000 --seed 0 --decider $d --budget $b \
+      --encoder data/lichess/m3c/encoder.bin --out data/lichess/m3c
+```
+
