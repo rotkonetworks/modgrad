@@ -77,7 +77,7 @@ def selftest():
     assert phase(fens[0]) == 24 and phase(fens[3]) == 0 and phase(fens[4]) == 6
     a, b = pov_set(fens[0]), pov_set(fens[1])
     assert len(a & b) / len(a | b) == 30 / 34
-    print("selftest ok")
+    print("selftest ok", file=sys.stderr)
 
 
 def square(s):

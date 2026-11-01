@@ -232,6 +232,49 @@ re-analysed with the new measure, and nothing below changes its verdict.
   separate directory, deleted) to check that `run.sh` and `analyze.py` execute; its numbers are not
   results and do not change any choice above. A bug found there is fixed in code and named in the Result.
 
+**T-growth2 result (2026-11-01): NO. Valid, not VOID.** Seed 0, primary (POV piece-square Jaccard):
+128/128 neurons eligible, **52 pass (40.6%)**, the NO side of the rule (≤ 50%). The replications agree:
+seed 1 48/128 (37.5%), seed 2 49/128 (38.3%), both NO. Run by `benchmarks/t_growth2/run.sh` (binary from
+7d70276), analysed by `benchmarks/t_growth2/analyze.py`; one line per seed in
+`benchmarks/t_growth2/results.jsonl`. One code fix after the smoke run, before the real runs: `analyze.py`
+printed "selftest ok" to stdout, which broke the JSON line; it now goes to stderr (no change to any measure).
+T-growth's NO stands as it was.
+
+Not young: held-out tick-8 move match at the last checkpoint is 17.3% (seeds 1, 2: 14.4%, 15.4%), above the
+0.125 bar in every seed (T-growth: 9.5%). Curve, seed 0, steps 6k..48k: 10.5, 12.0, 13.5, 14.9, 15.8, 16.2,
+16.6, 17.3; the last step adds 0.7 points (plateau by the stated < 1 point; seed 1 +0.0, seed 2 +1.0, so seed 2
+is still rising). Loss EMA 3.81 (T-growth 4.86); ~17-19 min of training per seed.
+
+| seed | Jaccard pass (primary) | own / control Jaccard | own > control mean | median p | phase pass | move-geometry pass | neg pole Jaccard (neg-dominant) |
+|---|---|---|---|---|---|---|---|
+| 0 | 52/128 (40.6%) NO | 0.260 / 0.202 | 72.7% | 0.157 | 87/128 (68.0%) | 61/128 (47.7%) | 25/63 (39.7%) |
+| 1 | 48/128 (37.5%) NO | 0.252 / 0.196 | 67.2% | 0.199 | 80/128 (62.5%) | 58/128 (45.3%) | 34/66 (51.5%) |
+| 2 | 49/128 (38.3%) NO | 0.286 / 0.222 | 68.0% | 0.204 | 83/128 (64.8%) | 57/128 (44.5%) | 23/66 (34.8%) |
+
+What the numbers say:
+- **A larger gap on average does not mean more neurons pass.** Own minus control is +0.057 Jaccard (about
+  28% of the control level, against T-growth's +0.025 move geometry on a 0.47 base), but fewer neurons sit
+  above the control mean (73% vs 91%) and the median p is higher (0.16 vs 0.05). The control depends heavily on
+  which neuron is drawn, because whole-board Jaccard is dominated by how much material is on the board.
+  New members land near the neuron's own set in some neurons and not in most. By the rule this is NO.
+- **Phase is the axis on which growth is local.** The phase secondary passes in 62-68% of neurons (median
+  p 0.012-0.015, own > control mean in 94-96%): still INCONCLUSIVE, not YES, and it is not in the verdict.
+  What a neuron adds tends to share its material level more than its piece placement. This is the
+  "stable selectivity" reading the known limit warned about more than recursive growth on the board.
+- **The older network does not change the move-geometry answer.** On this run move geometry passes 44-48%,
+  as in T-growth (47-50%). So T-growth's NO was not just youth.
+- **Top sets still turn over, more slowly.** New members per neuron per transition fall from 46 (6k→12k) to
+  26 (42k→48k), seed 0; every neuron changes at every transition. Per single transition, 8-22 of 128 neurons
+  pass.
+- **Sink (D7).** Seed 0's z sink is again neuron 23 at every checkpoint (share falls from 44% to 19%). Its
+  top-64 sits at a high material level (mean phase 19.4-21.8 vs 12.5 over all positions), and it passes
+  Jaccard, phase and move geometry (p = 0.02 each). Seed 1's sink moves (n126, then n60 at 11-16%, then
+  n75): n60 and n126 are high-material units that pass, and n75 (low material, mean phase 7-12) fails
+  Jaccard (p = 0.995) but passes phase. Seed 2's sink is n11 from step 12k on (mean phase ~8, an endgame
+  unit), which passes Jaccard and phase. The sinks are game-phase units, as T-growth suspected.
+- **Prediction.** I gave YES about 35%; the outcome is NO, with the predicted confound (phase) carrying
+  what locality there is.
+
 **M3c (claims 1, 7; D2).** The Carlsen test at the M3b budgets (32 / 128 B per game), plus a new **far** cue
 kind (15-30 plies from any stored position). Arm: a small encoder trained contrastively so positions of the
 same game and the same player map close, codes stored at the budget. YES if it beats `near-sub` on identity
