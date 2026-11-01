@@ -12,6 +12,7 @@
 //!               [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]
 //!   episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N]
 //!                    [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--shown N]
+//!                    [--positions FILE.jsonl]
 //!
 //! `recall` is the Carlsen test (docs/design/carlsen-test.md): a store of N
 //! Lichess games (built from the plain PGN, cached next to it as
@@ -37,7 +38,8 @@
 //! JSON line.
 //!
 //! `--ckpt-dir DIR` makes `bc` write `DIR/step_<n>.ckpt` every `--ckpt-every`
-//! steps (default: only the last) with `CtmModel::save`.
+//! steps (default: only the last) with `CtmModel::save`; each checkpoint's meta
+//! (and stderr) carries `eval_match`, the held-out move match at tick `train-k`.
 //!
 //! `inspect` is D6/D7 of docs/design/grown-not-designed.md: it loads `bc`
 //! checkpoints (in the order given, e.g. training order), regenerates the same
@@ -48,7 +50,11 @@
 //! one line per neuron, per checkpoint) to `--out` and prints a short summary.
 //! Exemplar id = the example's key, label = the teacher's move (from-to in the
 //! side-to-move frame, as the vocabulary has it), context = the move number
-//! within the game.
+//! within the game. `--positions FILE` also writes a side file, one line per
+//! held-out position in input order: `{id, fen, step, fullmove, side, label,
+//! uci, repetitions}` (`step` = the exemplar's context, `uci` = the teacher's
+//! move on the real board), so an analysis can compare exemplars by board;
+//! the generic inspect schema stays task-neutral.
 //!
 //! E2 (episodes.md §9 item 3): do more ticks help a CTM that clones a teacher?
 //!   for s in 0 1 2; do
@@ -119,7 +125,7 @@
 
 use modgrad_tasks::ctm_core::{CtmModel, CtmSize};
 use modgrad_tasks::episode::{
-    run, step_examples, Decider, Domain, Entry, Limits, Question, TokenDomain, Trace,
+    run, step_examples_with_views, Decider, Domain, Entry, Limits, Question, StepExample, TokenDomain, Trace,
 };
 use modgrad_tasks::episode_model::ModelDecider;
 use modgrad_tasks::model::{eval_by_tick, Model};
@@ -140,7 +146,7 @@ use std::path::PathBuf;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--shown N]"
+        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--shown N] [--positions FILE.jsonl]"
     );
     std::process::exit(2)
 }
@@ -269,6 +275,12 @@ fn play_json(p: &Played) -> serde_json::Value {
 
 /// Teacher games on `cs`: the traces and their move examples.
 fn teacher_games(domain: &ChessGame, teacher: &str, seed: u64, cs: &[ChessGameCase]) -> (Played, Vec<Example>, Vec<usize>) {
+    let (p, steps, n) = teacher_steps(domain, teacher, seed, cs);
+    (p, steps.into_iter().map(|s| s.example).collect(), n)
+}
+
+/// [`teacher_games`], keeping each example's view (the board) and the teacher's move.
+fn teacher_steps(domain: &ChessGame, teacher: &str, seed: u64, cs: &[ChessGameCase]) -> (Played, Vec<StepExample<ChessView>>, Vec<usize>) {
     let mut ex = Vec::new();
     let mut n_legal = Vec::new();
     let mut all = Played { mean: 0.0, results: HashMap::new(), traces: Vec::new(), scores: Vec::new() };
@@ -276,7 +288,7 @@ fn teacher_games(domain: &ChessGame, teacher: &str, seed: u64, cs: &[ChessGameCa
         let policy = baseline_policy(teacher, seed ^ i as u64).unwrap_or_else(|| usage());
         let p = play_all(domain, std::slice::from_ref(c), &mut PolicyDecider::new(policy));
         let t = p.traces.into_iter().next().unwrap();
-        ex.extend(step_examples(domain, &t, MOVE_SPACE.name).expect("teacher trace replays"));
+        ex.extend(step_examples_with_views(domain, &t, MOVE_SPACE.name).expect("teacher trace replays"));
         for e in &t.entries {
             if let Entry::Questions { questions, .. } = e {
                 for (_, q) in questions {
@@ -370,8 +382,11 @@ fn bc(flags: &HashMap<String, String>) {
         }
         if let Some(dir) = &ckpt_dir {
             if step == steps || (ckpt_every > 0 && step % ckpt_every == 0) {
+                // Held-out move match at the trained tick (forward only; training is unchanged).
+                let eval_match = eval_by_tick(&mut model, slot, &eval_ex, train_k, 256)[train_k - 1];
+                eprintln!("bc: checkpoint step {step} eval_match@{train_k} {eval_match:.4}");
                 let meta = serde_json::json!({ "step": step, "teacher": teacher, "seed": seed, "k": k, "train_k": train_k,
-                    "max_plies": max_plies, "loss_ema": ema });
+                    "max_plies": max_plies, "loss_ema": ema, "eval_match": eval_match });
                 model.save(&dir.join(format!("step_{step:06}.ckpt")), meta).expect("write the checkpoint");
             }
         }
@@ -435,6 +450,33 @@ fn move_name(class: u32) -> String {
     format!("{}{}{}", sq(v.from), sq(v.to), promo)
 }
 
+/// One row of the `--positions` side file: what exemplar `id` shows. `step` is
+/// the inspect exemplar's `context` (the mover's move index in the game, from
+/// 1); `fullmove` is the FEN's; `label` is the teacher's move as the inspect
+/// export has it (POV frame), `uci` the same move on the real board;
+/// `repetitions` is the token's count of earlier occurrences (0..=2), the one
+/// thing about the input the FEN does not hold.
+fn position_row(s: &StepExample<ChessView>) -> serde_json::Value {
+    let pos = modgrad_chess::encode::parse_fen(&s.view.fen).unwrap_or_else(|e| panic!("view fen {}: {e}", s.view.fen));
+    use modgrad_chess::shakmaty::Position;
+    let side = if pos.turn() == modgrad_chess::shakmaty::Color::White { "white" } else { "black" };
+    serde_json::json!({
+        "id": s.example.key, "fen": s.view.fen, "step": s.example.tag + 1, "fullmove": pos.fullmoves().get(),
+        "side": side, "label": move_name(s.example.target), "uci": s.picked.key,
+        "repetitions": s.example.tokens[68].saturating_sub(141),
+    })
+}
+
+/// `--positions FILE`: one [`position_row`] per held-out example, in inspect's input order.
+fn write_positions(path: &std::path::Path, steps: &[StepExample<ChessView>]) {
+    use std::io::Write;
+    let mut w = std::io::BufWriter::new(std::fs::File::create(path).unwrap_or_else(|e| panic!("create {}: {e}", path.display())));
+    for s in steps {
+        writeln!(w, "{}", position_row(s)).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+    }
+    w.flush().unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+}
+
 /// `inspect` (see the module docs): the per-neuron export on `bc` checkpoints.
 fn inspect_cmd(flags: &HashMap<String, String>) {
     use modgrad_ctm::inspect::{inspect, Config, TickSelect};
@@ -459,8 +501,12 @@ fn inspect_cmd(flags: &HashMap<String, String>) {
     let seed = meta0["seed"].as_u64().unwrap_or(0);
     let domain = ChessGame::new(meta0["max_plies"].as_u64().unwrap_or(200) as u32);
     let eval_cases = cases(&domain, EVAL_SEED, Split::Eval, eval_games, "random");
-    let (_, eval_ex, _) = teacher_games(&domain, &teacher, seed ^ 0xE7A1, &eval_cases);
-    assert!(!eval_ex.is_empty(), "no eval positions");
+    let (_, eval_steps, _) = teacher_steps(&domain, &teacher, seed ^ 0xE7A1, &eval_cases);
+    assert!(!eval_steps.is_empty(), "no eval positions");
+    if let Some(p) = flags.get("positions") {
+        write_positions(std::path::Path::new(p), &eval_steps);
+    }
+    let eval_ex: Vec<Example> = eval_steps.into_iter().map(|s| s.example).collect();
     let data = inputs(&eval_ex, |e| move_name(e.target), |e| e.tag + 1);
     eprintln!("inspect: {} held-out positions from {} eval games ({teacher} teacher, seed {seed})", data.len(), eval_cases.len());
 
@@ -726,4 +772,47 @@ fn train_encoder(flags: &HashMap<String, String>, out: PathBuf) {
             "players": intern.len(), "build": stats, "train_secs": train_secs, "dev": dev_rep,
         })
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use modgrad_chess::encode::{encode, parse_fen};
+    use modgrad_chess::shakmaty::{Color, Position};
+    use modgrad_tasks::ctm_inspect::inputs;
+
+    /// The `--positions` side file names the right board for every exemplar id:
+    /// re-encoding the row's FEN gives exactly the tokens the model read under
+    /// that id, the teacher's move is legal there and is the exemplar's label.
+    #[test]
+    fn positions_rows_map_ids_to_their_boards() {
+        let domain = ChessGame::new(60);
+        let cs = cases(&domain, EVAL_SEED, Split::Eval, 4, "random");
+        let (_, steps, _) = teacher_steps(&domain, "greedy", 7, &cs);
+        let (_, ex, _) = teacher_games(&domain, "greedy", 7, &cs);
+        assert!(steps.len() > 40, "{} positions", steps.len());
+        // Same examples in the same order as the inspect input.
+        let data = inputs(&ex, |e| move_name(e.target), |e| e.tag + 1);
+        assert_eq!(data.len(), steps.len());
+        let mut ids = std::collections::HashSet::new();
+        let mut sides = [0usize; 2];
+        for (s, d) in steps.iter().zip(&data) {
+            let row = position_row(s);
+            assert_eq!(row["id"].as_u64(), Some(d.tag.id));
+            assert!(ids.insert(d.tag.id), "duplicate id {}", d.tag.id);
+            assert_eq!(row["label"].as_str(), Some(d.tag.label.as_str()));
+            assert_eq!(row["step"].as_u64(), Some(d.tag.context as u64));
+            let pos = parse_fen(row["fen"].as_str().unwrap()).unwrap();
+            let rep = row["repetitions"].as_u64().unwrap() as u8;
+            assert_eq!(encode(&pos, rep, true).to_tokens(), d.data.tokens, "id {}", d.tag.id);
+            let white = pos.turn() == Color::White;
+            assert_eq!(row["side"].as_str(), Some(if white { "white" } else { "black" }));
+            sides[!white as usize] += 1;
+            assert_eq!(row["fullmove"].as_u64(), Some(pos.fullmoves().get() as u64));
+            let m = modgrad_chess::parse_uci(&pos, row["uci"].as_str().unwrap()).expect("the teacher's move is legal");
+            assert_eq!(modgrad_chess::vocab::encode_move(pos.turn(), m) as u32, d.data.target);
+        }
+        // Both colours occur, so the POV mirror is exercised.
+        assert!(sides[0] > 0 && sides[1] > 0, "{sides:?}");
+    }
 }

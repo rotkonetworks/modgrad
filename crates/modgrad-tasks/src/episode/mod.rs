@@ -27,7 +27,7 @@ mod replay;
 mod run;
 mod trace;
 
-pub use examples::{step_examples, TokenDomain, TokenSpec, TokenView};
+pub use examples::{step_examples, step_examples_with_views, StepExample, TokenDomain, TokenSpec, TokenView};
 pub use oneshot::{CaseSplit, OneShot, OneShotCase, OneShotState};
 pub use replay::replay;
 pub use run::{definition_hash, run, Limits, RunResult};
