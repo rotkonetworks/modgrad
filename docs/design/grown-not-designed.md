@@ -171,6 +171,67 @@ What the numbers say:
   move-geometry test (p = 0.065), as expected of a measure that cannot see phase. Seeds 1 and 2 have
   different, weaker sinks (n36 at 13%, n81 at 26%), which pass.
 
+**T-growth2: fixed choices** (written and committed 2026-11-01, before any T-growth2 training or
+measurement). Same question as T-growth (claims 3, 1), with the two limits that run named fixed: an older
+network and a board-based similarity. **T-growth's NO stands and is not re-scored**: its runs are not
+re-analysed with the new measure, and nothing below changes its verdict.
+
+- **Run.** `benchmarks/t_growth2/run.sh BIN SEED`, binary from 7d70276 (`episodes`, which adds the
+  `--positions` side file and logs held-out `eval_match` at each checkpoint; training is otherwise the code
+  T-growth ran). Recipe: `episodes bc --games 6000 --eval-games 200 --steps 48000 --size s --seed S --k 8
+  --train-k 8 --play-ticks 1,8 --ckpt-every 6000` (everything else default: greedy teacher, batch 64, lr 1e-3,
+  warmup 100), `MODGRAD_BACKEND=cpu`, 4 threads, `nice -n 10`. 4x the games (~4x the positions) and 12x the
+  steps of T-growth (~12 epochs instead of ~4); at ~27 ms/step that is ~22 min of training, under 1 h per
+  seed with eval and inspect. Fixed step budget, no early stop. Checkpoints: steps 6000, 12000, ..., 48000
+  (all 8, evenly spaced; init is not one). Export: `episodes inspect --top-k 64 --tick last --eval-games 200
+  --positions positions.jsonl` on all 8. Every checkpoint is read on the same held-out positions, so an
+  exemplar id means the same board at every t.
+- **Not young (VOID gate).** The run is VOID ("young") unless the held-out move match at tick 8 of the
+  last checkpoint (`eval_match` in `bc.log`) is ≥ 0.125, i.e. ≥ 3 points above T-growth's 9.5% (≈ 10 standard
+  errors on ~8.5k positions). Reported, not gated: the `eval_match` curve over the 8 checkpoints (a plateau
+  is change < 1 point over the last two), loss EMA. The greedy teacher breaks ties at random, so top-1
+  match is capped far below 1 and "converged" can only mean "much better than T-growth and flattening".
+- **Board export.** `positions.jsonl` maps each exemplar id to `{fen, step, fullmove, side, label, uci,
+  repetitions}`; a test in `episodes.rs` pins the map (re-encoding the row's FEN gives exactly the tokens the
+  model read under that id; the teacher's move is legal there and encodes to the exemplar's class). The
+  analysis also asserts every exemplar id of the export resolves to a row with the same label.
+- **Primary similarity (not the network).** Jaccard of the two boards' piece-square sets, in the
+  side-to-move (POV) frame: element = (own or opponent's, piece type, square), with the board mirrored
+  vertically and colours swapped when Black is to move. `sim(a, b) = |A ∩ B| / |A ∪ B|`, in [0, 1], 1 for the
+  same placement; deterministic, from the FEN only. Why this one: it is the input the network reads (64
+  square tokens in exactly this frame), with no hand-picked features, so a neuron that "is about" a
+  configuration of the board is measured on what it can see; the POV frame avoids penalising a neuron that
+  treats "my king side" alike for both colours. Its known confound: Jaccard is strongly phase-correlated
+  (a full board and an endgame share little), so a pass can be partly phase; that is what secondary (a) shows.
+  Castling, en passant, the clocks and repetition are not in the set.
+- **Secondary, not in the verdict.** (a) **Game phase**: non-pawn material phase `ph = N + B + 2R + 4Q`
+  (both sides, clamped to 24), `sim = 1 - |ph_a - ph_b| / 24`, same pipeline. (b) **Move geometry**, T-growth's
+  primary, on this run (so a change against T-growth can be split into "older network" and "board measure").
+  (c) The negative pole of negative-dominant neurons (|min| > |max| at the last checkpoint), Jaccard.
+  (d) Per-transition pass rates and new-member counts. (e) The z sink neuron(s) of D7 by name, with the mean
+  phase of their top-64 per checkpoint.
+- **New members, control, rule, verdict: as T-growth.** `new(n, t) = ids(pos_top64(n, t+1)) \
+  ids(pos_top64(n, t))` for the 7 transitions; a member's score is its mean `sim` to the 64 members of
+  `pos_top64(n, t)`; a neuron's own score pools its new members over the 7 transitions (mean over members).
+  Eligible: ≥ 8 pooled new members (excluded count reported); **VOID** if fewer than 64 of 128 are eligible
+  (sets that stop changing are then the result). Control: S = 200 draws, each drawing per transition a neuron
+  `m ≠ n` uniformly (`random.Random(20261101)`, draws in neuron order, for every neuron), n's new members
+  scored against `pos_top64(m, t)`, pooled the same way. `p = (1 + #{control ≥ own}) / (S + 1)`; pass if
+  p < 0.05. **YES** if ≥ 80% of eligible neurons pass, **NO** if ≤ 50%, else INCONCLUSIVE. Seeds 0, 1, 2 (same
+  recipe); the verdict is seed 0's, the others are a replication reported next to it. Analysis:
+  `benchmarks/t_growth2/analyze.py` (committed with this text; numpy for the similarity matrices).
+- **Prediction.** Board similarity sees what move geometry could not (T-growth's sink neuron tracked phase),
+  and an older network should hold steadier top sets, so own > control should be larger than T-growth's
+  +0.025; but other neurons share broad phase preferences, which makes the control hard to beat at p < 0.05.
+  YES about 35%, INCONCLUSIVE 35%, NO 20%, VOID (young or ineligible) 10%. A YES supports claim 3 only if the
+  sets still change (new-member counts) and only as far as secondary (a) shows it is more than phase.
+- **Known limit (as T-growth).** The control separates "grows near its own set" from "grows at random"; it does
+  not separate recursive generalization from a stable selectivity. Jaccard on whole boards rewards phase and
+  pawn structure more than tactics; a neuron about a tactic (a pin, a hanging piece) may still be invisible.
+- **Smoke.** Before the real runs, the pipeline may be exercised once on a toy run (≤ 50 games, ≤ 300 steps,
+  separate directory, deleted) to check that `run.sh` and `analyze.py` execute; its numbers are not
+  results and do not change any choice above. A bug found there is fixed in code and named in the Result.
+
 **M3c (claims 1, 7; D2).** The Carlsen test at the M3b budgets (32 / 128 B per game), plus a new **far** cue
 kind (15-30 plies from any stored position). Arm: a small encoder trained contrastively so positions of the
 same game and the same player map close, codes stored at the budget. YES if it beats `near-sub` on identity
