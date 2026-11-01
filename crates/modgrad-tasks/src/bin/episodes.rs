@@ -10,6 +10,7 @@
 //!   episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l
 //!               [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR]
 //!               [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]
+//!               [--state-norm none|ln]
 //!   episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N]
 //!                    [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--shown N]
 //!                    [--positions FILE.jsonl] [--format jsonl|bin|both]
@@ -152,7 +153,7 @@ use std::path::PathBuf;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--ctm 1 [--size s|m|l] [--k K] [--batch M]] [--train-seed T] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--format jsonl|bin|both] [--shown N] [--positions FILE.jsonl]"
+        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--ctm 1 [--size s|m|l] [--k K] [--batch M]] [--train-seed T] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N] [--state-norm none|ln]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--format jsonl|bin|both] [--shown N] [--positions FILE.jsonl]"
     );
     std::process::exit(2)
 }
@@ -361,6 +362,12 @@ fn bc(flags: &HashMap<String, String>) {
 
     // Model: one slot for the move space.
     let mut model = CtmModel::new(CtmSize::preset(&size), seed);
+    // T-sink (docs/design/grown-not-designed.md): parameter-free LayerNorm on the NLM output per tick.
+    match text("state-norm", "none").as_str() {
+        "none" => {}
+        "ln" => model.set_state_ln(true),
+        _ => usage(),
+    }
     let slot = model.add_task(&spec.task_spec(MOVE_SPACE.name), seed ^ 1);
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed ^ 0xB0C);
     let (mut order, mut pos) = (Vec::<usize>::new(), 0usize);

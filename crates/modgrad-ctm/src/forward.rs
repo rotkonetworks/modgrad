@@ -645,6 +645,7 @@ pub fn ctm_forward_typed<D: TensorDevice>(
     trace: &mut Vec<f32>,       // [d_model × memory_length], persistent
     obs: &[f32],                 // [raw_input_dim] single token
 ) -> Result<CtmOutput, BackendError> {
+    refuse_state_ln(w, "ctm_forward_typed");
     let cfg = &w.config;
     let d = cfg.d_model;
     let d_in = cfg.d_input;
@@ -826,6 +827,7 @@ pub fn ctm_forward_typed_with_cache_mem<D: TensorDevice>(
     obs: &[f32],
     mem: Option<&GatedDeltaMemory<D>>,
 ) -> Result<(CtmOutput, CtmCacheTyped<D>), BackendError> {
+    refuse_state_ln(w, "ctm_forward_typed_with_cache_mem");
     let cfg = &w.config;
     let d = cfg.d_model;
     if let Some(m) = mem {
@@ -997,6 +999,42 @@ pub fn ctm_forward_typed_with_cache_mem<D: TensorDevice>(
 /// Batched per-neuron GLU over `[batch × n_neurons × out_per]`. Every
 /// (example, neuron) row is independent, so rows run in parallel with the
 /// same per-element formula as `per_neuron_glu` (bit-identical).
+/// `CtmWeightsTyped::state_ln`: parameter-free LayerNorm of each row of
+/// `x` (`[batch × d]`) in place, `y = (x - mean) / sqrt(var + 1e-5)`
+/// (biased variance). Returns each row's `rstd` for [`state_ln_backward`].
+fn state_ln_forward(x: &mut [f32], batch: usize, d: usize) -> Vec<f32> {
+    const EPS: f64 = 1e-5;
+    assert_eq!(x.len(), batch * d, "state_ln_forward: x is not [batch x d]");
+    let mut rstd = Vec::with_capacity(batch);
+    for row in x.chunks_exact_mut(d) {
+        let mean = row.iter().map(|&v| v as f64).sum::<f64>() / d as f64;
+        let var = row.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / d as f64;
+        let r = 1.0 / (var + EPS).sqrt();
+        for v in row.iter_mut() { *v = ((*v as f64 - mean) * r) as f32; }
+        rstd.push(r as f32);
+    }
+    rstd
+}
+
+/// Adjoint of [`state_ln_forward`]: given `dy` on the normed rows `y` and
+/// their `rstd`, `dx = rstd · (dy − mean(dy) − y · mean(dy · y))`.
+fn state_ln_backward(dy: &[f32], y: &[f32], rstd: &[f32], d: usize) -> Vec<f32> {
+    assert!(dy.len() == y.len() && dy.len() == rstd.len() * d, "state_ln_backward: shape mismatch");
+    let mut dx = vec![0.0f32; dy.len()];
+    for (b, &r) in rstd.iter().enumerate() {
+        let (g, yy) = (&dy[b * d..(b + 1) * d], &y[b * d..(b + 1) * d]);
+        let mg = g.iter().map(|&v| v as f64).sum::<f64>() / d as f64;
+        let mgy = g.iter().zip(yy).map(|(&a, &c)| a as f64 * c as f64).sum::<f64>() / d as f64;
+        for j in 0..d { dx[b * d + j] = (r as f64 * (g[j] as f64 - mg - yy[j] as f64 * mgy)) as f32; }
+    }
+    dx
+}
+
+/// Entry points that do not implement `state_ln` refuse a model that sets it.
+fn refuse_state_ln<D: TensorDevice>(w: &CtmWeightsTyped<D>, entry: &str) {
+    assert!(!w.state_ln, "{entry}: state_ln is only implemented by the batched typed forward/backward");
+}
+
 fn per_neuron_glu_batched(x: &[f32], n_neurons: usize, out_per: usize, batch: usize) -> Vec<f32> {
     use crate::rayon_shim::*;
     let half = out_per / 2;
@@ -1227,6 +1265,8 @@ pub struct BatchedTickCacheTyped<D: TensorDevice> {
     pub trace_post_shift: Vec<f32>,
     pub nlm: NlmCacheTyped<D>,
     pub sync_out_for_pred: Vec<f32>,
+    /// Per-example `rstd` of the state LayerNorm (`Some` iff `w.state_ln`).
+    pub state_ln_rstd: Option<Vec<f32>>,
     pub alpha_out_post: Vec<f32>,
     pub beta_out_post: Vec<f32>,
     pub alpha_action_post: Vec<f32>,
@@ -1344,6 +1384,7 @@ pub fn ctm_forward_typed_batched_with_cache<D: TensorDevice>(
         let (activated_new, nlm) = nlm_forward_with_cache_batched::<D>(
             &trace_t, &w.nlm_stage1, w.nlm_stage2.as_ref(), d, batch)?;
         *activated = activated_new;
+        let state_ln_rstd = if w.state_ln { Some(state_ln_forward(activated, batch, d)) } else { None };
         let activated_post = activated.clone();
 
         let sync_out = sync_update_batched(activated, &w.sync_out_left, &w.sync_out_right,
@@ -1365,6 +1406,7 @@ pub fn ctm_forward_typed_batched_with_cache<D: TensorDevice>(
             trace_post_shift,
             nlm,
             sync_out_for_pred: sync_out,
+            state_ln_rstd,
             alpha_out_post: alpha_out.clone(),
             beta_out_post: beta_out.clone(),
             alpha_action_post,
@@ -1488,6 +1530,7 @@ pub fn ctm_forward_typed_batched<D: TensorDevice>(
         // NLM (batched).
         let trace_t = Tensor::<D>::from_slice(trace)?;
         *activated = nlm_forward_batched::<D>(&trace_t, &w.nlm_stage1, w.nlm_stage2.as_ref(), d, batch)?;
+        if w.state_ln { state_ln_forward(activated, batch, d); }
 
         // sync_out (batched) → output_proj (batched).
         let sync_out = sync_update_batched(activated, &w.sync_out_left, &w.sync_out_right,
@@ -1564,6 +1607,7 @@ pub fn ctm_backward_typed_mem<D: TensorDevice>(
     d_obs: &mut Tensor<D>,
     mut mem: Option<&mut GatedDeltaMemory<D>>,
 ) -> Result<(), BackendError> {
+    refuse_state_ln(w, "ctm_backward_typed_mem");
     let cfg = &w.config;
     let d = cfg.d_model;
     let d_in = cfg.d_input;
@@ -1768,6 +1812,10 @@ pub fn ctm_backward_typed_batched<D: TensorDevice>(
             &r_out, &w.sync_out_left, &w.sync_out_right,
             &mut d_activated, &mut d_alpha_out_carry, batch, d, w.config.sync_norm);
         for i in 0..batch * d { d_activated[i] += d_activated_carry[i]; }
+        // State LayerNorm adjoint: every reader above saw the normed state.
+        if let Some(rstd) = &tc.state_ln_rstd {
+            d_activated = state_ln_backward(&d_activated, &tc.activated_post, rstd, d);
+        }
 
         // 3. NLM backward → d_trace.
         let d_activated_t = Tensor::<D>::from_slice(&d_activated)?;
@@ -1929,6 +1977,7 @@ pub fn ctm_backward_from_d_activated_batched_bptt<D: TensorDevice>(
     unet_grads: &mut crate::synapse::UNetGradsTyped<D>,
     d_obs: &mut Tensor<D>,
 ) -> Result<(Vec<f32>, Vec<f32>), BackendError> {
+    refuse_state_ln(w, "ctm_backward_from_d_activated_batched_bptt");
     let cfg = &w.config;
     let (d, d_in, m) = (cfg.d_model, cfg.d_input, cfg.memory_length);
     let batch = cache.batch;
@@ -2078,6 +2127,7 @@ pub fn ctm_backward_from_d_activated_bptt<D: TensorDevice>(
     unet_grads: &mut crate::synapse::UNetGradsTyped<D>,
     d_obs: &mut Tensor<D>,
 ) -> Result<(Vec<f32>, Vec<f32>), BackendError> {
+    refuse_state_ln(w, "ctm_backward_from_d_activated_bptt");
     let cfg = &w.config;
     let d = cfg.d_model;
     let d_in = cfg.d_input;

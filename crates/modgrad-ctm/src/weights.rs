@@ -261,6 +261,13 @@ pub struct CtmWeightsTyped<D: Device> {
     pub exit_gate: Option<tensor_api::Linear<D>>,
     /// Attention sink key (host: the attention softmax runs on host).
     pub attn_sink_key: Option<Vec<f32>>,
+    /// Parameter-free LayerNorm on the NLM output at every tick, per example,
+    /// across the `d_model` neurons: the normed vector is the state (what the
+    /// sync accumulators and the next tick's synapse read). The start state
+    /// is not normed. Default `false`. Honoured only by the batched typed pair
+    /// (`ctm_forward_typed_batched[_with_cache]` + `ctm_backward_typed_batched`);
+    /// the other typed entry points refuse a model with it set.
+    pub state_ln: bool,
 }
 
 impl<D: Device> CtmWeightsTyped<D> {
@@ -328,6 +335,7 @@ impl<D: Device> CtmWeightsTyped<D> {
             decay_params_action: Tensor::<D>::from_slice(&w.decay_params_action)?,
             output_proj, exit_gate,
             attn_sink_key: w.attn_sink_key.clone(),
+            state_ln: false,
         })
     }
 
