@@ -257,7 +257,7 @@ fn main() {
                 ("learned", top_k(learned.len(), |i| (learned[i] ^ lc).count_ones()), &code_owner),
             ];
             let truth = &store.games[g];
-            let mut row = json!({ "game": g, "ply": c.ply, "board": hex4(&board), "learned": format!("{lc:016x}"), "sketch": format!("{sc:016x}") });
+            let mut row = json!({ "game": g, "ply": c.ply, "board": hex4(&board), "learned_code": format!("{lc:016x}"), "sketch_code": format!("{sc:016x}") });
             for (name, hits, owner) in &arms {
                 let w = named(hits, owner);
                 let pick = &store.games[w as usize];
