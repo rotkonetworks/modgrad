@@ -149,6 +149,27 @@ the fact's entity among their own top activations, against a matched random-fact
 S2's exact mazes. YES if within 10 points of S2 at 11x11. This separates "the core cannot" from "the
 encoder starved it".
 
+**M-cmp2 result (2026-11-01): NO. Valid, not VOID.** Run by `maze_cmp run --encoder shared`
+(`crates/modgrad-tasks/src/bin/maze_cmp.rs`, whose header holds the pre-registration, committed before any run
+in 3f2064b, and the full RESULT; raw lines in `crates/modgrad-tasks/results/maze_cmp.jsonl`). Encoder: shared
+4-token embedding (16 channels), three residual dilated (1, 2, 4) 3x3 conv blocks, then one linear read of
+[features at the current-cell marker, at the goal marker, crop mean, goal-minus-current offset] into the
+core's 32-d observation; no position table (shared fraction 1.000, asserted). 27,252 parameters (core 18,464,
+encoder 8,656, head 132), -1.0% against S2's 27,522; S2's exact mazes, 64,000 presentations, K = 8, 3 seeds.
+
+| walk-solve % | shared encoder (M-cmp2) | flat, position table (M-cmp) | S2 spatial | maze_dt |
+|---|---|---|---|---|
+| 11x11 | 53.5 (51.9, 54.0, 54.6) | 2.7 | 99.4 | 100.0 |
+| 17x17 | 34.6 (35.4, 35.0, 33.4) | 0.3 | 96.6 | 99.7 |
+| 25x25 any | 7.1 | 0.0 | 88.8 | 66.6 |
+| 33x33 any | 3.6 | 0.0 | 76.6 | 37.2 |
+
+The rule needs >= 89.4 at 11x11; it is 53.5. Next-move accuracy at tick 8 on 11s is 0.875 (table arm 0.428).
+Reading: the position table was most of the M-cmp collapse (claim 6 supported in direction: +51 points at 11x11,
+and the larger boards now partly transfer), but the sharing alone does not make the flat core match S2. A single
+32-vector core cannot propagate over the lattice; per-move accuracy 87.5% compounds over a walk. The NO is for
+this encoder and budget, not a proof against every flat core. Prediction (NO, about 20% YES) held.
+
 **E3 amendment (D5).** E3 (calibration and adaptive ticks) reports its primary claim on the shortcut-free
 slice, defined before training as positions where the 1-ply greedy move and the engine's best move differ
 by ≥ 0.1 in win probability.
