@@ -152,7 +152,7 @@ use std::path::PathBuf;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--ctm 1 [--size s|m|l] [--k K] [--batch M]] [--train-seed T] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--format jsonl|bin|both] [--shown N] [--positions FILE.jsonl]"
+        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--ctm 1 [--size s|m|l] [--k K] [--batch M]] [--train-seed T] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--format jsonl|bin|both] [--shown N] [--positions FILE.jsonl] [--dump PREFIX]"
     );
     std::process::exit(2)
 }
@@ -550,6 +550,28 @@ fn inspect_cmd(flags: &HashMap<String, String>) {
                 .unwrap_or_else(|e| panic!("{e}"));
             std::fs::write(&path, &bytes).unwrap_or_else(|e| panic!("write {path}: {e}"));
             println!("sketch: {path} {} B ({:.0} B/neuron)", bytes.len(), bytes.len() as f64 / ins.neurons.len().max(1) as f64);
+        }
+        // --dump PREFIX: every held-out input's neuron values (layer `z`) at the
+        // selected tick, f32 [inputs x d] in input order, to PREFIX_<checkpoint>.f32
+        // (what the per-neuron demo's near-miss check reads).
+        if let Some(prefix) = flags.get("dump") {
+            use modgrad_ctm::inspect::Inspectable;
+            let mut bytes = Vec::new();
+            for chunk in data.chunks(64) {
+                let refs: Vec<&Example> = chunk.iter().map(|i| &i.data).collect();
+                let bp = probe.probe(&refs).unwrap_or_else(|e| panic!("{e}"));
+                let t = match cfg.tick {
+                    TickSelect::At(t) => t.min(bp.ticks.len()) - 1,
+                    _ => bp.ticks.len() - 1,
+                };
+                assert!(matches!(cfg.tick, TickSelect::Last | TickSelect::At(_)), "--dump reads a fixed tick");
+                for v in &bp.ticks[t].z {
+                    bytes.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            let path = format!("{prefix}_{name}.f32");
+            std::fs::write(&path, &bytes).unwrap_or_else(|e| panic!("write {path}: {e}"));
+            eprintln!("dump: {path} ({} inputs x {} neurons)", data.len(), bytes.len() / 4 / data.len().max(1));
         }
         println!("{}", ins.summary(shown));
         for (k, v) in ins.health_metrics() { println!("health {k} {v:.6}"); }
