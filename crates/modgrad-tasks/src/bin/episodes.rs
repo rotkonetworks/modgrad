@@ -6,7 +6,7 @@
 //!   episodes recall --pgn PATH --n N --cues C --seed S [--k K] [--out DIR]
 //!                   --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned
 //!                   [--budget B] [--encoder PATH]
-//!   episodes recall --pgn PATH --train-encoder OUT [--n N] [--seed S] [--steps T] [--lr LR] [--hidden H] [--p-same-game P] [--players-out FILE]
+//!   episodes recall --pgn PATH --train-encoder OUT [--n N] [--seed S] [--steps T] [--lr LR] [--hidden H] [--train-seed T] [--p-same-game P] [--players-out FILE]
 //!   episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l
 //!               [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR]
 //!               [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]
@@ -146,7 +146,7 @@ use std::path::PathBuf;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--shown N] [--positions FILE.jsonl]"
+        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--train-seed T] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--shown N] [--positions FILE.jsonl]"
     );
     std::process::exit(2)
 }
@@ -722,6 +722,9 @@ fn train_encoder(flags: &HashMap<String, String>, out: PathBuf) {
     }
     if let Some(v) = get("lr") {
         cfg.lr = v as f32;
+    }
+    if let Some(v) = get("train-seed") {
+        cfg.seed = v as u64;
     }
     if let Some(v) = get("p-same-game") {
         cfg.p_same_game = v;
