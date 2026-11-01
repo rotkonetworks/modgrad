@@ -177,6 +177,34 @@
 //!   next-move accuracy above the table arm's 0.43) and to land in the tens of
 //!   percent, short of 89.4.
 //! ===========================================================================
+//!
+//! RESULT M-cmp2 (2026-11-01; results/maze_cmp.jsonl lines with "encoder":"shared",
+//! seeds 0 1 2; 4000 steps x 16 mazes = 64,000 mazes presented per seed; 27,252
+//! params against S2's 27,522, -1.0%, in band; shared fraction 1.000; pools match
+//! the reference hashes; all seeds ran; ~150 s per seed; nothing in the design
+//! above was changed after seeing any number; a 100-step timing pilot, seed 100,
+//! never counted, gave 5.9% on 11s): NO. Valid (no VOID condition).
+//! Walk-solve %, mean (s0 s1 s2); S2 at 4*side ticks; maze_dt is an exact-mask
+//! metric, indicative only:
+//!   set   shared (M-cmp2)         flat table (M-cmp)  S2 spatial               maze_dt
+//!   11s   53.5 (51.9 54.0 54.6)    2.7                 99.4 (99.9 99.8 98.5)    100.0
+//!   17s   34.6 (35.4 35.0 33.4)    0.3                 96.6 (97.3 97.7 94.9)     99.7
+//!   25a    7.1 (6.3 8.7 6.3)       0.0                 88.8 (89.3 89.0 88.0)     66.6
+//!   33a    3.6 (3.7 3.0 4.0)       0.0                 76.6 (77.3 80.0 72.3)     37.2
+//! - Rule: YES needs shared >= 89.4 at 11x11; it is 53.5, 35.9 points short.
+//! - Next-move accuracy at tick 8 (seed mean; chance ~0.25): 11s 0.875, 17s 0.827,
+//!   25a 0.647, 33a 0.613 (the table arm: 0.428 / 0.289 / 0.262 / 0.254). Per tick
+//!   1..8 on 11s: 0.282 0.359 0.376 0.613 0.628 0.653 0.753 0.875. Final loss_ema
+//!   0.292 0.307 0.305 (table arm 1.12-1.31; ln 4 = 1.386).
+//! - Prediction (NO, ~20% YES; "well above 2.7%, tens of percent, short of 89.4")
+//!   held, including the accuracy claim.
+//! - Reading: the encoder was most of the M-cmp collapse (2.7 -> 53.5 at 11x11,
+//!   0.3 -> 34.6 at 17x17, and 17x17+ now generalise partly, as a shared encoder
+//!   should), but a fair encoder does not close the gap: per-cell accuracy 87.5%
+//!   compounds over a ~10-20 move walk into 53.5%, and S2 (iterated lattice ticks)
+//!   is 99.4. This is "this encoder (3 feed-forward conv blocks, marker reads) +
+//!   single-vector core at this budget", not a proof that no flat core can; the
+//!   core's ticks cannot propagate over the lattice here by construction.
 
 use modgrad_ctm::forward::{ctm_backward_typed_batched, ctm_forward_typed_batched, ctm_forward_typed_batched_with_cache};
 use modgrad_ctm::synapse::UNetGradsTyped;
