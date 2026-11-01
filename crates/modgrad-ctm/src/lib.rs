@@ -31,6 +31,10 @@ pub mod synapse;
 pub mod weights;
 pub mod forward;
 pub mod inspect;
+/// Tier-0 health of recorded states (obs-neurons §4a).
+pub mod health;
+/// Schema 2 binary neuron sketch (obs-neurons §4).
+pub mod sketch;
 pub mod latent;
 pub mod train;
 pub mod loss;

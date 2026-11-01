@@ -39,16 +39,33 @@
 //!   or position length), so short-context artifacts show; the record also
 //!   keeps the dataset's mean context.
 //!
-//! Memory is O(neurons x (K + bins)) plus the largest state width, whatever
+//! - **per-neuron moments**: `mean`, `mean_sq` (mean of `z[n]^2`) and
+//!   `zero_frac` (share of inputs with `|z[n]| < dead_eps`, see
+//!   [`crate::health`]) over the dataset.
+//! - **health** (tier 0 of obs-neurons §4a): one [`StateHealth`] per recorded
+//!   state (the probe's [`Layer`]s, plus `glu_gate`, the gate pre-activation,
+//!   with saturation at `|g| >= 4` when the path has a GLU), as defined in
+//!   [`crate::health`]; [`Inspection::health_metrics`] flattens them to
+//!   `neurons/<state>/<metric>` scalars for an ordinary metrics log.
+//!   [`crate::health::HealthAcc`] also works alone, one pass, on any batch.
+//! - **index**: each exemplar's 0-based position in the inspected data, the
+//!   probe index of the schema 2 sketch ([`Inspection::to_sketch`]).
+//!
+//! Memory is O(neurons x (K + bins)) plus, per recorded state of width w,
+//! O(w^2) up to 1024 and O(w) beyond (see [`crate::health`]), whatever
 //! the dataset size; [`Cost`] reports bytes and time per input.
 
+use crate::health::{HealthAcc, HealthConfig, StateHealth};
+use crate::sketch::{f16_bits, pack_idx, Sketch, SketchLayer, SketchSink, EMPTY};
 use crate::weights::CtmWeightsTyped;
 use modgrad_device::backend::tensor::{Device as TensorDevice, Tensor};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::time::Instant;
 
-/// Version of the JSONL schema; bump on any change to a line's fields.
+/// Version of the JSONL schema; bump on any change that removes or
+/// redefines a line's field. Fields added later carry `#[serde(default)]`
+/// so older lines still read (`index`, `mean_sq`, `zero_frac`, `health`).
 pub const SCHEMA: u32 = 1;
 
 /// Index of a `(gate, value)` sign regime in [`NeuronRecord::regimes`].
@@ -202,6 +219,9 @@ pub trait Inspectable<I> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Exemplar {
     pub id: u64,
+    /// 0-based position of the input in the inspected data.
+    #[serde(default)]
+    pub index: u64,
     pub label: String,
     /// 1-based readout tick.
     pub tick: u32,
@@ -223,6 +243,10 @@ pub struct NeuronRecord {
     pub neg: Vec<Exemplar>,
     pub hist: Histogram,
     pub mean: f32,
+    #[serde(default)]
+    pub mean_sq: f32,
+    #[serde(default)]
+    pub zero_frac: f32,
     pub readers: Vec<Reader>,
     /// All output pairs the neuron is in (>= `readers.len()`).
     pub n_pairs: u32,
@@ -277,6 +301,8 @@ pub struct Inspection {
     pub context_sum: u64,
     pub neurons: Vec<NeuronRecord>,
     pub layers: Vec<LayerSink>,
+    /// Tier-0 health per recorded state, in first-seen order.
+    pub health: Vec<StateHealth>,
     pub cost: Cost,
 }
 
@@ -320,6 +346,7 @@ fn check_probe(layout_d: usize, tags: &[&Tag], probe: &BatchProbe) -> Result<(),
 /// Pass 1: the observed range of every neuron.
 pub struct RangePass {
     cfg: Config,
+    health: HealthConfig,
     layout: Layout,
     min: Vec<f32>,
     max: Vec<f32>,
@@ -331,12 +358,16 @@ pub struct RangePass {
 
 impl RangePass {
     pub fn new(cfg: Config, layout: Layout) -> Result<Self, InspectError> {
+        Self::with_health(cfg, HealthConfig::default(), layout)
+    }
+
+    pub fn with_health(cfg: Config, health: HealthConfig, layout: Layout) -> Result<Self, InspectError> {
         cfg.check()?;
         if layout.readers.len() != layout.d {
             return Err(InspectError::Shape("layout.readers must have one entry per neuron".into()));
         }
         let d = layout.d;
-        Ok(Self { cfg, layout, min: vec![f32::INFINITY; d], max: vec![f32::NEG_INFINITY; d], n: 0, probe_secs: 0.0, observe_secs: 0.0, probe_bytes: 0 })
+        Ok(Self { cfg, health, layout, min: vec![f32::INFINITY; d], max: vec![f32::NEG_INFINITY; d], n: 0, probe_secs: 0.0, observe_secs: 0.0, probe_bytes: 0 })
     }
 
     /// Account the time the caller spent producing `probe`.
@@ -374,10 +405,13 @@ impl RangePass {
             neg: (0..d).map(|_| TopK::new(k, -1.0)).collect(),
             counts: vec![0; d * self.cfg.bins],
             sum: vec![0.0; d],
+            sumsq: vec![0.0; d],
+            zero: vec![0; d],
             sink: vec![0.0; d],
             regimes: vec![[0; 4]; d],
             glu: None,
-            layer_energy: Vec::new(),
+            states: Vec::new(),
+            health: self.health,
             ctx_sum: 0,
             seq: 0,
             clipped: 0,
@@ -428,11 +462,15 @@ pub struct FillPass {
     neg: Vec<TopK>,
     counts: Vec<u64>,
     sum: Vec<f64>,
+    sumsq: Vec<f64>,
+    zero: Vec<u64>,
     sink: Vec<f64>,
     regimes: Vec<[u64; 4]>,
     /// Whether the first probe had a GLU; every later one must agree.
     glu: Option<bool>,
-    layer_energy: Vec<(&'static str, Vec<f64>)>,
+    /// Health per recorded state (the sink check reads their energies).
+    states: Vec<HealthAcc>,
+    health: HealthConfig,
     ctx_sum: u64,
     seq: u64,
     /// Values outside the pass-1 range (nonzero only if the data changed).
@@ -462,6 +500,7 @@ impl FillPass {
                 return Err(InspectError::Shape("some probes have a GLU and some do not".into()));
             }
             let energy: f64 = z.iter().map(|&v| (v as f64) * (v as f64)).sum();
+            let index = self.seq;
             for n in 0..d {
                 let v = z[n];
                 if !v.is_finite() { return Err(InspectError::NonFinite { neuron: n }); }
@@ -469,8 +508,10 @@ impl FillPass {
                 if v < lo || v > hi { self.clipped += 1; }
                 self.counts[n * bins + bin_of(v, lo, hi, bins)] += 1;
                 self.sum[n] += v as f64;
+                self.sumsq[n] += (v as f64) * (v as f64);
+                if v.abs() < self.health.dead_eps { self.zero[n] += 1; }
                 if energy > 0.0 { self.sink[n] += (v as f64) * (v as f64) / energy; }
-                let make = || Exemplar { id: tag.id, label: tag.label.clone(), tick: t as u32 + 1, value: v, context: tag.context };
+                let make = || Exemplar { id: tag.id, index, label: tag.label.clone(), tick: t as u32 + 1, value: v, context: tag.context };
                 self.pos[n].offer(v, make);
                 self.neg[n].offer(v, make);
                 if let Some((val, gate)) = &tp.glu {
@@ -487,13 +528,10 @@ impl FillPass {
                 if l.data.len() != probe.batch * l.width {
                     return Err(InspectError::Shape(format!("layer {} is not [batch x {}]", l.name, l.width)));
                 }
-                let at = match self.layer_energy.iter().position(|(nm, _)| *nm == l.name) {
-                    Some(i) => i,
-                    None => { self.layer_energy.push((l.name, vec![0.0; l.width])); self.layer_energy.len() - 1 }
-                };
-                let acc = &mut self.layer_energy[at].1;
-                if acc.len() != l.width { return Err(InspectError::Shape(format!("layer {} changed width", l.name))); }
-                for (a, &x) in acc.iter_mut().zip(&l.data[b * l.width..(b + 1) * l.width]) { *a += (x as f64) * (x as f64); }
+                self.state(l.name, l.width, None)?.observe_row(&l.data[b * l.width..(b + 1) * l.width]);
+            }
+            if let Some((_, gate)) = &tp.glu {
+                self.state(GATE_STATE, d, Some(GATE_SATURATION))?.observe_row(&gate[b * d..(b + 1) * d]);
             }
             self.ctx_sum += tag.context as u64;
             self.seq += 1;
@@ -502,14 +540,28 @@ impl FillPass {
         Ok(())
     }
 
-    /// Bytes held by the collector now. O(neurons x (K + bins)) whatever
-    /// the number of inputs seen.
+    /// The health accumulator of state `name`, made on first sight.
+    fn state(&mut self, name: &str, width: usize, saturation: Option<f32>) -> Result<&mut HealthAcc, InspectError> {
+        let at = match self.states.iter().position(|s| s.name() == name) {
+            Some(i) => i,
+            None => {
+                self.states.push(HealthAcc::new(name, width, HealthConfig { saturation, ..self.health }));
+                self.states.len() - 1
+            }
+        };
+        let s = &mut self.states[at];
+        if s.width() != width { return Err(InspectError::Shape(format!("layer {name} changed width"))); }
+        Ok(s)
+    }
+
+    /// Bytes held by the collector now. O(neurons x (K + bins)) plus the
+    /// health accumulators, whatever the number of inputs seen.
     pub fn bytes(&self) -> usize {
         let d = self.layout.d;
         self.pos.iter().chain(&self.neg).map(TopK::bytes).sum::<usize>()
             + self.counts.len() * 8
-            + d * (8 + 8 + 4 + 4 + 32)
-            + self.layer_energy.iter().map(|(_, e)| e.len() * 8).sum::<usize>()
+            + d * (8 + 8 + 8 + 8 + 4 + 4 + 32)
+            + self.states.iter().map(HealthAcc::bytes).sum::<usize>()
     }
 
     pub fn finish(self, checkpoint: &str) -> Result<Inspection, InspectError> {
@@ -529,17 +581,17 @@ impl FillPass {
                 neg: g.items.into_iter().map(|(_, e)| e).collect(),
                 hist: Histogram { min: self.range.0[i], max: self.range.1[i], counts: self.counts[i * bins..(i + 1) * bins].to_vec() },
                 mean: (self.sum[i] / n as f64) as f32,
+                mean_sq: (self.sumsq[i] / n as f64) as f32,
+                zero_frac: (self.zero[i] as f64 / n as f64) as f32,
                 readers: readers.clone(),
                 n_pairs: *total,
                 sink_share: (self.sink[i] / n as f64) as f32,
                 regimes: glu.then_some(self.regimes[i]),
             });
         }
-        let layers = self.layer_energy.iter().map(|(name, e)| {
-            let total: f64 = e.iter().sum();
-            let (coord, max) = e.iter().enumerate().fold((0, 0.0f64), |a, (j, &x)| if x > a.1 { (j, x) } else { a });
-            LayerSink { name: name.to_string(), width: e.len() as u32, share: if total > 0.0 { (max / total) as f32 } else { 0.0 }, coord: coord as u32 }
-        }).collect();
+        let health: Vec<StateHealth> = self.states.iter().map(HealthAcc::finish).collect();
+        let layers = health.iter().filter(|h| h.name != GATE_STATE)
+            .map(|h| LayerSink { name: h.name.clone(), width: h.width, share: h.sink_share, coord: h.sink_coord }).collect();
         Ok(Inspection {
             checkpoint: checkpoint.to_string(),
             config: self.cfg,
@@ -547,6 +599,7 @@ impl FillPass {
             context_sum: self.ctx_sum,
             neurons,
             layers,
+            health,
             cost: Cost {
                 inputs: n,
                 passes: 2,
@@ -559,6 +612,11 @@ impl FillPass {
     }
 }
 
+/// Name of the GLU gate pre-activation's health state.
+pub const GATE_STATE: &str = "glu_gate";
+/// `|g| >= 4` is a saturated gate (sigmoid within 0.018 of 0 or 1).
+pub const GATE_SATURATION: f32 = 4.0;
+
 /// The histogram bin of `v` (see the module docs).
 pub fn bin_of(v: f32, min: f32, max: f32, bins: usize) -> usize {
     if max <= min { return 0; }
@@ -568,8 +626,13 @@ pub fn bin_of(v: f32, min: f32, max: f32, bins: usize) -> usize {
 
 /// Inspect one model over `data`: two passes, bounded memory.
 pub fn inspect<I, M: Inspectable<I>>(m: &mut M, data: &[Input<I>], checkpoint: &str, cfg: &Config) -> Result<Inspection, InspectError> {
+    inspect_with_health(m, data, checkpoint, cfg, &HealthConfig::default())
+}
+
+/// [`inspect`] with a chosen health configuration (dead `eps`, covariance budget).
+pub fn inspect_with_health<I, M: Inspectable<I>>(m: &mut M, data: &[Input<I>], checkpoint: &str, cfg: &Config, health: &HealthConfig) -> Result<Inspection, InspectError> {
     cfg.check()?;
-    let mut range = RangePass::new(*cfg, m.layout()?)?;
+    let mut range = RangePass::with_health(*cfg, *health, m.layout()?)?;
     for chunk in data.chunks(cfg.batch) {
         let (tags, refs): (Vec<&Tag>, Vec<&I>) = chunk.iter().map(|x| (&x.tag, &x.data)).unzip();
         let t0 = Instant::now();
@@ -694,6 +757,8 @@ enum Line {
         context_sum: u64,
         neurons: u32,
         layers: Vec<LayerSink>,
+        #[serde(default)]
+        health: Vec<StateHealth>,
         cost: Cost,
     },
     Neuron {
@@ -707,13 +772,69 @@ enum Line {
 impl Inspection {
     pub fn context_mean(&self) -> f64 { self.context_sum as f64 / self.n_inputs.max(1) as f64 }
 
+    /// Tier-0 health as flat scalars, `neurons/<state>/<metric>` (see
+    /// [`crate::health::StateHealth::metrics_into`]).
+    pub fn health_metrics(&self) -> std::collections::BTreeMap<String, f64> {
+        let mut m = std::collections::BTreeMap::new();
+        for h in &self.health { h.metrics_into(&mut m); }
+        m
+    }
+
+    /// The schema 2 sketch of this inspection: one layer `layer` of all
+    /// neurons (not sampled). Exemplar pointers are `index | tick << bits`
+    /// (probe index = position in the inspected data, position = 1-based
+    /// readout tick), with `bits` the fewest that leave room for the
+    /// largest tick. Readers keep partner and weight (f16); labels, context,
+    /// pair ids and cost stay in the JSONL. Counts saturate at `u32::MAX`.
+    pub fn to_sketch(&self, step: u64, probe_hash: [u8; 32], layer: &str) -> Result<Sketch, InspectError> {
+        let sch = |e: String| InspectError::Schema(e);
+        let k = self.config.top_k;
+        let bins = self.config.bins;
+        let r = self.neurons.iter().map(|n| n.readers.len()).max().unwrap_or(0);
+        let max_tick = self.neurons.iter().flat_map(|n| n.pos.iter().chain(&n.neg)).map(|e| e.tick).max().unwrap_or(0);
+        let index_bits = 32 - (32 - max_tick.leading_zeros());
+        if index_bits == 0 || (index_bits < 32 && self.n_inputs > 1u64 << index_bits) {
+            return Err(sch(format!("{} inputs and tick {max_tick} do not fit a 32-bit pointer", self.n_inputs)));
+        }
+        let sat = |v: u64| v.min(u32::MAX as u64) as u32;
+        let n = self.neurons.len();
+        let mut l = SketchLayer { name: layer.to_string(), total_units: n as u32, ..Default::default() };
+        for rec in &self.neurons {
+            for (poles, idx, val) in [(&rec.pos, &mut l.pos_idx, &mut l.pos_val), (&rec.neg, &mut l.neg_idx, &mut l.neg_val)] {
+                if poles.len() > k { return Err(sch(format!("neuron {} has {} exemplars > top_k {k}", rec.neuron, poles.len()))); }
+                for e in poles {
+                    idx.push(pack_idx(e.index, e.tick as u64, index_bits).ok_or_else(|| sch(format!("exemplar index {} tick {} does not fit", e.index, e.tick)))?);
+                    val.push(f16_bits(e.value));
+                }
+                for _ in poles.len()..k { idx.push(EMPTY); val.push(0); }
+            }
+            l.hist_lo.push(rec.hist.min);
+            l.hist_hi.push(rec.hist.max);
+            if rec.hist.counts.len() != bins { return Err(sch(format!("neuron {} has {} bins, config {bins}", rec.neuron, rec.hist.counts.len()))); }
+            l.hist.extend(rec.hist.counts.iter().map(|&c| sat(c)));
+            l.stats.extend([rec.mean, rec.mean_sq, rec.sink_share, rec.zero_frac]);
+            for rd in &rec.readers { l.r_partner.push(rd.partner); l.r_weight.push(f16_bits(rd.weight)); }
+            for _ in rec.readers.len()..r { l.r_partner.push(EMPTY); l.r_weight.push(0); }
+            if let Some(g) = rec.regimes { l.regimes.extend(g.map(sat)); }
+        }
+        let has_regimes = n > 0 && self.neurons.iter().all(|x| x.regimes.is_some());
+        if !has_regimes { l.regimes.clear(); }
+        let s = Sketch {
+            step, n_inputs: self.n_inputs, k: k as u32, bins: bins as u32, r: r as u32, index_bits, has_regimes, probe_hash,
+            layers: vec![l],
+            sinks: self.layers.iter().map(|x| SketchSink { name: x.name.clone(), coord: x.coord, width: x.width, share: x.share }).collect(),
+        };
+        s.encoded_len().ok_or_else(|| sch("sketch size overflows".into()))?;
+        Ok(s)
+    }
+
     /// `1 + neurons` lines: the checkpoint line, then one per neuron.
     pub fn write_jsonl(&self, w: &mut impl Write) -> Result<(), InspectError> {
         let io = |e: std::io::Error| InspectError::Io(e.to_string());
         let js = |e: serde_json::Error| InspectError::Io(e.to_string());
         let head = Line::Checkpoint {
             schema: SCHEMA, checkpoint: self.checkpoint.clone(), config: self.config, n_inputs: self.n_inputs,
-            context_sum: self.context_sum, neurons: self.neurons.len() as u32, layers: self.layers.clone(), cost: self.cost.clone(),
+            context_sum: self.context_sum, neurons: self.neurons.len() as u32, layers: self.layers.clone(), health: self.health.clone(), cost: self.cost.clone(),
         };
         writeln!(w, "{}", serde_json::to_string(&head).map_err(js)?).map_err(io)?;
         for r in &self.neurons {
@@ -730,9 +851,9 @@ impl Inspection {
             let line = line.map_err(|e| InspectError::Io(e.to_string()))?;
             if line.trim().is_empty() { continue; }
             match serde_json::from_str::<Line>(&line).map_err(|e| InspectError::Schema(e.to_string()))? {
-                Line::Checkpoint { schema, checkpoint, config, n_inputs, context_sum, neurons, layers, cost } => {
+                Line::Checkpoint { schema, checkpoint, config, n_inputs, context_sum, neurons, layers, health, cost } => {
                     if schema != SCHEMA { return Err(InspectError::Schema(format!("schema {schema}, expected {SCHEMA}"))); }
-                    out.push(Inspection { checkpoint, config, n_inputs, context_sum, neurons: Vec::with_capacity(neurons as usize), layers, cost });
+                    out.push(Inspection { checkpoint, config, n_inputs, context_sum, neurons: Vec::with_capacity((neurons as usize).min(1 << 20)), layers, health, cost });
                 }
                 Line::Neuron { schema, checkpoint, record } => {
                     if schema != SCHEMA { return Err(InspectError::Schema(format!("schema {schema}, expected {SCHEMA}"))); }
@@ -757,6 +878,11 @@ impl Inspection {
             self.checkpoint, self.n_inputs, self.neurons.len(), self.context_mean(), self.cost.secs_per_input() * 1e3, self.cost.state_bytes);
         for l in &self.layers {
             let _ = writeln!(s, "  sink {:<9} width {:>4}: coordinate {:>4} carries {:.1}% of squared value", l.name, l.width, l.coord, l.share * 100.0);
+        }
+        for h in &self.health {
+            let _ = writeln!(s, "  health {:<9} width {:>4}: dead {:.1}%{} erank {:.1} ({:.1}% of width{}) rms {:.3} std p10/p50/p90 {:.3}/{:.3}/{:.3}",
+                h.name, h.width, h.dead_frac * 100.0, h.sat_frac.map_or(String::new(), |x| format!(" saturated {:.1}%", x * 100.0)),
+                h.erank, h.erank / h.width.max(1) as f32 * 100.0, if h.erank_exact { "" } else { ", sketched" }, h.rms, h.std_q[0], h.std_q[1], h.std_q[2]);
         }
         let glu = self.neurons.first().is_some_and(|n| n.regimes.is_some());
         if !glu { let _ = writeln!(s, "  no GLU in the path: sign regimes not reported"); }
@@ -955,8 +1081,70 @@ mod tests {
         assert_eq!(small.state_bytes, big.state_bytes);
         // README rule 6: a budget, not just a comparison.
         let (d, k, bins) = (6u64, 4u64, 8u64);
-        let budget = d * (2 * k * (std::mem::size_of::<(f32, Exemplar)>() as u64 + 32) + bins * 8 + 64) + 6 * 8;
+        // Health of the `z` layer and the GLU gate: fixed by the width.
+        let health = 2 * HealthAcc::new("z", 6, HealthConfig::default()).bytes() as u64;
+        let budget = d * (2 * k * (std::mem::size_of::<(f32, Exemplar)>() as u64 + 32) + bins * 8 + 80) + health;
         assert!(big.state_bytes <= budget, "{} > {budget}", big.state_bytes);
+    }
+
+    #[test]
+    fn exemplar_index_moments_and_health_match_brute_force() {
+        let ds = data(45);
+        let mut m = Synth { d: 5, ticks: 2, glu: true, seed: 8, sink_coord: Some(2) };
+        let ins = inspect(&mut m, &ds, "t", &cfg(TickSelect::Last)).unwrap();
+        for (n, rec) in ins.neurons.iter().enumerate() {
+            for e in rec.pos.iter().chain(&rec.neg) { assert_eq!(e.index + 1000, e.id); }
+            let vals: Vec<f64> = (0..45u64).map(|i| m.state(i, 1, n).0 as f64).collect();
+            let ms = vals.iter().map(|v| v * v).sum::<f64>() / 45.0;
+            assert!((rec.mean_sq as f64 - ms).abs() < 1e-5 * ms.max(1.0));
+            assert_eq!(rec.zero_frac, 0.0);
+        }
+        // States in first-seen order: the probe's layer, then the gate.
+        let names: Vec<&str> = ins.health.iter().map(|h| h.name.as_str()).collect();
+        assert_eq!(names, ["z", GATE_STATE]);
+        let z = &ins.health[0];
+        assert_eq!((z.sink_coord, z.rows, z.width), (2, 45, 5));
+        assert_eq!((ins.layers[0].coord, ins.layers[0].share), (z.sink_coord, z.sink_share));
+        let gate = &ins.health[1];
+        assert!(gate.sat_frac.is_some() && z.sat_frac.is_none());
+        // The same z rows through a standalone accumulator give the same health.
+        let mut acc = HealthAcc::new("z", 5, HealthConfig::default());
+        for i in 0..45u64 { acc.observe_row(&(0..5).map(|n| m.state(i, 1, n).0).collect::<Vec<_>>()); }
+        assert_eq!(&acc.finish(), z);
+        let hm = ins.health_metrics();
+        assert_eq!(hm["neurons/z/sink_coord"], 2.0);
+        assert!(hm.contains_key("neurons/glu_gate/sat_frac") && hm.contains_key("neurons/z/erank"));
+        assert!(ins.summary(1).contains("health z"));
+    }
+
+    #[test]
+    fn sketch_round_trips_an_inspection() {
+        let ds = data(39);
+        let mut m = Synth { d: 4, ticks: 3, glu: true, seed: 12, sink_coord: Some(1) };
+        let mut c = cfg(TickSelect::MostCertain);
+        c.top_k = 50; // more slots than inputs: empty slots at the end
+        let ins = inspect(&mut m, &ds, "t", &c).unwrap();
+        let sk = ins.to_sketch(500, [7; 32], "z").unwrap();
+        assert_eq!(sk.index_bits, 30, "ticks up to 3 need 2 position bits");
+        let bytes = sk.encode().unwrap();
+        let back = crate::sketch::Sketch::decode(&bytes).unwrap();
+        assert_eq!(back, sk);
+        let l = &back.layers[0];
+        assert_eq!(l.n_units(), 4);
+        for (u, rec) in ins.neurons.iter().enumerate() {
+            for (j, e) in rec.pos.iter().enumerate() {
+                assert_eq!(crate::sketch::unpack_idx(l.pos_idx[u * 50 + j], 30), Some((e.index as u32, e.tick)));
+                let v = crate::sketch::f16_value(l.pos_val[u * 50 + j]);
+                assert!((v - e.value).abs() <= 1e-3 * e.value.abs().max(1e-2), "{v} vs {}", e.value);
+            }
+            assert_eq!(rec.pos.len(), 39);
+            assert_eq!(l.pos_idx[u * 50 + 49], crate::sketch::EMPTY);
+            assert_eq!(&l.stats[u * 4..u * 4 + 4], &[rec.mean, rec.mean_sq, rec.sink_share, rec.zero_frac]);
+            assert_eq!(l.hist[u * 8..u * 8 + 8].iter().map(|&x| x as u64).collect::<Vec<_>>(), rec.hist.counts);
+            assert_eq!(&l.regimes[u * 4..u * 4 + 4], &rec.regimes.unwrap().map(|x| x as u32));
+        }
+        assert_eq!(back.sinks.len(), ins.layers.len());
+        assert_eq!(back.r, 0, "the synthetic layout has no readers");
     }
 
     #[test]
