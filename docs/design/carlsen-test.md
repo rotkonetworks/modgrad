@@ -1046,3 +1046,81 @@ here changes §11's cue sets, budgets, arms or training split.
   private to `ctm_core.rs`, which other work is editing. It is not started until
   that file is free or a hook (`loss_and_grads` over a caller-supplied
   `d_feat`) is agreed.
+
+## 14. RESULT M3d (2026-11-01)
+
+Run as pre-registered in §13: arm `ctm-key` against `near-sub`, `sketch` and the
+MLP `learned` of §12 (all numbers for those are §10 / §12's), B in {32, 128}, N in
+{10k, 100k}, seed 0, the same 2,000 cues per kind. Outputs are in
+`data/lichess/m3c/ctm/` (tick 4) and `ctm_t1/` (tick 1); the encoder is
+`data/lichess/m3c/ctm_key.bin`. Code: `modgrad-tasks::tasks::recall_ctm`
+(`CtmKey`), `episodes recall --train-encoder OUT --ctm 1 --batch 1024` and
+`--decider ctm-key --encoder OUT [--read-tick T]`. No arm was over budget.
+
+### What it is, as built, and where it departs from §13
+
+* **Model**: `FlatEncoder` (one learned embedding per (square, piece code) pair,
+  64 x 13 table, summed to `d_obs` 128), the `s` CTM core (d_model 128, d_input 64,
+  memory 8, synapse depth 2), K = 4 ticks, `Linear(128 -> 64)`, tanh, sign. **200,144
+  parameters** (the MLP encoder has 426,560). Codes: 8 B, `B / 8` anchors, as `learned`.
+* **Training**: the §11.2 recipe through shared code (`contrastive_loss`,
+  `sample_pairs`): 6,000 steps x 1,024 pairs = 6.14M pairs, the same as `learned`,
+  so no matched-pairs control is needed. Final InfoNCE 5.38 (MLP 5.12). 1,490 s
+  on 4 CPU threads (MLP 281 s); the optimiser step is a copy of `CtmModel`'s, since
+  that one is private to `ctm_core.rs`.
+* **Departure from §13**: the registered input ("a learned embedding of the piece
+  code plus a learned square embedding, summed") would be permutation-invariant
+  over squares and cannot say where a piece is, so I used the workspace's
+  `FlatEncoder` instead, a per-(square, piece) embedding (a linear map of a
+  64 x 13 one-hot, as the other CTM tasks use). That is the D1 encoder in
+  practice, but it is not what §13 spelled out.
+
+### Verdict
+
+* **Claim 1 (within 0.05 of `learned` on `far`, and beats `sketch` by >= 0.05): NO.**
+  `ctm-key` is below `learned` on far identity by 0.075 / 0.104 / 0.106 / 0.122
+  (floor -0.05). It does beat `sketch` by +0.196 / +0.133 / +0.155 / +0.077, so
+  the second half holds and the first fails at all four cells.
+* **Claim 2 (tick-4 code beats tick-1 code by >= 0.03 on `far`): YES, but see the
+  caveat.** The margins are +0.407 / +0.363 / +0.375 / +0.307.
+
+Prediction: claim 1 about 45% YES (wrong: NO); claim 2 about 35% YES (YES, but not
+for the reason it asked).
+
+| N | B | cue | near-sub | sketch | learned (MLP) | ctm-key tick 4 | margin vs MLP | ctm-key tick 1 |
+|---|---|---|---|---|---|---|---|---|
+| 10,000 | 32 | far | 0.379 | 0.595 | 0.866 | 0.791 | -0.075 | 0.384 |
+| 10,000 | 32 | near | 0.645 | 0.621 | 0.882 | 0.830 | -0.052 | 0.420 |
+| 10,000 | 128 | far | 0.424 | 0.551 | 0.788 | 0.684 | -0.104 | 0.321 |
+| 10,000 | 128 | near | 0.926 | 0.822 | 0.955 | 0.928 | -0.027 | 0.515 |
+| 100,000 | 32 | far | 0.278 | 0.484 | 0.745 | 0.639 | -0.106 | 0.264 |
+| 100,000 | 32 | near | 0.551 | 0.496 | 0.772 | 0.673 | -0.099 | 0.280 |
+| 100,000 | 128 | far | 0.330 | 0.453 | 0.652 | 0.530 | -0.122 | 0.223 |
+| 100,000 | 128 | near | 0.870 | 0.682 | 0.891 | 0.823 | -0.068 | 0.321 |
+
+Identity accuracy (mean of `white`, `black`). The CTM key still beats `near-sub` on
+far at every cell (+0.412 / +0.260 / +0.361 / +0.200), and on near at three of four
+cells (+0.185 / +0.002 / +0.122 / -0.047), so as a memory key it is a clear
+improvement over designed codes, just a weaker one than the MLP.
+
+### Reading it
+
+* **The CTM is a worse key than the MLP here, by 0.08 to 0.12 on far at equal
+  training pairs**, with half the parameters and five times the training time. It
+  also trained slower (InfoNCE 5.38 vs 5.12). I did not test whether more steps or a
+  bigger core close the gap; the comparison is at the registered, matched budget.
+* **The tick-1 vs tick-4 comparison does not show that thinking helps.** The code
+  head was trained on the tick-4 feature only, so reading tick 1 through it asks a
+  head to decode features from a different point of the trajectory; it collapses
+  to near `near-sub` level (0.22 to 0.38 on far). All it shows is that the code
+  lives at the last tick. A fair test needs a head trained at each tick, or a loss
+  on all ticks; not done.
+* **Real vs shuffled is worse than the MLP's**: mean-`seen` gap 0.162 / 0.173 /
+  0.084 / 0.097, and AUROC of `near` against `shuffled` 0.873 / 0.931 / 0.826 /
+  0.892 (MLP 0.940 / 0.979 / 0.926 / 0.963, `near-sub` 0.954 / 0.981 / 0.958 /
+  0.979). So the Carlsen-style shuffled-position signature is still absent.
+* `result` on far follows the identified game: 0.59 to 0.65 (MLP 0.65 to 0.72).
+* Limits: one training seed, one cue seed, one CTM size and tick count; the encoder
+  is the flat-token one that lost to the spatial S2 on mazes (M-cmp), so this
+  says little about a CTM with a spatial encoder. Dev proxy (500 games, top-1,
+  B = 32 / 128): the CTM key scored far 0.84 / 0.86, near 0.89 / 0.95.
