@@ -140,6 +140,10 @@ top-64 data; the only inspect output seen before this was the K=8 demo summary).
 analysed by `benchmarks/t_growth/analyze.py`; one line per seed in `benchmarks/t_growth/results.jsonl`.
 The runs reproduce E2 arm A (seed 0: loss_ema 4.859, tick-8 move match 9.5% vs chance 3.4%).
 
+Negative-dominant (last column) is classified at the last checkpoint (step 4000). Control-seed spread
+(not the verdict; the pre-registered PRNG seed fixes it): seed 0 re-scored with `random.Random(1|2|3)` gives
+63, 63, 61 of 128, so NO does not hinge on the control draws, though it sits near the INCONCLUSIVE line.
+
 | seed | primary pass | own sim | control sim | own > control mean | median p | exact-move pass | neg pole (neg-dominant) |
 |---|---|---|---|---|---|---|---|
 | 0 | 64/128 (50.0%) NO | 0.504 | 0.478 | 90.6% | 0.052 | 69/128 (53.9%) | 37/65 (56.9%) |
@@ -161,8 +165,9 @@ What the numbers say:
   similarity needs the positions in the export (or a positions dump from `episodes`); that is the next
   instrument, not a reason to re-score this run.
 - **Sink neuron (D7).** Seed 0's z sink is neuron 23 at every checkpoint (35-60% of squared z): always
-  positive (range ≈ [+2, +17]), and over training its top set drifts to the opening (mean move number of
-  its top-64 falls from 12-17 to 4.6; top moves b2b4, c2c3, a2a4, g1f3). A "game phase" unit; it fails the
+  positive-dominant (min ≥ -0.7 at every checkpoint, ≥ +1.2 from step 2000 on; max ≈ +14 to +20), and over
+  training its top set drifts to the opening (mean move number of its top-64 falls from 12-17 to 4.6; the top
+  10 at step 4000, verbatim: e2a6 b2b4 c2c3 a2a4 f2f3 h2h4 b4f8 g1f3 b1a3 b2b4). A "game phase" unit; it fails the
   move-geometry test (p = 0.065), as expected of a measure that cannot see phase. Seeds 1 and 2 have
   different, weaker sinks (n36 at 13%, n81 at 26%), which pass.
 
