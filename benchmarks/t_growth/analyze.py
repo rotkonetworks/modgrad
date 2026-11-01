@@ -42,7 +42,6 @@ def load(path):
     return order, [neurons[c] for c in order]
 
 
-_SIM, _SET = {}, {}
 
 
 _SET = {}
