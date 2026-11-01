@@ -343,6 +343,50 @@ probe activations or write locations of the 360M was looked at before this).
   over all text; a neuron whose idea is the relation, not the entity, is invisible here, and is exactly what
   the same-relation control cancels.
 
+**T-offramp result (2026-11-01): INCONCLUSIVE (seed 0: 2.58x, 95% CI 2.16-3.02). Valid, not VOID.** 95 of 96
+candidates count as known (one singer fails), so M = 95 and N = 64. Seed 0 had 4/64 writes at the 40-step cap
+(6%, under the 10% VOID line) and recalls 63/64 after its write and at the end. The run is
+`t_offramp` (a0bee5d, `crates/modgrad-lm-memory-bench/src/bin/t_offramp.rs`), CPU, 4 threads, ~14 min per
+order. It is analysed by `benchmarks/t_offramp/analyze.py`, one line per (pool, order) in
+`benchmarks/t_offramp/results.jsonl`.
+
+| order | own hits / 64 | same-rel ctrl | random units | enrichment (CI) | rule | capped | k16 K1 | 1st / 2nd half |
+|---|---|---|---|---|---|---|---|---|
+| 0 (verdict) | 8.25 | 3.20 | 3.40 | **2.58** (2.16-3.02) | INCONCLUSIVE | 4 | 6.7 | 2.89 / 2.24 |
+| 1 | 9.56 | 3.22 | 3.39 | 2.97 (2.52-3.47) | INCONCLUSIVE | 5 | 7.7 | 2.54 / 3.38 |
+| 2 | 9.89 | 3.21 | 3.40 | 3.08 (2.70-3.49) | VOID (9 capped, 14%) | 9 | 7.3 | 3.12 / 3.03 |
+| synthetic names, 0 (surface control) | 12.42 | 4.83 | 5.00 | 2.57 (2.26-2.88) | VOID (8 capped) | 8 | 6.7 | 2.48 / 2.67 |
+
+(The base rate is K/M = 5.3% for known entities, so 3.4 of 64 units. For the 64 synthetic names it is 7.8%.)
+
+What the numbers say:
+- **Writes are local; on the cap rule, writes are not diffuse (not NO).** The top-64 changed units hold the
+  fact's own entity 2.6-3.1x more often than a same-template write about another entity. The control sits at
+  the random-unit rate (3.2 vs 3.4), and no unit is in the top-64 of more than half the facts. So
+  there are no template hubs, and the excess is entity-specific. It sharpens toward the top: at k = 16 and
+  K = 1, the entity's single most responsive neurons are 6.7-7.7x over-represented. The rule asks ≥ 3x at
+  k = 64, K = 5. Seed 0 is below that, seed 1 just below, and seed 2 just above but VOID on the step cap.
+  This is INCONCLUSIVE, close to the line, and not a YES.
+- **The null-space projection does not push later writes off entity neurons.** The half-split has no
+  consistent sign (2.89/2.24, 2.54/3.38, 3.12/3.03).
+- **The surface control matches (the main surprise).** Novel synthetic names the LM has never seen ("Pemar",
+  "Zosel") give the same enrichment, 2.57x, with the same k/K profile. So what this measure sees is
+  name-token selectivity: neurons that respond to these name tokens are the ones the write moves. That is
+  claim 4's mechanism at the token level ("rides what already fires for this input"). It is not evidence that a
+  fact about a *known* entity joins the entity's *knowledge* circuit, since an unknown name does the same.
+  Mechanically this is close to expected: a `down` column's gradient scales with that neuron's activation on
+  the write prompt, and the name's activations carry forward. The excess over the same-template control is
+  real but cheap.
+- **D3 stands as a locality invariant, not as an off-ramp claim.** "The weight change concentrates on units
+  that respond to the fact's entity" holds at ~2.5-3x with this tier. "Rides the entity's existing circuits"
+  is not separated from "rides the name's token units" by this test. Separating them needs a probe that
+  does not contain the name: entity descriptions ("the physicist who proposed relativity") or the known
+  attribute. Then the known/synthetic gap would be the off-ramp signal. That is a follow-up to pre-register, not
+  a re-scoring of this run.
+- **Readings, secondaries.** Mean |a| over the entity's tokens gives 2.30 / 2.57 / 2.73. The positive pole only
+  gives 1.95 / 2.14 / 2.21, so the negative pole carries part of the signal, as D6 says. Capped writes still
+  recall: the 40-step cap is a loss threshold, not failure, and recall at the end is 97-100% in every run.
+
 **M-cmp2 (claim 6; D1).** The flat CTM core with a shared local encoder (D1), parameter-matched to S2, on
 S2's exact mazes. YES if within 10 points of S2 at 11x11. This separates "the core cannot" from "the
 encoder starved it".
