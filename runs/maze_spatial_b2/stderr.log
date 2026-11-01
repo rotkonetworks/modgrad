@@ -1,0 +1,7 @@
+data: train sizes [11], eval ["11s(1000)", "17s(1000)", "13s(1000)", "15s(1000)", "21s(1000)", "17a(1000)", "25a(300)", "33a(300)"]; distinct + disjoint asserted, 0.1s
+B2 S2_spatial_11_s0 25x25: step 0 solve 0.657 exact 0.090 labels 0 (9s)
+B2 S2_spatial_11_s0 25x25: step 50 solve 0.547 exact 0.077 labels 377 (106s)
+B2 S2_spatial_11_s0 25x25: step 100 solve 0.070 exact 0.000 labels 712 (199s)
+B2 S2_spatial_11_s0 25x25: step 150 solve 0.017 exact 0.000 labels 1072 (293s)
+B2 S2_spatial_11_s0 25x25: step 250 solve 0.057 exact 0.000 labels 1772 (474s)
+B2 S2_spatial_11_s0 25x25: step 500 solve 0.070 exact 0.000 labels 1888 (916s)
