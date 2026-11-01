@@ -167,6 +167,11 @@ impl CtmModel {
         m
     }
 
+    /// Turn the parameter-free state LayerNorm (`CtmWeightsTyped::state_ln`,
+    /// T-sink in docs/design/grown-not-designed.md) on or off. Off by
+    /// default; adds no parameters. Saved in the checkpoint header when on.
+    pub fn set_state_ln(&mut self, on: bool) { self.w.state_ln = on; }
+
     fn tiled_state(&self, batch: usize) -> (Vec<f32>, Vec<f32>) {
         let a = self.w.start_activated.to_vec().unwrap();
         let t = self.w.start_trace.to_vec().unwrap();
@@ -229,13 +234,15 @@ impl CtmModel {
     /// sink key) are rebuilt from `seed` on load. Optimiser state is not saved.
     pub fn save(&mut self, path: &std::path::Path, meta: serde_json::Value) -> std::io::Result<()> {
         let s = self.size;
-        let header = serde_json::json!({
+        let mut header = serde_json::json!({
             "format": CKPT_FORMAT, "seed": self.seed, "meta": meta,
             "size": { "d_model": s.d_model, "d_input": s.d_input, "d_obs": s.d_obs, "d_feat": s.d_feat,
                       "memory_length": s.memory_length, "synapse_depth": s.synapse_depth },
             "tasks": self.tasks.iter().map(|t| serde_json::json!({
                 "vocab": t.enc.vocab, "seq_len": t.enc.seq_len, "n_classes": t.head.dout })).collect::<Vec<_>>(),
         });
+        // Only written when on, so a flag-off checkpoint is byte-identical to the format before it.
+        if self.w.state_ln { header["state_norm"] = serde_json::json!("ln"); }
         let mut out = format!("{header}\n").into_bytes();
         let g = CtmGradientsTyped::<Cpu>::zeros(&self.w).unwrap();
         let ug = UNetGradsTyped::<Cpu>::zeros(&self.w.synapse).unwrap();
@@ -265,6 +272,11 @@ impl CtmModel {
             synapse_depth: num(sz, "synapse_depth")? as usize,
         };
         let mut m = Self::new(size, num(&h, "seed")?);
+        match h.get("state_norm").and_then(|v| v.as_str()) {
+            None => {}
+            Some("ln") => m.set_state_ln(true),
+            Some(o) => return Err(bad(format!("unknown state_norm {o}"))),
+        }
         for t in h["tasks"].as_array().ok_or_else(|| bad("tasks".into()))? {
             let spec = TaskSpec { name: String::new(), vocab: num(t, "vocab")? as usize, seq_len: num(t, "seq_len")? as usize, n_classes: num(t, "n_classes")? as usize };
             m.add_task(&spec, 0);
@@ -379,9 +391,16 @@ mod tests {
     /// batched CTM core (random K readout) -> per-task head. Probes encoder,
     /// head and several core tensors (in f32, so a loose tolerance).
     #[test]
-    fn ctm_model_backward_matches_finite_differences() {
+    fn ctm_model_backward_matches_finite_differences() { backward_matches_fd(false); }
+
+    /// The same check with the state LayerNorm on (T-sink's arm).
+    #[test]
+    fn ctm_model_backward_matches_finite_differences_state_ln() { backward_matches_fd(true); }
+
+    fn backward_matches_fd(state_ln: bool) {
         let size = CtmSize { d_model: 8, d_input: 8, d_obs: 6, d_feat: 5, memory_length: 3, synapse_depth: 2 };
         let mut m = CtmModel::new(size, 11);
+        m.set_state_ln(state_ln);
         m.add_task(&TaskSpec { name: "t".into(), vocab: 4, seq_len: 3, n_classes: 3 }, 5);
         let batch = vec![
             Example { tokens: vec![0, 1, 2], target: 1, accept: vec![1], key: 0, tag: 0 },
@@ -441,6 +460,9 @@ mod tests {
             Example { tokens: vec![0, 1, 2], target: 1, accept: vec![1], key: 0, tag: 0 },
             Example { tokens: vec![3, 3, 1], target: 2, accept: vec![2], key: 1, tag: 0 },
         ];
+        let plain = m.logits_at(0, &batch, 4);
+        m.set_state_ln(true);
+        assert_ne!(plain, m.logits_at(0, &batch, 4), "state_ln changes the forward");
         for _ in 0..3 { m.train_step(0, &batch, 4, 1e-2); }
         let path = std::env::temp_dir().join(format!("ctm_ckpt_test_{}.ckpt", std::process::id()));
         m.save(&path, serde_json::json!({ "step": 3 })).unwrap();
