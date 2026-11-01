@@ -111,6 +111,8 @@ struct TaskSlot { enc: FlatEncoder, head: Head }
 
 pub struct CtmModel {
     pub size: CtmSize,
+    /// Seed of the core's initialisation (the untrained buffers are rebuilt from it on load).
+    pub seed: u64,
     pub w: CtmWeightsTyped<Cpu>,
     core_m: Vec<(Vec<f32>, Vec<f32>)>,
     tasks: Vec<TaskSlot>,
@@ -160,7 +162,7 @@ impl CtmModel {
     pub fn new(size: CtmSize, seed: u64) -> Self {
         let cw = CtmWeights::new_seeded(size.config(), size.d_obs, seed);
         let w = CtmWeightsTyped::<Cpu>::from_untyped(&cw).expect("typed weights");
-        let mut m = Self { size, w, core_m: Vec::new(), tasks: Vec::new(), hyper: AdamHyper::new(1e-3), clip: 1.0 };
+        let mut m = Self { size, seed, w, core_m: Vec::new(), tasks: Vec::new(), hyper: AdamHyper::new(1e-3), clip: 1.0 };
         m.reset_optimizer();
         m
     }
@@ -210,6 +212,76 @@ impl CtmModel {
         let d_obs_h = d_obs.to_vec().unwrap();
         self.tasks[slot].enc.backward(batch, &d_obs_h);
         (loss, g, ug)
+    }
+}
+
+/// First line of a checkpoint file: everything but the weights.
+const CKPT_FORMAT: &str = "ctm-model-v1";
+
+impl CtmModel {
+    /// The core input of a batch for task `slot` (`[batch x d_obs]`).
+    pub fn encode(&self, slot: usize, batch: &[Example]) -> Vec<f32> { self.tasks[slot].enc.forward(batch) }
+
+    /// Write a checkpoint: one JSON line (size, seed, task specs, `meta` from
+    /// the caller) then every trained tensor as little-endian f32: the core
+    /// tensors the batched backward trains, then each task's encoder table,
+    /// bias, head weight, head bias. The untrained buffers (`start_*`, decay,
+    /// sink key) are rebuilt from `seed` on load. Optimiser state is not saved.
+    pub fn save(&mut self, path: &std::path::Path, meta: serde_json::Value) -> std::io::Result<()> {
+        let s = self.size;
+        let header = serde_json::json!({
+            "format": CKPT_FORMAT, "seed": self.seed, "meta": meta,
+            "size": { "d_model": s.d_model, "d_input": s.d_input, "d_obs": s.d_obs, "d_feat": s.d_feat,
+                      "memory_length": s.memory_length, "synapse_depth": s.synapse_depth },
+            "tasks": self.tasks.iter().map(|t| serde_json::json!({
+                "vocab": t.enc.vocab, "seq_len": t.enc.seq_len, "n_classes": t.head.dout })).collect::<Vec<_>>(),
+        });
+        let mut out = format!("{header}\n").into_bytes();
+        let g = CtmGradientsTyped::<Cpu>::zeros(&self.w).unwrap();
+        let ug = UNetGradsTyped::<Cpu>::zeros(&self.w.synapse).unwrap();
+        for (t, _) in core_pairs(&mut self.w, &g, &ug) {
+            for x in t.buffer().as_slice() { out.extend_from_slice(&x.to_le_bytes()); }
+        }
+        for t in &self.tasks {
+            for p in [&t.enc.table, &t.enc.bias, &t.head.w, &t.head.b] {
+                for x in &p.w { out.extend_from_slice(&x.to_le_bytes()); }
+            }
+        }
+        std::fs::write(path, out)
+    }
+
+    /// Read a checkpoint written by [`Self::save`]: the model and the caller's `meta`.
+    pub fn load(path: &std::path::Path) -> std::io::Result<(Self, serde_json::Value)> {
+        let bad = |m: String| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{}: {m}", path.display()));
+        let bytes = std::fs::read(path)?;
+        let nl = bytes.iter().position(|&b| b == b'\n').ok_or_else(|| bad("no header line".into()))?;
+        let h: serde_json::Value = serde_json::from_slice(&bytes[..nl]).map_err(|e| bad(format!("header: {e}")))?;
+        if h["format"] != CKPT_FORMAT { return Err(bad(format!("format {} is not {CKPT_FORMAT}", h["format"]))); }
+        let num = |v: &serde_json::Value, k: &str| v[k].as_u64().ok_or_else(|| bad(format!("header field {k}")));
+        let sz = &h["size"];
+        let size = CtmSize {
+            d_model: num(sz, "d_model")? as usize, d_input: num(sz, "d_input")? as usize, d_obs: num(sz, "d_obs")? as usize,
+            d_feat: num(sz, "d_feat")? as usize, memory_length: num(sz, "memory_length")? as usize,
+            synapse_depth: num(sz, "synapse_depth")? as usize,
+        };
+        let mut m = Self::new(size, num(&h, "seed")?);
+        for t in h["tasks"].as_array().ok_or_else(|| bad("tasks".into()))? {
+            let spec = TaskSpec { name: String::new(), vocab: num(t, "vocab")? as usize, seq_len: num(t, "seq_len")? as usize, n_classes: num(t, "n_classes")? as usize };
+            m.add_task(&spec, 0);
+        }
+        let mut vals = bytes[nl + 1..].chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+        let mut fill = |dst: &mut [f32]| -> std::io::Result<()> {
+            for d in dst.iter_mut() { *d = vals.next().ok_or_else(|| bad("truncated weights".into()))?; }
+            Ok(())
+        };
+        let g = CtmGradientsTyped::<Cpu>::zeros(&m.w).unwrap();
+        let ug = UNetGradsTyped::<Cpu>::zeros(&m.w.synapse).unwrap();
+        for (t, _) in core_pairs(&mut m.w, &g, &ug) { fill(t.buffer_mut().as_mut_slice())?; }
+        for t in &mut m.tasks {
+            for p in [&mut t.enc.table, &mut t.enc.bias, &mut t.head.w, &mut t.head.b] { fill(&mut p.w)?; }
+        }
+        if vals.next().is_some() { return Err(bad("trailing bytes".into())); }
+        Ok((m, h["meta"].clone()))
     }
 }
 
@@ -357,5 +429,25 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{checked} probes, mismatches:\n{}", bad.join("\n"));
+    }
+
+    /// A checkpoint reloads to a model with identical logits (core, encoder, head).
+    #[test]
+    fn checkpoint_round_trips() {
+        let size = CtmSize { d_model: 8, d_input: 8, d_obs: 6, d_feat: 5, memory_length: 3, synapse_depth: 2 };
+        let mut m = CtmModel::new(size, 11);
+        m.add_task(&TaskSpec { name: "t".into(), vocab: 4, seq_len: 3, n_classes: 3 }, 5);
+        let batch = vec![
+            Example { tokens: vec![0, 1, 2], target: 1, accept: vec![1], key: 0, tag: 0 },
+            Example { tokens: vec![3, 3, 1], target: 2, accept: vec![2], key: 1, tag: 0 },
+        ];
+        for _ in 0..3 { m.train_step(0, &batch, 4, 1e-2); }
+        let path = std::env::temp_dir().join(format!("ctm_ckpt_test_{}.ckpt", std::process::id()));
+        m.save(&path, serde_json::json!({ "step": 3 })).unwrap();
+        let (mut r, meta) = CtmModel::load(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(meta["step"], 3);
+        assert_eq!(m.logits_at(0, &batch, 4), r.logits_at(0, &batch, 4));
+        assert_eq!(m.predict_all_ticks(0, &batch, 4), r.predict_all_ticks(0, &batch, 4));
     }
 }
