@@ -12,7 +12,7 @@
 //!               [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]
 //!   episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N]
 //!                    [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--shown N]
-//!                    [--positions FILE.jsonl]
+//!                    [--positions FILE.jsonl] [--format jsonl|bin|both]
 //!
 //! `recall` is the Carlsen test (docs/design/carlsen-test.md): a store of N
 //! Lichess games (built from the plain PGN, cached next to it as
@@ -54,7 +54,12 @@
 //! held-out position in input order: `{id, fen, step, fullmove, side, label,
 //! uci, repetitions}` (`step` = the exemplar's context, `uci` = the teacher's
 //! move on the real board), so an analysis can compare exemplars by board;
-//! the generic inspect schema stays task-neutral.
+//! the generic inspect schema stays task-neutral. The tier-0 health
+//! scalars (`neurons/<state>/<metric>`, modgrad_ctm::health) are printed as
+//! `health <name> <value>` lines. `--format bin|both` also writes one schema 2
+//! sketch per checkpoint (obs-neurons §4) at `<out minus .jsonl>_step<S>.obsn`,
+//! S = the checkpoint's training step; its exemplar pointers are input-order
+//! indices (the same order as `--positions`) with the readout tick above them.
 //!
 //! E2 (episodes.md §9 item 3): do more ticks help a CTM that clones a teacher?
 //!   for s in 0 1 2; do
@@ -146,7 +151,7 @@ use std::path::PathBuf;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--train-seed T] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--shown N] [--positions FILE.jsonl]"
+        "usage:\n  episodes chess-game --games N --out DIR [--opponent random|greedy] [--decider random|greedy] [--seed S] [--split train|eval]\n  episodes chess-qa --n N --out DIR [--seed S] [--split train|eval]\n  episodes recall --pgn PATH --n N --cues C --decider chance|oracle|exact|near|near-sub|sketch|episodic|chunks|learned --seed S [--k K] [--budget B] [--encoder PATH] [--out DIR]\n  episodes recall --pgn PATH --train-encoder OUT [--n 100000] [--seed S] [--steps T] [--lr LR] [--hidden H] [--train-seed T] [--p-same-game P] [--players-out FILE]\n  episodes bc --teacher greedy --games N --eval-games M --k K --steps S --size s|m|l [--seed X] [--train-k K] [--play-ticks 1,8] [--batch B] [--lr LR] [--max-plies P] [--out DIR] [--ckpt-dir DIR] [--ckpt-every N]\n  episodes inspect --ckpt A.ckpt[,B.ckpt,...] --eval-games M [--tick last|certain|N] [--top-k K] [--bins B] [--readers R] [--out FILE.jsonl] [--format jsonl|bin|both] [--shown N] [--positions FILE.jsonl]"
     );
     std::process::exit(2)
 }
@@ -510,7 +515,13 @@ fn inspect_cmd(flags: &HashMap<String, String>) {
     let data = inputs(&eval_ex, |e| move_name(e.target), |e| e.tag + 1);
     eprintln!("inspect: {} held-out positions from {} eval games ({teacher} teacher, seed {seed})", data.len(), eval_cases.len());
 
-    let mut sink: Option<std::io::BufWriter<std::fs::File>> = flags.get("out").map(|p| {
+    // --format: schema 1 JSONL at --out, and/or one schema 2 sketch per
+    // checkpoint at `<out without .jsonl>_step<step>.obsn`.
+    let format = flags.get("format").map_or("jsonl", |s| s.as_str());
+    let (want_jsonl, want_bin) = match format { "jsonl" => (true, false), "bin" => (false, true), "both" => (true, true), _ => usage() };
+    let out = flags.get("out").cloned();
+    if want_bin && out.is_none() { usage(); }
+    let mut sink: Option<std::io::BufWriter<std::fs::File>> = out.as_ref().filter(|_| want_jsonl).map(|p| {
         std::io::BufWriter::new(std::fs::File::create(p).unwrap_or_else(|e| panic!("create {p}: {e}")))
     });
     for path in &ckpts {
@@ -528,7 +539,19 @@ fn inspect_cmd(flags: &HashMap<String, String>) {
         if let Some(w) = sink.as_mut() {
             ins.write_jsonl(w).unwrap_or_else(|e| panic!("{e}"));
         }
+        if want_bin {
+            let step = meta["step"].as_u64().unwrap_or(0);
+            let base = out.as_deref().expect("checked");
+            let path = format!("{}_step{step}.obsn", base.strip_suffix(".jsonl").unwrap_or(base));
+            // No probe blob yet (obs-neurons slice 2): the hash is zero and
+            // exemplar pointers index the held-out positions in input order.
+            let bytes = ins.to_sketch(step, [0; 32], "z").and_then(|s| s.encode().map_err(|e| modgrad_ctm::inspect::InspectError::Io(e.to_string())))
+                .unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(&path, &bytes).unwrap_or_else(|e| panic!("write {path}: {e}"));
+            println!("sketch: {path} {} B ({:.0} B/neuron)", bytes.len(), bytes.len() as f64 / ins.neurons.len().max(1) as f64);
+        }
         println!("{}", ins.summary(shown));
+        for (k, v) in ins.health_metrics() { println!("health {k} {v:.6}"); }
         let c = &ins.cost;
         println!("cost: {} inputs x {} passes; {:.3} ms/input (forward {:.3}, collector {:.3}); collector state {} B ({:.0} B/neuron); probe {} B/input",
             c.inputs, c.passes, c.secs_per_input() * 1e3, c.probe_us as f64 * 1e-3 / c.inputs as f64, c.observe_us as f64 * 1e-3 / c.inputs as f64,
