@@ -254,8 +254,9 @@ is still rising). Loss EMA 3.81 (T-growth 4.86); ~17-19 min of training per seed
 What the numbers say:
 - **A larger gap on average does not mean more neurons pass.** Own minus control is +0.057 Jaccard (about
   28% of the control level, against T-growth's +0.025 move geometry on a 0.47 base), but fewer neurons sit
-  above the control mean (73% vs 91%) and the median p is higher (0.16 vs 0.05). The control depends heavily on
-  which neuron is drawn, because whole-board Jaccard is dominated by how much material is on the board.
+  above the control mean (73% vs 91%) and the median p is higher (0.16 vs 0.05). This is consistent with a control
+  that varies a lot with which neuron is drawn (whole-board Jaccard follows how much material is on the
+  board); the control's spread was not measured.
   New members land near the neuron's own set in some neurons and not in most. By the rule this is NO.
 - **Phase is the axis on which growth is local.** The phase secondary passes in 62-68% of neurons (median
   p 0.012-0.015, own > control mean in 94-96%): still INCONCLUSIVE, not YES, and it is not in the verdict.
