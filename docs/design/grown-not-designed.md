@@ -182,6 +182,62 @@ tier. For each, rank units by weight-change magnitude; measure how many of the t
 the fact's entity among their own top activations, against a matched random-fact control. Prediction:
 ≥ 3x enrichment. NO if < 1.5x (writes are not off-ramps and D3 must be revisited).
 
+**T-offramp: fixed choices** (written and committed 2026-11-01, before any T-offramp code ran; nothing about
+probe activations or write locations of the 360M was looked at before this).
+
+- **Setup kept from S1** (`s1_forgetting` / `s1_generic`): SmolLM2-360M, f32, CPU; plastic site the MLP
+  `down` projections of blocks 12-19 (8 matrices, 960 x 2560); the passing arm `NullSpace<FullDelta>` written
+  through `Day::write`, one tier per order, facts written in sequence; S1's 5 relation templates and their
+  10 values each; lr 0.1 (S1's pilot for Null), at most 40 steps, stop at value loss < 0.05.
+- **What changes, and why it is not a VOID.** S1's facts are about *synthetic* people (`synthetic_name`), which
+  the LM does not know; the test asks for known entities. So the entity pool is replaced, nothing else:
+  96 candidate famous people, 12 in each of 8 categories (physicist, singer, painter, writer, actor,
+  composer, footballer, politician), the list fixed in `t_offramp.rs`. **Known** = at the prompt
+  `"{E} was a famous"` the first token of the entity's own category word beats the other 7 categories' (8-way,
+  base model, no overlay). Entities that fail are dropped and counted. A fact is then counterfactual and
+  novel ("Albert Einstein's cat is called Mochi"); the write path is S1's, byte for byte.
+- **Unit.** One MLP neuron: neuron j of block b, i.e. column j of that block's `down` (the input of `down`);
+  8 x 2560 = 20,480 units, pooled over blocks.
+- **Weight change per unit, per fact.** `c(u, f) = ||ΔW_after[:, j] - ΔW_before[:, j]||_2`, the tier's overlay
+  just before and just after fact f's write (so it is f's own change, including the null-space projection
+  off earlier facts' directions). Note: NullSpace projects in the 2560-d input space, i.e. it directly steers
+  which neurons later facts may write; fact 1 is plain FullDelta.
+- **k** = 64 top units per fact by `c(u, f)` (0.3% of units).
+- **A unit's top activations.** Activation `a_j = silu(gate_j) * up_j` (the input of `down`), base model, no
+  overlay, read at the **last token of the entity** in 6 neutral probe sentences per entity, none of them a
+  write template (fixed in `t_offramp.rs`, e.g. "Yesterday I read a long article about {E} in the
+  newspaper."). Per unit, entity score = mean over the 6 sentences of `|a_j|` (both poles: the gradient on a
+  `down` column scales with `|a_j|`, and D6 says the negative pole counts). The probe pool is **all known
+  entities** (M of them), not just the written ones. **"Entity among the unit's top activations"** = the
+  entity is in the unit's top **K = 5** entities by that score (base rate 5/M).
+- **Facts.** One fact per entity: per order, the known entities shuffled by a seeded `SimpleRng`, the first
+  **N = min(64, M)** written, each with relation `rng.below(5)` and value `rng.below(10)`.
+- **Matched random-fact control.** For fact f (entity e, relation r): the top-64 units of every *other* written
+  fact g of the same order with the **same relation** (a fact of the same template and write locus, about a
+  different random known entity), counted for e: `ctrl(f) = mean_g hits(top64(g), e)`. `own(f) = hits(top64(f),
+  e)`. This absorbs hub units every write of a template touches. Facts with no same-relation partner are
+  dropped from both sums (counted).
+- **Enrichment** `= sum_f own(f) / sum_f ctrl(f)`. 95% CI: bootstrap over facts, 2000 resamples,
+  `random.Random(20261101)`.
+- **Seeds.** Order seed 0 decides the verdict; orders 1 and 2 (other entity order and relation/value draws) are
+  replications, reported next to it, a disagreeing seed reported as such.
+- **Verdict.** YES if enrichment ≥ 3, NO if < 1.5, else INCONCLUSIVE. **VOID** if fewer than 30 entities are
+  known, if more than 10% of writes hit the 40-step cap, or if `sum_f ctrl(f) = 0`.
+- **Prediction.** About 2x, INCONCLUSIVE (I put ~30% on YES, ~30% on NO). Reason: the gradient on column j is
+  `sum_t delta(t) a_j(t)` and most of it comes from the last prompt token and the value tokens, not the
+  entity's own position, so only the entity information carried forward to those rows links the write to
+  entity-selective neurons.
+- **Secondary, not in the verdict.** (a) k in {16, 256}, K in {1, 10}. (b) A random-units control (64 units
+  drawn uniformly). (c) Enrichment for facts 1-32 vs 33-64 (does the null-space projection push later writes
+  off entity neurons?). (d) Activation at the mean over the entity's tokens instead of the last. (e) Positive
+  pole only (top-K by mean signed `a_j`). (f) Hub units: units in the top-64 of more than half the facts,
+  counted (D7). (g) Recall of each fact right after its write and of all at the end (S1's 10-way). (h)
+  Surface control, order 0 only, if time: the same pipeline with 64 S1 synthetic names as the entity pool
+  (probe pool = those 64); enrichment there would mean the measure sees name *tokens*, not known entities.
+- **Known limit.** The probe is entity mentions only, so "top activations" means top among entities, not top
+  over all text; a neuron whose idea is the relation, not the entity, is invisible here, and is exactly what
+  the same-relation control cancels.
+
 **M-cmp2 (claim 6; D1).** The flat CTM core with a shared local encoder (D1), parameter-matched to S2, on
 S2's exact mazes. YES if within 10 points of S2 at 11x11. This separates "the core cannot" from "the
 encoder starved it".
