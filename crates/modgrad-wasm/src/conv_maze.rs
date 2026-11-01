@@ -267,7 +267,7 @@ mod tests {
         assert!(worst <= 1e-6, "differs from maze_spatial trace by {worst}");
     }
 
-    /// Same check on the shipped S2 checkpoint (best seed, s1) against the
+    /// Same check on the S2 checkpoint of training seed 1 against the
     /// trace the experiment exported from it (4 × 17s, 68 ticks).
     #[test]
     fn reproduces_maze_spatial_trace_s2() {
