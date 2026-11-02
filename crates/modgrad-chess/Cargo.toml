@@ -9,6 +9,9 @@ license = "MIT"
 default = []
 # Endgame tablebase probing. Off by default (needs downloaded Syzygy files).
 syzygy = ["dep:shakmaty-syzygy"]
+# Queen HCE-4 full model (queen.rs): BT5 encoder + bridge + SmolLM3 decoder,
+# CPU f32. Pulls the transformer + HF loader/tokenizer crates (no ROCm).
+queen = ["dep:modgrad-transformer", "dep:modgrad-io"]
 
 [dependencies]
 shakmaty = "0.30"
@@ -22,3 +25,9 @@ rand = "0.9"
 safetensors = "0.4"
 memmap2 = "0.9"
 matrixmultiply = "0.3"
+modgrad-transformer = { path = "../modgrad-transformer", optional = true }
+modgrad-io = { path = "../modgrad-io", optional = true }
+
+[[bin]]
+name = "queen_parity"
+required-features = ["queen"]

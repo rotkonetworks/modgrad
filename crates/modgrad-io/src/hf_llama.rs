@@ -7,7 +7,8 @@
 //! [`modgrad_transformer::seq::llama_family_model`] — no copies.
 //!
 //! Handled config knobs: GQA (`num_key_value_heads`), `head_dim`,
-//! `rope_theta`, `rms_norm_eps`, tied embeddings (no `lm_head.weight` →
+//! `rope_theta` (top level, or transformers-5 `rope_parameters.rope_theta`
+//! with `rope_type = "default"`), `rms_norm_eps`, tied embeddings (no `lm_head.weight` →
 //! `output.weight` absent → tied), SmolLM3 `no_rope_layers` (1 = RoPE,
 //! 0 = NoPE) → `LayerOverride::no_rope`. Rejected: `attention_bias`,
 //! `mlp_bias`, `rope_scaling`, sliding-window attention.
@@ -39,6 +40,21 @@ pub fn config_from_hf_json(cfg: &Value, max_seq: usize) -> Result<GptConfig, Box
     if cfg.get("rope_scaling").is_some_and(|v| !v.is_null()) {
         return Err("config.json: rope_scaling not supported".into());
     }
+    // transformers >= 5 nests RoPE settings: `rope_parameters: {rope_theta,
+    // rope_type}`. Only plain RoPE is supported; a top-level `rope_theta`
+    // (older format) is also accepted, and the two must agree if both exist.
+    let rope_params = cfg.get("rope_parameters").filter(|v| !v.is_null());
+    if let Some(rp) = rope_params {
+        let ty = rp.get("rope_type").and_then(Value::as_str).unwrap_or("default");
+        if ty != "default" { return Err(format!("config.json: rope_type {ty} not supported").into()); }
+    }
+    let nested_theta = rope_params.and_then(|rp| rp.get("rope_theta")).and_then(Value::as_f64);
+    let rope_theta = match (f("rope_theta"), nested_theta) {
+        (Some(a), Some(b)) if a != b => return Err(format!("config.json: rope_theta {a} != rope_parameters.rope_theta {b}").into()),
+        (Some(a), _) => a,
+        (None, Some(b)) => b,
+        (None, None) => 10_000.0,
+    };
     if let Some(act) = cfg.get("hidden_act").and_then(Value::as_str) {
         if act != "silu" { return Err(format!("hidden_act {act} not supported").into()); }
     }
@@ -64,7 +80,7 @@ pub fn config_from_hf_json(cfg: &Value, max_seq: usize) -> Result<GptConfig, Box
         vocab_size: VocabSize::new(u("vocab_size")?),
         mlp_dim: MlpDim::new(u("intermediate_size")?),
         max_seq_len: SeqLen::new(max_seq),
-        rope_base: f("rope_theta").unwrap_or(10_000.0) as f32,
+        rope_base: rope_theta as f32,
         qk_norm_scale: 1.0,
         use_qk_norm: false,
         window_pattern: WindowPattern::Full,
@@ -220,6 +236,32 @@ pub fn hf_cache_snapshot(repo: &str) -> Option<PathBuf> {
         .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/huggingface"));
     let d = home.join("hub").join(format!("models--{}", repo.replace('/', "--"))).join("snapshots");
     std::fs::read_dir(d).ok()?.filter_map(Result::ok).map(|e| e.path()).find(|p| p.join("config.json").exists())
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    fn base() -> Value {
+        serde_json::json!({"hidden_size": 64, "num_attention_heads": 4, "num_key_value_heads": 2,
+            "num_hidden_layers": 2, "vocab_size": 100, "intermediate_size": 128})
+    }
+
+    #[test]
+    fn rope_theta_formats() {
+        let theta = |extra: Value| -> Result<f32, String> {
+            let mut c = base();
+            for (k, v) in extra.as_object().unwrap() { c[k] = v.clone(); }
+            config_from_hf_json(&c, 16).map(|g| g.rope_base).map_err(|e| e.to_string())
+        };
+        assert_eq!(theta(serde_json::json!({})).unwrap(), 10_000.0);
+        assert_eq!(theta(serde_json::json!({"rope_theta": 2e6})).unwrap(), 2e6);
+        // transformers-5 layout (Queen HCE-4 / SmolLM3 config.json).
+        assert_eq!(theta(serde_json::json!({"rope_parameters": {"rope_theta": 5e6, "rope_type": "default"}})).unwrap(), 5e6);
+        assert_eq!(theta(serde_json::json!({"rope_theta": 5e6, "rope_parameters": {"rope_theta": 5e6}})).unwrap(), 5e6);
+        assert!(theta(serde_json::json!({"rope_theta": 1e4, "rope_parameters": {"rope_theta": 5e6}})).is_err());
+        assert!(theta(serde_json::json!({"rope_parameters": {"rope_theta": 5e6, "rope_type": "yarn"}})).is_err());
+    }
 }
 
 #[cfg(test)]

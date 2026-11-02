@@ -40,6 +40,20 @@ Written 2026-11-03. Status labels: **measured** (has run and produced a number),
   - Lives in `modgrad-transformer`, because `modgrad-mouth` always builds ROCm.
   - **For step 3:** Queen serves bf16 everywhere. The reference precision for the full-forward parity must be chosen explicitly. The prompt must be rendered from `chat_template.jinja`, which always writes a system header, with `enable_thinking=False`.
 
+- **Step 3: MEASURED, PASS (2026-11-03).** `modgrad_chess::queen` (feature `queen`; bin `queen_parity`) matches a reference built from HF `SmolLM3ForCausalLM` (transformers 5.7, f32, eager) plus the release's unchanged `DenseXAttnInfer` as forward pre-hooks. Their own model class is a vLLM wrapper around the same HF code, so it was not used. Reference script: `crates/modgrad-chess/tests/fixtures/queen_forward_parity.py`.
+  - Both sides f32, from the bf16 weights widened exactly. Reference BT5 states are the step-1 fixture; our side builds its own planes and runs our BT5.
+  - Prompt: our rendering of `chat_template.jinja` is byte-identical to HF `apply_chat_template` (454 bytes, `enable_thinking=False`). Token ids are identical (100 tokens, no BOS). As written, the template closes the system turn with `<|im_end|>` only when tools are given, so none follows the system text.
+  - 20 positions (evenly spaced over the step-1 set: full7, opening, truncated, repetition, longhist).
+    - Last prompt row, full vocabulary: mean |Δlog p| 1.7e-5 (worst position 3.9e-5; spec 0.05), max 1.7e-4, top-1 20/20.
+    - 16 generated rows, teacher-forced on the reference's greedy tokens: mean 1.3e-5, max 1.5e-4, top-1 320/320.
+    - Incremental decode (prefill, then one token per step), on 4 positions: max 1.7e-4, top-1 68/68.
+  - Fixed on the way: the HF loader ignored transformers-5 `rope_parameters.rope_theta` and would have run RoPE at θ = 1e4 instead of 5e6.
+  - CPU f32, 8 threads, under nice:
+    - BT5: 0.12 s per position. Bridge K/V: 0.09 s per position.
+    - Full forward over 116 tokens: 4.0 s.
+    - Prefill plus 16 decode steps: about 22 s, so about 1.1 s per decode token.
+  - The HF reference took about 22 s for its 16 greedy tokens.
+
 ## 3. Pass rule for Q0 (pre-registered)
 
 **Metric:** move quality against Stockfish 19.

@@ -19,6 +19,7 @@
 //! * [`faithfulness`] trace mask/swap intervention eval
 //! * [`curriculum`]  verified QA generator (4 stages, 13 task types)
 //! * [`distill`]     search-distillation data mining (Algorithm 1)
+//! * `queen`         (feature `queen`) Queen HCE-4 full model: BT5 + bridge + SmolLM3, prompt rendering
 
 pub mod bt5;
 pub mod curriculum;
@@ -32,6 +33,8 @@ pub mod faithfulness;
 pub mod judge;
 pub mod pgn;
 pub mod policy;
+#[cfg(feature = "queen")]
+pub mod queen;
 #[cfg(feature = "syzygy")]
 pub mod tablebase;
 pub mod vocab;
