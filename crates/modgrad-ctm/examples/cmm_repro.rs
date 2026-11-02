@@ -192,7 +192,7 @@ fn width_for_budget(task: Task, arm: &Arm, budget: usize) -> usize {
 
 // ─── training ───────────────────────────────────────────────
 
-struct Hyper { lr: f32, wd: f32, threads: usize, batch: usize, clip: f32, epochs: usize, steps_per_epoch: usize, eval_every: usize, eval_n: usize, final_n: usize }
+struct Hyper { ckpt: Option<String>, lr: f32, wd: f32, threads: usize, batch: usize, clip: f32, epochs: usize, steps_per_epoch: usize, eval_every: usize, eval_n: usize, final_n: usize }
 
 /// Mean BCE-with-logits over all scored bits: softplus(x) − y·x.
 fn bce<O: Ops>(o: &mut O, logits: &O::Val, y: &[f32], batch: usize, w: usize) -> O::Val {
@@ -252,7 +252,25 @@ fn run<M: WorkingMemory + Sync>(task: Task, arm: &Arm, mem: &M::Config, d: usize
         task.name(), arm.name, arm.m_s, if arm.memory { arm.cmm.m_l } else { 0 }, arm.cmm.blocks, arm.cmm.heads, arm.memory,
         serde_json::to_string(&arm.opts).unwrap(), arm.cmm.residual, arm.syn_depth, h.lr, h.batch, h.clip, h.epochs, h.steps_per_epoch));
     let (mut mo, mut vo) = (vec![0.0f32; n], vec![0.0f32; n]);
+    // `--ckpt PATH`: training data are drawn from a per-epoch RNG
+    // (`mix_seed(seed, epoch)`), and params + Adam moments + step are saved
+    // after every eval epoch, so a killed run resumes exactly at the last
+    // saved epoch. Without `--ckpt`: one RNG stream for the whole run (the
+    // original behaviour, used by the sort-lg runs).
+    let ckpt = h.ckpt.clone();
     let mut data = SimpleRng::new(seed.wrapping_mul(7919).wrapping_add(1));
+    let mut start = 1usize;
+    if let Some(path) = &ckpt {
+        if let Ok(bytes) = std::fs::read(path) {
+            let f: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            assert_eq!(f.len(), 3 * n + 1, "checkpoint {path} does not match this model ({} vs {})", f.len(), 3 * n + 1);
+            store.data.copy_from_slice(&f[..n]);
+            mo.copy_from_slice(&f[n..2 * n]);
+            vo.copy_from_slice(&f[2 * n..3 * n]);
+            start = f[3 * n] as usize + 1;
+            emit(out, format!("{{\"kind\":\"resume\",\"step\":{}}}", start - 1));
+        }
+    }
     let w = task.out();
     let total = if probe > 0 { probe } else { h.epochs * h.steps_per_epoch };
     let t0 = Instant::now();
@@ -260,7 +278,11 @@ fn run<M: WorkingMemory + Sync>(task: Task, arm: &Arm, mem: &M::Config, d: usize
     let shards = h.threads.max(1);
     assert!(h.batch % shards == 0, "batch {} not divisible by threads {shards}", h.batch);
     let sb = h.batch / shards;
-    for step in 1..=total {
+    for step in start..=total {
+        if ckpt.is_some() && (step - 1) % h.steps_per_epoch == 0 {
+            let epoch = ((step - 1) / h.steps_per_epoch) as u64;
+            data = SimpleRng::new(modgrad_compute::neuron::mix_seed(seed.wrapping_mul(7919).wrapping_add(1), epoch));
+        }
         let bt = task.batch(&mut data, h.batch, task.train_len((step - 1) % h.steps_per_epoch));
         let nbits = (bt.scored.len() * h.batch * w) as f32;
         // Shard s takes batch rows s·sb..(s+1)·sb of every step.
@@ -307,6 +329,13 @@ fn run<M: WorkingMemory + Sync>(task: Task, arm: &Arm, mem: &M::Config, d: usize
                 emit(out, format!("{{\"kind\":\"eval\",\"epoch\":{epoch},\"train_bce\":{:.6e},\"evals\":[{per}],\"secs\":{:.0}}}",
                     run_loss / (h.eval_every * h.steps_per_epoch) as f64, t0.elapsed().as_secs_f64()));
                 run_loss = 0.0;
+                if let Some(path) = &ckpt {
+                    let mut b = Vec::with_capacity((3 * n + 1) * 4);
+                    for v in store.data.iter().chain(&mo).chain(&vo).chain(std::iter::once(&(step as f32))) { b.extend_from_slice(&v.to_le_bytes()); }
+                    let tmp = format!("{path}.tmp");
+                    std::fs::write(&tmp, &b).unwrap();
+                    std::fs::rename(&tmp, path).unwrap();
+                }
             }
         }
     }
@@ -334,6 +363,7 @@ fn main() {
     let d: usize = match kv.get("d") { Some(v) => v.parse().unwrap(), None => width_for_budget(task, &arm, budget) };
     let seed: u64 = get("seed", "0").parse().unwrap();
     let h = Hyper {
+        ckpt: kv.get("ckpt").cloned(),
         lr: get("lr", "1e-4").parse().unwrap(),
         wd: get("wd", "0").parse().unwrap(),
         threads: get("threads", "1").parse().unwrap(),
