@@ -11,7 +11,7 @@ Source: Balestriero & LeCun, *Proving and Improving the Platonic Representation 
 ## 0. Why this test, and what it does not claim
 
 - **Our measured gap.** S1 (ctm-lm.md §15): 98.4% of written facts are kept, but only 15–18% answer a question about them (chance 10). The memory stores the sentence it was written with.
-- **Prior attempt.** Night-0 (§11) trained memory by latent-state prediction, not tokens. It gained +14.4 points on never-trained paraphrase questions, below its bar.
+- **Prior attempts.** Night-0 (§11) trained memory by latent-state prediction, not tokens: +14.4 points on never-trained paraphrase questions, below its bar. E19 (bin/e18_dream, read trained with the bank) passed that bar: cue +34.4, paraphrase +26.7, drift +0.015. Both use one statement per fact as the teacher's context, i.e. one view. JG-0 asks whether many views of a world do better than that, inside the CMM.
 - **What is new here:** positives from *different renderings of one world*, the paper's anti-collapse (SIGReg) and excerpt cropping, inside our CMM.
 - **Not claimed: the paper's "42×".** That is sample efficiency on cross-modal alignment (WIT mutual 10-NN with DINOv2). Nothing in the paper measures recall. No efficiency claim is registered here.
 - **The theory does not cover this setup exactly.** It assumes injective renderings, population optima, an identity predictor and second-order anti-collapse. A pass or fail here tests the mechanism, not the theorem.
