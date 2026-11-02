@@ -10,3 +10,4 @@ for arm in e19r uni staged; do
     > benchmarks/e20_dream/$arm.txt 2> benchmarks/e20_dream/$arm.err
   echo "$(date +%H:%M) $arm exit $?" >> benchmarks/e20_dream/status.txt
 done
+touch benchmarks/e20_dream/DONE
