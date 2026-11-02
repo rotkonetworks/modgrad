@@ -83,7 +83,7 @@ The CMM paper's Table 1 CTM row (39×39, 88.8 ± 8.3 action / 37.4 ± 38.7 maze)
 ### 1.3 The G.3 configuration we reproduce
 
 **Data** (paper D.1; reference loader `MazeImageFolder`; facts measured on the archive)
-- `small` = 15×15 RGB PNGs, **9,000 train / 1,000 test**. Train and test are disjoint by pixel hash (0 of 1,000 test images occur in train).
+- `small` = 15×15 RGB PNGs, **9,000 train / 1,000 test**. Train and test are disjoint by **raw-pixel** hash (0 of 1,000 test images occur in train). This hash includes the endpoints and the blue path, so the same wall grid with different endpoints would not collide. The stricter wall-grid hash (path and endpoints stripped) is not yet measured; it runs before any ABOVE claim (§4.1).
 - The mazes are perfect: on average 97 open pixels of 225 = 2·49 − 1 on a 7×7 cell lattice.
 - Colours:
   - walls black;
@@ -207,6 +207,7 @@ Legend:
 | A14 | NLM temperature T | Learnable scalar per SuperLinear, output / T | None | differs |
 | A15 | NLM init | U(±1/√(in+out)), bias 0 | Normal(1/√M) and Normal(1/√H), bias 0 (`src/cmm/ctm.rs:252-255`) | differs |
 | A16 | GLU split convention | torch `GLU()` on the last dim: first half · σ(second half) per neuron | `grouped_glu(h1, d, h)` (`src/cmm/ctm.rs:365`) | unknown (check against torch in the parity test) |
+| A17b | Linear and conv weight init | torch default U(±1/√fan_in) (kaiming-uniform form) | Normal(1/√fan_in) (`src/cmm/ctm.rs:220, 229`; `src/cmm/attn.rs:103, 113-117`) | differs (scale/shape of the init distribution only) |
 | A17 | Start states | Learned; z⁰ U(±1/√d), trace U(±1/√(d+M)) | Learned; Normal(0.1) (`src/cmm/ctm.rs:243-247`) | differs (scale only) |
 | A18 | Out-sync pairs | 1024 random pairs, with replacement | 256 distinct pairs, no self-pairs (`maze_label_fraction.rs:174`; `src/cmm/ctm.rs:176-186`) | differs |
 | A19 | Action-sync pairs | 1024 random pairs, with replacement | 128 distinct pairs (`maze_label_fraction.rs:169`; `src/cmm/attn.rs:126`) | differs |
@@ -266,6 +267,7 @@ Legend:
 | GLU split convention (A16) | Settled by the parity test (§3.1, step 0) |
 | maze-dataset generator for `small` | Irrelevant: we use the PNGs |
 | Out-sync dims: Table 4 "D_out 1024" vs README "n_synch 128" | Settled by the parameter count (1024) |
+| Table 5 column → code variable | Inferred: "Test Accuracy" = `test_accuracies_most_certain`, "Test Solve Rate" = `test_accuracies_most_certain_permaze`. The paper never names the variables. |
 
 ### 2.7 The GPU path today
 
@@ -370,7 +372,7 @@ Two paths:
 | CPU, 16 cores at 50–100 GFLOPS | ≈ 1.7–3.5 | **≈ 2–4 days** | **≈ 4–8 days** | `hardware-split.md` §4.2 says the tape does not scale well with threads; the larger GEMMs (64 × 1280 × 1024) should be more efficient than the anchor's. |
 | GPU, Plan A | ≈ 0.6–0.7 | **≈ 17–20 h** | ≈ 1.5 days | 173 GFLOP at an achieved 0.5–0.8 TFLOPS (64-row GEMMs) ≈ 0.22–0.35 s, plus ≈ 270 launches per tick (forward ≈ 90, backward ≈ 180) × 50 ticks × 27 µs ≈ 0.36 s. Plus the Plan A engineering. |
 
-An independent sanity check: the reference README says its small configuration (8.5M params, the same shape) "can train ... locally without a GPU in 12–24 hours" for 100k steps, i.e. 0.4–0.9 s/step in PyTorch. Our tape is expected to be slower than that.
+An independent sanity check: the reference README says its small configuration (8.5M params, the same shape) "can train ... locally without a GPU in 12–24 hours" for 100k steps, i.e. 0.4–0.9 s/step in PyTorch. That implies ≈ 200–400 GFLOPS, which suggests Apple MPS rather than a plain CPU (`train.py` picks MPS when present). It is not evidence about our tape, which measured 25 GFLOPS. The speed probe (§3.2) decides.
 
 **Why not the main 39×39 result.**
 - It has no text-stated number (figure-only).
@@ -404,8 +406,8 @@ Primary metric: the mean over seeds 0 and 1 of the exact-match solve rate on the
 | Verdict | Rule |
 |---|---|
 | **MATCH** | Solve ≥ **54.5** (65.9 − 11.4) **and** per-step accuracy ≥ **93.2** (94.6 − 1.4). |
-| **ABOVE** | Solve > 77.3 (65.9 + 11.4). Not claimed as a match until the leakage checks pass: blue pixels erased in every test input, train/test pixel-hash disjointness, and no test maze in any training batch. If they pass, report "exceeds" alongside the MATCH. |
-| **PARTIAL** | Either solve in [50.0, 54.5); or solve ≥ 54.5 with per-step < 93.2. Above every ablation in Table 5 (33.8–37.5) and above the paper's own 50% line, but below the band. |
+| **ABOVE** | Solve > 77.3 (65.9 + 11.4), evaluated **first**: it takes precedence over the rows below. Not claimed as a match until the leakage checks pass: blue pixels erased in every test input, train/test disjointness by **wall-grid hash** (path and endpoints stripped; stricter than the raw-pixel check in §1.3), and no test maze in any training batch. If they pass, report "exceeds", with the per-step result next to it. |
+| **PARTIAL** | Either solve in [50.0, 54.5); or solve in [54.5, 77.3] with per-step < 93.2. Above every ablation in Table 5 (33.8–37.5) and above the paper's own 50% line, but below the band. |
 | **FAIL** | Solve < 50.0: ablation-level. Our implementation differs materially. |
 
 ### 4.2 Reported alongside, not deciding
@@ -422,6 +424,8 @@ Primary metric: the mean over seeds 0 and 1 of the exact-match solve rate on the
 
 Run the cheapest discriminating checks first. Each full ablation costs 2–4 CPU-days.
 
+**Steps 0, 1 and 2 all execute or deserialize downloaded code or weights, so each needs the user's go.** Released checkpoints are loaded only via safetensors or `torch.load(weights_only=True)`, never by unpickling arbitrary objects.
+
 0. **Forward parity against the released weights.**
    - The repository's Drive checkpoint folder (README "checkpoints") holds the maze checkpoint(s); which configuration they are must be read from their `args`.
    - Load one into our faithful forward, with `Pairing::FirstLast` and ResNet-34-L2 if it is the 39×39 model.
@@ -431,7 +435,7 @@ Run the cheapest discriminating checks first. Each full ablation costs 2–4 CPU
    - Same initial weights (exported from a PyTorch-initialised model), same batch order, no augmentation.
    - Compare the loss after 1, 10 and 100 steps against the reference implementation's PyTorch step.
    - Divergence beyond fp32/TF32 noise localises a gradient or optimiser difference; bisect by module.
-2. **Reference arm on our hardware (needs the user's go: it runs downloaded code).**
+2. **Reference arm on our hardware.**
    - Sakana's `train.py` with the G.3 configuration (§1.3, `--n_synch_out 1024 --n_synch_action 1024 --heads 4`), on CPU, seeds 0 and 1, on the same PNGs.
    - If it also fails the bars, the paper's number does not reproduce under this reading of the protocol. Then the inferred settings (§2.6) are the suspects, not our code.
 3. **One difference at a time.**
