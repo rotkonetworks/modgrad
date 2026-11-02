@@ -34,6 +34,8 @@ pub enum Init {
     Const(f32),
     /// `N(0, std²)`.
     Normal(f32),
+    /// `U(−a, a)`.
+    Uniform(f32),
     /// Copy these values (used to import existing `CtmWeights` tensors).
     From(Vec<f32>),
 }
@@ -58,6 +60,7 @@ impl ParamStore {
             Init::Ones => self.data.extend(std::iter::repeat(1.0).take(n)),
             Init::Const(c) => self.data.extend(std::iter::repeat(c).take(n)),
             Init::Normal(s) => self.data.extend((0..n).map(|_| rng.next_normal() * s)),
+            Init::Uniform(a) => self.data.extend((0..n).map(|_| (rng.next_f32() * 2.0 - 1.0) * a)),
             Init::From(v) => {
                 assert_eq!(v.len(), n, "Init::From length for {name}");
                 self.data.extend_from_slice(&v);
