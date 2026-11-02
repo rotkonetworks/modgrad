@@ -4995,10 +4995,12 @@ name = "modgrad-transformer"
 version = "0.1.0"
 dependencies = [
  "matrixmultiply",
+ "memmap2",
  "modgrad-compute",
  "modgrad-device",
  "modgrad-traits",
  "rayon",
+ "safetensors",
  "serde",
  "serde_json",
 ]

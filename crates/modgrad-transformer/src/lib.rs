@@ -46,6 +46,9 @@ pub mod dblock;
 /// Minimal DiffusionBlocks denoiser + EDM denoising training step. Its smoke test
 /// is the decisive convergence experiment: does block-wise denoising loss drop?
 pub mod denoiser;
+/// Dense gated cross-attention block (Flamingo GATED XATTN-DENSE: LayerNorms,
+/// grouped-head cross-attention, tanh gates, relu² FFN), CPU f32 + safetensors loader.
+pub mod dense_xattn;
 
 // Re-exports
 pub use config::GptConfig;

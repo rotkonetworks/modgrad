@@ -32,7 +32,13 @@ Written 2026-11-03. Status labels: **measured** (has run and produced a number),
   - all 16 states (embedding + 15 layers): max relative error ≤ 1.2e-5 (spec 1e-3; per position and state, max|Δ| / max|ref|);
   - 112-plane builder: exact on 200/200, in both the FEN+history and root+moves forms.
   - CPU speed under load: ≈ 4.9 positions/s at batch 32 on 4 threads.
-  - **Open for step 2:** states come out in side-to-move order. Queen's `encode_planes(pov=False)` flips Black-to-move states to board order. Which one the bridge was trained with must be settled from their code.
+  - **Settled in step 2:** Queen runs with `pov=True` (flamingo_generate.py:44), so the side-to-move states feed the bridge unflipped.
+- **Step 2: MEASURED, PASS (2026-11-03).** `modgrad_transformer::dense_xattn` matches the release's own `DenseXAttnInfer` (run unchanged, with vLLM stubbed) on all 16 blocks.
+  - Worst pre-gate attention/FFN relative error: 6.4e-7 (spec 1e-4). Prefill and decode paths agree.
+  - Block math as found: LayerNorm eps 1e-5; 16 heads × 128 (full MHA); `y += tanh(α_attn)·W_O·SDPA`, then `y += tanh(α_ffn)·fc2(relu(fc1(LN y))²)`; no mask.
+  - Placement: block i reads BT5 state i and runs as a pre-hook before decoder layer 2i (layers 0–30). Every row attends, on prefill and on each decode step.
+  - Lives in `modgrad-transformer`, because `modgrad-mouth` always builds ROCm.
+  - **For step 3:** Queen serves bf16 everywhere. The reference precision for the full-forward parity must be chosen explicitly. The prompt must be rendered from `chat_template.jinja`, which always writes a system header, with `enable_thinking=False`.
 
 ## 3. Pass rule for Q0 (pre-registered)
 
