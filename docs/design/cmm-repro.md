@@ -108,6 +108,64 @@ The paper's ratio is 60×; the bar is 10×. The paper's CMM accuracy is 99.95%; 
 - Sort-lg: PASS 30%, PARTIAL 40%, FAIL 30%. Main risk: no dropout, and length-generalisation is seed-fragile.
 - CTM-Ext. on recall ≥ 95% bit accuracy (paper: does well): 70%.
 
+## Addendum A (2026-11-02, before any recall result exists)
+
+The first recall launch (all 9 recall runs, 07:11) was lost at 14:03 when the
+bkk07 host was rebooted by Proxmox (orderly `pve-ha-lrm` shutdown, not a
+crash; Tctl was 79 °C). Recall runs had reached epoch 100 (CMM, CTM-Ext.) and
+600 (CTM); those partial logs are kept in `benchmarks/cmm_repro/logs` of run 1
+but carry no verdict. The sort-lg runs had finished (11:35) and are unaffected.
+
+Two changes before relaunching recall, both made with no recall result read
+beyond the logged epoch-100 curves:
+1. `--ckpt` resume: the training data now come from a per-epoch RNG
+   (`mix_seed(seed, epoch)`) and params + Adam moments are saved every eval
+   epoch (25), so an interruption costs ≤ 25 epochs. Checked: 3 epochs + resume
+   to 4 gives final evals identical to 4 straight.
+2. **A bug the relaunch exposed: zero synapse biases with zero initial state.**
+   With the new data stream, CMM seeds 0 and 2 hit a non-finite gradient at
+   step 1. Cause: at tick 0, z = 0 (`InitState::Zeros`) and an all-zero first
+   item vector (1 in 64 examples) give an all-zero synapse input row; with our
+   zero-initialised biases it stays exactly zero through the U-Net, and each
+   LayerNorm on a zero row scales its gradient by 1/√eps ≈ 316; through the
+   depth-8 U-Net that reached −inf (6.6e37 one level above). Even when finite,
+   such a row dominates the global-norm clip, so run 1's CMM arm may have been
+   handicapped by it (the CTM arms learn z0 and never see a zero row). PyTorch
+   `nn.Linear` (the papers' code) draws biases U(−1/√fan_in, 1/√fan_in), which
+   makes the row non-constant. Fix: `CoreOptions.syn_bias_uniform` (default
+   off; on in `cmm_paper()` and `ctm_paper()`), applied to the synapse biases.
+   After it, step-1..30 gradient norms are 0.5–17 for the CMM and 1.5–6 for
+   the CTM. Sort-lg never had the problem (the priority channel is never zero)
+   and is not re-run; its CMM and CTM arms used zero synapse biases.
+
+Recall bars, arms, sizes, epochs and seeds are unchanged. Run 2: CMM and
+CTM-Ext. at 8 threads, CTM at 1, eval every 25 epochs.
+
 ## RESULT
 
-(appended after the runs)
+### Sort length-generalisation (secondary): PASS
+
+Final epoch 3,000, bit accuracy (%) on 832 fresh episodes per n, 3 seeds.
+
+| Arm | params | n = 16 (in-dist.) per seed | mean ± sd | **n = 50** per seed | **mean ± sd** |
+|---|---|---|---|---|---|
+| CMM | 56,729 | 94.75 / 96.68 / 95.56 | 95.66 ± 0.97 | 75.15 / 76.40 / 73.10 | **74.88 ± 1.67** |
+| CTM | 59,512 | 92.37 / 91.56 / 92.06 | 91.99 ± 0.41 | 73.17 / 67.17 / 71.35 | 70.56 ± 3.07 |
+| CTM-Ext. | 59,252 | 95.34 / 95.21 / 94.83 | 95.13 ± 0.27 | 58.48 / 58.62 / 60.50 | 59.20 ± 1.13 |
+
+Means over seeds at every n:
+
+| n | 4 | 8 | 12 | 16 | 20 | 30 | 40 | 50 |
+|---|---|---|---|---|---|---|---|---|
+| CMM | 98.2 | 97.2 | 96.4 | 95.7 | 93.6 | 88.0 | 81.2 | 74.9 |
+| CTM | 94.8 | 93.9 | 93.1 | 92.0 | 90.0 | 83.5 | 76.3 | 70.6 |
+| CTM-Ext. | 96.1 | 96.0 | 95.7 | 95.1 | 88.3 | 63.5 | 59.1 | 59.2 |
+
+- CMM at n = 50: 74.9% ≥ 65% (paper 72.1%). ✔
+- CMM − max(CTM, CTM-Ext.) = 74.9 − 70.6 = **+4.3 points** ≥ 2. ✔ CMM beats CTM in every seed (+2.0, +9.2, +1.8) and CTM-Ext. by 15.7 points.
+- **Verdict: PASS.** The paper's shape reproduces: CTM-Ext. (26-slot STM) fits in distribution as well as the CMM but collapses past n = 20, near the DNC's 55.8%; the CMM degrades gracefully. One difference from the paper's picture: the plain CTM (4-slot STM) generalises far better than CTM-Ext. and is only 4 points behind the CMM.
+- Caveat: no dropout (paper 0.1); synapse biases zero-initialised in all three arms (Addendum A).
+
+### Associative recall (primary)
+
+(run 2 in progress; appended when it ends)
