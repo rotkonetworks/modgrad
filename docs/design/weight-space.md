@@ -56,6 +56,22 @@ Its evidence:
 
 **Note before unblinding:** leg (i) is a fact about the training seeds, not about what the networks learned. If it decides the answer, a pass shows that reading the weights found the *seeds*, not the *recipe*. Leg (ii) is the recipe evidence that counts.
 
+### WSP-0 RESULT (2026-11-03): PASS, with a caveat on what passed
+
+- **Key opened after the answer was committed (b8c6f30):** A = seed 1, B = game-only, C = seed 0. Its sha256 matches the sealed hash.
+- **Both answers correct: PASS** by the pre-registered rule.
+
+**How strong it is:**
+- **The seed leg is not a reading of what was learned.** The game-only network was trained from the same initialisation seed as seed 0, so B and C share bitwise-identical untouched columns. That alone solves this design: it is bookkeeping about seeds.
+- **The independent recipe leg points the same way.** A–C is the most similar pair on init-invariant function-level measures (Gram correlation 0.79–0.83 vs 0.69–0.70 for either pair with B).
+- **But it rests on one same-recipe pair,** with no estimate of seed-to-seed spread.
+- So WSP-0 shows the reader extracts real structure from raw weights, including a seed fingerprint we had not thought of. It does **not** yet show that reading recovers *what a network learned*.
+- My prediction (FAIL, about 70% likely) was wrong in outcome. It was partly right about the hard part: the player-specific evidence (iii) was weak.
+
+**Design lesson for the next read test:** blind networks must differ in initialisation seed in every pair, so seeds cannot leak.
+
+The gate to WSP-1 opens under the registered rule. WSP-1's own controls (held-out worlds, random-edit controls) do not depend on this caveat.
+
 ## WSP-1: fix the 360M's "nearest, not latest" bias by editing weights (design; runs only after WSP-0 PASS)
 
 **Failure.** E8 (ctm-lm.md §12): given both values in its notes, SmolLM2-360M takes the one nearest the question, labelled "Latest" or not. Current is 40–48%, Previous 69–79%, depending on note order.
