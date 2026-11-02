@@ -1,0 +1,13 @@
+hf_llama: safetensors → bf16 (streamed) in 0.5s
+E18 teacher: text
+cues: 46 kept over 30 facts (30 prefix cues pass the teacher check) in 118s
+  Aino's cat is called Mochi. → ["Aino's cat is called", "Q: What is Aino's cat's name?\nA:"]
+  Bruno's cat is called Mochi. → ["Bruno's cat is called", "Q: What is Bruno's cat's name?\nA:"]
+  Chiara's cat is called Tofu. → ["Chiara's cat is called", "Q: What is Chiara's cat's name?\nA:"]
+  Dmitri's cat is called Tofu. → ["Dmitri's cat is called", "Q: What is Dmitri's cat's name?\nA:"]
+NONE para 30.0 cue 30.0 | TEXT para 93.3 cue 100.0 | control NONE para 26.7 cue 20.0 | calib NLL 4.056
+seed 0 step 0: latent 0.987 kl 1.017 (9.69s/step)
+seed 0 step 0 dreams: 2 attempts-sets, mean p̂ 0.000, facts with p̂=0 2/2, distinct correct completions 0 (0.00/fact), weighted NLL 0.000
+seed 0 step 2: latent 0.898 kl 1.011 (10.01s/step)
+seed 0 step 2 dreams: 4 attempts-sets, mean p̂ 0.000, facts with p̂=0 4/4, distinct correct completions 0 (0.00/fact), weighted NLL 0.000
+seed 0: INIT para 30.0 cue 33.3 | TRAINED para 30.0 cue 33.3 | control TRAINED para 26.7 cue 20.0 | NLL drift +0.0478 | e trained 0.734→0.732 control 0.746→0.746
