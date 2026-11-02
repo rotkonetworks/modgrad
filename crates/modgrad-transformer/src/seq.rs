@@ -1558,7 +1558,17 @@ impl GptModel {
 
     /// [`Self::forward_blocks_seq`] with `ov` added to the weights.
     pub fn forward_blocks_seq_overlaid(&self, h: &mut [f32], segs: &[Segment], range: std::ops::Range<usize>, ov: Option<&WeightOverlay>) {
+        self.forward_blocks_seq_hooked(h, segs, range, ov, None)
+    }
+
+    /// [`Self::forward_blocks_seq_overlaid`] with an optional [`BlockPreHook`]:
+    /// before block `li` runs, `pre_hook(li, h)` may rewrite the whole residual
+    /// stream `h` (`[T × D]`, all rows) in place. Inference only (nothing is
+    /// saved for a backward). `pre_hook = None` is exactly the plain forward.
+    pub fn forward_blocks_seq_hooked(&self, h: &mut [f32], segs: &[Segment], range: std::ops::Range<usize>,
+                                     ov: Option<&WeightOverlay>, mut pre_hook: Option<&mut BlockPreHook<'_>>) {
         for li in range {
+            if let Some(f) = pre_hook.as_deref_mut() { f(li, h); }
             self.blocks[li].forward_seq_overlaid(h, segs, &self.rope, &self.lambdas, ov, None);
         }
     }
@@ -1773,6 +1783,14 @@ pub struct HeadBack<'a> {
     /// `[T × D]` hidden-state gradient.
     pub dh: &'a mut [f32],
 }
+
+/// An in-place rewrite of the residual stream before a block:
+/// `(layer index, h [rows × D])`. Used by
+/// [`GptModel::forward_blocks_seq_hooked`] (all rows of the packed sequence)
+/// and callable the same way between [`TransformerBlock::forward_incremental`]
+/// calls (the new rows only). Unlike [`ResidualHook`] it may apply any
+/// function, not only an addition, and has no backward.
+pub type BlockPreHook<'a> = dyn FnMut(usize, &mut [f32]) + 'a;
 
 /// A point in the residual stream where a [`ResidualHook`] may add to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2745,5 +2763,78 @@ mod head_hook_tests {
                 assert!((f - an[i] as f64).abs() < 2e-2 * (f.abs() + an[i].abs() as f64) + 1e-3, "grad {which}[{i}]: fd {f} vs {}", an[i]);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod pre_hook_tests {
+    use super::*;
+
+    fn input(lm: &GptModel, t: usize) -> Vec<f32> {
+        let d = lm.config.model_dim.get();
+        (0..t * d).map(|i| ((i as f32) * 0.23).sin()).collect()
+    }
+
+    /// No hook: bit-identical to running the blocks one by one (the body
+    /// `forward_blocks_seq` had before the hook existed).
+    #[test]
+    fn no_hook_is_bit_identical() {
+        let lm = tiny_llama_model(21);
+        let segs = single_segment(7);
+        let mut want = input(&lm, 7);
+        for b in &lm.blocks { b.forward_seq(&mut want, &segs, &lm.rope, &lm.lambdas, None); }
+        let mut a = input(&lm, 7);
+        lm.forward_blocks_seq(&mut a, &segs, 0..lm.blocks.len());
+        let mut b = input(&lm, 7);
+        lm.forward_blocks_seq_hooked(&mut b, &segs, 0..lm.blocks.len(), None, None);
+        let mut c = input(&lm, 7);
+        let mut noop = |_: usize, _: &mut [f32]| {};
+        lm.forward_blocks_seq_hooked(&mut c, &segs, 0..lm.blocks.len(), None, Some(&mut noop));
+        assert_eq!(a, want);
+        assert_eq!(b, want);
+        assert_eq!(c, want);
+    }
+
+    /// A row-wise, layer-dependent rewrite before blocks 0 and 2.
+    fn rewrite(li: usize, h: &mut [f32]) {
+        if li % 2 == 0 {
+            for (i, x) in h.iter_mut().enumerate() { *x = 1.1 * *x + 0.01 * ((li + i % 32) as f32); }
+        }
+    }
+
+    /// The hook runs before its block, on every row, and equals inserting the
+    /// rewrite by hand; between `forward_incremental` calls (new rows only) it
+    /// gives the same rows as the hooked sequence forward.
+    #[test]
+    fn hook_runs_before_each_block_and_matches_incremental() {
+        let lm = tiny_llama_model(22);
+        let d = lm.config.model_dim.get();
+        let t = 9;
+        let segs = single_segment(t);
+        let mut want = input(&lm, t);
+        for (li, b) in lm.blocks.iter().enumerate() {
+            rewrite(li, &mut want);
+            b.forward_seq(&mut want, &segs, &lm.rope, &lm.lambdas, None);
+        }
+        let mut seen = Vec::new();
+        let mut got = input(&lm, t);
+        let mut hook = |li: usize, h: &mut [f32]| { seen.push((li, h.len())); rewrite(li, h); };
+        lm.forward_blocks_seq_hooked(&mut got, &segs, 0..lm.blocks.len(), None, Some(&mut hook));
+        assert_eq!(got, want);
+        assert_eq!(seen, (0..lm.blocks.len()).map(|li| (li, t * d)).collect::<Vec<_>>());
+
+        let x = input(&lm, t);
+        let mut caches = vec![LayerCache::default(); lm.blocks.len()];
+        let mut inc = Vec::new();
+        for (r0, r1) in [(0, 5), (5, 6), (6, 7), (7, 9)] {
+            let mut h = x[r0 * d..r1 * d].to_vec();
+            for (li, b) in lm.blocks.iter().enumerate() {
+                rewrite(li, &mut h);
+                b.forward_incremental(&mut h, &lm.rope, &lm.lambdas, &mut caches[li], None);
+            }
+            inc.extend(h);
+        }
+        let max = want.iter().zip(&inc).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(max < 1e-4, "incremental vs hooked seq: max |Δ| {max}");
     }
 }
