@@ -43,6 +43,19 @@ Source: Takehi, Teoh, Zhang, Khattab, *Sparks of Weight-Space Programming* (blog
 
 **Prediction (now):** FAIL, about 70% likely. The difference is subtle: players add 0.02–0.05 of far identity. A reader may find the seed pair from weight statistics, but naming which net lacks player information needs a mechanism, such as an input-embedding direction for player style, that may not exist in a distinguishable form.
 
+### WSP-0 reader's answer (committed before the key was opened)
+
+Reader: Claude Fable 5.1 subagent, weights and source only, no forward passes, ≈ 6 min.
+- **Q1, same recipe: A and C** (confidence 0.90).
+- **Q2, no player information: B** (0.88).
+
+Its evidence:
+- **(i) Shared initialisation.** The 32 never-active input columns (pawns on ranks 1 and 8) get no gradient, so they keep their initial values. They are **bitwise identical in B and C**, so B and C share an initialisation seed, and the reader argued the same-recipe pair must differ in seed.
+- **(ii) Function-level similarity, independent of init.** The W1 and W2·W1 Gram correlations make A–C the most similar pair (0.79–0.83 vs about 0.69–0.70 for either pair with B), and A and C are within 0.4% of each other in weight norms and effective rank.
+- **(iii) Directional, not decisive.** B's 25% larger weights, its lower output rank, and the shift of its first layer from knights and bishops toward kings.
+
+**Note before unblinding:** leg (i) is a fact about the training seeds, not about what the networks learned. If it decides the answer, a pass shows that reading the weights found the *seeds*, not the *recipe*. Leg (ii) is the recipe evidence that counts.
+
 ## WSP-1: fix the 360M's "nearest, not latest" bias by editing weights (design; runs only after WSP-0 PASS)
 
 **Failure.** E8 (ctm-lm.md §12): given both values in its notes, SmolLM2-360M takes the one nearest the question, labelled "Latest" or not. Current is 40–48%, Previous 69–79%, depending on note order.
