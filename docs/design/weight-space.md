@@ -28,6 +28,8 @@ Source: Takehi, Teoh, Zhang, Khattab, *Sparks of Weight-Space Programming* (blog
 - It may not run the encoder on any position. It may not read carlsen-test.md, the training code's flags, or `data/lichess/`.
 - **Limit:** blinding is enforced by instruction, not by sandbox. That limit is reported with the result.
 
+**Sealed (2026-11-03 04:16, before the reader started):** the mapping file sha256 is `c5045bc80630b205c12684f4e00fccae73f05eef1b9324338e16565d6bf479c4`. It is kept outside the repo and the reader's directory, and opened only after the answer is committed.
+
 **Questions.**
 - Q1: which two networks were trained with the same recipe (different seeds)?
 - Q2: which network had no player information?
