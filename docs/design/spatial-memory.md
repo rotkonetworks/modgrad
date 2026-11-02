@@ -235,6 +235,13 @@ Accuracy %, mean (seeds 0, 1, 2). Chance is 4.2%. Pulses at test are at ticks
   cannot follow links, scores 12.3% at k = 4 by using the `has_next` flag: a
   k = 4 answer is a chain end half the time, and there are 4 chain ends. So
   k = 4 accuracy around 12% is a prior, not chaining.
+  The same arithmetic at k = 3 (a chain end 1/3 of the time) gives 8.3%,
+  and random scores exactly 8.3. Against that prior, learned (13.5) is +5
+  and oracle (17.2) +9 at k = 3: the only signal above structure in the
+  table, and a small one. Flat (5.5) is below the prior; it did not even
+  pick up the chain-end flag. The seed-1 collapse of learned to 0.1 to 0.2%
+  at T = 12 is below chance (4.2%), so the reader's hold failure picks
+  something systematically wrong rather than drifting at random.
 * Layout matters for what was learned: learned and oracle (adjacency 99%)
   are far above random (10.5%) at k = 1, 2 (about 40 and 33 vs 6). Learned and
   oracle are the same layout here, because the predictor became exact.
