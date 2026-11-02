@@ -118,4 +118,13 @@ All arms make 600 updates × 8 items, with E19's optimiser, read training and ev
 
 ## RESULT
 
-(empty: not run)
+**Gate: E19-R reproduces E19 (2026-11-03, 3 seeds).**
+- CUE +34.4 (pooled std 2.7), PARA +26.7 (4.7): identical to E19's +34.4 / +26.7.
+- Control +5.6 / +2.2. Drift +0.0145 ± 0.0164.
+- Passes E19's own bar (WRITES AND TRANSFERS; SPECIFIC).
+- Per seed: PARA 63.3 / 50.0 / 56.7, CUE 70.0 / 70.0 / 63.3.
+- The gate holds; UNI and STAGED are compared against these rows.
+
+**Compute, correcting my estimate.** I told the user about 3 hours for all of E20. With dreams the cost is ≈ 23 s/update (vs 1.07 s for E19-R): each dream samples 8 completions token by token with a full recompute per token. UNI takes ≈ 4 h per seed. STAGED's dream-only last quarter will be slower still. The whole run is about a day on the GPU. Early dreams succeed rarely (mean p̂ 0.005 at update 50; 24 of 28 facts at p̂ = 0), as expected before the night has written anything.
+
+(UNI and STAGED: running.)
