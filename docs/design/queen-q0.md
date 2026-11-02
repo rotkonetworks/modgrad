@@ -26,6 +26,14 @@ Written 2026-11-03. Status labels: **measured** (has run and produced a number),
    - **Parity:** next-token log-probabilities on 20 positions against their PyTorch model on CPU (slow, one-off). Mean absolute difference ≤ 0.05 nats.
 4. **Memory and placement:** bf16 decoder 6.2 GB, bridge 0.94 GB in bf16, encoder 0.48 GB. That is tight on the 8 GB 7600M. The decoder can run on the host, as `modgrad-mouth` already does. Every HIP path syncs per forward call.
 
+## 2a. Progress
+
+- **Step 1: MEASURED, PASS (2026-11-03, e1dcbb0).** `modgrad-chess::bt5` matches the release's reference forward on 200 positions (Lichess 2013-01 tail; 130 with 7 prior positions, 20 opening, 25 short history, 15 repetitions, 10 full games):
+  - all 16 states (embedding + 15 layers): max relative error ≤ 1.2e-5 (spec 1e-3; per position and state, max|Δ| / max|ref|);
+  - 112-plane builder: exact on 200/200, in both the FEN+history and root+moves forms.
+  - CPU speed under load: ≈ 4.9 positions/s at batch 32 on 4 threads.
+  - **Open for step 2:** states come out in side-to-move order. Queen's `encode_planes(pov=False)` flips Black-to-move states to board order. Which one the bridge was trained with must be settled from their code.
+
 ## 3. Pass rule for Q0 (pre-registered)
 
 **Metric:** move quality against Stockfish 19.
