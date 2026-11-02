@@ -175,6 +175,161 @@ impl EncodedBoard {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Lc0 classical 112-plane input
+// ---------------------------------------------------------------------------
+//
+// Mirrors `encode_classical_112_planes` / `_build_boards` in `utils/lc0_planes.py`
+// of the Queen HCE-4 release (`princeton-nlp/queen_hce-4`), which is the same
+// logic as `_encode_classical_112_planes` in its `lc0/hf_model.py`. The token
+// encoder above is a different representation (69 tokens, no history); this
+// builder is what Leela-style networks consume.
+//
+// Layout (`[112][64]`, row-major, square index in the POV frame: the board is
+// mirrored vertically when Black is to move, `sq ^ 56`):
+// * history slot `s` in 0..8 (0 = current position), base `13*s`:
+//   `+0..6` side-to-move's P N B R Q K, `+6..12` opponent's, `+12` filled with
+//   ones if that position occurred earlier in the supplied board list.
+//   "Side to move" is the *current* position's mover for every slot.
+// * When the list runs out: if its oldest board is the standard start position
+//   the remaining slots stay zero; otherwise the oldest board is repeated in every
+//   remaining slot, each with the en-passant "un-push" synthesis (the pawn that
+//   just double-pushed is put back on its origin square).
+// * 104 own queenside castling, 105 own kingside, 106 opponent queenside,
+//   107 opponent kingside, 108 ones if Black to move, 109 the raw halfmove clock
+//   (not normalised), 110 zero, 111 ones.
+
+/// Number of Lc0 classical input planes.
+pub const LC0_PLANES: usize = 112;
+/// Length of one flattened `[112][64]` plane stack.
+pub const LC0_PLANES_LEN: usize = LC0_PLANES * 64;
+
+/// Repetition key: board, turn, castling, legal-only en passant (the first four
+/// FEN fields, as `_position_key` with `en_passant="legal"`).
+fn lc0_position_key(pos: &Chess) -> String {
+    let fen = Fen::from_position(pos, EnPassantMode::Legal).to_string();
+    fen.split(' ').take(4).collect::<Vec<_>>().join(" ")
+}
+
+fn lc0_oriented(sq: Square, pov: Color) -> usize {
+    let s = sq as usize;
+    if pov == Color::White { s } else { s ^ 56 }
+}
+
+/// Build the 112 Lc0 planes from a board list, oldest first, last = current
+/// position. Repetition counts run over the whole list (not just the last 8).
+///
+/// The en-passant square used by the history synthesis is the *raw* one
+/// (`EnPassantMode::Always`: set after every double push, or as given in a FEN),
+/// matching python-chess's `Board.ep_square`.
+pub fn lc0_planes(boards: &[Chess]) -> Vec<f32> {
+    assert!(!boards.is_empty(), "lc0_planes: empty board list");
+    let mut planes = vec![0.0f32; LC0_PLANES_LEN];
+    // `_build_repetition_counts`: prior occurrences of each board's key.
+    let mut seen: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    let reps: Vec<u32> = boards
+        .iter()
+        .map(|b| {
+            let c = seen.entry(lc0_position_key(b)).or_insert(0);
+            let r = *c;
+            *c += 1;
+            r
+        })
+        .collect();
+    let current = boards.last().unwrap();
+    let pov = current.turn();
+    let start_key = lc0_position_key(&Chess::default());
+    let roles = [Role::Pawn, Role::Knight, Role::Bishop, Role::Rook, Role::Queen, Role::King];
+
+    for slot in 0..8usize {
+        let n = boards.len() as isize;
+        let idx = n - 1 - slot as isize;
+        let (board, rep, synthetic) = if idx < 0 {
+            if lc0_position_key(&boards[0]) == start_key {
+                break;
+            }
+            (&boards[0], reps[0], true)
+        } else {
+            (&boards[idx as usize], reps[idx as usize], false)
+        };
+        let base = slot * 13;
+        let b = board.board();
+        for (off, &role) in roles.iter().enumerate() {
+            for sq in b.by_piece(Piece { color: pov, role }) {
+                planes[(base + off) * 64 + lc0_oriented(sq, pov)] = 1.0;
+            }
+            for sq in b.by_piece(Piece { color: !pov, role }) {
+                planes[(base + 6 + off) * 64 + lc0_oriented(sq, pov)] = 1.0;
+            }
+        }
+        if rep >= 1 {
+            planes[(base + 12) * 64..(base + 13) * 64].fill(1.0);
+        }
+        if synthetic {
+            // `_apply_fen_only_en_passant_synthesis`.
+            if let Some(ep) = board.ep_square(EnPassantMode::Always) {
+                let e = ep as i32;
+                let (moved, cur, prev) = if board.turn() == Color::White {
+                    (Color::Black, e - 8, e + 8)
+                } else {
+                    (Color::White, e + 8, e - 8)
+                };
+                let plane = base + if moved == pov { 0 } else { 6 };
+                planes[plane * 64 + lc0_oriented(Square::new(cur as u32), pov)] = 0.0;
+                planes[plane * 64 + lc0_oriented(Square::new(prev as u32), pov)] = 1.0;
+            }
+        }
+    }
+
+    let aux = 13 * 8;
+    let cs = current.castles();
+    let fill = |planes: &mut [f32], p: usize, v: f32| planes[p * 64..(p + 1) * 64].fill(v);
+    if cs.has(pov, CastlingSide::QueenSide) {
+        fill(&mut planes, aux, 1.0);
+    }
+    if cs.has(pov, CastlingSide::KingSide) {
+        fill(&mut planes, aux + 1, 1.0);
+    }
+    if cs.has(!pov, CastlingSide::QueenSide) {
+        fill(&mut planes, aux + 2, 1.0);
+    }
+    if cs.has(!pov, CastlingSide::KingSide) {
+        fill(&mut planes, aux + 3, 1.0);
+    }
+    if pov == Color::Black {
+        fill(&mut planes, aux + 4, 1.0);
+    }
+    fill(&mut planes, aux + 5, current.halfmoves() as f32);
+    fill(&mut planes, aux + 7, 1.0);
+    planes
+}
+
+/// Planes for `fen` with `history` = prior positions as FENs, oldest first,
+/// excluding `fen` itself (the form Queen's runner passes; `_build_boards` with a
+/// FEN list). An empty history synthesises the history planes from `fen`.
+pub fn lc0_planes_fen(fen: &str, history: &[&str]) -> Result<Vec<f32>, String> {
+    let mut boards = Vec::with_capacity(history.len() + 1);
+    for h in history.iter().filter(|h| !h.is_empty()) {
+        boards.push(parse_fen(h)?);
+    }
+    boards.push(parse_fen(fen)?);
+    Ok(lc0_planes(&boards))
+}
+
+/// Planes after replaying UCI `plies` from `root_fen` (the `(start_fen, moves)`
+/// form, `_build_history_boards`): the root and every intermediate position are
+/// history, the position after the last ply is current.
+pub fn lc0_planes_plies(root_fen: &str, plies: &[&str]) -> Result<Vec<f32>, String> {
+    let mut pos = parse_fen(root_fen)?;
+    let mut boards = vec![pos.clone()];
+    for p in plies {
+        let m = crate::parse_uci(&pos, p).ok_or_else(|| format!("illegal or bad UCI ply {p}"))?;
+        pos.play_unchecked(m);
+        boards.push(pos.clone());
+    }
+    Ok(lc0_planes(&boards))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,6 +356,29 @@ mod tests {
                 assert_eq!(to_fen(&back), to_fen(&pos), "fen={fen} pov={pov}");
             }
         }
+    }
+
+    /// Start position with no history: slot 0 only (the start-position break),
+    /// own pawns on rank 2, all-ones plane 111. After 1.e4 (Black to move) the
+    /// board is mirrored, and the history slot holds the start position.
+    #[test]
+    fn lc0_planes_start_and_mirror() {
+        let p = lc0_planes_fen(FENS[0], &[]).unwrap();
+        let at = |p: &[f32], plane: usize, sq: usize| p[plane * 64 + sq];
+        assert!((8..16).all(|s| at(&p, 0, s) == 1.0));
+        assert!((48..56).all(|s| at(&p, 6, s) == 1.0));
+        assert!(p[13 * 64..104 * 64].iter().all(|&x| x == 0.0));
+        assert!((104..108).all(|pl| at(&p, pl, 0) == 1.0));
+        assert_eq!(at(&p, 108, 0), 0.0);
+        assert_eq!(at(&p, 111, 63), 1.0);
+        let q = lc0_planes_plies(FENS[0], &["e2e4"]).unwrap();
+        // Black to move: own (black) pawns appear on POV rank 2.
+        assert!((8..16).all(|s| at(&q, 0, s) == 1.0));
+        // Opponent's e-pawn on e4 -> POV square e5 (4*8+4 = 36).
+        assert_eq!(at(&q, 6, 36), 1.0);
+        // Slot 1 = start position from Black's view: opponent pawn back on e2 -> POV e7.
+        assert_eq!(at(&q, 13 + 6, 52), 1.0);
+        assert_eq!(at(&q, 108, 0), 1.0);
     }
 
     #[test]
