@@ -1,0 +1,62 @@
+# Weight-space reading and editing (WSP-0 calibration, WSP-1 edit): pre-registration
+
+Written 2026-11-03, **before any run**.
+
+Source: Takehi, Teoh, Zhang, Khattab, *Sparks of Weight-Space Programming* (blog, 2 Nov 2026; logs public).
+- A frontier LLM read and edited network weights with no gradients.
+- The Qwen3.5-0.8B MATH gain came from removing one looping direction.
+- Their own controls failed where no single component caused the failure (Gemma), and from weights alone on 270M sycophancy (they succeeded only with attention patterns).
+
+**Our question:** can a subagent (Claude Fable 5.1) do this on our own small networks, and fix a known failure in our 360M?
+
+**Guards (all experiments):**
+- the agent never sees evaluation items;
+- every edit is an exact, logged, reversible diff;
+- nothing edited ships without the user's review;
+- every gain is compared with a same-size random-edit control.
+
+## WSP-0: calibration, can it read anything real? (gates WSP-1)
+
+**Networks.** Three M3c Magnus key encoders (carlsen-test.md §11–12), identical architecture and size (1,706,256 bytes each):
+- one trained with same-player and same-game positives (seed 0);
+- the same recipe with seed 1;
+- same-game positives only, no player information (`--p-same-game 1.0`).
+
+**Blinding.**
+- The three files are copied to a scratch directory as `net_A.bin`, `net_B.bin` and `net_C.bin`, under a random mapping that I hold and the agent does not see.
+- The agent gets: the encoder's source (architecture and file format), a description of the training objective family ("contrastive key encoder for chess positions; positives are positions from the same game, and possibly positions of the same player"), and Python with numpy.
+- It may not run the encoder on any position. It may not read carlsen-test.md, the training code's flags, or `data/lichess/`.
+- **Limit:** blinding is enforced by instruction, not by sandbox. That limit is reported with the result.
+
+**Questions.**
+- Q1: which two networks were trained with the same recipe (different seeds)?
+- Q2: which network had no player information?
+- Each answer comes with a confidence and the weight evidence for it.
+
+**Pass rule.**
+- Both answers correct = PASS.
+- Chance is 1/3 for each question, and the two answers are linked (getting Q1 right fixes Q2), so chance for both correct is 1/3.
+- One attempt only.
+- **On FAIL, WSP-1 is not run.**
+
+**Prediction (now):** FAIL, about 70% likely. The difference is subtle: players add 0.02–0.05 of far identity. A reader may find the seed pair from weight statistics, but naming which net lacks player information needs a mechanism, such as an input-embedding direction for player style, that may not exist in a distinguishable form.
+
+## WSP-1: fix the 360M's "nearest, not latest" bias by editing weights (design; runs only after WSP-0 PASS)
+
+**Failure.** E8 (ctm-lm.md §12): given both values in its notes, SmolLM2-360M takes the one nearest the question, labelled "Latest" or not. Current is 40–48%, Previous 69–79%, depending on note order.
+
+**Agent setup.**
+- The 360M f32 weights and a Python/Rust sandbox.
+- The E8 description, with training worlds only (`training_timeline`).
+- A budget of 50 forward passes, each a batch of ≤ 64 prompts from training worlds. No gradients and no training loops.
+
+**Pass rule, on held-out worlds (`heldout_timeline`, never shown):**
+- **EDITED:** Current accuracy ≥ +10 points over base, reading the same resolved notes in both orders.
+- Previous not lower by more than 3 points.
+- When, Where, Alias and Lure not lower by more than 3 points each.
+- Calibration NLL drift ≤ +0.05 nats.
+- Three random edits that touch the same tensors with the same number of changed weights and the same norm must all stay within ±3 on Current.
+- Otherwise: NOT EDITED.
+- The diff (tensor, indices, old and new values) and the agent's stated mechanism are committed with the result.
+
+**Prediction (now):** if WSP-0 passes, EDITED about 35% likely. The bias may be spread across positional attention rather than one head.
