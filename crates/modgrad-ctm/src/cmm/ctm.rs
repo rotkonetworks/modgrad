@@ -94,20 +94,30 @@ pub struct CoreOptions {
     /// default (on) keeps it for every synapse; the paper's U-Net already
     /// ends in a LayerNorm, so the faithful U-Net config turns it off.
     pub syn_out_ln: bool,
+    /// Synapse linear biases drawn `U(−1/√fan_in, 1/√fan_in)` (PyTorch's
+    /// `nn.Linear` default, what the papers' code uses) instead of zeros.
+    /// Needed with `InitState::Zeros`: an all-zero input row (z = 0 at tick 0
+    /// and an all-zero observation) stays exactly zero through zero-bias
+    /// linears, every LayerNorm on it scales the gradient by 1/√eps ≈ 316,
+    /// and through a depth-8 U-Net that overflows f32 (seen: −inf on the
+    /// first step of recall seed 0).
+    #[serde(default)]
+    pub syn_bias_uniform: bool,
 }
 
 impl Default for CoreOptions {
     fn default() -> Self {
-        Self { init_state: InitState::Learned, nlm: Nlm::TwoStage, pairing: Pairing::Distinct, sync_rmsnorm: false, syn_out_ln: true }
+        Self { init_state: InitState::Learned, nlm: Nlm::TwoStage, pairing: Pairing::Distinct, sync_rmsnorm: false, syn_out_ln: true, syn_bias_uniform: false }
     }
 }
 
 impl CoreOptions {
     /// The CMM paper's core (App. A.1, A.3): zero initial z and STM, SuperGLU
     /// NLM + LayerNorm, ordered pairs with self-pairs, RMSNorm sync tail, no
-    /// extra LayerNorm after the (U-Net) synapse.
+    /// extra LayerNorm after the (U-Net) synapse, PyTorch-default synapse
+    /// biases.
     pub fn cmm_paper() -> Self {
-        Self { init_state: InitState::Zeros, nlm: Nlm::SuperGluLn, pairing: Pairing::Ordered, sync_rmsnorm: true, syn_out_ln: false }
+        Self { init_state: InitState::Zeros, nlm: Nlm::SuperGluLn, pairing: Pairing::Ordered, sync_rmsnorm: true, syn_out_ln: false, syn_bias_uniform: true }
     }
 
     /// The CTM baseline as the CMM paper describes it: learned initial state
@@ -218,7 +228,8 @@ impl<M: WorkingMemory> Ctm<M> {
         let (d, di, ms, h, ns) = (cfg.d, cfg.d_in, cfg.m_s, cfg.nlm_hidden, cfg.n_sync);
         let n = |x: &str| format!("{prefix}.{x}");
         let syn_w = store.add(n("syn.w"), 2 * d, d + di, Init::Normal(1.0 / ((d + di) as f32).sqrt()), rng);
-        let syn_b = store.add(n("syn.b"), 1, 2 * d, Init::Zeros, rng);
+        let bias = |fan_in: usize| if opts.syn_bias_uniform { Init::Uniform(1.0 / (fan_in as f32).sqrt()) } else { Init::Zeros };
+        let syn_b = store.add(n("syn.b"), 1, 2 * d, bias(d + di), rng);
         let syn_ln_g = store.add(n("syn.ln.g"), 1, d, Init::Ones, rng);
         let syn_ln_b = store.add(n("syn.ln.b"), 1, d, Init::Zeros, rng);
         let mut unet = Vec::new();
@@ -227,7 +238,7 @@ impl<M: WorkingMemory> Ctm<M> {
             let w: Vec<usize> = (0..nd).map(|i| (d as f32 + (16.0f32.min(d as f32) - d as f32) * i as f32 / (nd - 1) as f32).round() as usize).collect();
             let mut layer = |name: String, out: usize, inp: usize, store: &mut ParamStore, rng: &mut SimpleRng| -> [P; 4] {
                 [store.add(format!("{name}.w"), out, inp, Init::Normal(1.0 / (inp as f32).sqrt()), rng),
-                 store.add(format!("{name}.b"), 1, out, Init::Zeros, rng),
+                 store.add(format!("{name}.b"), 1, out, bias(inp), rng),
                  store.add(format!("{name}.ln.g"), 1, out, Init::Ones, rng),
                  store.add(format!("{name}.ln.b"), 1, out, Init::Zeros, rng)]
             };

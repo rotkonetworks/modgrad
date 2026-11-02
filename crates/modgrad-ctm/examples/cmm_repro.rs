@@ -299,7 +299,31 @@ fn run<M: WorkingMemory + Sync>(task: Task, arm: &Arm, mem: &M::Config, d: usize
             }
             let root = t.scalar_mul(tot.unwrap(), 1.0 / nbits);
             let loss = t.vals[root.0].data[0];
-            (loss, store.collect_grads(&t.backward(root), &leaves))
+            let gr = t.backward(root);
+            if std::env::var("CMM_DEBUG").is_ok() {
+                // Highest-id node whose gradient is non-finite (closest to the root).
+                let bad = (0..t.vals.len()).rev().find(|&i| gr.get(modgrad_autograd::Var(i)).data.iter().any(|x| !x.is_finite()));
+                if let Some(i) = bad {
+                    let fwd_bad = t.vals[i].data.iter().any(|x| !x.is_finite());
+                    let gmax = gr.get(modgrad_autograd::Var(i)).data.iter().filter(|x| x.is_finite()).fold(0f32, |a, x| a.max(x.abs()));
+                    eprintln!("shard {s}: first non-finite grad at var {i} of {} ({:?}); fwd non-finite {fwd_bad}; shape {}x{}; finite |g| max {gmax}",
+                        t.vals.len(), format!("{:?}", t.nodes[i]).chars().take(160).collect::<String>(), t.vals[i].rows, t.vals[i].cols);
+                    for j in i + 1..(i + 4).min(t.vals.len()) { eprintln!("   next {j}: {}", format!("{:?}", t.nodes[j]).chars().take(120).collect::<String>()); }
+                    let (r, c) = (t.vals[i].rows, t.vals[i].cols);
+                    for row in 0..r {
+                        let gg = &gr.get(modgrad_autograd::Var(i)).data[row * c..(row + 1) * c];
+                        if gg.iter().any(|x| !x.is_finite()) {
+                            let xv = &t.vals[i].data[row * c..(row + 1) * c];
+                            let mean = xv.iter().sum::<f32>() / c as f32;
+                            let var = xv.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / c as f32;
+                            eprintln!("   row {row}: x[0..4] {:?} mean {mean:e} var {var:e}; g[0..4] {:?}; next-grad row {:?}", &xv[..4], &gg[..4],
+                                &gr.get(modgrad_autograd::Var(i + 1)).data[row * c..row * c + 4]);
+                        }
+                    }
+                    for j in (i.saturating_sub(3))..=i { eprintln!("   node {j}: {}", format!("{:?}", t.nodes[j]).chars().take(120).collect::<String>()); }
+                }
+            }
+            (loss, store.collect_grads(&gr, &leaves))
         };
         let parts: Vec<(f32, Vec<f32>)> = if shards == 1 { vec![shard(0)] } else {
             std::thread::scope(|sc| {
@@ -313,7 +337,15 @@ fn run<M: WorkingMemory + Sync>(task: Task, arm: &Arm, mem: &M::Config, d: usize
             for (a, b) in g.iter_mut().zip(gs) { *a += b; }
         }
         let norm = g.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if !norm.is_finite() { emit(out, format!("{{\"kind\":\"nonfinite\",\"step\":{step}}}")); std::process::exit(3); }
+        if std::env::var("CMM_DEBUG").is_ok() && step <= 30 { eprintln!("step {step} grad norm {norm:e}"); }
+        if !norm.is_finite() {
+            let bad: Vec<String> = store.entries.iter()
+                .filter(|e| g[e.offset..e.offset + e.rows * e.cols].iter().any(|x| !x.is_finite()))
+                .map(|e| e.name.clone()).collect();
+            let losses: Vec<f32> = parts.iter().map(|p| p.0).collect();
+            emit(out, format!("{{\"kind\":\"nonfinite\",\"step\":{step},\"shard_losses\":{losses:?},\"params\":{bad:?}}}"));
+            std::process::exit(3);
+        }
         let scale = if norm > h.clip { h.clip / norm } else { 1.0 };
         let (c1, c2) = adam_bias_correction(0.9, 0.999, step as u32);
         adamw_update(&mut store.data, &g, &mut mo, &mut vo, h.lr, 0.9, 0.999, 1e-8, h.wd, c1, c2, scale);
