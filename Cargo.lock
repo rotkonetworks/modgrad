@@ -4973,6 +4973,7 @@ dependencies = [
  "modgrad-data",
  "modgrad-persist",
  "modgrad-traits",
+ "modgrad-transformer",
  "serde",
  "serde_json",
  "wincode",

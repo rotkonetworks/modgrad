@@ -9,6 +9,10 @@
 //! `full` feature. Build with `default-features = false` to get just `optim`.
 
 pub mod optim;
+// Weighted-MLE training (arXiv:2610.40564): pure math, no deps, always built.
+pub mod weighted_mle;
+pub mod rl_weights;
+pub mod mixture;
 
 #[cfg(feature = "full")]
 pub mod trainer;
