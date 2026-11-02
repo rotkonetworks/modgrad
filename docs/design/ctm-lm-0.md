@@ -76,6 +76,7 @@ C0 showed that the LM reads a row well only when the row is close to one real st
 
 - **Inputs from the arm.** The arm emits M = 16 query vectors from its state (the arm's "state readout").
 - **Pointer.** Slot m forms a softmax pointer over the current segment's 64 layer-22 rows, plus a learned **keep** score that retains slot m's previous row.
+- **No scalar gate.** With `ptr_keep`, the keep candidate inside the softmax **replaces** the persistence gate: brain.rs:69–76, and the keep path returns at brain.rs:366 before the gate at :373. `persist: true` is required only to enable keep (brain.rs:212). The gate parameters `brain.write.gate.*` are still allocated but receive no gradient. They belong to the shared head and are excluded from the budget.
 - **Correction.** A zero-initialised correction `W_c u_m` is added.
 
 The 16 rows are therefore part of the fixed-size state: they are carried across segments and are always close to states the LM produced.
@@ -95,7 +96,7 @@ The head, the keep scores, W_c and the 4 sink rows are **excluded** from the par
 | NONE | No rows at all (the LM at window C). | Floor. Untrained. |
 | RECENT | The last 16 layer-22 rows of segment k, read through the same frozen read. | Known-good recency cache. Untrained. Reference for gap-1. |
 | FULL | The LM with segments 0..k (and k+1 for gap-1) as real context before the target. | Ceiling. Untrained. |
-| ORACLE-16 | The 16 real layer-22 rows from segments 0..k that receive the most attention mass from the target's tokens in the FULL pass (summed over heads, blocks 23–31). | Interface ceiling for 16 selected rows. Untrained. §9 stage 1. |
+| ORACLE-16 | The 16 real layer-22 rows from segments 0..k that receive the most attention mass from the target's tokens in the FULL pass (summed over heads, blocks 23–31). | Interface reference: a strong untrained selection of 16 real rows. It is not a proven ceiling, because a trained head's correction and keep can produce rows this heuristic never considers. §9 stage 1. |
 
 ### 2.5 Parameter match and compute
 
@@ -117,7 +118,7 @@ For a target segment and state S_k, let L(·) be its mean next-token NLL in nats
 | Control | State the LM reads | What a gap against it means |
 |---|---|---|
 | **WRONG-DOC** (primary) | The writer run over segments 0..k of a window from a **different test book**, at the same k. Averaged over **3 fixed derangements** of the test windows: a window is never paired with its own book, and pairings are fixed by a seed independent of the training seed. The pilot used one fixed i+1 pairing inside a small pool where the same article could recur. | **Δ_wrong = L(WRONG) − L(right).** The part of the gain that depends on *this* document. A document-independent prior scores 0. This is the pilot's BRAIN-SHUF made exact. |
-| **FAR-SPAN** (same document, unrelated span) | The writer run over 6 segments of the **same book** from a window at least 8,192 tokens away from the target window (the "partner window", §4). | **Δ_far = L(FAR) − L(right).** Separates "carries this passage" from "carries this book" (names, style, register). |
+| **FAR-SPAN** (same document, unrelated span) | The writer run over segments 0..k (**the same k**) of the **same book's** partner window, at least 8,192 tokens away from the target window (§4). | **Δ_far = L(FAR) − L(right).** Separates "carries this passage" from "carries this book" (names, style, register). |
 | **SHUF-SEG** | The writer run over the right window's own segments 0..k, presented in a **random order** (same multiset, same k). | **Δ_order = L(SHUF-SEG) − L(right).** Does the state use order and recency, or a bag of segment content? Diagnostic only. |
 
 **"The shuffled control" in the rule (§7).** This means WRONG-DOC, which is the pilot's BRAIN-SHUF ("slots written on another document") done properly. SHUF-SEG (order shuffle) is a diagnostic: a writer that carries content but not order is still memory, so SHUF-SEG cannot falsify memory and is kept out of the NO rule.
@@ -312,15 +313,19 @@ If the result is NO by "< 0.01" (the pilot again), a contrastive arm is the firs
 **Riskiest assumption.** That 16 rows read through the frozen K/V prefix *can* lower the 360M's loss at gap-2 document-specifically by X at all.
 - E11 shows the read works for E8 facts.
 - But natural-text NLL at gap-2 may leave little document-specific headroom that 16 rows can deliver: style and topic may already be inferable from the target segment's own 64 tokens.
-- If the interface cannot carry X with *perfectly chosen real rows*, no writer can pass, and 75 GPU-h would buy a predetermined NO.
+- If the interface cannot carry X with well-chosen real rows, a writer is very unlikely to pass, and 75 GPU-h would buy a near-certain NO.
 
-**Stage 1. Interface ceiling (no training, about 20 min).** On dev (45 books after the decile exclusion, 10 windows each), with the frozen LM only:
+**Stage 1. Interface reference (no training, about 20 min).** On dev (45 books after the decile exclusion, 10 windows each), with the frozen LM only:
 - **Arms:** NONE, FULL, RECENT, ORACLE-16 (right) and ORACLE-16 (wrong: another book's oracle rows at the same k, 3 derangements). Gap-2 and gap-1.
 - **Outputs:**
   - H, which fixes X (written into RESULT before stage 2);
   - **Δ_wrong(ORACLE-16)** at gap-2;
   - the book-level sem, the noise check for X.
-- **Kill rule 1.** If Δ_wrong(ORACLE-16) at gap-2 < X, **stop**. The registered design cannot pass, and this file gets a RESULT saying so. Any change (gap-1 primary, M = 32, another tap layer) is a new pre-registration.
+- **Kill rule 1.** If Δ_wrong(ORACLE-16) at gap-2 < X, **stop**. This is a budget decision, not a proof:
+  - a trained head could in principle exceed the attention-mass selection;
+  - but if 16 well-chosen real rows cannot reach X, spending 75 GPU-h on writers that must beat it is not justified.
+
+  This file then gets a RESULT saying so. Any change (gap-1 primary, M = 32, another tap layer) is a new pre-registration.
 - **Kill rule 2.** If the book-level sem of Δ_wrong(ORACLE-16) exceeds X/5, the evaluation is underpowered: stop and re-register with more windows per book.
 
 **Stage 2. Does the pilot's failure recur? (one CTM run, about 1.3 GPU-h).**
@@ -344,6 +349,8 @@ If the result is NO by "< 0.01" (the pilot again), a contrastive arm is the firs
 4. **RMT writer** with the same state → rows head. The head is factored out of `Brain` so (a), (b) and (c) share one implementation. Gradchecked.
 5. **CONST arm, sink rows, RECENT, ORACLE-16** (attention-mass capture from the FULL pass).
 6. **Evaluation binary:** all controls, book-level statistics, the rule printed as a verdict.
+
+7. **Separate RNG streams.** Data order (and the evaluation derangements) come from their own seeded RNG stream, separate from the stream that draws K per step and from init. CTM/CMM consume RNG for ticks and RMT/CONST do not, so a shared stream would break the pairing of §6.
 
 Each lands with tests:
 - causality (target logits independent of segments after k);
