@@ -10,7 +10,7 @@ pub mod params;
 
 pub use attn::{AttnCtm, AttnCtmConfig};
 pub use conv_ctm::{ConvCtm, ConvCtmConfig};
-pub use ctm::{settle_penalty, BlockState, Ctm, CtmCoreConfig};
+pub use ctm::{settle_penalty, BlockState, CoreOptions, Ctm, CtmCoreConfig, InitState, Nlm, Pairing};
 pub use graph::{BlockKind, BlockSpec, Edge, EdgeKind, Graph, GraphError, GraphRun, GraphSpec, Source};
 pub use memory::{CmmConfig, CmmMemory, NoMemory, Reset, Residual, WorkingMemory};
 pub use params::{Init, ParamStore, P};

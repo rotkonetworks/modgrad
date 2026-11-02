@@ -44,6 +44,81 @@ pub struct CtmCoreConfig {
 
 fn one() -> usize { 1 }
 
+/// Initial recurrent state of the core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InitState {
+    /// Learned `z0 [1, d]` and STM `a0 [M_S, d]` (CTM paper; our default).
+    Learned,
+    /// Zero buffers, not parameters (CMM App. A.1: `B⁰` is the CMM's only
+    /// learned initial state).
+    Zeros,
+}
+
+/// Neuron-level model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Nlm {
+    /// Window → 2h → GLU → 2 → GLU per neuron (CTM paper's depth-1 NLM of
+    /// width `nlm_hidden`; our default).
+    TwoStage,
+    /// One per-neuron SuperLinear `M_S → 2`, then GLU (CMM's description of
+    /// the CTM NLM, its eq. 2).
+    SuperGlu,
+    /// `SuperGlu` followed by a LayerNorm over the `d` neurons (CMM eq. 14).
+    SuperGluLn,
+}
+
+/// Which neuron pairs the synchronisation reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Pairing {
+    /// `n_sync` distinct ordered pairs with `l != r` (our default).
+    Distinct,
+    /// `n_sync` pairs drawn uniformly without replacement from all `d²`
+    /// ordered pairs, self-pairs allowed (CMM App. A.3).
+    Ordered,
+}
+
+/// Construction options that are not part of the serialized shape config:
+/// the knobs that move the core between our defaults and the CMM paper's
+/// description (Regan et al., arXiv 2610.07907, App. A). `Default` is our
+/// historical behaviour, bit for bit; [`CoreOptions::cmm_paper`] is the
+/// paper's CMM core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoreOptions {
+    pub init_state: InitState,
+    pub nlm: Nlm,
+    pub pairing: Pairing,
+    /// After the linear-normalised sync ratio: `+1e-8`, then RMSNorm with a
+    /// learned per-pair scale (CMM App. A.3).
+    pub sync_rmsnorm: bool,
+    /// LayerNorm on the synapse output before it enters the STM. Our
+    /// default (on) keeps it for every synapse; the paper's U-Net already
+    /// ends in a LayerNorm, so the faithful U-Net config turns it off.
+    pub syn_out_ln: bool,
+}
+
+impl Default for CoreOptions {
+    fn default() -> Self {
+        Self { init_state: InitState::Learned, nlm: Nlm::TwoStage, pairing: Pairing::Distinct, sync_rmsnorm: false, syn_out_ln: true }
+    }
+}
+
+impl CoreOptions {
+    /// The CMM paper's core (App. A.1, A.3): zero initial z and STM, SuperGLU
+    /// NLM + LayerNorm, ordered pairs with self-pairs, RMSNorm sync tail, no
+    /// extra LayerNorm after the (U-Net) synapse.
+    pub fn cmm_paper() -> Self {
+        Self { init_state: InitState::Zeros, nlm: Nlm::SuperGluLn, pairing: Pairing::Ordered, sync_rmsnorm: true, syn_out_ln: false }
+    }
+
+    /// The CTM baseline as the CMM paper describes it: learned initial state
+    /// (§3.1, App. A.1 "Unlike the CTM ..."), SuperGLU NLM without the CMM's
+    /// added LayerNorm (eq. 14), and the same sync readout as the CMM
+    /// (App. A.3 describes "our implementation", shared by both).
+    pub fn ctm_paper() -> Self {
+        Self { init_state: InitState::Learned, nlm: Nlm::SuperGlu, ..Self::cmm_paper() }
+    }
+}
+
 pub struct Ctm<M: WorkingMemory> {
     pub cfg: CtmCoreConfig,
     pub mem: M,
@@ -52,10 +127,15 @@ pub struct Ctm<M: WorkingMemory> {
     /// U-Net synapse (`syn_depth` > 1): the first projection, then per level
     /// the down, up and skip-LN parameters, `(w, b, ln g, ln b)` each.
     unet: Vec<[P; 4]>,
-    z0: P, a0: P,
+    pub opts: CoreOptions,
+    /// `None` under [`InitState::Zeros`].
+    z0: Option<P>, a0: Option<P>,
     nlm1_w: P, nlm1_b: P,
-    nlm2_w: P, nlm2_b: P,
+    /// Second NLM stage (`Nlm::TwoStage`) or the NLM LayerNorm (`SuperGluLn`).
+    nlm2_w: Option<P>, nlm2_b: Option<P>,
     decay: P,
+    /// RMSNorm scale on the sync vector (`sync_rmsnorm`).
+    sync_g: Option<P>,
     out_w: P, out_b: P,
     pairs_l: Vec<usize>,
     pairs_r: Vec<usize>,
@@ -75,6 +155,19 @@ pub struct BlockState<V: Clone, MS> {
     r: V,
     mem: MS,
     t: usize,
+}
+
+/// `n` pairs drawn uniformly without replacement from all `d²` ordered
+/// pairs `(l, r)`, self-pairs allowed (CMM App. A.3).
+pub fn ordered_pairs(d: usize, n: usize, rng: &mut SimpleRng) -> (Vec<usize>, Vec<usize>) {
+    assert!(n <= d * d, "{n} ordered pairs requested from {d} neurons");
+    let mut seen = std::collections::HashSet::with_capacity(n);
+    let (mut l, mut r) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    while l.len() < n {
+        let (a, b) = (rng.below(d), rng.below(d));
+        if seen.insert((a, b)) { l.push(a); r.push(b); }
+    }
+    (l, r)
 }
 
 /// `n` distinct sync pairs `(l, r)` over `d` neurons with `l != r`.
@@ -115,6 +208,13 @@ impl<M: WorkingMemory> Ctm<M> {
     /// Like [`Self::build`] with parameter names under `{prefix}.*`, so several
     /// blocks can share one [`ParamStore`].
     pub fn build_prefixed(prefix: &str, cfg: CtmCoreConfig, mem_cfg: &M::Config, store: &mut ParamStore, rng: &mut SimpleRng) -> Self {
+        Self::build_with(prefix, cfg, CoreOptions::default(), mem_cfg, store, rng)
+    }
+
+    /// Like [`Self::build_prefixed`] with explicit [`CoreOptions`]. With
+    /// `CoreOptions::default()` the parameters, their order and the RNG draws
+    /// are exactly those of `build_prefixed`.
+    pub fn build_with(prefix: &str, cfg: CtmCoreConfig, opts: CoreOptions, mem_cfg: &M::Config, store: &mut ParamStore, rng: &mut SimpleRng) -> Self {
         let (d, di, ms, h, ns) = (cfg.d, cfg.d_in, cfg.m_s, cfg.nlm_hidden, cfg.n_sync);
         let n = |x: &str| format!("{prefix}.{x}");
         let syn_w = store.add(n("syn.w"), 2 * d, d + di, Init::Normal(1.0 / ((d + di) as f32).sqrt()), rng);
@@ -140,18 +240,39 @@ impl<M: WorkingMemory> Ctm<M> {
                 unet.push([g, b, g, b]);
             }
         }
-        let z0 = store.add(n("z0"), 1, d, Init::Normal(0.1), rng);
-        let a0 = store.add(n("a0"), ms, d, Init::Normal(0.1), rng);
-        let nlm1_w = store.add(n("nlm1.w"), d, 2 * h * ms, Init::Normal(1.0 / (ms as f32).sqrt()), rng);
-        let nlm1_b = store.add(n("nlm1.b"), 1, d * 2 * h, Init::Zeros, rng);
-        let nlm2_w = store.add(n("nlm2.w"), d, 2 * h, Init::Normal(1.0 / (h as f32).sqrt()), rng);
-        let nlm2_b = store.add(n("nlm2.b"), 1, d * 2, Init::Zeros, rng);
+        let (z0, a0) = match opts.init_state {
+            InitState::Learned => (
+                Some(store.add(n("z0"), 1, d, Init::Normal(0.1), rng)),
+                Some(store.add(n("a0"), ms, d, Init::Normal(0.1), rng)),
+            ),
+            InitState::Zeros => (None, None),
+        };
+        let (nlm1_w, nlm1_b, nlm2_w, nlm2_b) = match opts.nlm {
+            Nlm::TwoStage => (
+                store.add(n("nlm1.w"), d, 2 * h * ms, Init::Normal(1.0 / (ms as f32).sqrt()), rng),
+                store.add(n("nlm1.b"), 1, d * 2 * h, Init::Zeros, rng),
+                Some(store.add(n("nlm2.w"), d, 2 * h, Init::Normal(1.0 / (h as f32).sqrt()), rng)),
+                Some(store.add(n("nlm2.b"), 1, d * 2, Init::Zeros, rng)),
+            ),
+            Nlm::SuperGlu | Nlm::SuperGluLn => {
+                let w = store.add(n("nlm1.w"), d, 2 * ms, Init::Normal(1.0 / (ms as f32).sqrt()), rng);
+                let b = store.add(n("nlm1.b"), 1, d * 2, Init::Zeros, rng);
+                let (g, beta) = if opts.nlm == Nlm::SuperGluLn {
+                    (Some(store.add(n("nlm.ln.g"), 1, d, Init::Ones, rng)), Some(store.add(n("nlm.ln.b"), 1, d, Init::Zeros, rng)))
+                } else { (None, None) };
+                (w, b, g, beta)
+            }
+        };
         let decay = store.add(n("sync.decay"), 1, ns, Init::Zeros, rng);
+        let sync_g = opts.sync_rmsnorm.then(|| store.add(n("sync.rms.g"), 1, ns, Init::Ones, rng));
         let out_w = store.add(n("out.w"), cfg.out_dims, ns, Init::Normal(1.0 / (ns as f32).sqrt()), rng);
         let out_b = store.add(n("out.b"), 1, cfg.out_dims, Init::Zeros, rng);
-        let (pairs_l, pairs_r) = distinct_pairs(d, ns, rng);
+        let (pairs_l, pairs_r) = match opts.pairing {
+            Pairing::Distinct => distinct_pairs(d, ns, rng),
+            Pairing::Ordered => ordered_pairs(d, ns, rng),
+        };
         let mem = M::build(mem_cfg, d, ms, store, rng);
-        Ctm { cfg, mem, syn_w, syn_b, syn_ln_g, syn_ln_b, unet, z0, a0, nlm1_w, nlm1_b, nlm2_w, nlm2_b, decay, out_w, out_b, pairs_l, pairs_r }
+        Ctm { cfg, mem, syn_w, syn_b, syn_ln_g, syn_ln_b, unet, opts, z0, a0, nlm1_w, nlm1_b, nlm2_w, nlm2_b, decay, sync_g, out_w, out_b, pairs_l, pairs_r }
     }
 
     /// The sync pairs `(left, right)`.
@@ -161,10 +282,17 @@ impl<M: WorkingMemory> Ctm<M> {
     pub fn init<O: Ops>(&self, o: &mut O, p: &[O::Val], batch: usize, reset: &Reset<'_>) -> BlockState<O::Val, M::State<O::Val>> {
         let ms = self.cfg.m_s;
         let mem = self.mem.init(o, p, batch, reset);
-        let z = o.repeat_rows(&p[self.z0.0], batch);
-        let stm = (0..ms)
-            .map(|t| { let row = o.slice_rows(&p[self.a0.0], t, 1); o.repeat_rows(&row, batch) })
-            .collect();
+        let d = self.cfg.d;
+        let (z, stm) = match (self.z0, self.a0) {
+            (Some(z0), Some(a0)) => (
+                o.repeat_rows(&p[z0.0], batch),
+                (0..ms).map(|t| { let row = o.slice_rows(&p[a0.0], t, 1); o.repeat_rows(&row, batch) }).collect(),
+            ),
+            _ => (
+                o.constant(Tensor::zeros(batch, d)),
+                (0..ms).map(|_| o.constant(Tensor::zeros(batch, d))).collect(),
+            ),
+        };
         let r = o.exp_neg_clamp(&p[self.decay.0], 0.0, 15.0);
         BlockState { z, stm, alpha: None, beta: None, r, mem, t: 0 }
     }
@@ -191,7 +319,7 @@ impl<M: WorkingMemory> Ctm<M> {
         // Normalise what enters the recurrence. Without it z grew without
         // bound (×~1.5 every two ticks) and nothing survived past the
         // trained horizon; the main CTM's U-Net synapse has the same LNs.
-        let pre = o.layer_norm(&pre, &p[self.syn_ln_g.0], &p[self.syn_ln_b.0], 1e-5);
+        let pre = if self.opts.syn_out_ln { o.layer_norm(&pre, &p[self.syn_ln_g.0], &p[self.syn_ln_b.0], 1e-5) } else { pre };
         st.stm.remove(0);
         st.stm.push(pre);
         let read = if st.t % self.mem.cadence().get() as usize == 0 {
@@ -205,10 +333,23 @@ impl<M: WorkingMemory> Ctm<M> {
         for v in &read[1..] { win = o.hcat(&win, v); }
         let win = o.permute4(&win, [batch, ms, d, 1], [0, 2, 1, 3]);
         let win = o.reshape(&win, batch, d * ms);
-        let h1 = o.grouped_linear(&win, &p[self.nlm1_w.0], &p[self.nlm1_b.0], d, ms, 2 * h);
-        let h1 = o.grouped_glu(&h1, d, h);
-        let h2 = o.grouped_linear(&h1, &p[self.nlm2_w.0], &p[self.nlm2_b.0], d, h, 2);
-        st.z = o.grouped_glu(&h2, d, 1);
+        st.z = match self.opts.nlm {
+            Nlm::TwoStage => {
+                let (w2, b2) = (self.nlm2_w.unwrap(), self.nlm2_b.unwrap());
+                let h1 = o.grouped_linear(&win, &p[self.nlm1_w.0], &p[self.nlm1_b.0], d, ms, 2 * h);
+                let h1 = o.grouped_glu(&h1, d, h);
+                let h2 = o.grouped_linear(&h1, &p[w2.0], &p[b2.0], d, h, 2);
+                o.grouped_glu(&h2, d, 1)
+            }
+            Nlm::SuperGlu | Nlm::SuperGluLn => {
+                let h1 = o.grouped_linear(&win, &p[self.nlm1_w.0], &p[self.nlm1_b.0], d, ms, 2);
+                let z = o.grouped_glu(&h1, d, 1);
+                match (self.nlm2_w, self.nlm2_b) {
+                    (Some(g), Some(b)) => o.layer_norm(&z, &p[g.0], &p[b.0], 1e-5),
+                    _ => z,
+                }
+            }
+        };
     }
 
     /// The paper's U-Net synapse over `[z; x]` → `[batch, d]`.
@@ -247,6 +388,10 @@ impl<M: WorkingMemory> Ctm<M> {
         });
         let inv = o.recip(st.beta.as_ref().unwrap());
         let sync = o.mul_row(st.alpha.as_ref().unwrap(), &inv);
+        let sync = match self.sync_g {
+            Some(g) => { let s = o.add_scalar(&sync, 1e-8); o.rms_norm(&s, &p[g.0], 1e-6) }
+            None => sync,
+        };
         o.linear(&sync, &p[self.out_w.0], Some(&p[self.out_b.0]))
     }
 
@@ -472,4 +617,98 @@ mod tests {
         }
         assert!(worst < 5e-2, "worst relative FD error {worst}");
     }
+
+    /// Default construction is unchanged by the `CoreOptions` knobs: the
+    /// parameter count and a forward checksum (CTM and CMM) equal the values
+    /// recorded from the pre-`CoreOptions` code (commit 040d507). Tolerance
+    /// 1e-5 relative: the GEMM-backed `bmm` reassociates sums (CMM moved by
+    /// 5e-7 relative); a structural change moves it by orders more.
+    #[test]
+    fn default_build_is_unchanged() {
+        fn sig<M: WorkingMemory>(mem_cfg: &M::Config) -> (usize, f64) {
+            let mut rng = SimpleRng::new(11);
+            let mut store = ParamStore::new();
+            let m: Ctm<M> = Ctm::build(cfg(), mem_cfg, &mut store, &mut rng);
+            for e in &store.entries.clone() { if e.name.ends_with("gamma") { store.data[e.offset] = 0.5; } }
+            let xs = inputs(2, 5, 3);
+            let mut e = Eager;
+            let p = store.lift(&mut e);
+            let xv: Vec<_> = xs.iter().map(|x| Ctm::<M>::input(&mut e, x, 2, 3)).collect();
+            let ys = m.forward(&mut e, &p, &xv, 2, &Reset::Learned);
+            let s: f64 = ys.iter().enumerate().flat_map(|(t, y)| y.data.iter().enumerate().map(move |(i, v)| (*v as f64) * ((t * 7 + i) as f64 + 1.0))).sum();
+            (store.len(), s)
+        }
+        let a = sig::<NoMemory>(&());
+        let b = sig::<CmmMemory>(&CmmConfig { m_l: 2, blocks: 1, heads: 2, ..Default::default() });
+        assert_eq!(a.0, GOLDEN_CTM.0);
+        assert_eq!(b.0, GOLDEN_CMM.0);
+        assert!((a.1 - GOLDEN_CTM.1).abs() < 1e-5 * GOLDEN_CTM.1.abs().max(1.0), "CTM forward changed: {} vs {}", a.1, GOLDEN_CTM.1);
+        assert!((b.1 - GOLDEN_CMM.1).abs() < 1e-5 * GOLDEN_CMM.1.abs().max(1.0), "CMM forward changed: {} vs {}", b.1, GOLDEN_CMM.1);
+    }
+    /// The CMM-paper options (zero initial state, SuperGLU NLM + LN, ordered
+    /// pairs with self-pairs, RMSNorm sync tail, U-Net synapse without the
+    /// extra LN) and the CTM-paper options agree with finite differences,
+    /// through a Plain-residual CMM and a NoMemory core.
+    #[test]
+    fn paper_options_gradients_match_finite_differences() {
+        fn check<M: WorkingMemory>(opts: CoreOptions, mem_cfg: &M::Config) {
+            let mut rng = SimpleRng::new(7);
+            let mut store = ParamStore::new();
+            let c = CtmCoreConfig { d_in: 3, d: 20, m_s: 3, nlm_hidden: 2, n_sync: 20, out_dims: 3, syn_depth: 3 };
+            let m: Ctm<M> = Ctm::build_with("ctm", c, opts, mem_cfg, &mut store, &mut rng);
+            assert_eq!(m.z0.is_none(), opts.init_state == InitState::Zeros);
+            if opts.pairing == Pairing::Ordered {
+                let (l, r) = m.pairs();
+                let mut seen = std::collections::HashSet::new();
+                assert!(l.iter().zip(r).all(|p| seen.insert(p)), "ordered pairs repeat");
+            }
+            for e in &store.entries.clone() {
+                if e.name.ends_with("sync.decay") { for v in &mut store.data[e.offset..e.offset + e.rows * e.cols] { *v = 0.3; } }
+            }
+            let xs = inputs(2, 4, 3);
+            let (_, g) = loss_and_grads(&m, &store, &xs, 2);
+            for name in ["ctm.nlm1.w", "ctm.sync.rms.g", "ctm.nlm.ln.g", "cmm.block0.wq"] {
+                if let Some(p) = store.find(name) {
+                    let e = &store.entries[p.0];
+                    let n: f32 = g[e.offset..e.offset + e.rows * e.cols].iter().map(|x| x.abs()).sum();
+                    assert!(n > 0.0, "{name} gets no gradient");
+                }
+            }
+            // f32 loss ~8: at eps 1e-3 the difference quotient carries ~5e-4
+            // of rounding (cmm.block0.w2[288]: fd -0.0038 at 1e-3, -0.0030 at
+            // 3e-3, -0.0032 at 1e-2 vs analytic -0.0032), while near-zero LN
+            // inputs (b0, sink) need the small step. Each probe takes the
+            // best of three steps.
+            let mut probe = SimpleRng::new(8);
+            let mut worst = 0.0f32;
+            for _ in 0..80 {
+                let i = probe.below(store.data.len());
+                let orig = store.data[i];
+                let mut best = f32::INFINITY;
+                let mut fds = vec![];
+                for eps in [1e-3f32, 3e-3, 1e-2] {
+                    store.data[i] = orig + eps;
+                    let (lp, _) = loss_and_grads(&m, &store, &xs, 2);
+                    store.data[i] = orig - eps;
+                    let (lm, _) = loss_and_grads(&m, &store, &xs, 2);
+                    store.data[i] = orig;
+                    let fd = (lp - lm) / (2.0 * eps);
+                    fds.push(fd);
+                    best = best.min((fd - g[i]).abs() / fd.abs().max(g[i].abs()).max(1e-2));
+                }
+                if best > 5e-2 {
+                    let e = store.entries.iter().find(|e| i >= e.offset && i < e.offset + e.rows * e.cols).unwrap();
+                    eprintln!("FD MISMATCH {} [{}]: analytic {} fd {:?}", e.name, i - e.offset, g[i], fds);
+                }
+                worst = worst.max(best);
+            }
+            assert!(worst < 5e-2, "worst relative FD error {worst}");
+        }
+        use crate::cmm::memory::Residual;
+        check::<CmmMemory>(CoreOptions::cmm_paper(), &CmmConfig { m_l: 2, blocks: 2, heads: 2, residual: Residual::Plain, ..Default::default() });
+        check::<NoMemory>(CoreOptions::ctm_paper(), &());
+    }
+
+    const GOLDEN_CTM: (usize, f64) = (467, -0.2754039450373966);
+    const GOLDEN_CMM: (usize, f64) = (973, -0.2118478073971346);
 }
