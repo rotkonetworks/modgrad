@@ -1,0 +1,113 @@
+# CMM reproduction gate (pre-registration)
+
+Written 2026-11-02, **before any training run**. The only executions before
+this commit were speed probes (`cmm_repro --probe N`), which print seconds per
+step and nothing about loss or accuracy.
+
+Paper: Regan, Arulkumaran, Darlow, Druga, Risi, Jones, *Continuous Memory
+Machines*, arXiv 2610.07907 v1 (HTML read in full; local dump
+`papers_dl/cmm.txt`). The public code (github.com/SakanaAI/continuous-memory-machines)
+returned "repository not found" on 2026-11-02, so App. A and D are the spec.
+
+Why this exists: our `cmm` core (`crates/modgrad-ctm/src/cmm/`) has never
+reproduced any CMM result. The one comparison, `tests/cmm_vs_ctm.rs` v2, found
+CTM 29.6 vs CMM 30.8 (no difference) on a task, scale and configuration that
+are not the paper's. Nothing should be built on "our CMM" until it reproduces
+the paper's qualitative claim.
+
+## 1. Tasks
+
+| | Primary: associative recall (App. D.2) | Secondary: sort length-generalisation (§4.1, App. D.3) |
+|---|---|---|
+| Episode | N ∈ {2..6} items, each 3 vectors × 6 random bits; items zero-padded to 18 steps; delimiter; 3-step query item (uniform over the first N−1 items); delimiter; 3 output steps. Target = the item after the query. **26 steps.** | n items (priority U[−1,1] and W = 4 random bits), then K = 4 query steps. Target at query k = the bits of the item with the k-th lowest priority. **n + 4 steps.** |
+| Input channels (ours; the paper does not list them) | 6 data bits, delimiter-1 flag, delimiter-2 flag (8) | 4 bits, priority, query flag (6) |
+| Loss | BCE over the 3 output vectors (18 bits), mean per bit | BCE over the 4 output vectors (16 bits), mean per bit |
+| Train data | 6,400 fresh episodes per epoch | 13 batches × 64 per epoch, one n per batch, n = 4..16 balanced |
+| Optimiser | AdamW lr 1e-4, wd 0, batch 32, global-norm clip 50 (Table 6) | AdamW lr 1e-3, wd 1e-4, batch 64, clip 50 (D.3) |
+| Epochs | **1,000 (the paper's; 200,000 steps)** | **3,000 (the paper's; 39,000 steps)** |
+| Budget | 500K params | 60K params |
+| Test | 6,400 fresh episodes from a held-out RNG domain, identical across arms at a seed | 832 fresh episodes at each n ∈ {4, 8, 12, 16, 20, 30, 40, 50}, identical across arms at a seed |
+| Paper numbers (text-stated) | CMM 99.95% accuracy, test loss < 1e-3; CTM 3.2e-2, "over 60 times" the CMM's | CMM 72.1% bit accuracy at n = 50; RMT 68.2%; DNC 55.8%; chance 50%. CTM / CTM-Ext. values are figure-only; caption: "The CMM generalizes best on sort." |
+
+Why these two and not parity or the N = 20 priority sort:
+- **Parity**: the paper gives no number and says "All evaluated architectures except the Transformer and the RMT perform strongly", so it cannot show a CMM-over-CTM gap.
+- **Priority sort (N = 20, K = 16)**: M_S 20, M_L 128, J 2 gives 149 memory tokens per step; the probe measured **45 s per training step** single-thread (32,000 steps needed). Out of CPU reach. Sort length-generalisation is the paper's other sort experiment with a text-stated number and is cheap (60K params).
+
+Recall-accuracy definition: **bit accuracy** over the 18 output bits (logit > 0 vs target), the paper's likely meaning of "99.95% accuracy". Item accuracy (all 18 bits right) is reported too.
+
+One internal tick per input step for every arm. The paper's algorithmic tasks state no ticks-per-step; eq. 1 and Fig. 1 describe one synapse/memory/NLM update per timestep with the observation concatenated to z. The observation enters by concatenation (eq. 1), so the CTM paper's cross-attention is not used; the paper's input linear projection is absorbed into the synapse's first linear layer.
+
+## 2. Our core made paper-faithful (`CoreOptions`, `CmmConfig`)
+
+All behind options. `CoreOptions::default()` reproduces the previous core: parameter count identical, forward within 1e-5 relative (`default_build_is_unchanged`, values recorded from 040d507; CTM bit-identical, CMM 5e-7 off from the GEMM-backed `bmm` reassociating sums). `CmmConfig::default()` is untouched (still Gated), so `rider.rs` and `c1_rider_train.rs` are unchanged.
+
+| # | Difference (papers-ctm-cmm.md §B.3) | Faithful setting used here | Flag |
+|---|---|---|---|
+| 1 | Residual gate on by default | **Plain** (γ = 1) for recall and sort (App. A.1: gated only for Maze and Parity) | `CmmConfig.residual = Residual::Plain` (existed) |
+| 2 | Learned z0 and STM | **Zero buffers**, not parameters (App. A.1: B⁰ is the only learned initial state). The CTM arm keeps learned z0/STM ("Unlike the CTM") | `CoreOptions.init_state = InitState::Zeros` |
+| 3 | 2-stage NLM, no LayerNorm | CMM: one per-neuron SuperLinear M_S → 2, GLU, **LayerNorm** (eq. 14). CTM arm: SuperLinear-GLU without the LN (eq. 14: "same SuperLinear-GLU structure as the CTM ... with the addition of a LayerNorm") | `CoreOptions.nlm = Nlm::SuperGluLn` / `Nlm::SuperGlu` |
+| 4 | Synapse depth 1 | **U-Net, D = 8** (Table 7), both arms; our extra post-synapse LN switched off because the U-Net ends in LN | `syn_depth = 8`, `CoreOptions.syn_out_ln = false` |
+| 5 | No post-sync RMSNorm | ratio + 1e-8, then **RMSNorm with learned scale** (App. A.3), both arms (A.3 describes "our implementation") | `CoreOptions.sync_rmsnorm = true` |
+| 6 | Self-pairs excluded, n_sync free | **d pairs** drawn without replacement from the d² ordered pairs, self-pairs allowed (A.3), both arms | `CoreOptions.pairing = Pairing::Ordered`, `n_sync = d` |
+| 7 | No cross-attention | Not applicable: on recall and sort the paper feeds the observation by concatenation (eq. 1, App. D.1 linear projection) | none |
+
+Unchanged and matching the paper already: `[sink; B; A]`, pre-norm bias-free blocks, Q/K from LN(X)+P and V from LN(X), sink value zeroed, FFN W2·SiLU(W1·), shared P, B⁰ ~ N(0, 0.01²), sink zero-init, P ~ N(0, 0.02²), LN(B̃) before carrying, Ã to the NLMs and discarded, linear sync normalisation, LTM reset to B⁰ every episode.
+
+Remaining known differences, stated rather than fixed:
+- **No dropout.** The paper uses dropout 0.1 on sort length-generalisation (none stated for recall); our core has none.
+- **Heads = 4** (not stated for recall/sort; the maze CMM uses 1, CMM-STM on few-shot uses 4).
+- **Sort-lg J = 2**: J is not stated for length-generalisation; Table 7's Priority Sort row (J = 2) is used.
+- Sync decay r initialised at 0 and clamped to [0, 15] (CTM paper); the CMM paper does not say.
+- Recall input channels and sort-lg channels are ours (above).
+
+Gradient checks: `paper_options_gradients_match_finite_differences` (FD through a Plain-residual 2-block CMM with every `cmm_paper()` option and a U-Net synapse, and through a `ctm_paper()` core). BCE is composed from existing ops (softplus(x) − y·x), so no new backward code.
+
+## 3. Arms and sizes
+
+Width d is the largest value (multiple of heads for the CMM) whose parameter count is ≤ the budget, so arms are parameter-matched from below.
+
+| Task | Arm | M_S | M_L | J | d | params |
+|---|---|---|---|---|---|---|
+| recall | **CMM** | 10 | 32 | 1 | 180 | 486,819 |
+| recall | **CTM** | 10 | – | – | 245 | 499,868 |
+| recall | CTM-Ext. (diagnostic) | 42 | – | – | 239 | 499,498 |
+| sort-lg | **CMM** | 4 | 22 | 2 | 48 | 56,729 |
+| sort-lg | CTM | 4 | – | – | 78 | 59,512 |
+| sort-lg | **CTM-Ext.** (the paper's 26-slot comparison) | 26 | – | – | 74 | 59,252 |
+
+Seeds 0, 1, 2 (seed sets init and training data; test episodes depend on the seed only, so every arm sees the same test set at a seed).
+
+**No size reduction.** Both tasks run at the paper's parameter budget and full epoch count. Cost from the probes on bkk07 (pct 977): recall CMM 0.49 s/step at 8 threads (≈ 27 h), CTM-Ext. 0.55 s/step at 4 threads (≈ 30 h), CTM ≈ 0.1–0.17 s/step; sort-lg CMM ≈ 0.3–0.45 s/step (≈ 4 h). The paper ran recall in 1.1 h per seed on an H100.
+
+Run: `crates/modgrad-ctm/examples/cmm_repro.rs`, one process per (task, arm, seed), cross-built for bkk07 (glibc 2.36 zig), `RAYON_NUM_THREADS=1`, `--threads` data-parallel shards. Logs: `benchmarks/cmm_repro/<task>_<arm>_s<seed>.jsonl`.
+
+## 4. Bars and verdict rules
+
+Everything below uses final-epoch test numbers, mean over 3 seeds unless "per seed".
+
+**Recall (primary, decides the gate).** BCE = mean per-bit BCE (nats).
+- **PASS**: CMM bit accuracy ≥ 95% (mean) AND CMM BCE ≤ CTM BCE / 10 (means) AND CMM BCE < CTM BCE in every seed.
+- **PARTIAL**: not PASS, but CMM BCE < CTM BCE in ≥ 2 of 3 seeds AND CMM bit accuracy ≥ 90% (a gap in the paper's direction, smaller than the paper's, or a CMM not quite at the paper's level).
+- **FAIL**: anything else (CMM bit accuracy < 90%, or no gap in the paper's direction).
+
+The paper's ratio is 60×; the bar is 10×. The paper's CMM accuracy is 99.95%; the bar is 95%. CTM accuracy has no bar (the paper's CTM loss 3.2e-2 is still high bit accuracy). CTM-Ext. is descriptive (the paper says it "performs well on recall").
+
+**Sort length-generalisation (secondary).** Bit accuracy at n = 50.
+- **PASS**: CMM ≥ 65% AND CMM − max(CTM, CTM-Ext.) ≥ 2 points.
+- **PARTIAL**: exactly one of the two.
+- **FAIL**: neither.
+(65 = the paper's 72.1 minus 7 points for missing dropout and seed spread.) In-distribution (n = 16) accuracy is reported for every arm.
+
+**Overall.** REPRODUCED if recall PASS and sort-lg not FAIL. PARTIALLY REPRODUCED if recall PASS with sort-lg FAIL, or recall PARTIAL. NOT REPRODUCED if recall FAIL.
+
+**If recall FAILs** (step 4): diagnose one difference at a time. Starting from the faithful CMM, each ablation reverts exactly one of differences 1–6 to our old setting (`--residual gated`, `--init learned`, `--nlm two`, `--syn-depth 1 --syn-out-ln 1`, `--sync-rms 0`, `--pairs distinct`), seed 0, recall, 1,000 epochs if the budget allows, otherwise the same reduced epoch count for all ablations and a re-run faithful reference at that count. Also a learning-curve check (eval every 50 epochs is logged) before concluding.
+
+## 5. Prediction (before running)
+
+- Recall: PASS 45%, PARTIAL 25%, FAIL 30%. Main risk: our core trains slower than the paper's at lr 1e-4 on CPU f32, or the Plain-residual memory transformer is unstable without the paper's unknown details (heads, init of W_Q..W_O).
+- Sort-lg: PASS 30%, PARTIAL 40%, FAIL 30%. Main risk: no dropout, and length-generalisation is seed-fragile.
+- CTM-Ext. on recall ≥ 95% bit accuracy (paper: does well): 70%.
+
+## RESULT
+
+(appended after the runs)
