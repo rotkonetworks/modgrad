@@ -7,6 +7,8 @@ license = "MIT"
 
 [dependencies]
 modgrad-ctm = { path = "../modgrad-ctm" }
+modgrad-autograd = { path = "../modgrad-autograd" }
+modgrad-compute = { path = "../modgrad-compute" }
 modgrad-device = { path = "../modgrad-device" }
 modgrad-chess = { path = "../modgrad-chess" }
 modgrad-memory = { path = "../modgrad-memory" }
