@@ -62,6 +62,20 @@ impl Tape {
         self.push(v, Node::Sqrt(x.0))
     }
 
+    /// Elementwise `cos x`.
+    pub fn cos(&mut self, x: Var) -> Var {
+        let (r, c) = (self.vals[x.0].rows, self.vals[x.0].cols);
+        let data = self.vals[x.0].data.iter().map(|v| v.cos()).collect();
+        self.push(crate::tensor::owned(data, r, c), Node::Cos(x.0))
+    }
+
+    /// Elementwise `sin x`.
+    pub fn sin(&mut self, x: Var) -> Var {
+        let (r, c) = (self.vals[x.0].rows, self.vals[x.0].cols);
+        let data = self.vals[x.0].data.iter().map(|v| v.sin()).collect();
+        self.push(crate::tensor::owned(data, r, c), Node::Sin(x.0))
+    }
+
     /// `exp(-clamp(x, lo, hi))`; gradient is zero outside `(lo, hi)`.
     pub fn exp_neg_clamp(&mut self, x: Var, lo: f32, hi: f32) -> Var {
         let v = k::exp_neg_clamp(&self.vals[x.0], lo, hi);

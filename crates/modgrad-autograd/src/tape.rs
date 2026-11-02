@@ -91,6 +91,10 @@ pub enum Node {
     /// Row-broadcast multiply `x[n,m] ⊙ r[1,m]`.
     MulRow { x: usize, r: usize },
     Sqrt(usize),
+    /// Elementwise `cos x` (empirical characteristic functions, e.g. SIGReg).
+    Cos(usize),
+    /// Elementwise `sin x`.
+    Sin(usize),
     /// `exp(-clamp(x, lo, hi))`.
     ExpNegClamp { x: usize, lo: f32, hi: f32 },
     /// Row-block concat; inputs in `Tape.varlists[list]`.
@@ -560,6 +564,14 @@ impl Tape {
                 Node::Sqrt(a) => {
                     let y = &self.vals[i].data;
                     for t in 0..gi.len() { lo[a].data[t] += gi[t] * 0.5 / y[t]; }
+                }
+                Node::Cos(a) => {
+                    let x = &self.vals[a].data;
+                    for t in 0..gi.len() { lo[a].data[t] -= gi[t] * x[t].sin(); }
+                }
+                Node::Sin(a) => {
+                    let x = &self.vals[a].data;
+                    for t in 0..gi.len() { lo[a].data[t] += gi[t] * x[t].cos(); }
                 }
                 Node::ExpNegClamp { x, lo: l, hi } => {
                     let (vx, y) = (&self.vals[x].data, &self.vals[i].data);
