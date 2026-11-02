@@ -7,7 +7,8 @@
 //!
 //! Modules:
 //! * [`vocab`]       fixed 1858-entry POV move vocabulary
-//! * [`encode`]      FEN -> 64 square tokens + meta (absolute or POV frame)
+//! * [`encode`]      FEN -> 64 square tokens + meta (absolute or POV frame); Lc0 112-plane input
+//! * [`bt5`]         CPU forward of the Lc0 BT5 board encoder (Queen HCE-4 release), per-layer states
 //! * [`env`]         gym env (reset/legal_actions/step), rayon-batched
 //! * [`eval`]        evaluator trait, win-probability model, material search, pool
 //! * [`engine`]      UCI subprocess wrapper (Stockfish)
@@ -19,6 +20,7 @@
 //! * [`curriculum`]  verified QA generator (4 stages, 13 task types)
 //! * [`distill`]     search-distillation data mining (Algorithm 1)
 
+pub mod bt5;
 pub mod curriculum;
 pub mod distill;
 pub mod elo;
