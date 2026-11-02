@@ -1,0 +1,67 @@
+# Carried state outside chess: inventory, files, people (pre-registration)
+
+Written 2026-11-03, **before any code or run**. Design only.
+
+This is the non-chess twin of [blindfold-chess.md](blindfold-chess.md): **the same chunked, cross-context format, the same conditions, the same age bins.** Two uses:
+1. **CR-1's primary transfer measure** ([chess-rl.md](chess-rl.md) §5). If chess RL makes a model better at tracking state, it should show here, on worlds that are not chess.
+2. **A memory benchmark in its own right.** Its third domain is the who/where-now problem E8 failed on (Current 40–48%, ctm-lm.md §12), at scale and with exact answers.
+
+## 1. Domains (each a seeded simulator with exact state)
+
+| Domain | State | Events (one line of text each) | Questions |
+|---|---|---|---|
+| **INVENTORY** | 12 items in 6 containers ("the red box", "the shelf", …) | "Ana moves the lamp from the shelf to the red box." / "Ben puts the key in the drawer." / "The cup is thrown away." | Where is the lamp? (7-way: 6 containers or gone) / Is the key in the drawer? (yes/no, balanced) / How many items are in the red box? (0–5+) |
+| **FILES** | a directory tree, 3 levels, ≤ 20 files | Shell commands as text: `mv a/notes.txt b/`, `rm b/old.log`, `cp a/x.md c/x.md`, `mkdir c/d` | Does `b/notes.txt` exist? (yes/no) / Which folder holds `x.md`? (n-way over folders; copies make this "all folders holding it", scored exact-set) / What does `ls c` show? (exact set, scored by Jaccard and exact match) |
+| **PEOPLE** | 8 people, each with a place (6 places), a role, and a companion | "Mira left the office and went to the café." / "Kalin is now Mira's manager." / "Tomas joined Ana at the gym." | Where is Mira now? (6-way) / Who manages Mira? (8-way) / Where was Mira before the café? (6-way: the previous value, E8's Previous) |
+
+**Rendering:**
+- Every domain has 4 surface templates per event type: 3 train, 1 held out.
+- Narration can be first person, third person or a log. The held-out template is used only in test chunks.
+- Only the chunked format matters for this registration. The template split exists for later trained systems.
+
+**Episodes:**
+- 40, 60 or 80 events, in chunks of 10 events, read in fresh contexts.
+- 200 episodes per domain, fixed by seed.
+- Questions at the end: 20 per episode, stratified by **age**, meaning the number of chunks since the asked-about entity last changed: bins 0, 1, 2, 3+, plus **untouched** (never changed; answerable from the opening description, which is given as chunk 0).
+
+**Lures, built in:**
+- In INVENTORY and PEOPLE, every asked entity has changed at least twice in ≥ 50% of items, so a stale value is always available as a wrong answer.
+- "Previous" questions in PEOPLE ask for exactly that stale value.
+
+## 2. Conditions and systems
+
+Identical to blindfold-chess §2–§3:
+- **Conditions:** MEMORY, LAST-CHUNK, NONE, FULL, ORACLE-STATE (the true state as a compact list, in the role of FEN), WRONG-EPISODE.
+- **Systems:** NOTES (96-token budget, greedy) and NOTES-ORACLE (the true state as the note).
+- **Readers:** SmolLM2-360M and SmolLM3-3B, frozen. Log-prob scoring, raw scores decide.
+
+## 3. Metrics and rules (as blindfold-chess, per domain)
+
+- **Primary per system:** Δ_mem = MEMORY − LAST-CHUNK at age ≥ 1. Specificity: MEMORY − WRONG-EPISODE.
+- **Stale-value rate:** among wrong answers on entities that changed ≥ 2 times, the share that name a **previous** value. This is E8's supersession failure, measured directly.
+- **Reader validity:** ORACLE-STATE − NONE ≥ 20 points at age ≥ 1, and NOTES-ORACLE − NONE ≥ 15. A reader that fails makes no memory claim.
+- **NOTES:** YES / NO / INCONCLUSIVE at 10 / 2 points, as in blindfold-chess §5.
+
+## 4. Predictions (written now)
+
+- **Both readers are valid on INVENTORY and PEOPLE.** These are plain language, much easier to read than FEN. On FILES, 360M is valid only for the yes/no questions.
+- **3B NOTES:** Δ_mem ≈ +12 on INVENTORY and PEOPLE (YES), ≈ +5 on FILES.
+  - Frozen models summarise people and objects far better than chess boards.
+  - That would make the chess-to-language gap itself a finding: the writing debt is domain-specific.
+- **Stale-value rate under NOTES ≈ 40%** of wrong answers: notes keep old values next to new ones, as E8 saw.
+- **360M NOTES:** NO on all three.
+
+## 5. Build
+
+- Bench crate: `src/state_track.rs` (the three simulators, renderers, question generation with exact truth) and `bin/state_track`, sharing the condition, NOTES and scoring code with `bin/bf_chess`. That code is factored into a common module when the second user arrives, not before.
+- **Unit tests:**
+  - truth replayed from events;
+  - age bins checked;
+  - no answer in its own context under NONE or MEMORY;
+  - the lure share holds;
+  - held-out templates never appear in train chunks.
+- **Compute:** as blindfold-chess. Nothing runs while the user is on the machine.
+
+## RESULT
+
+(empty: not run)
