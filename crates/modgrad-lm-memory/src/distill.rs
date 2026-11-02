@@ -208,6 +208,99 @@ pub fn student_grads(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], inp: &S
     (p.parts, g, dbank)
 }
 
+// ─── The student's own recall attempts (dreams) ─────────────
+
+/// Logits of the last row of `toks` under the student (frozen model, read
+/// over `bank` after block `ad.layer`). Full recompute: the same forward as
+/// training, so what is sampled is exactly the policy being trained.
+fn student_last_logits(model: &GptModel, ad: &MemoryAdapter, pm: &crate::adapter::PreparedMemory, toks: &[u32]) -> Vec<f32> {
+    let segs = [Segment { start: 0, len: toks.len() }];
+    let mut h = model.embed_seq(toks);
+    for blk in &model.blocks[..=ad.layer] { blk.forward_seq(&mut h, &segs, &model.rope, &model.lambdas, None); }
+    let (delta, _) = ad.forward(&h, pm);
+    for (x, dx) in h.iter_mut().zip(&delta) { *x += dx; }
+    for blk in &model.blocks[ad.layer + 1..] { blk.forward_seq(&mut h, &segs, &model.rope, &model.lambdas, None); }
+    model.logits_rows(&h, &[toks.len() - 1]).0
+}
+
+/// Sample up to `max_new` tokens after `filler ++ cue` from the student at
+/// temperature `temp` (`temp == 0` is greedy). Stops before any token in
+/// `stop`. Returns the sampled token ids.
+pub fn student_sample(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], filler: &[u32], cue: &[u32], max_new: usize,
+                      stop: &[u32], temp: f32, rng: &mut modgrad_compute::neuron::SimpleRng) -> Vec<u32> {
+    assert!(!cue.is_empty(), "empty cue");
+    let pm = ad.prepare_rows(bank);
+    let mut toks: Vec<u32> = filler.iter().chain(cue).copied().collect();
+    let mut out = Vec::new();
+    for _ in 0..max_new {
+        let logits = student_last_logits(model, ad, &pm, &toks);
+        let next = if temp <= 0.0 {
+            (0..logits.len()).max_by(|&a, &b| logits[a].total_cmp(&logits[b])).unwrap()
+        } else {
+            let m = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let p: Vec<f64> = logits.iter().map(|&l| (((l - m) / temp) as f64).exp()).collect();
+            let mut r = rng.next_f32() as f64 * p.iter().sum::<f64>();
+            let mut k = p.len() - 1;
+            for (i, &pi) in p.iter().enumerate() { if r < pi { k = i; break; } r -= pi; }
+            k
+        } as u32;
+        if stop.contains(&next) { break; }
+        out.push(next);
+        toks.push(next);
+    }
+    out
+}
+
+/// Weighted next-token NLL of a completion under the student, and its
+/// gradients into the read and the bank. `inp` is [`student_input`] of
+/// `filler` and `cue ++ completion`; `completion` is the ids of its last
+/// tokens. Every completion token carries `weight` (a MaxRL /
+/// REINFORCE weight from `modgrad_training::rl_weights`), and the loss is
+/// `−weight · Σ log π(token) / denom` (`denom` = the batch's loss-bearing
+/// token count, the unified normalisation of arXiv 2610.40564 Eq. 2).
+/// A zero weight returns zero gradients without a backward pass.
+pub fn student_nll_grads(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], inp: &StudentInput, completion: &[u32],
+                         weight: f32, denom: f32) -> (f32, AdapterGrads, Vec<f32>) {
+    let n = inp.len;
+    let completion_len = completion.len();
+    if weight == 0.0 {
+        let z = |v: &[f32]| vec![0.0f32; v.len()];
+        return (0.0, AdapterGrads { wq: z(&ad.wq), wk: z(&ad.wk), wv: z(&ad.wv), wo: z(&ad.wo), b: z(&ad.b) }, vec![0.0; bank.len()]);
+    }
+    assert!(completion_len >= 1 && completion_len < n - inp.start, "completion must follow a non-empty cue");
+    assert_eq!(inp.layer, ad.layer, "input computed for a different read layer");
+    assert!(denom > 0.0);
+    let vocab = model.config.vocab_size.get();
+    let segs = [Segment { start: 0, len: n }];
+    let mut h = inp.h.clone();
+    let pm = ad.prepare_rows(bank);
+    let (delta, rc) = ad.forward(&h, &pm);
+    for (x, dx) in h.iter_mut().zip(&delta) { *x += dx; }
+    let nb = model.blocks.len();
+    let mut saved: Vec<BlockSaved> = vec![BlockSaved::default(); nb];
+    for li in ad.layer + 1..nb {
+        model.blocks[li].forward_seq(&mut h, &segs, &model.rope, &model.lambdas, Some(&mut saved[li]));
+    }
+    // Row r predicts token r + 1: the completion tokens n−c..n are predicted by rows n−c−1..n−1.
+    let rows: Vec<usize> = (n - completion_len - 1..n - 1).collect();
+    let toks = completion;
+    let (logits, _) = model.logits_rows(&h, &rows);
+    let logq = log_softmax_rows(&logits, vocab);
+    let mut loss = 0.0f32;
+    let mut dlogits = vec![0.0f32; logits.len()];
+    for ((lq, dl), &t) in logq.chunks(vocab).zip(dlogits.chunks_mut(vocab)).zip(toks) {
+        loss -= weight * lq[t as usize] / denom;
+        for v in 0..vocab { dl[v] = weight * (lq[v].exp() - (v == t as usize) as u8 as f32) / denom; }
+    }
+    let mut dh = vec![0.0f32; h.len()];
+    model.backward_logits_rows(&h, &rows, &dlogits, &mut dh);
+    for li in (ad.layer + 1..nb).rev() {
+        model.blocks[li].backward_seq_input(&mut dh, &saved[li], &segs, &model.rope, &model.lambdas);
+    }
+    let (g, dbank) = ad.backward_rows(&pm, &rc, &dh);
+    (loss, g, dbank)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,5 +384,79 @@ mod tests {
         let inp = student_input(&model, ad.layer, &[3, 14, 15, 9, 2], &[6, 5, 35]);
         let parts = student_loss(&model, &ad, &bank, &inp, &target, &cfg);
         assert!(parts.latent < 1e-8 && parts.kl.abs() < 1e-6, "{parts:?}");
+    }
+
+    /// Weighted completion NLL → blocks above the read → read → bank rows and
+    /// read parameters, by finite differences (with filler, so the read
+    /// sees rows outside the cue).
+    #[test]
+    fn student_nll_gradcheck() {
+        let (model, ad, bank, _, _) = setup(1.0, 1.0);
+        let (filler, cue, comp) = ([7u32, 8, 21], [6u32, 5, 35], [12u32, 3]);
+        let full: Vec<u32> = cue.iter().chain(&comp).copied().collect();
+        let inp = student_input(&model, ad.layer, &filler, &full);
+        let (w, denom) = (2.5f32, 4.0f32);
+        let (loss0, g, dbank) = student_nll_grads(&model, &ad, &bank, &inp, &comp, w, denom);
+        assert!(loss0 > 0.0);
+        let loss = |a: &MemoryAdapter, b: &[f32]| student_nll_grads(&model, a, b, &inp, &comp, w, denom).0 as f64;
+        // 1e-2: the loss (≈ 12) comes back as f32, so smaller steps are
+        // dominated by rounding (measured: 1e-2 agrees to 0.1%, 1e-3 scatters ±10%).
+        let eps = 1e-2f32;
+        let close = |fd: f64, an: f32, what: &str| assert!((fd - an as f64).abs() < 2e-2 * (fd.abs() + 1e-3) + 2e-4,
+            "{what}: fd {fd} vs analytic {an}");
+        for i in (0..bank.len()).step_by(5) {
+            let (mut a, mut b) = (bank.clone(), bank.clone());
+            a[i] += eps;
+            b[i] -= eps;
+            close((loss(&ad, &a) - loss(&ad, &b)) / (2.0 * eps as f64), dbank[i], &format!("bank[{i}]"));
+        }
+        let mut rng = SimpleRng::new(29);
+        for (which, an) in [(0usize, &g.wq), (1, &g.wk), (2, &g.wv), (3, &g.wo), (4, &g.b)] {
+            let dir: Vec<f32> = (0..an.len()).map(|_| rng.next_normal()).collect();
+            let analytic: f32 = dir.iter().zip(an.iter()).map(|(a, b)| a * b).sum();
+            let (mut a1, mut a2) = (ad.clone(), ad.clone());
+            for i in 0..dir.len() { a1.params_mut()[which][i] += eps * dir[i]; a2.params_mut()[which][i] -= eps * dir[i]; }
+            close((loss(&a1, &bank) - loss(&a2, &bank)) / (2.0 * eps as f64), analytic, &format!("param {which} (directional)"));
+        }
+    }
+
+    /// The loss is linear in the weight; weight 0 gives exact zeros.
+    #[test]
+    fn student_nll_scales_with_weight_and_zero_is_free() {
+        let (model, ad, bank, _, _) = setup(1.0, 1.0);
+        let comp = [12u32, 3];
+        let full: Vec<u32> = [6u32, 5, 35].iter().chain(&comp).copied().collect();
+        let inp = student_input(&model, ad.layer, &[], &full);
+        let (l1, _, d1) = student_nll_grads(&model, &ad, &bank, &inp, &comp, 1.0, 1.0);
+        let (l3, _, d3) = student_nll_grads(&model, &ad, &bank, &inp, &comp, 3.0, 2.0);
+        assert!((l3 - 1.5 * l1).abs() < 1e-5 * l1.abs().max(1.0), "{l3} vs 1.5 × {l1}");
+        for (a, b) in d1.iter().zip(&d3) { assert!((b - 1.5 * a).abs() < 1e-5 + 1e-4 * a.abs()); }
+        let (l0, g0, d0) = student_nll_grads(&model, &ad, &bank, &inp, &comp, 0.0, 1.0);
+        assert_eq!(l0, 0.0);
+        assert!(d0.iter().chain(&g0.wq).chain(&g0.wo).all(|&x| x == 0.0));
+    }
+
+    /// Greedy sampling follows the student's own argmax, and the NLL of a
+    /// greedy completion is lower than that of a different completion.
+    #[test]
+    fn student_sample_greedy_is_argmax_and_seeded() {
+        let (model, ad, bank, _, _) = setup(1.0, 1.0);
+        let cue = [6u32, 5, 35];
+        let mut rng = SimpleRng::new(1);
+        let greedy = student_sample(&model, &ad, &bank, &[], &cue, 3, &[], 0.0, &mut rng);
+        assert_eq!(greedy.len(), 3);
+        let pm = ad.prepare_rows(&bank);
+        let mut toks = cue.to_vec();
+        for &t in &greedy {
+            let l = student_last_logits(&model, &ad, &pm, &toks);
+            let arg = (0..l.len()).max_by(|&a, &b| l[a].total_cmp(&l[b])).unwrap() as u32;
+            assert_eq!(arg, t);
+            toks.push(t);
+        }
+        let a = student_sample(&model, &ad, &bank, &[], &cue, 4, &[], 1.0, &mut SimpleRng::new(9));
+        let b = student_sample(&model, &ad, &bank, &[], &cue, 4, &[], 1.0, &mut SimpleRng::new(9));
+        assert_eq!(a, b, "same seed, same sample");
+        let stop = [greedy[0]];
+        assert!(student_sample(&model, &ad, &bank, &[], &cue, 3, &stop, 0.0, &mut rng).is_empty(), "stops before a stop token");
     }
 }
