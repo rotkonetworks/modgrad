@@ -11,7 +11,7 @@ This is the non-chess twin of [blindfold-chess.md](blindfold-chess.md): **the sa
 | Domain | State | Events (one line of text each) | Questions |
 |---|---|---|---|
 | **INVENTORY** | 12 items in 6 containers ("the red box", "the shelf", …) | "Ana moves the lamp from the shelf to the red box." / "Ben puts the key in the drawer." / "The cup is thrown away." | Where is the lamp? (7-way: 6 containers or gone) / Is the key in the drawer? (yes/no, balanced) / How many items are in the red box? (0–5+) |
-| **FILES** | a directory tree, 3 levels, ≤ 20 files | Shell commands as text: `mv a/notes.txt b/`, `rm b/old.log`, `cp a/x.md c/x.md`, `mkdir c/d` | Does `b/notes.txt` exist? (yes/no) / Which folder holds `x.md`? (n-way over folders; copies make this "all folders holding it", scored exact-set) / What does `ls c` show? (exact set, scored by Jaccard and exact match) |
+| **FILES** | a directory tree, 3 levels, ≤ 20 files | Shell commands as text: `mv a/notes.txt b/`, `rm b/old.log`, `cp a/x.md c/x.md`, `mkdir c/d` | Does `b/notes.txt` exist? (yes/no) / Which folder holds `x.md`? (n-way over folders; copies make this "all folders holding it", scored exact-set) / What does `ls c` show? (4-way over listings: the true one and 3 that each differ by one file added, removed or swapped, so log-prob scoring applies; amended before any code) |
 | **PEOPLE** | 8 people, each with a place (6 places), a role, and a companion | "Mira left the office and went to the café." / "Kalin is now Mira's manager." / "Tomas joined Ana at the gym." | Where is Mira now? (6-way) / Who manages Mira? (8-way) / Where was Mira before the café? (6-way: the previous value, E8's Previous) |
 
 **Rendering:**
