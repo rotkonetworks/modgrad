@@ -51,16 +51,10 @@ pub fn bmm(a: &Tensor, b: &Tensor, e: usize, n: usize, k: usize, m: usize, trans
         let ab = &a.data[p * n * k..(p + 1) * n * k];
         let bb = &b.data[p * k * m..(p + 1) * k * m];
         let ob = &mut out[p * n * m..(p + 1) * n * m];
-        for i in 0..n {
-            for j in 0..m {
-                let mut acc = 0.0f32;
-                if trans_b {
-                    for t in 0..k { acc += ab[i * k + t] * bb[j * k + t]; }
-                } else {
-                    for t in 0..k { acc += ab[i * k + t] * bb[t * m + j]; }
-                }
-                ob[i * m + j] = acc;
-            }
+        if trans_b {
+            dops::matmul_nt(ab, bb, ob, None, n, k, m).expect("bmm: matmul_nt");
+        } else {
+            dops::matmul_nn(ab, bb, ob, None, n, k, m).expect("bmm: matmul_nn");
         }
     }
     owned(out, e * n, m)
