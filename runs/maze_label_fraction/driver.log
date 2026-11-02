@@ -1,0 +1,7 @@
+2026-10-10 15:07:36 start SUP-100 s0
+2026-10-10 16:03:35 done  SUP-100 s0 (exit 0)
+2026-10-10 16:03:35 start SUP-100 s1
+2026-10-10 17:01:53 done  SUP-100 s1 (exit 0)
+2026-10-10 17:01:53 start SUP-100 s2
+2026-10-10 17:58:18 done  SUP-100 s2 (exit 0)
+2026-10-10 17:58:18 GATE FAILED - stopping

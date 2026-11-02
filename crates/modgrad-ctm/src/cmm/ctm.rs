@@ -297,6 +297,31 @@ impl<M: WorkingMemory> Ctm<M> {
         BlockState { z, stm, alpha: None, beta: None, r, mem, t: 0 }
     }
 
+    /// Checkpoint support (memory-free block): the carried state as values
+    /// `[z, stm_0..stm_{M_S-1}, alpha, beta]` (alpha/beta absent before the
+    /// first tick) and the tick count. `r` is not included: it is a function
+    /// of the parameters and is recomputed by [`Self::state_from_parts`].
+    pub fn state_parts<V: Clone>(st: &BlockState<V, ()>) -> (Vec<V>, usize) {
+        let mut v = vec![st.z.clone()];
+        v.extend(st.stm.iter().cloned());
+        if let (Some(a), Some(b)) = (&st.alpha, &st.beta) { v.push(a.clone()); v.push(b.clone()); }
+        (v, st.t)
+    }
+
+    /// Rebuild a state from [`Self::state_parts`] values (e.g. tape leaves),
+    /// recomputing `r` from the parameters `p` so its gradient flows.
+    pub fn state_from_parts<O: Ops>(&self, o: &mut O, p: &[O::Val], parts: Vec<O::Val>, t: usize) -> BlockState<O::Val, ()> {
+        let ms = self.cfg.m_s;
+        let has_ab = parts.len() == 1 + ms + 2;
+        assert!(has_ab || parts.len() == 1 + ms, "state_from_parts: {} parts", parts.len());
+        let mut it = parts.into_iter();
+        let z = it.next().unwrap();
+        let stm: Vec<O::Val> = (0..ms).map(|_| it.next().unwrap()).collect();
+        let (alpha, beta) = if has_ab { (it.next(), it.next()) } else { (None, None) };
+        let r = o.exp_neg_clamp(&p[self.decay.0], 0.0, 15.0);
+        BlockState { z, stm, alpha, beta, r, mem: (), t }
+    }
+
     /// One tick with input `x [batch, d_in]`; returns this tick's logits.
     pub fn step<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>, x: &O::Val, batch: usize) -> O::Val {
         self.tick(o, p, st, x, batch);

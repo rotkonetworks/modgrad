@@ -1,0 +1,32 @@
+PILOT (not pre-registered)
+
+Cfg {
+    name: "pS1_spatial_11",
+    train_ks: [
+        5,
+    ],
+    d_min: 4,
+    d_max: 16,
+    ticks_min: 20,
+    ticks_max: 40,
+    eval_ticks: [
+        40,
+        80,
+    ],
+    n_train_per_size: 10000,
+    n_test: 1000,
+    batch: 16,
+    steps: 4000,
+    lr: 0.001,
+    warmup: 200,
+    clip: 1.0,
+    backbone: [
+        32,
+        32,
+    ],
+    z_conv: 32,
+    d: 32,
+    m_s: 4,
+    nlm_hidden: 4,
+    n_sync: 32,
+}
