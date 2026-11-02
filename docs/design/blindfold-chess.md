@@ -137,6 +137,17 @@ If these hold, the benchmark's first finding is that frozen LMs cannot carry a c
   - 3B on the local GPU only, synced per batch (the HIP rule);
   - nothing runs on the local machine while it is in use.
 
+## Amendments after the build (2026-11-03, before any registered run; only a 3-game smoke run has executed)
+
+1. **Scoring: calibrated summed log-probability is primary.** E8's mean per-token log-prob is degenerate here. "empty" is one token, piece names are two, and a near-certain second token halves a name's cost: the smoke run answered "black rook" almost everywhere. A raw sum would bias toward one-token "empty" instead. Primary: Σ log p(answer | context) − Σ log p(answer | the same context with no moves). That is the answer's pointwise mutual information with the moves, which cancels both length and prior. Raw-sum and mean-per-token are reported. This replaces "raw scores decide" in §3.
+2. **Transposition pairs** are taken at plies 20/30/40. At 40/60/80 the 104k-game store holds 1/0/0 such positions; at ply 20 it holds 540.
+3. **The `move` control:** each cut gets a random 0/1 ply offset, so the side to move varies. It was constant "white".
+4. **`castle` is sampled 50/50 yes/no** where yes-items exist. If a game has none, its castle quota moves to `on`. It was ≈ 97% "no".
+5. **Question mix per game:** `on` 8 (2 empty + 6 occupied), `where` 4, `legal` 4 (2 + 2), `castle` 3, `move` 1.
+   - Ages of multi-square questions: `legal` takes the most recent change of its from/to squares; `castle` the king and rook home squares; `where` the true square.
+   - The validity rule's items: `on` at age ≥ 1 on random games.
+6. **Compute:** measured on the 360M on CPU, the full config is several days (≈ 21 h of NOTES writing plus ≈ 32 h of reading, a lower bound). The registered runs use the local GPU for the 3B and for the 360M, when the GPU is free.
+
 ## RESULT
 
 (empty: not run)
