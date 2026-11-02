@@ -1,0 +1,117 @@
+
+PRE-REGISTRATION (written after the throughput pilot, committed before the first real run; 2026-10-10)
+
+QUESTION. Can a CTM learn to solve mazes from 1% solved examples when the rest
+of its training signal comes from the maze itself (a verifier: the route
+reaches the goal without hitting a wall, or it doesn't)? Reference: the CMM
+paper (arXiv 2610.07907, App. D.7) / CTM paper fully supervised maze recipe.
+
+DATA. Randomized-DFS perfect mazes on k×k cells rendered as (2k+1)² pixels.
+  Train size 11×11 px (k=5); OOD size 17×17 px (k=8, 1.55× the side).
+  Endpoints: random start, goal uniform among cells at BFS distance ∈ [4, 16].
+  OOD uses the SAME distance range: it tests board-size generalisation at a
+  fixed route-length range, not longer routes (L is fixed by the output head).
+  Pool 10,000 training mazes, 1,000 test (same size), 1,000 OOD. Every set is
+  asserted to contain exactly that many distinct grids; test is disjoint from
+  train by grid hash (endpoints excluded from the hash). Fixed data seeds.
+  Moves are cell moves (one move = 2 px): up/down/left/right/wait; L = 16.
+
+MODEL (cmm::AttnCtm, same for every arm). Pixel tokens from a 3-layer 3×3
+  conv backbone (32 ch, ReLU), NO positional embedding; per tick the query
+  from LN(action sync) cross-attends (4 heads × 16) to the tokens; the result
+  is the input of a Ctm<NoMemory> block (d=256, M_S=8, NLM hidden 4, 256
+  output sync pairs, 128 action sync pairs). 20 ticks. Output per tick:
+  L×5 logits. Parameter count is logged per run (≈245k).
+
+LOSS (all arms; the paper's). Per sample and tick, per-step CE over the
+  first min(L, p+c) steps, p = longest fully-correct prefix (max over
+  ticks), c = 4 (= the paper's 25/100 scaled to L=16). Average of the loss at
+  the min-CE tick and at the most-certain (lowest mean entropy over L
+  steps) tick. Prediction: argmax route at the most-certain tick.
+
+TRAINING (all arms identical). 120,000 AdamW steps × batch 16, lr 1e-3,
+  500 warmup, cosine to 0, global-norm clip 1.0, no weight decay. Every
+  training (maze, route) pair gets a random dihedral transform (8 symmetries;
+  the verifier is invariant, asserted). Seeds 0,1,2: the seed sets init,
+  batch order and which mazes are labelled (the labelled subset is the same
+  for SUP-x and SELF-x at a seed, and nested 1% ⊂ 10%).
+
+ARMS.
+  SUP-100: all 10,000 mazes labelled with BFS shortest routes.
+  SUP-10 / SUP-1: only 1,000 / 100 labelled mazes; train on those only.
+  SELF-10 / SELF-1: same labelled sets plus expert iteration on the rest:
+    every 500 steps, decode 2,000 unlabelled mazes (rotating through the
+    pool): the argmax route at the most-certain tick + 4 routes sampled at
+    temperature 1.0 from that tick. Each route is simulated; one that
+    reaches the goal with no wall hit becomes that maze's label (truncated
+    at the goal, padded with wait), replacing an older one only if shorter.
+    Batches are drawn uniformly from all mazes that have a label.
+    NO solver/BFS/VIN ever touches an unlabelled maze; only the maze rules.
+    The decode passes are extra forward compute, not optimizer steps; the
+    equal budget is steps × batch.
+
+METRIC. Full-solve rate on held-out mazes: follow the decoded moves until
+  the first wait or step L; success iff the goal is reached before any
+  wall/edge hit (any valid route counts). Also: optimal rate (solved with
+  BFS length), optimality ratio (BFS length / used length, over solved),
+  first-move accuracy (first move is on a shortest path). At 11×11 and 17×17.
+  Final checkpoint only (no model selection; the 256-maze probe is a log).
+
+DECISION RULES.
+  GATE: SUP-100 must reach ≥ 50% mean held-out full-solve at 11×11. If not,
+    stop: the baseline doesn't work at our scale; no fraction comparison is
+    meaningful.
+  PRIMARY: SELF-1 vs SUP-100. "1% SUFFICES" if SELF-1 is within 10 points of
+    SUP-100 (mean over 3 seeds). Otherwise report the gap.
+  SECONDARY: SELF-x beats SUP-x if the mean difference is > 10 points AND
+    > 2× the pooled std across seeds; mirror for "hurts"; else "no
+    difference". The 17×17 results are reported the same way.
+
+DEVIATIONS FROM THE PAPER (with pilot evidence; pilot runs are discarded):
+  1. LayerNorm on the action sync before the query projection (W_q/W_k grads
+     1e-6 → 1e-4 at init; without it attention stayed unused for ~7k steps).
+  2. Dihedral augmentation (a 10k-pool run without it memorised: train prefix
+     12 while held-out first-move stayed at 70%).
+  3. Cell moves with pixel tokens, 3-layer conv backbone (a 6-layer 64-ch
+     backbone was not better at 10k steps and 2.5× slower), much smaller
+     model and 20 ticks (CPU budget). Normalised (x,y) token features were
+     tried and did not help; not used (paper: none).
+  4. 11×11 boards: at 15×15 a d=128 model reached only 6% solve after 30k
+     steps; at 11×11 d=128 reached 42.6% after 100k steps (seed-0 pilot), so
+     the core is widened to d=256 and 120k steps (≈1 h/run) for the gate.
+
+
+Exp {
+    k_train: 5,
+    k_ood: 8,
+    d_min: 4,
+    route_len: 16,
+    lookahead: 4,
+    ticks: 20,
+    n_train: 10000,
+    n_test: 1000,
+    batch: 16,
+    steps: 120000,
+    lr: 0.001,
+    warmup: 500,
+    clip: 1.0,
+    self_every: 500,
+    self_chunk: 2000,
+    self_samples: 4,
+    self_temp: 1.0,
+    conv: [
+        32,
+        32,
+        32,
+    ],
+    heads: 4,
+    d_head: 16,
+    n_action: 128,
+    d: 256,
+    d_in: 64,
+    m_s: 8,
+    nlm_hidden: 4,
+    n_sync: 256,
+    pos_xy: false,
+    aug: true,
+}

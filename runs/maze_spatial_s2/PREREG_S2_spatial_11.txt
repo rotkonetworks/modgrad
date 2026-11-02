@@ -1,0 +1,57 @@
+
+PRE-REGISTRATION S2 (2026-10-10, written after pilot S1, before any S2 run)
+Question: with a spatial readout, does the CTM reach a decent maze level?
+Model: cmm::ConvCtm — the unchanged Ctm block on the pixel lattice: d=32
+neurons per pixel (shared weights), M_S=4, NLM hidden 4, 32 sync pairs, input
+per tick = 2-layer 3×3 conv backbone features (32 ch, re-injected every
+tick) + 3×3 conv (32 ch) of the previous tick's state; per-pixel on/off-path
+logits from each pixel's sync. ≈27.5k params.
+Training: ONLY the v1 pool (10,000 11×11 mazes, distance 4–16, seed
+0x7EA1_0001) with random dihedral transforms — the same data as the DT
+comparator. Target = BFS path mask. Loss: per-pixel CE, the paper's dual-tick
+selection (min-CE tick + most-certain tick, averaged) per sample. Random tick
+count per batch uniform in [20,40]. 4,000 AdamW steps × batch 16, lr 1e-3,
+200 warmup, cosine, clip 1.0. Seeds 0,1,2 (seed 0 repeats pilot S1's config).
+Eval (final checkpoint, prediction at the most-certain tick within the
+budget, no solver/fallback): the exact v1 sets 11s (1,000, train-disjoint)
+and 17s (1,000, distance 4–16); also 13s/15s/21s (distance 4–16), 17a (1,000)
+and 25a/33a (300 each) any distance ≥ 4. Budgets: 40, 80, 160, 2·side, 4·side.
+Metrics: PRIMARY walk-solve (route walked from the start on the model's mask
+only, then verified by the maze rules); SECONDARY mask-exact.
+DECISION (same as the DT comparator): DECENT if mean walk-solve at 4·side
+ticks is ≥ 90% at 11×11 and ≥ 70% at 17×17 (v1 sets). Report 25a/33a at 2·side
+and 4·side, the solve-vs-ticks curve, and where it beats or trails DT
+(DT 3-seed exact-mask at 4·side: 11 100.0, 17s 99.7, 17a 93.6, 25a 66.6, 33a 37.2).
+
+
+Cfg {
+    name: "S2_spatial_11",
+    train_ks: [
+        5,
+    ],
+    d_min: 4,
+    d_max: 16,
+    ticks_min: 20,
+    ticks_max: 40,
+    eval_ticks: [
+        40,
+        80,
+        160,
+    ],
+    n_train_per_size: 10000,
+    n_test: 1000,
+    batch: 16,
+    steps: 4000,
+    lr: 0.001,
+    warmup: 200,
+    clip: 1.0,
+    backbone: [
+        32,
+        32,
+    ],
+    z_conv: 32,
+    d: 32,
+    m_s: 4,
+    nlm_hidden: 4,
+    n_sync: 32,
+}
