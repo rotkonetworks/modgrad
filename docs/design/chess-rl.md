@@ -21,7 +21,9 @@ Written 2026-11-03. A plan, not a pre-registration. Its first experiment (CR-1, 
 
 | Piece | Where | State |
 |---|---|---|
-| Leela (lc0) built locally, plus a Maia-1100 net | `~/rotko/queen-work/engines/` | Built. A strong BT network is not downloaded (Queen used BT5); downloading it needs a go. |
+| Leela (lc0) built locally, plus a Maia-1100 net | `~/rotko/queen-work/engines/` | Built (eigen CPU backend only). Maia-1100 predicts a ~1100-rated human's move: a sparring partner, not a teacher |
+| **Leela BT4-1740** (the strong transformer net Queen's code names) | `engines/dl-2026-11-03/lc0net/BT4-1740.pb.gz` (365 MB, storage.lczero.org) | Downloaded 2026-11-03 with the user's go. **≈ 1 node/s on CPU (eigen)**: usable only offline (policy/value on fixed positions) or with a GPU backend. Not the RL verifier |
+| **Stockfish 19** | `engines/dl-2026-11-03/stockfish/stockfish/stockfish-linux-x86-64-universal` (official GitHub release sf_19) | Downloaded 2026-11-03. ≈ 550k nodes/s on CPU, depth 18 in 0.5 s: **the RL verifier** (`Judge` over UCI) |
 | Queen curriculum data, stages 1–4 (~490 MB) | `~/rotko/queen-work/data/stage1..4` | Generated earlier |
 | Queen's self-distillation miner (Algorithm 1) | `modgrad-chess/src/distill.rs` | Ported |
 | **The RL reward:** `Judge::is_mistake` / `audit` (a move against the engine's best, in win probability) over any UCI engine (`Evaluator`, `EvalPool`) | `modgrad-chess/src/judge.rs`, `eval.rs` | In tree. Checked 2026-11-03: local lc0 + Maia-1100 answers UCI on CPU (eigen backend, ≈ 300 nodes/s). Maia is a weak human-like sparring net, not a teacher |
@@ -47,7 +49,7 @@ Both routes are kept, so their effect on transfer can be compared directly.
    - Queen's QA curriculum (stages 1–4): which move is best, why, what is threatened.
    - Policy/value targets from lc0 on our positions.
    - Weighted-MLE examples, mixed with general text so the model does not forget.
-2. **Verifier for RL (MaxRL).** The model proposes a move or an answer, lc0 checks it, and the reward is 1 when the move is within Δ = 0.05 win-probability of lc0's best (Queen's `inject_drop`). MaxRL weights 1/p̂ put effort on positions the model gets right only sometimes. This is `rl_weights::maxrl_weights` and `gen_loop`, as built.
+2. **Verifier for RL (MaxRL).** The model proposes a move or an answer, an engine checks it (**Stockfish 19** on CPU: fast enough for every rollout; BT4 only offline), and the reward is 1 when the move is within Δ = 0.05 win-probability of lc0's best (Queen's `inject_drop`). MaxRL weights 1/p̂ put effort on positions the model gets right only sometimes. This is `rl_weights::maxrl_weights` and `gen_loop`, as built.
 3. **Self-distillation (dreams).** Queen's miner: the model's own lines, repaired and accepted by lc0, become new static data. This is the chess form of E20's dream source.
 
 **Blindfold questions** (where is the knight, is this legal, can Black castle) are a fourth, engine-free reward source: exact answers from shakmaty. They train the carried-state skill directly.
