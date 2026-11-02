@@ -257,3 +257,126 @@ learn even two hops. A follow-up that could answer the question needs the
 training task solved first: e.g. a per-tick target along the path (the front
 at hop j after pulse j, as the maze CTM had a target on every path cell), or
 more steps. That would be a new pre-registration, not a rescue of this one.
+
+---
+
+# SM2 (NEW test): spatial memory as the exact memory analogue of the maze CTM
+
+**Status: ON HOLD until the CTM/CMM paper reproductions pass.** Written
+2026-11-02, before any SM2 code or run, and committed for review only. Nothing
+of SM2 has been run.
+
+## Why SM did not test the idea
+
+SM departed from the maze recipe it was meant to mirror, in two ways.
+(1) **Readout:** SM read the last tick only. The maze CTM trains with the
+CTM paper's dual-tick selection (min-CE tick + most-certain tick) and is
+evaluated at the most-certain tick within the budget, so a model that has
+reached its answer is never penalised for what it does afterwards. SM's
+"more ticks hurt" is what last-tick readout produces.
+(2) **k as pulses:** counting hop pulses turned "does activity spread through
+a laid-out memory" into "can the model count", the C-series failure again.
+SM2 copies `maze_spatial` (branch `maze-label-fraction`, pre-registration S2
+in its header, `dual_tick_grad`) and changes only what the domain forces.
+
+## Task (maze → memory)
+
+* Every episode is a fresh random **tree** of N = 40 entities, each a fresh
+  vector in R^16, entries N(0, 1/16). Generator: a spine of 13 entities (so
+  12-hop paths exist), then the other 27 attached one at a time to a
+  uniformly random existing entity of degree < 4. Branches off the path are
+  the distractors (the maze's dead ends).
+* Memory = one record per entity, stored as its parent link (the tree is
+  rooted at the spine's first entity): `[e(A); e(parent A) or 0; 1;
+  has_parent; is_start; is_goal]`, 36 channels.
+* Query: a START and a GOAL entity are marked (the maze's two ends).
+* Target: a per-entity mask, 1 on every entity of the unique START–GOAL tree
+  path (both ends included), 0 elsewhere (the maze's BFS path mask).
+* Training pool: 10,000 episodes with path length uniform in 2–6 hops (S2
+  trained on a fixed 10,000-maze pool). Test: 1,000 episodes at 2–6 hops
+  (in distribution) and 1,000 at 7–12 hops (never trained; the analogue of
+  larger mazes). Fixed seeds. The spatial layout is redrawn each time a
+  training episode is drawn (the analogue of S2's random dihedral transforms).
+
+## Training (exactly as S2)
+
+Per-entity 2-class CE (the maze's per-pixel CE, restricted to the 40
+entities). Dual-tick selection per sample: t1 = argmin of the per-tick mean
+CE, t2 = argmin of the per-tick mean entropy, loss 0.5 (CE_t1 + CE_t2),
+gradient through those two ticks only (`dual_tick_grad`). The tick count is
+drawn per batch uniformly in **[10, 20]**. S2 used [20, 40] for paths of up
+to 16 moves = 32 pixels, i.e. about 1.25 ticks per path pixel at the
+maximum. Here the longest trained path is 6 hops of about one cell each,
+which gives 1.7 to 3.3 ticks per hop: at least as generous as S2. 4,000
+AdamW steps × batch 16, lr 1e-3, 200 warmup, cosine, clip 1.0, weight decay
+0, `modgrad_traits::optim::adamw_update`, 4 shards. Seeds 0, 1, 2.
+
+## Eval (exactly as S2)
+
+Prediction at the **most-certain tick** (lowest mean entropy over the
+entities) within the budget. Budgets **20, 40, 80** (1×, 2×, 4× the training
+maximum).
+
+* **PRIMARY, walk-solve:** start at START. Step to the unvisited tree
+  neighbour (true tree edges, the analogue of the maze's moves, which the
+  verifier checks) with the highest p(on-path) > 0.5. Stop when there is
+  none. Solved if GOAL is reached.
+* **SECONDARY, path-exact:** the thresholded mask (p > 0.5) equals the true
+  path mask on all 40 entities.
+
+## Arms (parameter-matched ±10%; same pool, steps, seeds)
+
+* **(b) learned layout:** a 10 × 10 sheet. ConvCtm with **S2's exact
+  config**: backbone 32, 32; z_conv 32; d = 32; M_S = 4; NLM hidden 4;
+  32 sync pairs; per-cell 2 logits (c_in = 36). Plus SM's link predictor in
+  its fixed form `s_ij = σ(b − ‖A (parent_tail(i) − e(j))‖²)`, 257
+  parameters, its own Adam at 30× lr, trained by BCE in the same loop. Links
+  are accepted by descending score: each entity gets at most one parent, no
+  cycles. Placement: roots in random order, BFS down each tree. A root goes
+  to a random free cell; each child goes to a random free 8-neighbour of its
+  parent's cell, or a random free cell if none is free. About 37.3k
+  parameters.
+* **(c) random layout:** as (b) with uniformly random distinct cells. Same
+  parameters, predictor trained and unused.
+* **(d) oracle layout:** as (b) with the true parent links. Reported, not
+  judged.
+* **(a) flat:** AttnCtm over the 40 records (heads 2 × d_head 16,
+  n_action 32, M_S 4, NLM hidden 4, 32 sync pairs, core d = 96, out_dims 32
+  = the sync feature s_t). The per-record 2-class logits are
+  `[0, vᵀ tanh(W_r LN(r_i) + s_t) + c]` with W_r 32 × 36. Same dual-tick
+  loss and eval. Its d is chosen to land in ±10% of (b) (about 37.0k); exact
+  counts are printed before any run and d is adjusted only if out of band.
+  Any flat reader must write a whole set mask from one global state. That is
+  the arm's bottleneck, as in M-cmp, not a defect of the test.
+* Diagnostics per seed: layout adjacency (the fraction of tree edges on
+  8-neighbouring cells) and predictor exactness.
+
+## Rule (as given)
+
+* **YES** if (b) beats (a) on walk-solve at 7–12 hops at the 80-tick (4×)
+  budget by ≥ 10 points in all 3 seeds, **and** (b) at 7–12 hops improves by
+  ≥ 5 points from 20 to 80 ticks (mean over seeds).
+* **NO** if (b) ≤ (a) at 7–12 hops at 80 ticks (mean).
+* **INCONCLUSIVE** otherwise.
+* (c) and (d) are reported. If (c) ≈ (b), the win is the spatial reader, not
+  the layout.
+* Sanity, only after review: each arm must learn the in-distribution task
+  (walk-solve ≥ 90% at 2–6 hops at 20 ticks for (a), (b), (d)). If any
+  fails, it is fixed and reported before the real run.
+
+## Predictions
+
+* (b): 2–6 hops about 90%; 7–12 hops about 45% at 20 ticks, rising to about
+  65% at 80 ticks (the maze CTM's extrapolation shape). Adjacency about 95%
+  (tree crowding breaks some links).
+* (d) ≈ (b). (c): below 30% even in distribution, since a 3 × 3 spread
+  cannot follow links that land anywhere.
+* (a): 2–6 hops 20 to 40%; 7–12 hops under 10%, flat in ticks (M-cmp's flat
+  reader reached 2.7% walk-solve on mazes).
+* Verdict: YES 50%, INCONCLUSIVE 35% (most likely through the +5-tick
+  clause), NO 15%.
+
+## Compute (when released)
+
+CPU, `MODGRAD_BACKEND=cpu`, nice, ≤ 4 threads locally. About 100 cells × 15
+ticks × batch 16 per step; estimated 10 to 35 minutes per run, 12 runs.
