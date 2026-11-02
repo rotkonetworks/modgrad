@@ -345,6 +345,52 @@ are the neurons more legible without it?
 - **Smoke.** The arm may be exercised once on a toy run (≤ 50 games, ≤ 300 steps, separate directory,
   deleted); its numbers are not results. A bug found there is fixed in code and named in the Result.
 
+**T-sink result (2026-11-02): NO. Valid, not VOID.** With the state LayerNorm on, the z sink is *larger* than
+the baseline's in all 3 seeds (the rule's NO: `S_ln >= S_base` in ≥ 2 seeds; no seed is above 30%). The guard
+holds, and the arm matches the teacher slightly *better* in every seed. Code 040d507 (pre-registration 6250b26);
+the flag-on FD gradcheck passes, and a mutant without the LN adjoint fails it. The flag-off check passed: the new
+binary, seed 0, 6000 steps, gives a `step_006000.ckpt` byte-identical to T-growth2's. So the T-growth2 checkpoints
+are the baseline arm, re-inspected by the same binary as the arm (their sink shares and Jaccard numbers reproduce
+T-growth2's exactly). Runs: `benchmarks/t_sink/run.sh` (arm) and `reinspect_base.sh` (baseline). The analysis is
+`benchmarks/t_sink/analyze.py`, one line per (arm, seed) plus the verdict line in `benchmarks/t_sink/results.jsonl`.
+Smoke run: no bug found. The arm takes ~20-23 min of training per seed (baseline 17-19).
+
+| seed | z sink base → LN (neuron) | move match base → LN | z sink at 6k → 48k, LN (base) | max over states, LN | z erank base → LN | Jaccard pass base → LN | phase pass | dneg share |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 19.5% (n23) → **27.0%** (n23) | 17.3 → 18.1 | 16.4 → 27.0 (44.4 → 19.5) | z 27.0% | 12.8 → 6.8 | 40.6 → 41.4% | 68.0 → 71.1% | 0.19 → 0.15 |
+| 1 | 10.7% (n75) → **15.6%** (n75) | 14.4 → 15.2 | 17.6 → 15.6 (9.1 → 10.7) | synapse 15.7% | 13.3 → 8.0 | 37.5 → 37.5% | 62.5 → 63.3% | 0.32 → 0.21 |
+| 2 | 15.5% (n11) → **28.8%** (n5) | 15.4 → 16.1 | 20.5 → 28.8 (22.9 → 15.5) | synapse 30.3% | 7.0 → 9.5 | 38.3 → 37.5% | 64.8 → 60.9% | 0.26 → 0.18 |
+
+What the numbers say:
+- **The sink is not an artifact this normalisation removes; under LN it grows.** Baseline sinks shrink over
+  training (44 → 19%, 23 → 15%). Under LN they start lower at 6k steps in seeds 0 and 2, then climb steadily to
+  27-29%. In seed 0 it is the *same neuron*: n23 is the sink with and without LN. Seed 1's sink is n75 in both arms.
+  A per-example LN makes a dominant coordinate costly (the other 127 are squashed to pay for it), and the network
+  pays anyway. So the coordinate is doing something the readers want, not drifting in unconstrained scale.
+- **It is still a phase unit.** The LN sinks' top-64 sit at low or mid material: n23 mean phase 15.9 at 48k
+  (baseline n23: 19.8, all positions 12.5), n75 6.9-7.4, n5 8.4-10.5. The same kind of unit as in T-growth2, at a
+  different point of the phase axis.
+- **The guard holds with room to spare: LN helps the task a little.** Move match is +0.7 to +0.8 points in every
+  seed (about 2 SE each), with a lower loss EMA (3.72/3.68/3.79 vs 3.81/3.87/3.96) and play vs random at tick 1 up
+  by 0.05-0.12 (0.52-0.54 vs 0.43-0.48). That is a side result, not a verdict: one recipe, one budget.
+- **Neurons are not more legible.** The Jaccard pass share moves by -0.8 to +0.8 points (no claim; the bar was
+  +10 points in 2 seeds). The phase pass share moves by -4 to +3 points. The z effective rank *falls* in seeds 0
+  and 1 (0.53x, 0.60x) and rises only in seed 2 (1.36x). So the vision result (LN lifts rank 4-7x) does not
+  transfer: there LN fixed a collapsed input, and here the input is already normed (`kv_ln`). The double-negative
+  regime share falls in every seed (0.19/0.32/0.26 → 0.15/0.21/0.18).
+- **Sinks elsewhere.** The synapse output's sink is ≥ the z sink in seeds 1 and 2 under LN (15.7%, 30.3%; seed 2's
+  is above the 30% line on a secondary state). That is consistent with the sink being wanted somewhere in the loop,
+  not with LN moving it out.
+- **Prediction.** I gave YES 35%, INCONCLUSIVE 40%, NO 25%, and expected LN to lower the sink. It raised it. The
+  "useful to the sync readers" mechanism I named as the reason a sink might survive fits the outcome better than
+  the artifact reading, though this test does not isolate it. A direct test would give the sync readers a constant
+  input (a bias pair), which removes the sink's suspected job rather than its scale. Erank ≥ 1.2x (60%) held in 1
+  of 3 seeds; Jaccard within ±5 points (65%) held in 3 of 3.
+- **Reading under claim 6.** "Architecture decides what looks messy" is not supported for this unit. The sink
+  survives, and strengthens under, the most direct normalisation change, and it keeps a clean task meaning
+  (material phase). D7 should keep reporting it and removing it from visualizations, but it should be read as a
+  real phase unit with large magnitude, not as a microscope artifact.
+
 **M3c (claims 1, 7; D2).** The Carlsen test at the M3b budgets (32 / 128 B per game), plus a new **far** cue
 kind (15-30 plies from any stored position). Arm: a small encoder trained contrastively so positions of the
 same game and the same player map close, codes stored at the budget. YES if it beats `near-sub` on identity
