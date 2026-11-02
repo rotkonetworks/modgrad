@@ -167,6 +167,14 @@ pub struct BlockState<V: Clone, MS> {
     t: usize,
 }
 
+impl<V: Clone, MS> BlockState<V, MS> {
+    /// The working memory's per-episode state (e.g. the CMM's LTM bank,
+    /// `CmmState::b`). Read-only.
+    pub fn memory(&self) -> &MS { &self.mem }
+    /// Ticks taken since `init`.
+    pub fn ticks(&self) -> usize { self.t }
+}
+
 /// `n` pairs drawn uniformly without replacement from all `d²` ordered
 /// pairs `(l, r)`, self-pairs allowed (CMM App. A.3).
 pub fn ordered_pairs(d: usize, n: usize, rng: &mut SimpleRng) -> (Vec<usize>, Vec<usize>) {
@@ -411,6 +419,21 @@ impl<M: WorkingMemory> Ctm<M> {
 
     /// Output sync accumulation for this tick's `st.z` and the logits.
     fn readout<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>) -> O::Val {
+        let sync = self.accumulate_sync(o, p, st);
+        o.linear(&sync, &p[self.out_w.0], Some(&p[self.out_b.0]))
+    }
+
+    /// One tick, then the sync accumulation; returns the (normalised) sync
+    /// vector `[batch, n_sync]` the readout reads, without the output
+    /// projection. Same state update as [`Self::step`].
+    pub fn step_sync<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>, x: &O::Val, batch: usize) -> O::Val {
+        self.tick(o, p, st, x, batch);
+        self.accumulate_sync(o, p, st)
+    }
+
+    /// Update α, β with this tick's `st.z`; return α/β (RMS-normed when
+    /// `sync_rmsnorm`).
+    fn accumulate_sync<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>) -> O::Val {
         let zl = o.gather_cols(&st.z, &self.pairs_l);
         let zr = o.gather_cols(&st.z, &self.pairs_r);
         let prod = o.mul(&zl, &zr);
@@ -424,11 +447,10 @@ impl<M: WorkingMemory> Ctm<M> {
         });
         let inv = o.recip(st.beta.as_ref().unwrap());
         let sync = o.mul_row(st.alpha.as_ref().unwrap(), &inv);
-        let sync = match self.sync_g {
+        match self.sync_g {
             Some(g) => { let s = o.add_scalar(&sync, 1e-8); o.rms_norm(&s, &p[g.0], 1e-6) }
             None => sync,
-        };
-        o.linear(&sync, &p[self.out_w.0], Some(&p[self.out_b.0]))
+        }
     }
 
     /// Map every value of a state (z, STM, sync accumulators, memory) through

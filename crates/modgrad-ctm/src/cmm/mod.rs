@@ -5,6 +5,7 @@ pub mod attn;
 pub mod conv_ctm;
 pub mod ctm;
 pub mod graph;
+pub mod lejepa;
 pub mod memory;
 pub mod params;
 
@@ -12,5 +13,6 @@ pub use attn::{AttnCtm, AttnCtmConfig};
 pub use conv_ctm::{ConvCtm, ConvCtmConfig};
 pub use ctm::{settle_penalty, BlockState, CoreOptions, Ctm, CtmCoreConfig, InitState, Nlm, Pairing};
 pub use graph::{BlockKind, BlockSpec, Edge, EdgeKind, Graph, GraphError, GraphRun, GraphSpec, Source};
-pub use memory::{CmmConfig, CmmMemory, NoMemory, Reset, Residual, WorkingMemory};
+pub use lejepa::{invariance, random_directions, sigreg, sigreg_sampled, EppsPulleyGrid, InvReduce, Projector, Views};
+pub use memory::{CmmConfig, CmmMemory, CmmState, NoMemory, Reset, Residual, WorkingMemory};
 pub use params::{Init, ParamStore, P};

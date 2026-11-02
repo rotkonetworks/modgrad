@@ -45,6 +45,10 @@ pub trait Ops {
     fn grouped_glu(&mut self, x: &Self::Val, g: usize, h: usize) -> Self::Val;
     fn mul_row(&mut self, x: &Self::Val, r: &Self::Val) -> Self::Val;
     fn sqrt(&mut self, x: &Self::Val) -> Self::Val;
+    /// Elementwise `cos x`.
+    fn cos(&mut self, x: &Self::Val) -> Self::Val;
+    /// Elementwise `sin x`.
+    fn sin(&mut self, x: &Self::Val) -> Self::Val;
     fn exp_neg_clamp(&mut self, x: &Self::Val, lo: f32, hi: f32) -> Self::Val;
     fn vcat(&mut self, parts: &[Self::Val]) -> Self::Val;
     fn repeat_rows(&mut self, x: &Self::Val, times: usize) -> Self::Val;
@@ -127,6 +131,8 @@ impl Ops for Eager {
     fn grouped_glu(&mut self, x: &Tensor, g: usize, h: usize) -> Tensor { k::grouped_glu(x, g, h) }
     fn mul_row(&mut self, x: &Tensor, r: &Tensor) -> Tensor { k::mul_row(x, r) }
     fn sqrt(&mut self, x: &Tensor) -> Tensor { k::sqrt(x) }
+    fn cos(&mut self, x: &Tensor) -> Tensor { owned(x.data.iter().map(|v| v.cos()).collect(), x.rows, x.cols) }
+    fn sin(&mut self, x: &Tensor) -> Tensor { owned(x.data.iter().map(|v| v.sin()).collect(), x.rows, x.cols) }
     fn exp_neg_clamp(&mut self, x: &Tensor, lo: f32, hi: f32) -> Tensor { k::exp_neg_clamp(x, lo, hi) }
     fn vcat(&mut self, parts: &[Tensor]) -> Tensor {
         let refs: Vec<&Tensor> = parts.iter().collect();
@@ -219,6 +225,8 @@ impl Ops for Tape {
     fn grouped_glu(&mut self, x: &Var, g: usize, h: usize) -> Var { Tape::grouped_glu(self, *x, g, h) }
     fn mul_row(&mut self, x: &Var, r: &Var) -> Var { Tape::mul_row(self, *x, *r) }
     fn sqrt(&mut self, x: &Var) -> Var { Tape::sqrt(self, *x) }
+    fn cos(&mut self, x: &Var) -> Var { Tape::cos(self, *x) }
+    fn sin(&mut self, x: &Var) -> Var { Tape::sin(self, *x) }
     fn exp_neg_clamp(&mut self, x: &Var, lo: f32, hi: f32) -> Var { Tape::exp_neg_clamp(self, *x, lo, hi) }
     fn vcat(&mut self, parts: &[Var]) -> Var { Tape::vcat(self, parts) }
     fn repeat_rows(&mut self, x: &Var, times: usize) -> Var { Tape::repeat_rows(self, *x, times) }

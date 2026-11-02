@@ -73,6 +73,8 @@ fn seq_ops_eager_equals_tape_and_gradcheck() {
     op_check!("grouped_glu", vec![(3, 4 * 2 * 2)], |o, x| o.grouped_glu(&x[0], 4, 2));
     op_check!("mul_row", vec![(3, 4), (1, 4)], |o, x| o.mul_row(&x[0], &x[1]));
     op_check!("sqrt", vec![(3, 4)], |o, x| { let a = o.mul(&x[0], &x[0]); let a = o.add_scalar(&a, 0.5); o.sqrt(&a) });
+    op_check!("cos", vec![(3, 4)], |o, x| { let a = o.scalar_mul(&x[0], 2.5); o.cos(&a) });
+    op_check!("sin", vec![(3, 4)], |o, x| { let a = o.scalar_mul(&x[0], 2.5); o.sin(&a) });
     op_check!("exp_neg_clamp", vec![(3, 4)], |o, x| { let a = o.add_scalar(&x[0], 1.0); o.exp_neg_clamp(&a, 0.0, 15.0) });
     op_check!("vcat", vec![(2, 3), (1, 3), (4, 3)], |o, x| o.vcat(&[x[0].clone(), x[1].clone(), x[2].clone()]));
     op_check!("repeat_rows", vec![(2, 3)], |o, x| o.repeat_rows(&x[0], 3));

@@ -161,6 +161,26 @@ M2 and M3 are reported and do not decide the verdict.
 - **YES → JG-1.** Put the GV writer behind CTM-LM-0's frozen read and test questions about facts written in other wording, against an NTP-trained CMM, RMT and the wrong-document control. Natural-text good views (several translations of one book, chapter/summary pairs) come only after JG-1, and need a go for the data download.
 - **NO →** written up as is. The good-view mechanism did not transfer to a CMM writer at this scale. No re-run with changed knobs under this registration.
 
+## Amendments after the build (2026-11-03, before any training run; only the speed probe and 3-step smoke runs have executed)
+
+1. **Invariance term reduction: per dimension.** The registration says "mean squared distance", and the build read it literally as summed over the 512 projector dimensions. In the real-embedding smoke run that made λ·SIGReg ≈ 0.3% of the loss (invariance 93.6 vs 0.28), and the effective rank fell to 4.5 of 96 within 3 steps. LeJEPA's code averages over dimensions, which is what λ = 0.02 was set for. JG-0 uses `InvReduce::PerDim` (invariance ≈ 0.18 vs λ·SIGReg ≈ 0.28 in the same smoke run). This corrects my wording to the source recipe. It is not a tuned choice.
+2. **Core order:** JG-0 runs **first on the plain CTM** (`--core ctm`: `Ctm<NoMemory>`, `ctm_paper()` options, e = the sync vector after the last step, read as 32 rows).
+   - The CTM verified itself on the CMM gate's recall task: 99.85% bit accuracy or better on all 3 seeds, above the paper's CTM.
+   - This replaces "only after the CMM gate". The CMM-core run follows **only if the gate passes**, under the same rules.
+   - CTM width: d = 96 (sync splits into 32 rows), **414K parameters** vs the CMM core's 476K. Every contrast is between arms on one core, so the gap biases no verdict. It is reported.
+3. **Steps** (the one post-registration entry §6 allows), fixed from the speed probe (`--probe 3 --threads 16`, release build, a loaded machine): the GV arm took 1.25 s/step on the CTM core and 6.95 s/step on the CMM core.
+   - **CTM core: 15,000 writer steps for every arm** (GV ≈ 5.2 h, within §6's 8 h).
+   - **CMM core: 4,000 writer steps.**
+   - Heads: 3,000 steps as registered.
+4. **Spec readings taken by the build, accepted as implemented:**
+   - The day-naming filler sentence is dropped, so each field is stated once.
+   - Held-out frame: diary.
+   - Facts refer to their person by pronoun after the stamp names them.
+   - Masking: exactly round(15%) of tokens.
+   - No stop-gradient on the global mean (LeJEPA).
+   - Batch: 32 worlds.
+   - **M3 ρ is our own definition:** between-world over total variance in the top 32 principal directions. The paper's App. C exact form was not available offline. It is secondary.
+
 ## RESULT
 
 (empty: not run)

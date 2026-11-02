@@ -231,6 +231,33 @@ impl CmmMemory {
     }
 }
 
+impl CmmMemory {
+    /// LTM tokens `M_L`.
+    pub fn m_l(&self) -> usize { self.cfg.m_l }
+    /// Token width `d`.
+    pub fn width(&self) -> usize { self.d }
+
+    /// The LTM bank of every batch member, batch-major: `[batch·M_L, d]`,
+    /// rows `b·M_L .. (b+1)·M_L` belong to member `b` (the state itself is
+    /// token-major, row `m·batch + b`).
+    pub fn ltm_rows<O: Ops>(&self, o: &mut O, st: &CmmState<O::Val>, batch: usize) -> O::Val {
+        let (m_l, d) = (self.cfg.m_l, self.d);
+        let x = o.permute4(&st.b, [m_l, batch, d, 1], [1, 0, 2, 3]);
+        o.reshape(&x, batch * m_l, d)
+    }
+
+    /// Mean of the `M_L` LTM rows per batch member: `[batch, d]`. A
+    /// parameter-free memory embedding; differentiable in the bank.
+    pub fn ltm_mean<O: Ops>(&self, o: &mut O, st: &CmmState<O::Val>, batch: usize) -> O::Val {
+        let m_l = self.cfg.m_l;
+        assert!(m_l >= 1, "ltm_mean: M_L = 0");
+        let mut a = vec![0.0f32; batch * m_l * batch];
+        for b in 0..batch { for m in 0..m_l { a[b * m_l * batch + m * batch + b] = 1.0 / m_l as f32; } }
+        let a = o.constant(Tensor::from_slice(&a, batch, m_l * batch));
+        o.matmul(&a, &st.b)
+    }
+}
+
 impl WorkingMemory for CmmMemory {
     type Config = CmmConfig;
     type State<V: Clone> = CmmState<V>;
