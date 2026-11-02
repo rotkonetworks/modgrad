@@ -33,9 +33,10 @@ If our CMM does not show good > bad ≈ next-token, the idea does not transfer t
 **World state z.** Two synthetic people, each with:
 - a name (`synthetic_name`, disjoint train and held-out pools);
 - the day (of 6) and place (of 4) they were met;
-- 3 facts drawn from S1's 5 relations (cat, job, city, car, instrument; 10 values each, distinct first tokens).
+- 3 facts drawn from S1's 5 relations (cat, job, city, car, instrument; 10 values each, distinct first tokens);
+- **how the meeting felt:** one of pleased, worried, annoyed, relieved (added 2026-11-03, before any run; §2.1).
 
-**Both people get the same 3 relations, with different values, different days and different places.** Every asked attribute then has exactly two candidates in the text, one per person, so a bag of words is at 50% and **binding is required**. If the relations could differ, an attribute held by only one person would be answerable lexically.
+**Both people get the same 3 relations, with different values, different days, different places and different feelings.** Every asked attribute then has exactly two candidates in the text, one per person, so a bag of words is at 50% and **binding is required**. If the relations could differ, an attribute held by only one person would be answerable lexically.
 
 NTP-2 (§3) is a real memory competitor, not a straw man: in the second rendering every value is predictable only from what the first one stored.
 
@@ -48,7 +49,22 @@ NTP-2 (§3) is a real memory competitor, not a straw man: in the second renderin
 
 Every template is checked by a unit test: it renders each field once and contains no other field's value.
 
-**Questions** ask one (person, attribute). Attributes are the 3 relations, the day and the place. There are 4 question templates per attribute: 2 train, 2 held out. A question never contains the answer.
+**Questions** ask one (person, attribute). Attributes are the 3 relations, the day, the place and the feeling. There are 4 question templates per attribute: 2 train, 2 held out. A question never contains the answer.
+
+### 2.1 Feelings (amendment, 2026-11-03, before any run)
+
+**Why:** a memory that stores states rather than words might keep what the words only imply: how something felt. A good-view JEPA keeps whatever is shared across views and drops whatever differs. So a feeling survives only if it is part of the world state z, the same in every view and phrased differently. This field makes that so, and asks whether good views keep it better than next-token training, which tends to learn how a feeling is phrased.
+
+**Rendering:**
+- The feeling is never named by its label or the label's stem.
+- It is shown through **8 descriptions per feeling: 6 train, 2 held out.** For example, pleased: "was beaming the whole time" or "said it had made their day"; worried: "kept checking the time and barely touched the coffee".
+- Each rendering attaches one description to that person's meeting sentence.
+- Unit tests:
+  - no rendering contains any of the four labels or their stems;
+  - every description is used for exactly one feeling;
+  - held-out descriptions share no content word (len ≥ 4) with that feeling's training descriptions.
+
+**Question:** "How did {P} feel when you met?" (2 train and 2 held-out templates), 4-way over the labels. The readout head of §4 answers with a label, so labels appear only as answer classes, never in the text the writer reads.
 
 **Splits.**
 - Training worlds: drawn fresh each step from the train name pool, training templates only.
@@ -90,7 +106,7 @@ The paper's crops are arbitrary token spans (50–100% global, 15–50% local). 
 - One readout head, the same architecture and budget for every arm, is trained on training worlds (training templates and questions), then tested on held-out worlds, templates and questions.
 - The head is a query from the question's frozen token embeddings (mean, then MLP) cross-attending over the 32 LTM rows, then a softmax over the attribute's values (10, 6 or 4).
 - Fixed head budget: 3,000 steps, AdamW lr 1e-3.
-- **M1 = mean over the five attributes of accuracy**, also reported chance-corrected, (acc − chance)/(1 − chance). The primary contrast uses the chance-corrected mean.
+- **M1 = mean over the six attributes of accuracy** (3 relations, day, place, feeling), also reported chance-corrected, (acc − chance)/(1 − chance). The primary contrast uses the chance-corrected mean.
 
 This mirrors the paper's captioner: a frozen encoder, and only a small reader fitted on top.
 
@@ -126,6 +142,7 @@ M2 and M3 are reported and do not decide the verdict.
 - The deciding contrast is **GV vs NTP-2**. NTP-2 has a real reason to store values (they recur in its second rendering), so I expect it well above NTP, and the margin of GV over it is the least certain number here.
 - I expect GV > BV on M2 and M3 with more confidence than on M1.
 - The most likely failure: GV keeps identity and stamp well but exact values poorly (risk 1). It would show as GV winning on day and place and losing on relation values. M1 is reported per attribute for this reason.
+- **Feelings (secondary, reported, not deciding):** I predict GV − NTP-2 is **larger on the feeling than on the relation values**. A feeling is expressed in varied words and never in one fixed token, which is the case good views are built for. Predicted feeling accuracy: BAG ≈ 50, NTP ≈ 55, NTP-2 ≈ 60, BV ≈ 52, GV ≈ 72, SUP ≈ 95.
 
 ## 6. What must be built (each piece gradchecked)
 
