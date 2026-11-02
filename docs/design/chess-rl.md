@@ -1,0 +1,101 @@
+# Chess RL with Leela as teacher: does chess skill in embedding space make a better agent? (plan)
+
+Written 2026-11-03. A plan, not a pre-registration. Its first experiment (CR-1, §5) is stated here with a decision rule. Each later step gets its own registration before it runs.
+
+## 0. The bet, made testable
+
+**Tommi's take:** if a ~4B model becomes really good at chess *in language*, and especially if the chess works through embedding space, it may become a smarter agent in general.
+
+**The sharp version tested here:** RL with **verifiable rewards on state tracking** makes a model better at tracking state *outside chess*, without losing general ability. Chess is the cheapest unlimited source of such rewards.
+
+**What counts:**
+- Transfer to non-chess state tracking with general ability intact.
+- Better chess alone is not the claim.
+
+**Prior evidence, to be checked before we lean on it:**
+- RL self-play on simple games (SPIRAL, 2025) was reported to lift maths benchmarks by a few points.
+- Queen (arXiv 2610.03695) made SmolLM3-3B strong at chess: 1782 → 2697 by self-distillation. It still plays below its teacher (the "verbalization debt"), and I recall no broad transfer claim there.
+- Narrow RL often costs general ability. The unified-training paper (arXiv 2610.40564) shows that mixing general data back in is what prevents it.
+
+## 1. What we already have
+
+| Piece | Where | State |
+|---|---|---|
+| Leela (lc0) built locally, plus a Maia-1100 net | `~/rotko/queen-work/engines/` | Built. A strong BT network is not downloaded (Queen used BT5); downloading it needs a go. |
+| Queen curriculum data, stages 1–4 (~490 MB) | `~/rotko/queen-work/data/stage1..4` | Generated earlier |
+| Queen's self-distillation miner (Algorithm 1) | `modgrad-chess/src/distill.rs` | Ported |
+| UCI engine pool, encoders (Lc0-style POV), PGN, Elo, tablebase | `modgrad-chess` | In tree |
+| Frozen-LM "mouth": a board encoder speaks through gated cross-attention into frozen SmolLM3-3B (the Queen/Flamingo pattern) | `modgrad-mouth` | Built, smoke-tested |
+| Unified training: weighted MLE, MaxRL/REINFORCE/TailRL weights, mixture schedules, generator→trainer loop | `modgrad-training` (714e05a, 8ffb515) | Built, tested |
+| Blindfold chess across contexts (carried-state benchmark) | `docs/design/blindfold-chess.md` | Registered (4ecff06), not built |
+| Lichess games, our Magnus/Carlsen store and encoders | `data/lichess/` | In use |
+
+## 2. Two input routes, and why the embedding route matters
+
+- **Text route.** The board arrives as SAN moves or a FEN string. Simple, but the model reasons over notation. That is next-token prediction on one rendering of the board: a bad view, in the JEPA paper's terms.
+- **Embedding route.** A board encoder's states enter the LM through `modgrad-mouth`'s cross-attention. The LM reads a *state*, not its wording.
+  - This is Tommi's emphasis.
+  - It is where the JEPA result applies: an encoder trained with good views (transpositions: one position, different move orders) should hold the position and nothing else.
+  - The same channel serves memory. In blindfold chess, the carried state can be a vector the LM reads back, not notes.
+
+Both routes are kept, so their effect on transfer can be compared directly.
+
+## 3. Leela's three roles (all through the one unified loss)
+
+1. **Static data.**
+   - Queen's QA curriculum (stages 1–4): which move is best, why, what is threatened.
+   - Policy/value targets from lc0 on our positions.
+   - Weighted-MLE examples, mixed with general text so the model does not forget.
+2. **Verifier for RL (MaxRL).** The model proposes a move or an answer, lc0 checks it, and the reward is 1 when the move is within Δ = 0.05 win-probability of lc0's best (Queen's `inject_drop`). MaxRL weights 1/p̂ put effort on positions the model gets right only sometimes. This is `rl_weights::maxrl_weights` and `gen_loop`, as built.
+3. **Self-distillation (dreams).** Queen's miner: the model's own lines, repaired and accepted by lc0, become new static data. This is the chess form of E20's dream source.
+
+**Blindfold questions** (where is the knight, is this legal, can Black castle) are a fourth, engine-free reward source: exact answers from shakmaty. They train the carried-state skill directly.
+
+## 4. Scale
+
+- **Locally (RX 7600M XT, 8 GB):**
+  - SmolLM2-360M, fully trainable;
+  - SmolLM3-3B frozen with a trainable mouth bridge (Queen's own setup).
+- **A ~4B fully trained model** does not fit for RL here: it needs rented GPUs or LoRA. Only after a local result says it is worth paying for. We use subscription compute only: no paid generation.
+- **Nothing runs while the user is using the machine** (the `dota2` guard pattern of `benchmarks/e20_dream/guard.sh`).
+
+## 5. CR-1, the first experiment: does chess state-tracking RL transfer? (design; registered separately before running)
+
+**Model.** SmolLM3-3B, frozen, with the mouth bridge, two routes:
+- **TEXT:** board as text, LoRA rank 16;
+- **EMBED:** board via encoder and bridge.
+
+**Arms, at equal updates and equal general-text share (5% of tokens, constant):**
+
+| Arm | Chess data |
+|---|---|
+| **BASE** | none (general text only) |
+| **CHESS-SFT** | Queen stages 1–4 static data only |
+| **CHESS-UNI** | the same, plus MaxRL lc0-verified moves, plus blindfold-question rewards |
+
+**Evaluation, before and after:**
+- **Chess:** Queen's tactical benchmark, and Elo against Maia-1100 (32-game ladder).
+- **Blindfold chess:** the registered benchmark, MEMORY condition.
+- **Transfer, primary:** **non-chess state tracking across contexts.** It is generated, exactly checkable and new: an inventory that changes over turns, a file system under shell commands, a timeline of who moved where. It takes the blindfold format: chunks read in fresh contexts, questions with nothing visible, and age bins.
+- **General ability:** held-out text NLL, plus 4 small benchmarks (ARC-E, HellaSwag, WinoGrande, MMLU subset).
+- **Language memory:** E8 Current/Previous.
+
+**Decision rule (to be fixed in the registration):**
+- TRANSFERS if CHESS-UNI beats BASE by ≥ 5 points on non-chess state tracking at age ≥ 1 (3 seeds, > 2 × pooled std), with general benchmarks down ≤ 1 point and held-out NLL up ≤ 0.02.
+- CHESS-SFT vs CHESS-UNI separates static chess knowledge from RL.
+- EMBED vs TEXT asks whether the embedding route transfers more.
+
+**Prediction (now):**
+- Chess improves in both chess arms, more with RL.
+- Transfer is small: +0–4 points, most likely INCONCLUSIVE at 3B, frozen with a bridge.
+- EMBED transfers less than TEXT, because a frozen LM learns little new reasoning through a bridge alone.
+
+If that is the outcome, the next step is a trainable 1–4B model (rented), not more bridge work.
+
+## 6. Order (behind the memory line, beside it)
+
+1. **Build and run the blindfold benchmark.** It is CR-1's chess-side eval and our carried-state yardstick.
+2. **Build the non-chess state-tracking generator** (inventory, file system, timeline) in the same format. It also extends our memory benchmarks beyond chess.
+3. **Download a strong lc0 network** (needs a go).
+4. **Register CR-1 and run it** on the local GPU when the machine is free.
+5. **Only on TRANSFERS:** scale to ~4B, trainable, on rented compute.
