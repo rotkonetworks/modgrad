@@ -153,3 +153,100 @@ CPU, `MODGRAD_BACKEND=cpu`, `nice`, ≤ 4 threads locally (a 1,024-row
 ConvCtm step at d = 32 for 6 ticks is a few tens of MFLOP; minutes per run,
 13 runs). No bkk07 needed; if one run exceeds 2 hours, the plan is revised and
 reported before continuing.
+
+## Result (2026-11-02)
+
+Run by `spatial_mem` (`crates/modgrad-tasks/src/bin/spatial_mem.rs`), raw lines
+in `crates/modgrad-tasks/results/sm/sm.jsonl`, rule applied by
+`results/sm/analyze.py`, launcher `results/sm/run.sh`. All runs local CPU,
+1 thread each, about 6 minutes per spatial run and 10 s per flat run.
+**Verdict by the rule: INCONCLUSIVE.** But the run does not test the
+hypothesis. No arm learned the *training* task (k ∈ {1, 2}): final training
+accuracy 0.33 to 0.39 (spatial) and 0.22 to 0.40 (flat). Read the k = 3, 4
+numbers below as models that never solved k ≤ 2.
+
+### Deviations, all made before the real run
+
+* **Sanity (k = 1 only, seed 0).** At the registered 1,000 sanity steps every
+  arm failed the 90% gate (flat 59.3, learned 17.7, oracle 49.8, random 4.8):
+  all were still learning, and the link predictor had not learned (BCE 0.50,
+  no episode with exactly right links). Sanity was re-run at the real run's
+  4,000 steps, with two fixes to the link predictor (the reader of each arm is
+  unchanged):
+  1. its lr is 30× the reader's (same schedule);
+  2. its form is `s_ij = σ(b − ‖A (tail(i) − e(j))‖²)` instead of the
+     registered bilinear `σ(tail(i)ᵀ W e(j) + b)`, same 257 parameters. With
+     the bilinear form layout adjacency stayed at 80% (oracle 99%), because
+     `|e|²` varies about as much as the random cross terms.
+  After the fixes, k = 1 at T = 6: flat 95.2, learned 92.1 (adjacency 99.3%,
+  links exact on 100% of test episodes), oracle 90.5, random 5.8 (not gated).
+  The gate passed for (a), (b) and (d).
+* Weight decay 0 (the pre-registration left it open). The link predictor has
+  its own Adam and is not in the reader's gradient clip.
+* Parameters: flat 11,756; spatial arms 12,210 (flat −3.7%, in band).
+
+### Numbers
+
+Accuracy %, mean (seeds 0, 1, 2). Chance is 4.2%. Pulses at test are at ticks
+0..k−1. Accuracy at T = 12 and 24 is read from the same 24-tick run.
+
+| arm | k | T = 6 | T = 12 | T = 24 |
+|---|---|---|---|---|
+| flat (a) | 1 | 64.2 (76.8, 46.3, 69.6) | 60.9 | 54.7 |
+| | 2 | 4.0 (6.6, 2.8, 2.5) | 4.6 | 4.5 |
+| | 3 | **5.5** (8.9, 5.1, 2.6) | 5.4 | 5.5 |
+| | 4 | **7.1** (11.6, 6.2, 3.4) | 7.1 | 7.4 |
+| learned (b) | 1 | 39.7 (40.7, 39.2, 39.3) | 23.3 (33.9, 0.2, 35.8) | 22.4 |
+| | 2 | 32.9 (33.5, 33.2, 32.1) | 16.3 | 13.0 |
+| | 3 | **13.5** (16.1, 12.5, 12.0) | 11.5 | 7.9 (5.4, 7.5, 10.9) |
+| | 4 | **11.6** (11.9, 11.6, 11.2) | 6.9 | 4.5 |
+| random (c) | 1 | 6.2 | 6.2 | 5.7 |
+| | 2 | 6.1 | 6.1 | 6.3 |
+| | 3 | 8.3 (7.1, 8.8, 8.9) | 7.9 | 8.2 |
+| | 4 | 12.3 (11.9, 11.7, 13.4) | 13.3 | 13.3 |
+| oracle (d) | 1 | 41.6 | 27.3 | 28.5 |
+| | 2 | 35.2 | 19.3 | 15.0 |
+| | 3 | 17.2 (17.4, 16.6, 17.5) | 10.8 | 8.5 |
+| | 4 | 8.5 (15.0, 7.7, 2.8) | 7.2 | 7.3 |
+
+* Layout: learned adjacency 99.3% in all seeds (links exact on 100% of test
+  episodes), identical to the oracle's. Random 10.5%.
+* Rule: (b) − (a) at k = 3, T = 6 is +7.2, +7.4, +9.4 (the bar was ≥ 10 in
+  every seed). (b) from T = 6 to 24 at k = 3 is −10.7, −5.0, −1.1 (the bar was
+  ≥ +5). (b) > (a) on the mean, so not NO. **INCONCLUSIVE.**
+
+### Reading
+
+* **The training task was not learned, so the hypothesis was not tested.**
+  Trained on k = 1 alone, the spatial reader learned it (92%). On the mixture
+  of k = 1 and 2 with pulses at random ticks, the spatial arms reached about
+  40% at k = 1 and 33 to 35% at k = 2. One reading fits: the front moves, but
+  the reader does not count the pulses, so it splits between the 1-hop and
+  2-hop answers. That is an inference from the numbers, not a measured
+  diagnostic. The flat arm learned only k = 1 (64%), and k = 2 stayed at
+  chance.
+* **More ticks hurt, not helped.** Every spatial arm loses accuracy from
+  T = 6 to T = 24 at every k. Seed 1 collapses to 0.1 to 0.2% at k = 1, 2 by
+  T = 12. The front does not hold after its last pulse; the settle penalty on
+  the last trained tick did not make the map contractive beyond T = 6. This is
+  the opposite of the maze CTM, which never had to stop.
+* The spatial arms' k = 3 lead over flat (+8 points) and their k = 4 numbers
+  sit near what a reader gets from structure alone. The random arm, which
+  cannot follow links, scores 12.3% at k = 4 by using the `has_next` flag: a
+  k = 4 answer is a chain end half the time, and there are 4 chain ends. So
+  k = 4 accuracy around 12% is a prior, not chaining.
+* Layout matters for what was learned: learned and oracle (adjacency 99%)
+  are far above random (10.5%) at k = 1, 2 (about 40 and 33 vs 6). Learned and
+  oracle are the same layout here, because the predictor became exact.
+* Prediction check: INCONCLUSIVE held, but not for the predicted reason (the
+  pre-registration expected (b) at about 80% at k = 3 and a small tick gain;
+  it got 13.5% and a tick loss).
+
+### What this does and does not say
+
+It does not say geography fails to make ticks pay in memory. It says this
+recipe (k as pulses at random times, 4,000 steps, read at one tick) did not
+learn even two hops. A follow-up that could answer the question needs the
+training task solved first: e.g. a per-tick target along the path (the front
+at hop j after pulse j, as the maze CTM had a target on every path cell), or
+more steps. That would be a new pre-registration, not a rescue of this one.
