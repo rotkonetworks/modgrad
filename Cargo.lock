@@ -4951,7 +4951,9 @@ name = "modgrad-tasks"
 version = "0.1.0"
 dependencies = [
  "matrixmultiply",
+ "modgrad-autograd",
  "modgrad-chess",
+ "modgrad-compute",
  "modgrad-ctm",
  "modgrad-device",
  "modgrad-memory",
