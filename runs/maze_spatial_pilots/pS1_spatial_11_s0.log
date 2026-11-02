@@ -1,0 +1,18 @@
+Cfg { name: "pS1_spatial_11", train_ks: [5], d_min: 4, d_max: 16, ticks_min: 20, ticks_max: 40, eval_ticks: [40, 80], n_train_per_size: 10000, n_test: 1000, batch: 16, steps: 4000, lr: 0.001, warmup: 200, clip: 1.0, backbone: [32, 32], z_conv: 32, d: 32, m_s: 4, nlm_hidden: 4, n_sync: 32 }
+params 27522
+step 500 loss 0.2412 gnorm 0.561 lr 9.85e-4 | 11s solve 0.297 exact 0.297 t77 17s solve 0.227 exact 0.227 t78 | 131s (0.253s/step)
+step 1000 loss 0.0469 gnorm 0.095 lr 8.95e-4 | 11s solve 1.000 exact 0.977 t79 17s solve 0.984 exact 0.867 t79 | 258s (0.249s/step)
+step 1500 loss 0.0626 gnorm 0.239 lr 7.38e-4 | 11s solve 1.000 exact 1.000 t79 17s solve 0.992 exact 0.930 t79 | 385s (0.248s/step)
+step 2000 loss 0.0221 gnorm 0.161 lr 5.42e-4 | 11s solve 0.977 exact 0.977 t79 17s solve 0.953 exact 0.891 t76 | 511s (0.247s/step)
+step 2500 loss 0.0158 gnorm 2.909 lr 3.38e-4 | 11s solve 0.984 exact 0.719 t77 17s solve 0.844 exact 0.203 t65 | 616s (0.238s/step)
+step 3000 loss 0.0183 gnorm 0.065 lr 1.62e-4 | 11s solve 1.000 exact 1.000 t79 17s solve 0.984 exact 0.898 t75 | 718s (0.231s/step)
+step 3500 loss 0.0150 gnorm 0.030 lr 4.23e-5 | 11s solve 0.992 exact 0.992 t79 17s solve 0.992 exact 0.992 t79 | 822s (0.226s/step)
+step 4000 loss 0.0076 gnorm 0.025 lr 1.79e-10 | 11s solve 1.000 exact 1.000 t79 17s solve 0.984 exact 0.984 t79 | 925s (0.223s/step)
+FINAL 11s: T40 solve 0.999 exact 0.999  T80 solve 0.999 exact 0.999
+FINAL 17s: T40 solve 0.834 exact 0.342  T80 solve 0.978 exact 0.975
+FINAL 13s: T40 solve 0.990 exact 0.977  T80 solve 0.994 exact 0.994
+FINAL 15s: T40 solve 0.926 exact 0.718  T80 solve 0.991 exact 0.991
+FINAL 21s: T40 solve 0.736 exact 0.019  T80 solve 0.909 exact 0.624  T160 solve 0.967 exact 0.967
+FINAL 17a: T40 solve 0.879 exact 0.636  T80 solve 0.977 exact 0.973
+FINAL 25a: T40 solve 0.657 exact 0.090  T80 solve 0.863 exact 0.573  T160 solve 0.930 exact 0.927
+FINAL 33a: T40 solve 0.453 exact 0.020  T80 solve 0.647 exact 0.197  T160 solve 0.813 exact 0.660

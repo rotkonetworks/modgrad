@@ -1,0 +1,8 @@
+Native wall time (release, this machine, measured 2026-10-10 while one other 4-thread job ran -> upper bounds)
+Route CTM (AttnCtm d=256, 245k params), batch 16, 20 ticks:
+  1 thread : 13x13 train step 0.111 s, inference 1.8 ms/maze; 17x17 0.125 s, 2.0 ms/maze
+  4 threads: 13x13 train step 0.038 s, inference 0.8 ms/maze; 17x17 0.048 s, 0.9 ms/maze
+  (B runs themselves, 4 threads: train step 0.028 s @13x13, 0.035 s @17x17; decode 0.4-0.6 ms/maze)
+Spatial CTM (ConvCtm, 27.5k params), 11x11, batch 16, 40 ticks:
+  1 thread : train step 1.86 s, inference 18.4 ms/maze
+  4 threads: train step 0.43 s, inference 4.8 ms/maze

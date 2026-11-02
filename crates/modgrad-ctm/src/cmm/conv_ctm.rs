@@ -19,7 +19,7 @@
 //! so every CTM invariant and FD test applies; the conv is the same gather
 //! formulation as `attn.rs`. Ops-generic; FD-tested below. Size-agnostic.
 
-use modgrad_autograd::{Ops, Tensor};
+use modgrad_autograd::{Eager, Ops, Tape, Tensor};
 use modgrad_compute::neuron::SimpleRng;
 use serde::{Deserialize, Serialize};
 
@@ -146,6 +146,109 @@ impl ConvCtm {
             }
         }
         out
+    }
+}
+
+// Gradient checkpointing over ticks (from maze-label-fraction 7f21586; the undriven path only).
+/// Round a tensor to bf16 precision (storage format for checkpoints).
+fn to_bf16(t: &Tensor) -> Tensor {
+    Tensor::from_slice(&t.data.iter().map(|&x| half::bf16::from_f32(x).to_f32()).collect::<Vec<_>>(), t.rows, t.cols)
+}
+
+impl ConvCtm {
+    /// Loss gradient w.r.t. every parameter with GRADIENT CHECKPOINTING over
+    /// ticks. A tape-free forward keeps the block state every `k` ticks (and
+    /// every tick's logits, which the loss needs); the backward pass then
+    /// re-runs each `k`-tick segment on a fresh tape, last segment first,
+    /// seeding it with the loss gradient of its logits and the adjoint of its
+    /// end state, and hands the adjoint of its start state to the previous
+    /// segment. Peak tape memory is one segment instead of all ticks.
+    ///
+    /// `loss_grad(logits)` returns dL/dlogits per tick (same shapes). With
+    /// `bf16 = false` the result equals the full-tape gradient up to fp32
+    /// summation order; with `bf16 = true` the checkpoints are stored rounded
+    /// to bf16 (tolerance-tested). Returns (flat grads, per-tick logits).
+    pub fn grad_checkpointed(
+        &self, store: &ParamStore, img: &Tensor, batch: usize, h: usize, w: usize, ticks: usize, k: usize, bf16: bool,
+        loss_grad: &mut dyn FnMut(&[Tensor]) -> Vec<Tensor>,
+    ) -> (Vec<f32>, Vec<Tensor>) {
+        assert!(k >= 1);
+        assert_eq!(self.cfg.c_tick, 0, "ConvCtm::grad_checkpointed: c_tick > 0 is not supported");
+        let n = batch * h * w;
+        let idx = conv3_index(batch, h, w);
+        // 1. Tape-free forward with checkpoints at ticks 0, k, 2k, ...
+        let mut e = Eager;
+        let pe = store.lift(&mut e);
+        let mut feat = img.clone();
+        for l in &self.backbone { feat = conv3(&mut e, &feat, &pe[l.w.0], &pe[l.b.0], l.c_in, n, &idx); }
+        let mut st: BlockState<Tensor, ()> = self.ctm.init(&mut e, &pe, n, &Reset::Learned);
+        let mut ckpts: Vec<(Vec<Tensor>, usize)> = Vec::new();
+        let mut logits = Vec::with_capacity(ticks);
+        for t in 0..ticks {
+            if t % k == 0 {
+                let (parts, tt) = Ctm::<NoMemory>::state_parts(&st);
+                ckpts.push((if bf16 && t > 0 { parts.iter().map(to_bf16).collect() } else { parts }, tt));
+            }
+            let zc = conv3(&mut e, &st.z, &pe[self.zconv.w.0], &pe[self.zconv.b.0], self.zconv.c_in, n, &idx);
+            let x = e.hcat(&feat, &zc);
+            logits.push(self.ctm.step(&mut e, &pe, &mut st, &x, n));
+        }
+        drop(st);
+        let g_logits = loss_grad(&logits);
+        assert_eq!(g_logits.len(), ticks);
+        // 2. Segments, last first.
+        let mut grads = vec![0.0f32; store.len()];
+        let mut dfeat = vec![0.0f32; feat.data.len()];
+        let mut adj: Option<Vec<Tensor>> = None; // adjoint of the state at the current segment's end
+        for (si, (parts, t0)) in ckpts.iter().enumerate().rev() {
+            let t_end = (t0 + k).min(ticks);
+            let mut tp = Tape::new();
+            let leaves = store.lift_tape(&mut tp);
+            let fv = tp.constant(feat.clone());
+            let (mut st, start_leaves) = if si == 0 {
+                (self.ctm.init(&mut tp, &leaves, n, &Reset::Learned), Vec::new())
+            } else {
+                let sl: Vec<_> = parts.iter().map(|t| tp.constant(t.clone())).collect();
+                (self.ctm.state_from_parts(&mut tp, &leaves, sl.clone(), *t0), sl)
+            };
+            let mut root = None;
+            for t in *t0..t_end {
+                let zc = conv3(&mut tp, &st.z, &leaves[self.zconv.w.0], &leaves[self.zconv.b.0], self.zconv.c_in, n, &idx);
+                let x = tp.hcat(fv, zc);
+                let y = self.ctm.step(&mut tp, &leaves, &mut st, &x, n);
+                let gc = tp.constant(g_logits[t].clone());
+                let pr = tp.mul(y, gc);
+                let sm = tp.sum(pr);
+                root = Some(match root { None => sm, Some(a) => tp.add(a, sm) });
+            }
+            if let Some(a) = &adj {
+                let (end_parts, _) = Ctm::<NoMemory>::state_parts(&st);
+                assert_eq!(end_parts.len(), a.len());
+                for (v, g) in end_parts.iter().zip(a) {
+                    let gc = tp.constant(g.clone());
+                    let pr = tp.mul(*v, gc);
+                    let sm = tp.sum(pr);
+                    root = Some(tp.add(root.unwrap(), sm));
+                }
+            }
+            let gr = tp.backward(root.unwrap());
+            for (acc, v) in grads.iter_mut().zip(store.collect_grads(&gr, &leaves)) { *acc += v; }
+            for (acc, v) in dfeat.iter_mut().zip(&gr.get(fv).data) { *acc += v; }
+            adj = if si == 0 { None } else { Some(start_leaves.iter().map(|v| gr.get(*v).clone()).collect()) };
+        }
+        // 3. Backbone, seeded with the accumulated feature gradient.
+        if !self.backbone.is_empty() {
+            let mut tp = Tape::new();
+            let leaves = store.lift_tape(&mut tp);
+            let mut f = tp.constant(img.clone());
+            for l in &self.backbone { f = conv3(&mut tp, &f, &leaves[l.w.0], &leaves[l.b.0], l.c_in, n, &idx); }
+            let gc = tp.constant(Tensor::from_slice(&dfeat, feat.rows, feat.cols));
+            let pr = tp.mul(f, gc);
+            let root = tp.sum(pr);
+            let gr = tp.backward(root);
+            for (acc, v) in grads.iter_mut().zip(store.collect_grads(&gr, &leaves)) { *acc += v; }
+        }
+        (grads, logits)
     }
 }
 
@@ -333,5 +436,47 @@ mod tests {
             worst = worst.max(err);
         }
         assert!(worst < 5e-2, "worst relative FD error {worst}");
+    }
+
+    /// Checkpointed gradients equal the full-tape gradients (fp32: up to
+    /// summation order; bf16 checkpoints: within tolerance), for several k,
+    /// including k that does not divide the tick count.
+    #[test]
+    fn checkpointed_gradients_match_full_tape() {
+        let mut rng = SimpleRng::new(7);
+        let mut store = ParamStore::new();
+        let m = ConvCtm::build(cfg(), &mut store, &mut rng);
+        for e in &store.entries.clone() {
+            let s = &mut store.data[e.offset..e.offset + e.rows * e.cols];
+            if e.name.ends_with("decay") { for v in s.iter_mut() { *v = 0.3; } }
+            if e.name.ends_with("conv0.b") || e.name == "zconv.b" { for (i, v) in s.iter_mut().enumerate() { *v = 0.1 * ((i % 3) as f32 - 0.5) + 0.2; } }
+        }
+        let (b, h, w, ticks) = (2, 3, 4, 7);
+        let n = b * h * w;
+        let img = image(n);
+        let gfor = |t: usize| -> Tensor { Tensor::from_slice(&(0..n * 2).map(|i| (((i * 7 + t * 13) % 11) as f32 - 5.0) * 0.01).collect::<Vec<_>>(), n, 2) };
+        // Full tape reference: root = Σ_t sum(y_t ⊙ G_t).
+        let mut tp = Tape::new();
+        let leaves = store.lift_tape(&mut tp);
+        let x = tp.constant(Tensor::from_slice(&img, n, 2));
+        let ys = m.forward(&mut tp, &leaves, &x, b, h, w, ticks, None);
+        let mut root = None;
+        for (t, y) in ys.iter().enumerate() {
+            let gc = tp.constant(gfor(t));
+            let pr = tp.mul(*y, gc);
+            let sm = tp.sum(pr);
+            root = Some(match root { None => sm, Some(a) => tp.add(a, sm) });
+        }
+        let gr = tp.backward(root.unwrap());
+        let reference = store.collect_grads(&gr, &leaves);
+        let scale = reference.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+        for (k, bf16, tol) in [(1, false, 1e-5f32), (2, false, 1e-5), (3, false, 1e-5), (7, false, 1e-5), (16, false, 1e-5), (3, true, 2e-2)] {
+            let mut lg = |l: &[Tensor]| -> Vec<Tensor> { (0..l.len()).map(gfor).collect() };
+            let (g, logits) = m.grad_checkpointed(&store, &Tensor::from_slice(&img, n, 2), b, h, w, ticks, k, bf16, &mut lg);
+            for (t, y) in ys.iter().enumerate() { assert_eq!(logits[t].data, tp.vals[y.0].data, "forward logits differ at tick {t}"); }
+            let worst = g.iter().zip(&reference).map(|(a, r)| (a - r).abs()).fold(0.0f32, f32::max) / scale;
+            eprintln!("checkpoint k={k} bf16={bf16}: worst rel diff {worst:e}");
+            assert!(worst < tol, "k={k} bf16={bf16}: worst |Δg|/max|g| = {worst}");
+        }
     }
 }

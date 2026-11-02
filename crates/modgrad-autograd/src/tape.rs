@@ -497,24 +497,34 @@ impl Tape {
                 Node::GatherCols { x, topo } => {
                     let idx = &self.topos[topo];
                     let (c, p) = (self.vals[x].cols, idx.len());
+                    let lx = &mut lo[x].data;
                     for r in 0..self.vals[x].rows {
-                        for (j, &s) in idx.iter().enumerate() { lo[x].data[r * c + s] += gi[r * p + j]; }
+                        let (dr, gr) = (&mut lx[r * c..(r + 1) * c], &gi[r * p..(r + 1) * p]);
+                        for (j, &s) in idx.iter().enumerate() { dr[s] += gr[j]; }
                     }
                 }
                 Node::GroupedLinear { x, w, b, g, ki, ko } => {
+                    // Slice-based (bounds checks hoisted); identical loop
+                    // order, so accumulation is bit-identical.
                     let (vx, vw) = (&self.vals[x].data, &self.vals[w].data);
                     let n = self.vals[x].rows;
+                    let [lx, lw, lb] = three_mut(lo, x, w, b);
                     for r in 0..n {
                         for q in 0..g {
                             let xo = r * g * ki + q * ki;
+                            let xr = &vx[xo..xo + ki];
+                            let gr = &gi[r * g * ko + q * ko..r * g * ko + (q + 1) * ko];
                             for o in 0..ko {
-                                let gv = gi[r * g * ko + q * ko + o];
+                                let gv = gr[o];
                                 if gv == 0.0 { continue; }
-                                lo[b].data[q * ko + o] += gv;
+                                lb[q * ko + o] += gv;
                                 let wo = (q * ko + o) * ki;
+                                let wr = &vw[wo..wo + ki];
+                                let dw = &mut lw[wo..wo + ki];
+                                let dx = &mut lx[xo..xo + ki];
                                 for t in 0..ki {
-                                    lo[x].data[xo + t] += gv * vw[wo + t];
-                                    lo[w].data[wo + t] += gv * vx[xo + t];
+                                    dx[t] += gv * wr[t];
+                                    dw[t] += gv * xr[t];
                                 }
                             }
                         }
@@ -523,15 +533,18 @@ impl Tape {
                 Node::GroupedGlu { x, g, h } => {
                     let vx = &self.vals[x].data;
                     let n = self.vals[x].rows;
+                    let lx = &mut lo[x].data;
                     for r in 0..n {
                         for q in 0..g {
                             let base = r * g * 2 * h + q * 2 * h;
+                            let gr = &gi[r * g * h + q * h..r * g * h + (q + 1) * h];
+                            let (xa, xc) = vx[base..base + 2 * h].split_at(h);
+                            let (da, dc) = lx[base..base + 2 * h].split_at_mut(h);
                             for j in 0..h {
-                                let gv = gi[r * g * h + q * h + j];
-                                let (a, c) = (vx[base + j], vx[base + h + j]);
-                                let s = crate::kernels::sigmoid_scalar(c);
-                                lo[x].data[base + j] += gv * s;
-                                lo[x].data[base + h + j] += gv * a * s * (1.0 - s);
+                                let gv = gr[j];
+                                let s = crate::kernels::sigmoid_scalar(xc[j]);
+                                da[j] += gv * s;
+                                dc[j] += gv * xa[j] * s * (1.0 - s);
                             }
                         }
                     }
@@ -601,4 +614,14 @@ impl Tape {
         }
         Grads { g }
     }
+}
+
+/// Three distinct mutable gradient buffers out of `lo` (indices must differ).
+fn three_mut(lo: &mut [Tensor], a: usize, b: usize, c: usize) -> [&mut Vec<f32>; 3] {
+    assert!(a != b && b != c && a != c, "three_mut: aliasing indices");
+    let p = lo.as_mut_ptr();
+    // SAFETY: the three indices are distinct and in bounds (checked by the
+    // indexing below), so the borrows do not alias.
+    assert!(a < lo.len() && b < lo.len() && c < lo.len());
+    unsafe { [&mut (*p.add(a)).data, &mut (*p.add(b)).data, &mut (*p.add(c)).data] }
 }

@@ -1,0 +1,27 @@
+
+PRE-REGISTRATION B2 — self-improvement of the spatial CTM from its own
+verified successes (2026-10-10, before any B2 run). B (route CTM, v1 starts)
+was FLAT (+8.4 ± 1.9 at 13×13, +2.3 ± 1.1 at 17×17) and stays as recorded.
+Starts: the 3 S2 checkpoints (S2_spatial_11 seeds 0,1,2; trained on 11×11 only).
+Sizes and fixed tick budget: 25×25 and 33×33, any distance ≥ 4, T = 40 ticks
+for decoding, training and evaluation (chosen from pilot S1 so the start
+rate is in the 20–70% band: S1 at T40 solved 65.7% at 25×25, 45.3% at 33×33).
+Held-out: the 25a/33a eval sets (300 mazes each). Unlabelled pool: 2,000
+mazes per size, any distance ≥ 4, disjoint from held-out by grid hash. No BFS
+on the pool, ever.
+Loop (as B): before optimizer step 0 and every 50 steps, decode the next 400
+pool mazes (rotating) at the most-certain tick: the greedy mask walk + 4
+stochastic walks (each step picks an unvisited neighbour with probability
+∝ min(p_gap, p_cell) among those with that value > 0.1). A walk that the
+maze rules verify becomes the maze's label as a per-pixel path mask (cells
+and gaps along the walked route), replacing an older label only if shorter.
+Optimizer steps: batch 16 uniformly from labelled pool mazes, random dihedral
+transform, per-pixel CE with the dual-tick selection at T = 40, AdamW lr
+1e-4 constant, clip 1.0, fresh optimizer state.
+Report: held-out walk-solve (primary) and mask-exact at steps 0, 50, 100,
+150, 250, 500, 1000; mean ± std over the 3 starts. Deviation from B: the run
+stops at 1,000 steps (B also went to 2,000) because a 33×33 step costs ~10×
+an 11×11 one; the decision step (1,000) is unchanged.
+Rule (per size): SELF-IMPROVES if solve@1000 − solve@0 > 10 points AND > 2×
+the std across starts of that difference; DEGRADES if the mirror; else FLAT.
+Also: native train-step and decode time at 1 and 4 threads at T = 40.

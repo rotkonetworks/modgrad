@@ -31,6 +31,8 @@ modgrad-codec = { path = "../modgrad-codec", default-features = false }
 # the optimizer (default-features off → just `optim`, no native-only ctrlc/fs).
 modgrad-sheaf = { path = "../modgrad-sheaf" }
 modgrad-autograd = { path = "../modgrad-autograd" }
+# SimpleRng: the attention-CTM maze model is rebuilt from its init seed (sync pairs).
+modgrad-compute = { path = "../modgrad-compute" }
 modgrad-training = { path = "../modgrad-training", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

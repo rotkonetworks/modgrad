@@ -1,0 +1,60 @@
+{
+  "ckpt": "/steam/rotko/modgrad-maze/runs/maze_spatial_s2/S2_spatial_11_s2.ckpt.json",
+  "side": 41,
+  "ticks": 164,
+  "curve": [
+    [
+      0,
+      {
+        "n": 300,
+        "solve": 0.6733333333333333,
+        "exact": 0.3566666666666667,
+        "mean_tick": 161.72333333333333
+      },
+      0
+    ],
+    [
+      50,
+      {
+        "n": 300,
+        "solve": 0.08,
+        "exact": 0.0,
+        "mean_tick": 47.42666666666667
+      },
+      312
+    ],
+    [
+      100,
+      {
+        "n": 300,
+        "solve": 0.0,
+        "exact": 0.0,
+        "mean_tick": 1.0
+      },
+      416
+    ],
+    [
+      150,
+      {
+        "n": 300,
+        "solve": 0.0,
+        "exact": 0.0,
+        "mean_tick": 1.0
+      },
+      452
+    ],
+    [
+      250,
+      {
+        "n": 300,
+        "solve": 0.0,
+        "exact": 0.0,
+        "mean_tick": 1.0
+      },
+      488
+    ]
+  ],
+  "wall_s": 3717.246191766,
+  "train_step_s": 9.895760415084002,
+  "decode_s_per_maze": 0.35223679822900006
+}

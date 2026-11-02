@@ -1,0 +1,42 @@
+data: train sizes [11], eval ["11s(1000)", "17s(1000)", "13s(1000)", "15s(1000)", "21s(1000)", "17a(1000)", "25a(300)", "33a(300)"]; distinct + disjoint asserted, 0.1s
+S2_spatial_11_s0: params 27522
+S2_spatial_11_s0 step 1000 loss 0.1441 gnorm 0.095 lr 8.95e-4 | 11s solve 1.000 exact 0.977 t158 17s solve 1.000 exact 0.984 t159 | 210s (0.202s/step)
+S2_spatial_11_s0 step 2000 loss 0.0424 gnorm 0.161 lr 5.42e-4 | 11s solve 0.977 exact 0.977 t159 17s solve 0.953 exact 0.953 t159 | 415s (0.199s/step)
+S2_spatial_11_s0 step 3000 loss 0.0171 gnorm 0.065 lr 1.62e-4 | 11s solve 1.000 exact 1.000 t159 17s solve 1.000 exact 0.992 t159 | 627s (0.200s/step)
+S2_spatial_11_s0 step 4000 loss 0.0113 gnorm 0.025 lr 1.79e-10 | 11s solve 1.000 exact 1.000 t159 17s solve 0.984 exact 0.984 t159 | 836s (0.201s/step)
+S2_spatial_11_s0 FINAL 11s: T22 solve 0.978 exact 0.884  T40 solve 0.999 exact 0.999  T44 solve 0.999 exact 0.999  T80 solve 0.999 exact 0.999  T160 solve 0.999 exact 0.999
+S2_spatial_11_s0 FINAL 17s: T34 solve 0.786 exact 0.183  T40 solve 0.834 exact 0.342  T68 solve 0.973 exact 0.933  T80 solve 0.978 exact 0.975  T160 solve 0.979 exact 0.979
+S2_spatial_11_s0 FINAL 13s: T26 solve 0.926 exact 0.682  T40 solve 0.990 exact 0.977  T52 solve 0.994 exact 0.994  T80 solve 0.994 exact 0.994  T160 solve 0.994 exact 0.994
+S2_spatial_11_s0 FINAL 15s: T30 solve 0.828 exact 0.348  T40 solve 0.926 exact 0.718  T60 solve 0.992 exact 0.986  T80 solve 0.991 exact 0.991  T160 solve 0.991 exact 0.991
+S2_spatial_11_s0 FINAL 21s: T40 solve 0.736 exact 0.019  T42 solve 0.742 exact 0.030  T80 solve 0.909 exact 0.624  T84 solve 0.924 exact 0.690  T160 solve 0.967 exact 0.967
+S2_spatial_11_s0 FINAL 17a: T34 solve 0.834 exact 0.487  T40 solve 0.879 exact 0.636  T68 solve 0.975 exact 0.963  T80 solve 0.977 exact 0.973  T160 solve 0.972 exact 0.972
+S2_spatial_11_s0 FINAL 25a: T40 solve 0.657 exact 0.090  T50 solve 0.727 exact 0.203  T80 solve 0.863 exact 0.573  T100 solve 0.893 exact 0.753  T160 solve 0.930 exact 0.927
+S2_spatial_11_s0 FINAL 33a: T40 solve 0.453 exact 0.020  T66 solve 0.587 exact 0.100  T80 solve 0.647 exact 0.197  T132 solve 0.773 exact 0.550  T160 solve 0.813 exact 0.660
+data: train sizes [11], eval ["11s(1000)", "17s(1000)", "13s(1000)", "15s(1000)", "21s(1000)", "17a(1000)", "25a(300)", "33a(300)"]; distinct + disjoint asserted, 0.1s
+S2_spatial_11_s1: params 27522
+S2_spatial_11_s1 step 1000 loss 0.1586 gnorm 0.069 lr 8.95e-4 | 11s solve 1.000 exact 1.000 t159 17s solve 1.000 exact 1.000 t159 | 227s (0.215s/step)
+S2_spatial_11_s1 step 2000 loss 0.0328 gnorm 0.063 lr 5.42e-4 | 11s solve 1.000 exact 1.000 t159 17s solve 1.000 exact 1.000 t159 | 453s (0.215s/step)
+S2_spatial_11_s1 step 3000 loss 0.0208 gnorm 0.043 lr 1.62e-4 | 11s solve 1.000 exact 1.000 t159 17s solve 1.000 exact 1.000 t159 | 679s (0.214s/step)
+S2_spatial_11_s1 step 4000 loss 0.0119 gnorm 0.049 lr 1.79e-10 | 11s solve 1.000 exact 1.000 t159 17s solve 1.000 exact 1.000 t159 | 903s (0.214s/step)
+S2_spatial_11_s1 FINAL 11s: T22 solve 0.941 exact 0.770  T40 solve 0.998 exact 0.998  T44 solve 0.998 exact 0.998  T80 solve 0.997 exact 0.997  T160 solve 0.997 exact 0.997
+S2_spatial_11_s1 FINAL 17s: T34 solve 0.747 exact 0.091  T40 solve 0.784 exact 0.207  T68 solve 0.977 exact 0.898  T80 solve 0.990 exact 0.986  T160 solve 0.995 exact 0.995
+S2_spatial_11_s1 FINAL 13s: T26 solve 0.901 exact 0.548  T40 solve 0.989 exact 0.950  T52 solve 0.998 exact 0.997  T80 solve 0.998 exact 0.998  T160 solve 0.998 exact 0.998
+S2_spatial_11_s1 FINAL 15s: T30 solve 0.807 exact 0.216  T40 solve 0.895 exact 0.588  T60 solve 0.990 exact 0.971  T80 solve 0.996 exact 0.996  T160 solve 0.995 exact 0.995
+S2_spatial_11_s1 FINAL 21s: T40 solve 0.720 exact 0.006  T42 solve 0.728 exact 0.009  T80 solve 0.899 exact 0.528  T84 solve 0.912 exact 0.594  T160 solve 0.991 exact 0.991
+S2_spatial_11_s1 FINAL 17a: T34 solve 0.812 exact 0.396  T40 solve 0.873 exact 0.539  T68 solve 0.986 exact 0.957  T80 solve 0.995 exact 0.993  T160 solve 0.995 exact 0.995
+S2_spatial_11_s1 FINAL 25a: T40 solve 0.617 exact 0.063  T50 solve 0.687 exact 0.127  T80 solve 0.833 exact 0.520  T100 solve 0.890 exact 0.707  T160 solve 0.977 exact 0.977
+S2_spatial_11_s1 FINAL 33a: T40 solve 0.453 exact 0.013  T66 solve 0.593 exact 0.087  T80 solve 0.657 exact 0.140  T132 solve 0.800 exact 0.487  T160 solve 0.870 exact 0.683
+data: train sizes [11], eval ["11s(1000)", "17s(1000)", "13s(1000)", "15s(1000)", "21s(1000)", "17a(1000)", "25a(300)", "33a(300)"]; distinct + disjoint asserted, 0.1s
+S2_spatial_11_s2: params 27522
+S2_spatial_11_s2 step 1000 loss 0.1599 gnorm 0.122 lr 8.95e-4 | 11s solve 0.938 exact 0.938 t158 17s solve 0.875 exact 0.875 t159 | 203s (0.195s/step)
+S2_spatial_11_s2 step 2000 loss 0.0471 gnorm 0.035 lr 5.42e-4 | 11s solve 1.000 exact 1.000 t159 17s solve 1.000 exact 1.000 t159 | 408s (0.195s/step)
+S2_spatial_11_s2 step 3000 loss 0.0335 gnorm 0.131 lr 1.62e-4 | 11s solve 0.992 exact 0.992 t159 17s solve 0.984 exact 0.984 t159 | 611s (0.195s/step)
+S2_spatial_11_s2 step 4000 loss 0.0163 gnorm 0.173 lr 1.79e-10 | 11s solve 0.977 exact 0.977 t159 17s solve 0.922 exact 0.922 t159 | 812s (0.194s/step)
+S2_spatial_11_s2 FINAL 11s: T22 solve 0.936 exact 0.742  T40 solve 0.987 exact 0.986  T44 solve 0.985 exact 0.985  T80 solve 0.985 exact 0.985  T160 solve 0.985 exact 0.985
+S2_spatial_11_s2 FINAL 17s: T34 solve 0.745 exact 0.099  T40 solve 0.789 exact 0.226  T68 solve 0.949 exact 0.882  T80 solve 0.953 exact 0.948  T160 solve 0.950 exact 0.950
+S2_spatial_11_s2 FINAL 13s: T26 solve 0.881 exact 0.530  T40 solve 0.968 exact 0.930  T52 solve 0.970 exact 0.970  T80 solve 0.969 exact 0.969  T160 solve 0.969 exact 0.969
+S2_spatial_11_s2 FINAL 15s: T30 solve 0.783 exact 0.215  T40 solve 0.886 exact 0.594  T60 solve 0.964 exact 0.949  T80 solve 0.965 exact 0.965  T160 solve 0.964 exact 0.964
+S2_spatial_11_s2 FINAL 21s: T40 solve 0.731 exact 0.006  T42 solve 0.735 exact 0.009  T80 solve 0.883 exact 0.532  T84 solve 0.894 exact 0.588  T160 solve 0.930 exact 0.930
+S2_spatial_11_s2 FINAL 17a: T34 solve 0.803 exact 0.384  T40 solve 0.857 exact 0.519  T68 solve 0.936 exact 0.916  T80 solve 0.938 exact 0.936  T160 solve 0.935 exact 0.935
+S2_spatial_11_s2 FINAL 25a: T40 solve 0.633 exact 0.060  T50 solve 0.713 exact 0.143  T80 solve 0.837 exact 0.513  T100 solve 0.880 exact 0.683  T160 solve 0.897 exact 0.897
+S2_spatial_11_s2 FINAL 33a: T40 solve 0.457 exact 0.013  T66 solve 0.580 exact 0.073  T80 solve 0.623 exact 0.127  T132 solve 0.723 exact 0.450  T160 solve 0.760 exact 0.590

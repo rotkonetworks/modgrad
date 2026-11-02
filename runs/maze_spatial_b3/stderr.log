@@ -1,0 +1,18 @@
+data: train sizes [11], eval ["11s(1000)", "17s(1000)", "13s(1000)", "15s(1000)", "21s(1000)", "17a(1000)", "25a(300)", "33a(300)", "41a(300)", "49a(300)"]; distinct + disjoint asserted, 0.1s
+B3 S2_spatial_11_s0 41x41: step 0 solve 0.703 exact 0.420 labels 0 (103s)
+B3 S2_spatial_11_s0 41x41: step 50 solve 0.547 exact 0.333 labels 333 (914s)
+B3 S2_spatial_11_s0 41x41: step 100 solve 0.047 exact 0.023 labels 591 (1647s)
+B3 S2_spatial_11_s0 41x41: step 150 solve 0.013 exact 0.000 labels 811 (2423s)
+B3 S2_spatial_11_s0 41x41: step 250 solve 0.027 exact 0.000 labels 1559 (3887s)
+data: train sizes [11], eval ["11s(1000)", "17s(1000)", "13s(1000)", "15s(1000)", "21s(1000)", "17a(1000)", "25a(300)", "33a(300)", "41a(300)", "49a(300)"]; distinct + disjoint asserted, 0.1s
+B3 S2_spatial_11_s1 41x41: step 0 solve 0.783 exact 0.400 labels 0 (100s)
+B3 S2_spatial_11_s1 41x41: step 50 solve 0.660 exact 0.260 labels 377 (892s)
+B3 S2_spatial_11_s1 41x41: step 100 solve 0.030 exact 0.000 labels 751 (1654s)
+B3 S2_spatial_11_s1 41x41: step 150 solve 0.027 exact 0.000 labels 1121 (2440s)
+B3 S2_spatial_11_s1 41x41: step 250 solve 0.350 exact 0.100 labels 1871 (3938s)
+data: train sizes [11], eval ["11s(1000)", "17s(1000)", "13s(1000)", "15s(1000)", "21s(1000)", "17a(1000)", "25a(300)", "33a(300)", "41a(300)", "49a(300)"]; distinct + disjoint asserted, 0.1s
+B3 S2_spatial_11_s2 41x41: step 0 solve 0.673 exact 0.357 labels 0 (112s)
+B3 S2_spatial_11_s2 41x41: step 50 solve 0.080 exact 0.000 labels 312 (971s)
+B3 S2_spatial_11_s2 41x41: step 100 solve 0.000 exact 0.000 labels 416 (1683s)
+B3 S2_spatial_11_s2 41x41: step 150 solve 0.000 exact 0.000 labels 452 (2403s)
+B3 S2_spatial_11_s2 41x41: step 250 solve 0.000 exact 0.000 labels 488 (3717s)
