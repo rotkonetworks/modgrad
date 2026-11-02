@@ -12,3 +12,4 @@ for seed in 0 1 2; do for arm in bag sup ntp ntp2 bv gv; do
     --out $n.jsonl --ckpt $n.ckpt 2>> $n.err && touch $n.done
   echo "$(date +%H:%M) $n exit $?" >> benchmarks/jg0/status.txt
 done; done
+ls benchmarks/jg0/ctm_*_s2.done >/dev/null 2>&1 && [ $(ls benchmarks/jg0/*.done | wc -l) -ge 18 ] && touch benchmarks/jg0/DONE
