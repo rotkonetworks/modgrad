@@ -458,20 +458,23 @@ impl Tape {
                     }
                 }
                 Node::Bmm { a, b, e, n, k, m, tb } => {
+                    // Per batch element p, with g = dOut [n×m]:
+                    //   B [k×m] (tb = false): dA = g·Bᵀ (nt), dB = Aᵀ·g (tn)
+                    //   B [m×k] (tb = true):  dA = g·B  (nn), dB = gᵀ·A (tn)
                     let (va, vb) = (&self.vals[a].data, &self.vals[b].data);
+                    let (mut da, mut db) = (vec![0.0f32; n * k], vec![0.0f32; k * m]);
                     for p in 0..e {
                         let (ao, bo, go) = (p * n * k, p * k * m, p * n * m);
-                        for ii in 0..n {
-                            for j in 0..m {
-                                let g = gi[go + ii * m + j];
-                                if g == 0.0 { continue; }
-                                for t in 0..k {
-                                    let bidx = if tb { bo + j * k + t } else { bo + t * m + j };
-                                    lo[a].data[ao + ii * k + t] += g * vb[bidx];
-                                    lo[b].data[bidx] += g * va[ao + ii * k + t];
-                                }
-                            }
+                        let (ab, bb, g) = (&va[ao..ao + n * k], &vb[bo..bo + k * m], &gi[go..go + n * m]);
+                        if tb {
+                            dops::matmul_nn(g, bb, &mut da, None, n, m, k).expect("bmm bwd: matmul_nn");
+                            dops::matmul_tn(g, ab, &mut db, None, m, n, k).expect("bmm bwd: matmul_tn");
+                        } else {
+                            dops::matmul_nt(g, bb, &mut da, None, n, m, k).expect("bmm bwd: matmul_nt");
+                            dops::matmul_tn(ab, g, &mut db, None, k, n, m).expect("bmm bwd: matmul_tn");
                         }
+                        for (d, s) in lo[a].data[ao..ao + n * k].iter_mut().zip(&da) { *d += s; }
+                        for (d, s) in lo[b].data[bo..bo + k * m].iter_mut().zip(&db) { *d += s; }
                     }
                 }
                 Node::Permute4 { x, dims, perm } => {
