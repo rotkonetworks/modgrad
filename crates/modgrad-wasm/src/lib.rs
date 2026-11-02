@@ -7,6 +7,8 @@
 //! tests can exercise them without a JS runtime; the `#[wasm_bindgen]` exports
 //! just adapt the error type.
 
+pub mod attn_maze;
+pub mod conv_maze;
 pub mod supersdf;
 
 use std::cell::RefCell;
@@ -29,6 +31,83 @@ pub fn load_supersdf(json: &str) -> Result<Vec<u32>, JsValue> {
 #[wasm_bindgen]
 pub fn supersdf_field(mask: &[f32]) -> Result<Vec<f32>, JsValue> {
     supersdf::supersdf_field_inner(mask).map_err(jserr)
+}
+
+// ── attention-CTM maze solver (/play default brain) ─────────────────────────
+
+thread_local! {
+    static ATTN_MAZE: RefCell<Option<attn_maze::AttnMaze>> = const { RefCell::new(None) };
+}
+
+fn load_attn_maze_inner(bytes: &[u8]) -> Result<Vec<u32>, String> {
+    let m = attn_maze::AttnMaze::from_bytes(bytes)?;
+    let info = vec![m.ticks as u32, m.route_len as u32, m.model.cfg.heads as u32, m.store.len() as u32];
+    ATTN_MAZE.with(|a| *a.borrow_mut() = Some(m));
+    Ok(info)
+}
+
+fn attn_maze_forward_inner(side: usize, open: &[u8], sy: usize, sx: usize, gy: usize, gx: usize) -> Result<attn_maze::AttnMazeOut, String> {
+    ATTN_MAZE.with(|a| {
+        let a = a.borrow();
+        let m = a.as_ref().ok_or_else(|| "attn_maze_forward: weights not loaded".to_string())?;
+        m.forward(side, open, (sy, sx), (gy, gx))
+    })
+}
+
+/// Load the attention-CTM maze model from its binary weights
+/// (`attn_maze::pack_attn_ckpt`). Returns `[ticks, route_len, heads, params]`.
+#[wasm_bindgen]
+pub fn load_attn_maze(bytes: &[u8]) -> Result<Vec<u32>, JsValue> {
+    load_attn_maze_inner(bytes).map_err(jserr)
+}
+
+/// One forward on a `side × side` pixel maze (`open[y·side+x]` = 1 open, 0
+/// wall; side = 2k+1) with start/goal given as CELL coordinates. Returns
+/// `attn_maze::AttnMazeOut` (per-tick routes, entropy, certainty, attention
+/// `[tick][head][pixel]` flat, most-certain tick, logits).
+#[wasm_bindgen]
+pub fn attn_maze_forward(side: usize, open: &[u8], sy: usize, sx: usize, gy: usize, gx: usize) -> Result<JsValue, JsValue> {
+    let out = attn_maze_forward_inner(side, open, sy, sx, gy, gx).map_err(jserr)?;
+    serde_wasm_bindgen::to_value(&out).map_err(|e| jserr(format!("attn_maze_forward serialize: {e}")))
+}
+
+// ── spatial (per-pixel) CTM maze solver (/play default brain) ───────────────
+
+thread_local! {
+    static CONV_MAZE: RefCell<Option<conv_maze::ConvMaze>> = const { RefCell::new(None) };
+}
+
+fn load_conv_maze_inner(bytes: &[u8]) -> Result<Vec<u32>, String> {
+    let m = conv_maze::ConvMaze::from_bytes(bytes)?;
+    let info = vec![m.train_ticks.0 as u32, m.train_ticks.1 as u32, m.store.len() as u32];
+    CONV_MAZE.with(|a| *a.borrow_mut() = Some(m));
+    Ok(info)
+}
+
+fn conv_maze_forward_inner(side: usize, open: &[u8], sy: usize, sx: usize, gy: usize, gx: usize, ticks: usize) -> Result<conv_maze::ConvMazeOut, String> {
+    CONV_MAZE.with(|a| {
+        let a = a.borrow();
+        let m = a.as_ref().ok_or_else(|| "conv_maze_forward: weights not loaded".to_string())?;
+        m.forward(side, open, (sy, sx), (gy, gx), ticks)
+    })
+}
+
+/// Load the spatial-CTM maze model from its binary weights
+/// (`conv_maze::pack_conv_ckpt`). Returns `[train_ticks_min, train_ticks_max, params]`.
+#[wasm_bindgen]
+pub fn load_conv_maze(bytes: &[u8]) -> Result<Vec<u32>, JsValue> {
+    load_conv_maze_inner(bytes).map_err(jserr)
+}
+
+/// One forward of `ticks` ticks on a `side × side` pixel maze (`open[y·side+x]`
+/// = 1 open, 0 wall; any odd side), start/goal as CELL coordinates. Returns
+/// `conv_maze::ConvMazeOut`: per-tick p(on-path) and activity maps (flat
+/// `[tick][pixel]`), mean entropy, the route walked on each tick's mask and
+/// whether it solves, and the most-certain tick.
+#[wasm_bindgen]
+pub fn conv_maze_forward(side: usize, open: &[u8], sy: usize, sx: usize, gy: usize, gx: usize, ticks: usize) -> Result<JsValue, JsValue> {
+    let out = conv_maze_forward_inner(side, open, sy, sx, gy, gx, ticks).map_err(jserr)?;
+    serde_wasm_bindgen::to_value(&out).map_err(|e| jserr(format!("conv_maze_forward serialize: {e}")))
 }
 
 // MULTITHREADED build only (`parallel` feature). Re-exporting

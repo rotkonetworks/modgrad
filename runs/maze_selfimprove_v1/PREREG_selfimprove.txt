@@ -1,0 +1,27 @@
+
+PRE-REGISTRATION B — self-improvement from a trained model (2026-10-10, before any B run)
+Question: starting from a trained maze CTM, does expert iteration with ONLY the
+maze verifier (no BFS/solver labels at all) raise held-out full-solve on board
+sizes it was not trained on? Decides whether an in-browser "learns from its
+own successes" demo is worth building.
+Starts: the 3 SUP-100 checkpoints (v1 s0..s2, labelled v1, if v2 ones are not
+ready; each start keeps its own seed).
+Sizes: 13×13 (k=6) and 17×17 (k=8). Held-out: the "13s"/"17s" eval sets of
+maze_scale (1,000 mazes, distance [4,16]; 17s = the v1 17×17 set).
+Unlabelled pool: 4,000 mazes of that size, distance [4,16], disjoint from the
+held-out set by grid hash. No BFS is ever run on the pool.
+Loop: before optimizer step 0 and every 50 steps, decode the next 400 pool
+mazes (rotating): argmax route at the most-certain tick + 4 routes sampled at
+temperature 1.0 from that tick; a route that reaches the goal without a wall
+hit becomes the maze's label (truncated at the goal), replacing an older
+label only if shorter. Optimizer steps: batch 16 drawn uniformly from the
+labelled pool, random dihedral transform, the paper's dual-tick + curriculum
+loss at the checkpoint's tick count, AdamW lr 1e-4 constant, clip 1.0, fresh
+optimizer state. (If the pool has no label yet, decode again without
+counting a step.)
+Report: held-out full-solve (most-certain-tick route, no fallback) at steps
+0, 250, 500, 1000, 2000; mean ± std over the 3 starts.
+Rule (per size): SELF-IMPROVES if solve@1000 − solve@0 > 10 points AND > 2×
+the std (across starts) of that difference; DEGRADES if the mirror holds;
+otherwise FLAT. Also recorded: native train-step and decode wall time at 1
+and 4 threads.

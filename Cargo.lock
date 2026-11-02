@@ -5005,6 +5005,7 @@ version = "0.1.0"
 dependencies = [
  "modgrad-autograd",
  "modgrad-codec",
+ "modgrad-compute",
  "modgrad-ctm",
  "modgrad-sheaf",
  "modgrad-training",
