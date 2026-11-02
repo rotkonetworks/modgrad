@@ -256,7 +256,7 @@ impl Cfg {
             lr: g("lr", "5e-4").parse().unwrap(), wd: g("wd", "0.05").parse().unwrap(), clip: g("clip", "1.0").parse().unwrap(),
             lambda: g("lambda", "0.02").parse().unwrap(), slices: g("slices", "1024").parse().unwrap(),
             proj_hidden: g("proj-hidden", "512").parse().unwrap(), proj_out: g("proj-out", "512").parse().unwrap(),
-            inv_reduce: match g("inv-reduce", "sqdist").as_str() { "sqdist" => InvReduce::SquaredDistance, "perdim" => InvReduce::PerDim, x => panic!("inv-reduce {x}") },
+            inv_reduce: match g("inv-reduce", "perdim").as_str() { "sqdist" => InvReduce::SquaredDistance, "perdim" => InvReduce::PerDim, x => panic!("inv-reduce {x}") },
             n_global: g("n-global", "2").parse().unwrap(), n_local: g("n-local", "6").parse().unwrap(), mask_p: g("mask", "0.15").parse().unwrap(),
             head_steps: g("head-steps", "3000").parse().unwrap(), head_lr: g("head-lr", "1e-3").parse().unwrap(), head_wd: g("head-wd", "0.05").parse().unwrap(),
             head_batch: g("head-batch", "32").parse().unwrap(), head_dim: g("head-dim", "128").parse().unwrap(), head_hidden: g("head-hidden", "256").parse().unwrap(),
