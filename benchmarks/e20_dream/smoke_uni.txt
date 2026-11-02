@@ -1,0 +1,6 @@
+E18 teacher text + read trained (E19) | HuggingFaceTB/SmolLM2-360M, 30 trained facts, 1 seeds, 3 steps × 8, 46 cues, w_latent 3 w_kl 1, replay true
+PARAPHRASE: NONE 30.0 INIT 30.0 TRAINED 30.0 TEXT 93.3 → gain +0.0 (pooled std 0.0)
+CUE:        NONE 30.0 INIT 33.3 TRAINED 33.3 TEXT 100.0 → gain +0.0 (pooled std 0.0)
+control (untrained facts), TRAINED − NONE: paraphrase +0.0, cue +0.0
+calibration NLL drift +0.0478 ± 0.0000; e trained 0.734 → 0.732, control 0.746 → 0.746
+→ DOESN'T WRITE; SPECIFIC

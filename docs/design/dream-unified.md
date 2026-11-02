@@ -108,6 +108,14 @@ All arms make 600 updates × 8 items, with E19's optimiser, read training and ev
 - **BETTER:** dreams become part of the default night, and the same source is used in JG-1's consolidation.
 - **Otherwise:** written up. D is kept only as a measurement (p̂ per fact is a cheap, oracle-free readout of what the memory can recall).
 
+## Build notes (2026-11-02, before any registered run; only a 3-update smoke test has run)
+
+- **Where the arms live:** `bin/e18_dream`, behind `E20_ARM=uni|staged`, not a new binary. With `E20_ARM` unset (or `e19r`), every line of E19's path runs as before: the same rng calls in the same order. Static picks are drawn into a list before the step, and `student_grads` uses no rng. That guarantees E19-R is E19's code better than a copy would.
+- **Dream RNG:** dreams use their own RNG (`5000 + seed`), so the static stream is not shifted by how many samples a dream takes.
+- **Item loss of a dream:** (1/N) Σᵢ Aᵢ · (mean-token NLL of completion i). This is the MaxRL estimator with a token-mean per completion. With MaxRL weights it equals the mean NLL over the correct completions, on the same per-item scale as a static item's mean-over-cue-rows loss. The batch is the mean over the 8 items, as in E19.
+- **The async mode is not run under this registration.** `gen_loop`'s generated source allots by loss-bearing *tokens* (the paper's semantics), while E20 registers item fractions. Registered arms generate inline each update (sync). The async loop, in `modgrad_training::gen_loop`, is tested on its own (8ffb515). Using it for a night needs the fractions restated in tokens, which belongs in a new registration.
+- **Allotment:** `MixtureSampler` with every source's mean set to 1 item, B = 8. UNI is exactly 3 S1 + 3 S2 + 2 D per update. STAGED is 4 + 4 + 0 for updates 1–450, then 0 + 0 + 8.
+
 ## RESULT
 
 (empty: not run)

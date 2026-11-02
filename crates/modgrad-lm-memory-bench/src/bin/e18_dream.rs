@@ -58,6 +58,9 @@ use modgrad_lm_memory_bench::bench::{fact_set_large, Fact, CALIBRATION, DISTRACT
 use modgrad_lm_memory::distill::{student_grads, student_input, student_loss, teacher, teacher_prefix, DistillConfig, StudentInput, Target};
 use modgrad_lm_memory::keys::LayerStats;
 use modgrad_lm_memory::rehearse::{prefix_cue, rehearse};
+use modgrad_lm_memory::distill::{student_nll_grads, student_sample};
+use modgrad_training::mixture::MixtureSampler;
+use modgrad_training::rl_weights::maxrl_weights;
 use modgrad_lm_memory::kv_read::MomentKvRead;
 use modgrad_lm_memory::moments::capture_session;
 use modgrad_lm_memory::{FrozenLm, LmInputs, MemoryAdapter};
@@ -158,6 +161,28 @@ fn gain(a: &[f32], b: &[f32]) -> (f32, f32) {
     (mean_std(&d).0, ((sa * sa + sb * sb) / 2.0).sqrt())
 }
 
+/// E20 (docs/design/dream-unified.md): which night. Unset = E19 exactly.
+#[derive(Clone, Copy, PartialEq)]
+enum Arm { Uni, Staged }
+
+/// E20 dreams: completions sampled per cue, and the longest completion.
+const DREAM_N: usize = 8;
+const DREAM_MAX_NEW: usize = 6;
+
+/// Items per update from (S1 teacher cues, S2 replay, D dreams) for `arm`
+/// at update `step` of `steps`.
+fn e20_fractions(arm: Arm, step: usize, steps: usize) -> [f64; 3] {
+    match arm {
+        Arm::Uni => [0.375, 0.375, 0.25],
+        Arm::Staged => if step < steps * 3 / 4 { [0.5, 0.5, 0.0] } else { [0.0, 0.0, 1.0] },
+    }
+}
+
+/// Whether `anchor` appears as a whole word in `text`.
+fn has_word(text: &str, anchor: &str) -> bool {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == anchor)
+}
+
 fn main() {
     let name = "HuggingFaceTB/SmolLM2-360M";
     let snap = hf_cache_snapshot(name).expect("snapshot");
@@ -213,6 +238,11 @@ fn main() {
         let mut bank: Vec<f32> = (0..M).flat_map(|_| { let j = rng.below(n_pool); pool[j * d..(j + 1) * d].to_vec() }).collect();
         let init = bank.clone();
         let mut items: Vec<Item> = Vec::new();
+        let e20_arm = match std::env::var("E20_ARM").as_deref() {
+            Ok("uni") => Some(Arm::Uni), Ok("staged") => Some(Arm::Staged), Ok("e19r") | Err(_) => None,
+            Ok(o) => panic!("E20_ARM={o}: expected uni, staged or e19r"),
+        };
+        assert!(e20_arm.is_none() || (replay && std::env::var("E18_TRAIN_READ").is_ok_and(|v| v == "1")), "E20 arms extend E19 (replay on, E18_TRAIN_READ=1)");
         for c in fact_cues.iter().flatten() {
             let cue = lm.encode(&c.0);
             for k in 0..3 {
@@ -221,6 +251,7 @@ fn main() {
                 items.push(Item { input: student_input(&lm.model, L, &ftoks, &cue), target: c.1.clone() });
             }
         }
+        let n_fact_items = items.len();
         if replay {
             // As many replay items as fact items, so off-cue silence weighs as much as recall.
             let n_fact = items.len();
@@ -249,12 +280,57 @@ fn main() {
         let mut ad_s = ad.clone();
         let mut opt = modgrad_lm_memory::AdapterAdam::new(&ad_s, 5e-4);
         let t1 = Instant::now();
+        let mut sampler = MixtureSampler::new(3, BATCH as f64);
+        let mut drng = SimpleRng::new(5000 + seed);
+        let newline: Vec<u32> = lm.encode("\n");
+        let mut dream_log: Vec<(usize, f32)> = Vec::new();
+        let mut dream_correct: Vec<std::collections::BTreeSet<String>> = vec![Default::default(); trained.len()];
+        let mut dream_nll = 0.0f32;
         for step in 0..steps {
             let mut g = vec![0.0f32; bank.len()];
             let mut gread: Option<modgrad_lm_memory::adapter::AdapterGrads> = None;
             let (mut lat, mut kl) = (0.0, 0.0);
-            for _ in 0..BATCH {
-                let it = &items[rng.below(items.len())];
+            // Static items for this update. Unset E20_ARM draws exactly as E19
+            // did (the same rng calls in the same order).
+            let (picks, n_dream): (Vec<usize>, usize) = match e20_arm {
+                None => ((0..BATCH).map(|_| rng.below(items.len())).collect(), 0),
+                Some(arm) => {
+                    let c = sampler.counts(&e20_fractions(arm, step, steps), &[1.0, 1.0, 1.0]);
+                    let n_rep = items.len() - n_fact_items;
+                    let mut p: Vec<usize> = (0..c[0]).map(|_| rng.below(n_fact_items)).collect();
+                    p.extend((0..c[1]).map(|_| n_fact_items + rng.below(n_rep)));
+                    (p, c[2])
+                }
+            };
+            assert_eq!(picks.len() + n_dream, BATCH, "mixture must fill the batch");
+            for _ in 0..n_dream {
+                // One dream: a trained fact's cue, DREAM_N attempts from the
+                // current student, MaxRL weights on anchor matches.
+                let fi = drng.below(trained.len());
+                let fc = &fact_cues[fi];
+                if fc.is_empty() { continue; }
+                let cue = lm.encode(&fc[drng.below(fc.len())].0);
+                let anchor = last_anchor(&trained[fi].statement);
+                let comps: Vec<Vec<u32>> = (0..DREAM_N).map(|_| student_sample(&lm.model, &ad_s, &bank, &[], &cue, DREAM_MAX_NEW, &newline, 1.0, &mut drng)).collect();
+                let texts: Vec<String> = comps.iter().map(|c| lm.tok.decode(c).unwrap_or_default()).collect();
+                let rewards: Vec<f32> = texts.iter().map(|t| has_word(t, &anchor) as u8 as f32).collect();
+                let w = maxrl_weights(&rewards).expect("binary rewards");
+                let p_hat = rewards.iter().sum::<f32>() / DREAM_N as f32;
+                dream_log.push((fi, p_hat));
+                for ((comp, &wi), t) in comps.iter().zip(&w).zip(&texts) {
+                    if wi == 0.0 || comp.is_empty() { continue; }
+                    dream_correct[fi].insert(t.trim().to_lowercase());
+                    let full: Vec<u32> = cue.iter().chain(comp).copied().collect();
+                    let inp = student_input(&lm.model, L, &[], &full);
+                    // Item loss = (1/N) Σ A_i · mean-token NLL_i: the MaxRL estimator, token-mean per completion.
+                    let (nll, ga, db) = student_nll_grads(&lm.model, &ad_s, &bank, &inp, comp, wi, (DREAM_N * comp.len()) as f32);
+                    dream_nll += nll;
+                    for (a, x) in g.iter_mut().zip(&db) { *a += x / BATCH as f32; }
+                    if train_read { match &mut gread { Some(acc) => acc.add(&ga), None => gread = Some(ga) } }
+                }
+            }
+            for &k in &picks {
+                let it = &items[k];
                 let (p, ga, db) = student_grads(&lm.model, &ad_s, &bank, &it.input, &it.target, &cfg);
                 lat += p.latent; kl += p.kl;
                 for (a, x) in g.iter_mut().zip(&db) { *a += x / BATCH as f32; }
@@ -270,6 +346,17 @@ fn main() {
             if step % 50 == 0 || step + 1 == steps {
                 eprintln!("seed {seed} step {step}: latent {:.3} kl {:.3} ({:.2}s/step)", lat / BATCH as f32, kl / BATCH as f32,
                     t1.elapsed().as_secs_f32() / (step + 1) as f32);
+                if e20_arm.is_some() && !dream_log.is_empty() {
+                    let mut per: Vec<Vec<f32>> = vec![Vec::new(); trained.len()];
+                    for &(fi, p) in &dream_log { per[fi].push(p); }
+                    let seen: Vec<f32> = per.iter().filter(|v| !v.is_empty()).map(|v| v.iter().sum::<f32>() / v.len() as f32).collect();
+                    let zero = seen.iter().filter(|&&p| p == 0.0).count();
+                    let distinct: usize = dream_correct.iter().map(|s| s.len()).sum();
+                    eprintln!("seed {seed} step {step} dreams: {} attempts-sets, mean p̂ {:.3}, facts with p̂=0 {}/{}, distinct correct completions {} ({:.2}/fact), weighted NLL {:.3}",
+                        dream_log.len(), seen.iter().sum::<f32>() / seen.len().max(1) as f32, zero, seen.len(), distinct, distinct as f32 / trained.len() as f32, dream_nll);
+                    dream_log.clear();
+                    dream_nll = 0.0;
+                }
             }
         }
         let (bi, bt) = (with_bank(&ad, Some(&init)), with_bank(&ad_s, Some(&bank)));
