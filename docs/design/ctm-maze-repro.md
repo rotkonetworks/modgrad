@@ -1,5 +1,9 @@
 # CTM maze reproduction (pre-registration)
 
+**Shelved 2026-11-02 (Tommi): not run.** Mazes are not where the value is; the CMM
+reproduction (recall, parity) is the check on our CTM core. Revive this only if that
+gate fails in a way that points at the CTM core.
+
 Written 2026-11-02, **before any implementation or training run**. Nothing in
 this document has been run. The only executions behind it are read-only
 inspections: the paper's maze PNGs (route lengths, train/test overlap) and an
