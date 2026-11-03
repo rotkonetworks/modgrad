@@ -178,7 +178,22 @@ const HELDOUT_FILLER: &[&str] = &[
     "The swimming pool closed for repairs.", "Acorns piled up against the fence.",
 ];
 
-struct Vocab { relations: &'static [Relation], fixed: &'static [Fixed], aliases: &'static [&'static str], filler: &'static [&'static str] }
+/// Every string of the held-out vocabulary, by construction: relation and
+/// fixed-fact templates (questions included), their values, alias roles,
+/// names and filler. For gates that must refuse held-out content (WSP-1
+/// probe); the generic words it shares with training are the caller's to
+/// subtract.
+pub fn heldout_vocabulary() -> Vec<String> {
+    let mut v: Vec<&str> = Vec::new();
+    for r in HELDOUT_RELATIONS { v.extend([r.state, r.update, r.plain, r.now, r.before]); v.extend(r.values); }
+    for f in HELDOUT_FIXED { v.extend([f.state, f.plain]); v.extend(f.values); }
+    v.extend(HELDOUT_ALIASES);
+    v.extend(HELDOUT_NAMES);
+    v.extend(HELDOUT_FILLER);
+    v.into_iter().map(str::to_string).collect()
+}
+
+struct Vocab { relations:&'static [Relation], fixed: &'static [Fixed], aliases: &'static [&'static str], filler: &'static [&'static str] }
 
 const N_CHANGED: usize = 6;
 const N_ALIAS: usize = 4;
