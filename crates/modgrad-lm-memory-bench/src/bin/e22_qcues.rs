@@ -162,7 +162,7 @@ fn main() {
         let (ml, mk) = s.night(&mut st, &pool, &list, a.steps, &mut rng, &format!("QC-NIGHT seed {seed}"));
         let night_s = t1.elapsed().as_secs_f32();
         let tr = s.test(1, &st);
-        for (fi, &r) in relation.iter().enumerate() { rel_gain[r][0] += tr.para[fi] as i32 - init.para[fi] as i32; rel_gain[r][1] += 5; }
+        for (fi, &r) in relation.iter().enumerate() { rel_gain[r][0] += tr.para[fi] as i32 - init.para[fi] as i32; rel_gain[r][1] += 1; }
         let r = SeedRow { seed, init_para: fc1::frac(&init.para), init_cue: fc1::frac(&init.cue), para: fc1::frac(&tr.para), cue: fc1::frac(&tr.cue),
             ctrl_para: tr.ctrl_para, ctrl_cue: tr.ctrl_cue, drift: tr.drift, init_cue_w5: None, cue_w5: None };
         let l = format!("seed {seed}: INIT para {:.1} cue {:.1} | TRAINED para {:.1} cue {:.1} | control TRAINED para {:.1} cue {:.1} | NLL drift {:+.4} | night {} updates in {:.0}s ({:.2}s/update), mean latent {ml:.3} kl {mk:.3}; per-fact para {}; seed total {:.0}s",

@@ -1,0 +1,38 @@
+[
+  {
+    "seed": 0,
+    "init_para": 0.3,
+    "init_cue": 0.33333334,
+    "para": 0.56666666,
+    "cue": 0.6666667,
+    "ctrl_para": 0.23333333,
+    "ctrl_cue": 0.26666668,
+    "drift": 0.0403409,
+    "init_cue_w5": null,
+    "cue_w5": null
+  },
+  {
+    "seed": 1,
+    "init_para": 0.3,
+    "init_cue": 0.33333334,
+    "para": 0.6333333,
+    "cue": 0.56666666,
+    "ctrl_para": 0.3,
+    "ctrl_cue": 0.23333333,
+    "drift": -0.007771492,
+    "init_cue_w5": null,
+    "cue_w5": null
+  },
+  {
+    "seed": 2,
+    "init_para": 0.3,
+    "init_cue": 0.33333334,
+    "para": 0.6333333,
+    "cue": 0.6,
+    "ctrl_para": 0.33333334,
+    "ctrl_cue": 0.23333333,
+    "drift": 0.014286995,
+    "init_cue_w5": null,
+    "cue_w5": null
+  }
+]

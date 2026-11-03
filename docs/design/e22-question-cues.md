@@ -79,6 +79,35 @@ FC-1's first seed points to a simpler cause, though it is descriptive only (STUD
 
 **Caveat to carry into the RESULT:** E19-R ran the GPU build and E22 runs on the CPU, as E21 did.
 
-## RESULT
+## RESULT (2026-11-04, 3 seeds, paired with E19-R): NO GAIN
 
-(empty: not run)
+| | PARA (never-trained question) | CUE | control (para / cue) | drift |
+|---|---|---|---|---|
+| E19-R | +26.7 | +34.4 | +5.6 / +2.2 | +0.0145 |
+| QC-NIGHT (104 cues: E19's 46 + 58 question cues) | **+31.1** (std 2.7) | +27.8 (3.6) | +2.2 / +4.4 | +0.0156 ± 0.024 |
+
+- **Δ PARA = +4.4** (pooled std 5.4): just under the +5 bar, so NO GAIN by rule. Per seed, PARA was 56.7 / 63.3 / 63.3 against E19-R's 63.3 / 50.0 / 56.7.
+- **Δ CUE = −6.7.** This would also have blocked BETTER. The dilution was predicted (−3); the observed size is about twice that.
+- Control and drift stayed within limits.
+- **Per relation** (PARA TRAINED, 15 fact-seeds each; INIT equals NONE fact by fact):
+
+  | relation | NONE | TRAINED | gain |
+  |---|---|---|---|
+  | cat | 3 | 12 | +60 |
+  | job | 0 | 7 | +47 |
+  | birthplace | 12 | 12 | 0 |
+  | colour | 9 | 9 | 0 |
+  | car | 0 | 3 | +20 |
+  | allergy | 3 | 12 | +60 |
+
+  The binary's printed per-relation line divided by 5 too many (a denominator bug, fixed after the run). The numbers in the table come from the per-fact strings in `stdout.txt` and do not affect the verdict.
+- **Caveat:** E19-R ran the GPU build, this run the CPU one, as in E21.
+
+**Reading:**
+- **Job moved:** 0 → 7 of 15. It had never had a question cue, and E19-R has no per-relation rows to compare against, so this is within-arm only.
+- **Car moved little:** 0 → 3 of 15, even with 5 of 5 question cues kept.
+- **Birthplace and colour gained nothing:** the facts the reader didn't already know stayed wrong.
+- Overall the effect is in the predicted direction (+4.4 against a predicted +8), but it is smaller than the bar, and it cost the cue.
+- The FC-1 split (88% with a question cue vs 43% without) was mostly relation difficulty plus repetition, not cue form alone.
+- Question cues are **not** made the night's default.
+- What remains is car (a make-of-car question whose answer the reader rarely ranks first even after training), and whatever repetition across nights adds. FC-1 measures the latter.
