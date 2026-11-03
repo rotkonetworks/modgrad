@@ -6,10 +6,10 @@ R=$1; P=$2; D=$3
 cd /steam/rotko/modgrad
 while [ ! -f "$D" ]; do
   if pgrep -x dota2 >/dev/null; then
-    for p in $(pgrep -f "$R"); do kill $p; done
+    for p in $(pgrep -f "^/bin/bash $R$"); do kill $p; done
     for p in $(pgrep -x "$P"); do kill $p; done
-  elif ! pgrep -f "$R" >/dev/null; then
-    ( "$R" >/dev/null 2>&1 & )
+  elif ! pgrep -f "^/bin/bash $R$" >/dev/null; then
+    ( /bin/bash "$R" >/dev/null 2>&1 & )
   fi
   sleep 15
 done
