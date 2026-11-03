@@ -1,0 +1,72 @@
+# E21: good views in the night (pre-registration)
+
+Written 2026-11-03, **before any code or run**. Design only.
+
+**Why.** The night writes facts (E19: cue +34.4, never-trained question +26.7), but every version today left the reworded question at about 57%. E20's dreams lifted the cue (+41.1) without moving the paraphrase, and taught the answer format generally (control +11.1).
+
+The JEPA paper (Balestriero & LeCun, arXiv 2610.39302) predicts this:
+- a target built from **one observation** of a fact (one statement) is a bad view, so the memory keeps the wording;
+- **several observations of the same fact** (good views) leave only the fact in common.
+
+E19's teacher sees exactly one statement per fact. This is the smallest change that gives it good views. It runs on the recipe that already works, not from scratch (JG-0 tests the from-scratch version).
+
+## 1. The change (E19-R otherwise identical: 600 updates × 8, read trained, replay, latent + KL, 3 seeds, paired)
+
+**Wordings: 6 per relation,** hand-written, each stating the fact once, value included.
+- **W0** is E19's statement.
+- **W1–W4** are training wordings.
+- **W5** is held out and is never seen in any arm.
+
+| relation | W1 | W2 | W3 | W4 | W5 (held out) |
+|---|---|---|---|---|---|
+| cat | "{P} has a cat called {X}." | "The cat that lives with {P} goes by {X}." | "{X} is {P}'s cat." | "{P} calls the family cat {X}." | "{P}'s cat answers to {X}." |
+| job | "{P} is employed as a {X}." | "By trade, {P} is a {X}." | "{P}'s job: {X}." | "{P} has worked as a {X} for years." | "{P} trained to be a {X}." |
+| birthplace | "{P} comes from {X}." | "{X} is where {P} was born." | "{P}'s birthplace is {X}." | "{P} was born and raised in {X}." | "{P} first saw the light of day in {X}." |
+| colour | "{P}'s top colour is {X}." | "Of all colours, {P} prefers {X}." | "{X} is {P}'s favourite colour." | "Ask {P} for a favourite colour and you will hear {X}." | "{P} always picks {X} over any other colour." |
+| car | "{P} is behind the wheel of a {X}." | "{P} drives around in a {X} these days." | "The {X} parked outside belongs to {P}." | "{P} gets around in a {X}." | "{P} bought a {X} last year." |
+| allergy | "{P} breaks out in hives after eating {X}." | "{P} can't eat {X}." | "{P} has an allergy to {X}." | "{P} reacts badly to {X}." | "{P} must stay away from {X}." |
+
+**Unit tests:**
+- every wording renders the person and the value exactly once;
+- no wording shares a content word (length ≥ 4, stems compared: "name" = "named") with the evaluation question, except words also in E19's statement. The first draft broke this rule six times ("makes … ill", "living", "name"/"named", "likes", "owns"/"car", "city"), all fixed before commit;
+- W5 is absent from every training pool.
+
+**Arm GV-NIGHT:**
+- Each training cue item's **teacher** reads one wording drawn uniformly from W0–W4. The context is "{wording}\n", in place of E19's "{statement}\n".
+- The **cues** are E19's prefix and question cues, plus the prefix cue of each W1–W4, each kept only if the teacher check passes (E19's anchor rule).
+- Item counts are allotted so the 1 : 1 fact : replay ratio and the 600 × 8 budget are E19's.
+
+**Arm E19-R:** reused from E20 (same seeds and harness), not re-run.
+
+## 2. Metrics (E19's)
+
+- **PARA:** the never-trained evaluation question. **Primary.**
+- **CUE:** E19's prefix cue.
+- **CUE-W5:** the prefix of the held-out wording W5, never seen in training. New: transfer to an unseen phrasing of the statement.
+- **Control facts:** PARA and CUE.
+- **Calibration drift.**
+
+## 3. Verdict
+
+- **BETTER:** GV-NIGHT − E19-R on PARA ≥ +5 and > 2 × pooled std, CUE not lower by more than 5, control within ±10 on both, drift within ±0.05.
+- **NO GAIN:** |Δ PARA| < 5.
+- **WORSE:** Δ PARA ≤ −5.
+- **INCONCLUSIVE:** otherwise.
+
+CUE-W5 is reported and does not decide.
+
+**Predictions (now):**
+- PARA +4 (about +31 against +26.7), so INCONCLUSIVE more likely than BETTER. One night may be too little to separate the fact from five wordings.
+- CUE-W5 better than E19-R by about +8: unseen statement phrasings benefit most directly.
+- Control within ±10.
+
+If BETTER, good views become the night's default and enter FC-1's next registration. If not, the wording gap needs something other than more views of the statement, e.g. question-form training views.
+
+## 4. Build and compute
+
+- An arm `E21_ARM=gv` in a **copy** of the night harness (not `e18_dream`, which E20 is still running), or behind a flag once E20 ends.
+- CPU ≈ 2.0 s/update on 4 threads (FC-1 smoke). 3 seeds ≈ 1 h each on bkk07 or the local CPU.
+
+## RESULT
+
+(empty: not run)
