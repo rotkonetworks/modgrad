@@ -277,7 +277,9 @@ impl MemoryAdapter {
     pub fn params_mut(&mut self) -> [&mut Vec<f32>; 5] { [&mut self.wq, &mut self.wk, &mut self.wv, &mut self.wo, &mut self.b] }
 }
 
-/// Adam over the adapter's parameters.
+/// Adam over the adapter's parameters. Serialisable so a run can checkpoint
+/// and resume its optimiser state exactly.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdapterAdam { m: Vec<Vec<f32>>, v: Vec<Vec<f32>>, t: i32, pub lr: f32 }
 
 impl AdapterAdam {

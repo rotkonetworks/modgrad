@@ -64,6 +64,25 @@ Otherwise each claim is NO or INCONCLUSIVE, by E19's rules.
 - **Compute:** about 6 nights × 600 updates × 4 arms × 3 seeds ≈ 72 nights. At E19's 1.07 s/update that is about 13 h on the local GPU, under the supervisor.
 - Runs after E20 frees the GPU.
 
+## Amendments after the build (2026-11-03, before any registered run; only a 20-step smoke run has executed)
+
+1. **Budget: equal per week in every arm.** STUDY-ALL, CORRECT and CORRECT+KEEP also get 600 updates every night. MASSED is cramming: each cohort's whole week share goes on its arrival night (1,700 / 1,100 / 800 updates on nights 1–3, 0 on nights 4–6, 3,600 in total). §1's "same night budget in every arm" is relaxed for MASSED alone; a fixed nightly budget would make it not massed.
+2. **The build's readings, accepted:**
+   - "equally" is per cue item, as E19 draws;
+   - E19's random half fact / half replay per batch is kept;
+   - the cohort split is fixed by seed and shared across arms, so arms stay paired;
+   - "failed" = missed on the cue or the reworded question;
+   - all 30 facts are tested every day (unintroduced cohorts give a baseline);
+   - "after night d" = the test on day d+1. Grows compares test 7 with test 2;
+   - interference = cohort A at tests 3–4 vs test 2;
+   - criterion = cue and question both pass on 2 consecutive days;
+   - retention = last test minus the best earlier post-night test;
+   - spacing is reported on both cue and reworded recall;
+   - every claim uses E19's rule (≥ threshold and > 2 × pooled std = YES; ≥ threshold only = INCONCLUSIVE).
+3. **"Feedback shows the correct statement"** = the failed fact's statement-teacher cue items are in that night's material: what a fact's training material is in E19.
+4. **Watch:** the smoke run's drift was +0.084 after 20 updates of CORRECT+KEEP (E19's limit, ±0.05, is judged after a full night). It is reported per night in the run.
+5. **Compute:** CPU ≈ 2.0 s/update on 4 threads (GPU 1.07). The run may go to bkk07's CPUs after the CMM gate, leaving the user's GPU free.
+
 ## RESULT
 
 (empty: not run)
