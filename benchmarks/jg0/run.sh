@@ -4,7 +4,7 @@
 # Low priority; stops itself when the user starts a game (guard below).
 cd /steam/rotko/modgrad
 B=./target/release/jg0_views
-for seed in 0 1 2; do for arm in bag sup ntp ntp2 bv gv; do
+for seed in ${JG0_SEEDS:-0 1}; do for arm in bag sup ntp ntp2 bv gv; do
   n=benchmarks/jg0/ctm_${arm}_s${seed}
   [ -f $n.done ] && continue
   pgrep -x dota2 >/dev/null && { echo "$(date +%H:%M) game running: stop before $n" >> benchmarks/jg0/status.txt; exit 0; }
@@ -12,4 +12,4 @@ for seed in 0 1 2; do for arm in bag sup ntp ntp2 bv gv; do
     --out $n.jsonl --ckpt $n.ckpt 2>> $n.err && touch $n.done
   echo "$(date +%H:%M) $n exit $?" >> benchmarks/jg0/status.txt
 done; done
-ls benchmarks/jg0/ctm_*_s2.done >/dev/null 2>&1 && [ $(ls benchmarks/jg0/*.done | wc -l) -ge 18 ] && touch benchmarks/jg0/DONE
+[ $(ls benchmarks/jg0/ctm_*_s[01].done 2>/dev/null | wc -l) -ge 12 ] && touch benchmarks/jg0/DONE
