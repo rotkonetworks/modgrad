@@ -190,17 +190,23 @@ pub fn cue_texts(lm: &FrozenLm, f: &Fact, cfg: &DistillConfig) -> Vec<String> {
     let anchor = last_anchor(&f.statement);
     let mut texts = vec![prefix_cue(&f.statement).expect("prefix cue")];
     for qa in rehearse(lm, &f.statement).qas { texts.push(format!("Q: {}\nA:", qa.question)); }
-    let vocab = lm.model.config.vocab_size.get();
     let mut out = Vec::new();
     for t in texts {
         assert!(!t.to_lowercase().contains(&f.question.to_lowercase()), "training cue equals the evaluation question: {t}");
         let tg = teach(lm, f, &lm.encode(&t), cfg);
-        let last = &tg.logp[(tg.cue_len - 1) * vocab..];
-        let arg = (0..vocab).max_by(|&a, &b| last[a].total_cmp(&last[b])).unwrap() as u32;
-        let w = lm.tok.decode(&[arg]).unwrap_or_default().trim().to_lowercase();
-        if !w.is_empty() && anchor.starts_with(&w) { out.push(t); }
+        if passes_anchor(lm, &tg, &anchor) { out.push(t); }
     }
     out
+}
+
+/// E19's teacher check: the target's argmax at the cue's last position
+/// decodes to a non-empty start of `anchor`.
+pub fn passes_anchor(lm: &FrozenLm, tg: &Target, anchor: &str) -> bool {
+    let vocab = lm.model.config.vocab_size.get();
+    let last = &tg.logp[(tg.cue_len - 1) * vocab..];
+    let arg = (0..vocab).max_by(|&a, &b| last[a].total_cmp(&last[b])).unwrap() as u32;
+    let w = lm.tok.decode(&[arg]).unwrap_or_default().trim().to_lowercase();
+    !w.is_empty() && anchor.starts_with(&w)
 }
 
 /// Targets for kept cue texts (deterministic, so recomputed on resume).
@@ -398,7 +404,7 @@ impl<'a> Session<'a> {
     /// E19's per-seed start: the initial bank, then the item pool built with
     /// the same rng (fact items, 3 filler lengths per cue, then the replay
     /// items). Returns the state, pool, per-fact item ranges, replay range.
-    fn start(&self, seed: u64) -> (MemState, Vec<Item>, Vec<std::ops::Range<usize>>, std::ops::Range<usize>) {
+    pub fn start(&self, seed: u64) -> (MemState, Vec<Item>, Vec<std::ops::Range<usize>>, std::ops::Range<usize>) {
         let (lm, d) = (self.lm, self.lm.model.config.model_dim.get());
         let mut rng = SimpleRng::new(1000 + seed);
         let n_pool = self.bank_pool.len() / d;

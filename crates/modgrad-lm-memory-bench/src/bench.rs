@@ -101,6 +101,15 @@ pub fn fact_set(set: usize) -> Vec<Fact> {
     out
 }
 
+/// The evaluation templates' `(statement, question)` patterns (`{P}`, `{X}`),
+/// in relation order: cat, job, birthplace, colour, car, allergy.
+pub fn relation_templates() -> Vec<(&'static str, &'static str)> {
+    TEMPLATES.iter().map(|t| (t.statement, t.question)).collect()
+}
+
+/// Facts per relation in [`fact_set_large`]: fact `i` has relation `i / LARGE_PER_RELATION`.
+pub const LARGE_PER_RELATION: usize = 15;
+
 /// A larger evaluation set (E6d onward): all 90 names, 15 per evaluation
 /// template; `rot` (0..3) re-assigns names to templates so the three
 /// rotations ask different questions about different people (270 total).
