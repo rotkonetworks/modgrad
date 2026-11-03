@@ -91,3 +91,19 @@ The gate to WSP-1 opens under the registered rule. WSP-1's own controls (held-ou
 - The diff (tensor, indices, old and new values) and the agent's stated mechanism are committed with the result.
 
 **Prediction (now):** if WSP-0 passes, EDITED about 35% likely. The bias may be spread across positional attention rather than one head.
+
+### WSP-1 amendments (2026-11-03, before any edit exists)
+
+- **Current rule:** the **mean of the two note orders** must rise by ≥ 10 points over base, and **neither order may fall by more than 3 points**. Per-order differences are reported.
+- **Baseline (harness `final`, zero edit, held-out worlds 0–7, calibrated):**
+
+  | | Current | Previous | When / Where / Alias / Lure |
+  |---|---|---|---|
+  | oldest first | 58.3% (28/48) | 66.7% (32/48) | 100 |
+  | newest first | 35.4% (17/48) | 64.6% (31/48) | 100 |
+  | mean | 46.9% | 65.6% | 100 |
+
+  The calibration NLL baseline was cut short by the game guard; it is re-run before the agent starts.
+- **Item count and noise:** 48 items per order, so +10 points of the mean is about 10 items over 96. The 3 random-edit controls set the noise floor, as registered.
+- **Harness limits** (reported with the result): the ledger location, the ban on `final`, and the ban on the agent's own forward passes are enforced by instruction, not a sandbox. Every held-out sentence contains a refused word; day/place stamps alone cannot be refused.
+
