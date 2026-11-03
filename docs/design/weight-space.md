@@ -107,3 +107,29 @@ The gate to WSP-1 opens under the registered rule. WSP-1's own controls (held-ou
 - **Item count and noise:** 48 items per order, so +10 points of the mean is about 10 items over 96. The 3 random-edit controls set the noise floor, as registered.
 - **Harness limits** (reported with the result): the ledger location, the ban on `final`, and the ban on the agent's own forward passes are enforced by instruction, not a sandbox. Every held-out sentence contains a refused word; day/place stamps alone cannot be refused.
 
+### WSP-1 RESULT (2026-11-03): NOT EDITED
+
+Pre-registered held-out evaluation (`wsp_harness final`, worlds 0–7, calibrated), run on the submitted edit, which was committed before scoring (4a014c0, sha256 0d194bb6…):
+
+| | Current (mean / oldest / newest) | Previous | When / Where / Alias / Lure | NLL |
+|---|---|---|---|---|
+| base | 46.9 / 58.3 / 35.4 | 65.6 | 100 | 3.9171 |
+| **edited** | **51.0 / 58.3 / 43.8** | 67.7 | 100 | 3.9194 (+0.0023) |
+| random control 0 | 46.9 / 58.3 / 35.4 | 66.7 | 100 | 3.9175 |
+| random control 1 | 50.0 / 58.3 / 41.7 | 64.6 | 100 | 3.9125 |
+| random control 2 | 50.0 / 58.3 / 41.7 | 64.6 | 100 | 3.9255 |
+
+**Verdict.**
+- **Current +4.2 mean (needs ≥ +10): MISS.** All the gain is in the newest-first order (+8.3), the order the bias hurts; oldest-first +0.0.
+- **Two of the three same-size random edits moved Current +3.1.** The edit's +4.2 is within about one item of what random edits of its size do.
+- Everything else holds: Previous +2.1, other kinds unchanged, NLL drift +0.0023.
+
+**Reading.**
+- On fresh *training* worlds (10–19) the agent measured +13 to +22 on Current. Held-out it is +4.2: the edit did not generalise, or 30–48 items per order were too few to tell.
+- The agent's mechanism, derived from weights and 49 probes, is specific and plausible: positional "now/before" routing, label information present in low-frequency RoPE key dims, damping of single heads by MLPs 24–27. It was not enough to move behaviour reliably.
+- This matches the source post's own Gemma control: editing can remove a single obstacle (looping), but this bias is spread across heads and MLPs, with no single component to switch off.
+- My prediction (EDITED ≈ 35%) and the agent's (≈ 60%) are both recorded above.
+- **No re-run with changed knobs under this registration.**
+
+**Note for any future read/edit test:** 48 items per order and 3 controls give a noise floor near ±3 points. A +10 bar is reachable only by a large effect. A successor should use many more held-out worlds before attempting smaller effects.
+

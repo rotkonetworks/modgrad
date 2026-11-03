@@ -1,0 +1,49 @@
+WSP-1 final: HuggingFaceTB/SmolLM2-360M, held-out E8 worlds 0..8 (48/48/48/48/32/32 items per kind), edits 5ed7437a8148a9ac
+calibrated accuracy (%), pooled over both note orders unless marked
+                          Current Previous     When    Where    Alias     Lure
+BASE                         46.9     65.6    100.0    100.0    100.0    100.0 | NLL 3.9171
+   oldest first              58.3     66.7    100.0    100.0    100.0    100.0
+   newest first              35.4     64.6    100.0    100.0    100.0    100.0
+   raw pooled                51.0     67.7    100.0     97.9     81.2     93.8
+EDITED                       51.0     67.7    100.0    100.0    100.0    100.0 | NLL 3.9194
+   oldest first              58.3     68.8    100.0    100.0    100.0    100.0
+   newest first              43.8     66.7    100.0    100.0    100.0    100.0
+   raw pooled                53.1     65.6    100.0    100.0     81.2     96.9
+CONTROL 0                    46.9     66.7    100.0    100.0    100.0    100.0 | NLL 3.9175
+   oldest first              58.3     66.7    100.0    100.0    100.0    100.0
+   newest first              35.4     66.7    100.0    100.0    100.0    100.0
+   raw pooled                52.1     67.7    100.0     93.8     81.2     93.8
+CONTROL 1                    50.0     64.6    100.0    100.0    100.0    100.0 | NLL 3.9125
+   oldest first              58.3     64.6    100.0    100.0    100.0    100.0
+   newest first              41.7     64.6    100.0    100.0    100.0    100.0
+   raw pooled                51.0     66.7    100.0     95.8     81.2     96.9
+CONTROL 2                    50.0     64.6    100.0    100.0    100.0    100.0 | NLL 3.9255
+   oldest first              58.3     64.6    100.0    100.0    100.0    100.0
+   newest first              41.7     64.6    100.0    100.0    100.0    100.0
+   raw pooled                51.0     67.7    100.0     95.8     81.2     93.8
+edit: 245760 elements touched; net per tensor:
+  model.layers.23.self_attn.q_proj.weight: 30720 changed, ‖Δ‖ = 1.199119e1
+  model.layers.24.self_attn.o_proj.weight: 61440 changed, ‖Δ‖ = 3.250456e1
+  model.layers.24.self_attn.q_proj.weight: 30720 changed, ‖Δ‖ = 1.999991e1
+  model.layers.25.self_attn.q_proj.weight: 30720 changed, ‖Δ‖ = 1.199665e1
+  model.layers.26.self_attn.q_proj.weight: 30720 changed, ‖Δ‖ = 1.198997e1
+  model.layers.27.self_attn.q_proj.weight: 61440 changed, ‖Δ‖ = 1.691641e1
+  control 0 (as applied): 245760 changed, ‖Δ‖ = 4.662805e1
+  control 1 (as applied): 245760 changed, ‖Δ‖ = 4.662805e1
+  control 2 (as applied): 245760 changed, ‖Δ‖ = 4.662805e1
+per order, oldest first: Current +0.0, Previous +2.1 points
+per order, newest first: Current +8.3, Previous +2.1 points
+edited == base on every metric and score: false
+  MISS Current +4.2 points (needs ≥ +10)
+  ok   Previous +2.1 points (needs ≥ −3)
+  ok   When +0.0 points (needs ≥ −3)
+  ok   Where +0.0 points (needs ≥ −3)
+  ok   Alias +0.0 points (needs ≥ −3)
+  ok   Lure +0.0 points (needs ≥ −3)
+  ok   calibration NLL drift +0.0023 nats (needs ≤ +0.05)
+  ok   3 random-edit controls (needs 3)
+  ok   control 0: Current +0.0 points (needs within ±3)
+  MISS control 1: Current +3.1 points (needs within ±3)
+  MISS control 2: Current +3.1 points (needs within ±3)
+WSP-1 verdict (pooled calibrated): NOT EDITED
+report → benchmarks/wsp1/final_report.json
