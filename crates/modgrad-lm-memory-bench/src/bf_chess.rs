@@ -707,7 +707,8 @@ pub fn context(p: &Prepared, cond: Condition, memory: Option<&str>) -> String {
 }
 
 /// The question part of the reader's prompt; candidates follow as " {c}".
-pub fn question_prompt(item: &Item) -> String { format!("Q: {}\nA:", item.question) }
+/// The question with its options listed, sorted (see `carried::options_prompt`).
+pub fn question_prompt(item: &Item) -> String { crate::carried::options_prompt(&item.question, &item.candidates) }
 
 /// The NOTES writer's prompt after chunk `k`, with the previous note.
 pub fn notes_prompt(prev: &str, chunk: &str) -> String {
@@ -898,7 +899,10 @@ mod tests {
                 let ans_words = words(it.answer());
                 // The question and its frame (all a NONE reader sees besides
                 // the header) never contain the gold answer…
-                for text in [&none, &prompt] {
+                // (the options line lists every candidate, sorted, and so carries no information: checked
+                // on the question text instead)
+                assert!(it.candidates.iter().all(|c| prompt.contains(c.as_str())));
+                for text in [&none, &it.question] {
                     let w = words(text);
                     assert!(!ans_words.iter().all(|a| w.contains(a)), "answer {:?} in {text:?}", it.answer());
                 }

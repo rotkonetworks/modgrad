@@ -457,7 +457,10 @@ pub fn context(ep: &Episode, cond: Condition, memory: Option<&str>) -> String {
 }
 
 /// The question part of the reader's prompt; candidates follow as " {c}".
-pub fn question_prompt(q: &Question) -> String { format!("Q: {}\nA:", q.text) }
+/// The question with its options listed, sorted (so their order says nothing about the answer):
+/// every candidate then appears in both the scored context and the calibration base, which removes
+/// the bias toward candidates absent from the opening (state-tracking.md, open item 1).
+pub fn question_prompt(q: &Question) -> String { crate::carried::options_prompt(&q.text, &q.candidates) }
 
 /// The NOTES writer's prompt for one event chunk, with the previous note.
 pub fn notes_prompt(ep: &Episode, prev: &str, chunk: &str) -> String {
@@ -586,8 +589,11 @@ mod tests {
             for q in &ep.questions {
                 let prompt = question_prompt(q);
                 for line in u.events().iter().flatten() { assert!(!prompt.contains(line.as_str())); }
-                let (aw, pw) = (words(&q.candidates[q.gold]), words(&prompt));
-                assert!(!aw.iter().all(|a| pw.contains(a)), "{:?}: answer {:?} in {prompt:?}", u.domain, q.candidates[q.gold]);
+                // the options line lists every candidate (sorted, so it carries no information about the
+                // gold); the question itself must not contain the answer
+                assert!(q.candidates.iter().all(|c| prompt.contains(c.as_str())));
+                let (aw, qw) = (words(&q.candidates[q.gold]), words(&q.text));
+                assert!(!aw.iter().all(|a| qw.contains(a)), "{:?}: answer {:?} in {:?}", u.domain, q.candidates[q.gold], q.text);
             }
         }
     }

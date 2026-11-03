@@ -326,6 +326,16 @@ impl Timing {
 
 // ---------------------------------------------------------------- tests
 
+/// `Q: {question}\nOptions: {a}, {b}, ….\nA:` with the options sorted. Listing every candidate
+/// puts each in the scored context and in the calibration base alike, so calibration cannot favour
+/// a candidate merely because the base never mentions it; sorting keeps option order independent
+/// of the gold.
+pub fn options_prompt(question: &str, candidates: &[String]) -> String {
+    let mut opts: Vec<&str> = candidates.iter().map(String::as_str).collect();
+    opts.sort_unstable();
+    format!("Q: {question}\nOptions: {}.\nA:", opts.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,7 +369,7 @@ mod tests {
             let ctx = enc(&bf_chess::context(p, cond, mem), 20);
             let mut caches = vec![LayerCache::default(); model.blocks.len()];
             advance(&model, &mut caches, &ctx);
-            let items: Vec<(Vec<u32>, Vec<Vec<u32>>)> = p.items.iter().take(5).map(|it| (enc(&bf_chess::question_prompt(it), 10),
+            let items: Vec<(Vec<u32>, Vec<Vec<u32>>)> = p.items.iter().take(5).map(|it| (enc(&format!("Q: {}\nA:", it.question), 10), // the pre-options prompt the pins were taken with: this test pins the scoring arithmetic, not the prompt
                 it.candidates.iter().map(|c| { let mut e = enc(&format!("x {c}"), 3); if e.is_empty() { e.push(1) } e }).collect())).collect();
             for (s, (prompt, conts)) in score_items(&model, &caches, &items).iter().zip(&items) {
                 // The mean path bf_chess decides on, and the old entry point.
