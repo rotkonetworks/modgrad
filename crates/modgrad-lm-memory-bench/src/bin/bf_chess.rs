@@ -328,7 +328,7 @@ fn main() {
             let gb = mk(pair.b);
             let sans_b = san_moves(&gb.moves);
             let items_b: Vec<Item> = pa.items.iter().map(|it| reaged(it, &gb.moves, gb.cut)).collect();
-            let pb = Prepared { chunks: chunks(&sans_b, gb.cut), fens: pa.fens.iter().enumerate().map(|(k, _)| fen_of(&position_after(&gb.moves, ((k + 1) * CHUNK).min(gb.cut)))).collect(), sans: sans_b, items: items_b, game: gb };
+            let pb = Prepared { chunks: chunks(&sans_b, gb.cut), fens: pa.fens.iter().enumerate().map(|(k, _)| fen_of(&position_after(&gb.moves, chunk_end(k, gb.cut)))).collect(), sans: sans_b, items: items_b, game: gb };
             let mut preds: BTreeMap<String, [Vec<usize>; 2]> = BTreeMap::new();
             for (m, p) in [&pa, &pb].into_iter().enumerate() {
                 let mut ctxs: Vec<(String, String)> = vec![("FULL".into(), context(p, Condition::Full, None))];

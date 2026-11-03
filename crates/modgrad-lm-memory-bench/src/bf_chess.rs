@@ -139,9 +139,11 @@ pub fn reaches_cut(moves: &[Move], cut: usize) -> bool {
     !pos.is_game_over()
 }
 
-/// Cut of the `i`-th game of a kind: cuts in turn, so balanced (67/67/66 of
-/// 200 at three cuts).
-pub fn cut_of(i: usize, cuts: &[usize]) -> usize { cuts[i % cuts.len()] }
+/// Cut of the `i`-th game of a kind: base cuts in turn, so balanced (67/67/66
+/// of 200 at three cuts), plus a 0/1-ply offset alternating per round of cuts,
+/// so the side to move is balanced (amendment 3: an even ply always left White
+/// to move, making the `move` control constant).
+pub fn cut_of(i: usize, cuts: &[usize]) -> usize { cuts[i % cuts.len()] + (i / cuts.len()) % 2 }
 
 /// `n` real games: the store's `heldout` games, in a seeded order, the
 /// `i`-th taking the first unused game that reaches `cut_of(i)`.
@@ -214,9 +216,19 @@ pub fn render_plies(sans: &[String], from: usize, to: usize) -> String {
     s
 }
 
-/// The 10-ply chunks up to the cut.
+/// Chunks read for a cut: one per 10 plies; an odd cut's extra ply joins the
+/// last chunk (11 plies), so every chunk boundary stays a multiple of 10.
+pub fn n_chunks(cut: usize) -> usize { (cut / CHUNK).max(1) }
+
+/// The chunk a ply (0-based) is read in.
+pub fn chunk_of(ply: usize, cut: usize) -> usize { (ply / CHUNK).min(n_chunks(cut) - 1) }
+
+/// The ply after chunk `k`'s last ply.
+pub fn chunk_end(k: usize, cut: usize) -> usize { if k + 1 == n_chunks(cut) { cut } else { (k + 1) * CHUNK } }
+
+/// The chunks up to the cut (see [`n_chunks`]).
 pub fn chunks(sans: &[String], cut: usize) -> Vec<String> {
-    (0..cut.div_ceil(CHUNK)).map(|k| render_plies(sans, k * CHUNK, ((k + 1) * CHUNK).min(cut))).collect()
+    (0..n_chunks(cut)).map(|k| render_plies(sans, k * CHUNK, chunk_end(k, cut))).collect()
 }
 
 pub fn fen_of(pos: &Chess) -> String { Fen::from_position(pos, EnPassantMode::Legal).to_string() }
@@ -256,8 +268,7 @@ pub fn last_changes(moves: &[Move]) -> [Option<usize>; 64] {
 /// Chunks ago (0 = the last chunk read) that `sq` last changed; `None` if
 /// never. `cut` plies were read.
 pub fn square_age(last: &[Option<usize>; 64], sq: Square, cut: usize) -> Option<usize> {
-    let n = cut.div_ceil(CHUNK);
-    last[sq as usize].map(|p| n - 1 - p / CHUNK)
+    last[sq as usize].map(|p| n_chunks(cut) - 1 - chunk_of(p, cut))
 }
 
 /// Age of a set of asked squares: the most recent change among them;
@@ -567,9 +578,19 @@ pub fn questions(game: &Game, rng: &mut Rng, bal: &mut Balancer, stats: &mut Gen
     // A `where` / `legal` shortfall first asks the fourth castling right.
     let short = (N_WHERE - n_where) + 2 * (N_LEGAL_PAIRS - n_pairs);
     let n_castle = N_CASTLE + short.min(4 - N_CASTLE);
-    for _ in 0..n_castle {
-        let Some(i) = bal.take(S_CASTLE, &castle_c, rng) else { break };
-        let (c, side) = castle_c.remove(i).1;
+    // Amendment 4: alternate yes / no (a right still held, a right lost), so
+    // always answering "no" scores 50%, not ≈ 97%. A game with no right left
+    // asks none; its quota goes to `on` below.
+    let has_yes = castle_c.iter().any(|(_, (c, sd))| pos.castles().has(*c, *sd));
+    let mut asked_castle = 0;
+    for k in 0..if has_yes { n_castle } else { 0 } {
+        let want_yes = k % 2 == 0;
+        let sub: Vec<(Bin, usize)> = castle_c.iter().enumerate()
+            .filter(|(_, (_, (c, sd)))| pos.castles().has(*c, *sd) == want_yes)
+            .map(|(j, (b, _))| (*b, j)).collect();
+        let Some(i) = bal.take(S_CASTLE, &sub, rng) else { break };
+        let (c, side) = castle_c.remove(sub[i].1).1;
+        asked_castle += 1;
         let sqs = castle_squares(c, side);
         let a = age(&sqs);
         let s = if side == CastlingSide::KingSide { "kingside" } else { "queenside" };
@@ -584,7 +605,7 @@ pub fn questions(game: &Game, rng: &mut Rng, bal: &mut Balancer, stats: &mut Gen
 
     // on: 2 + 6, plus whatever `where` / `legal` could not fill, empty when
     // the running empty share is below 1/4.
-    let n_on = N_ON_EMPTY + N_ON_OCC + short - (n_castle - N_CASTLE);
+    let n_on = N_ON_EMPTY + N_ON_OCC + short + N_CASTLE - asked_castle;
     let mut asked: Vec<Square> = Vec::new();
     for _ in 0..n_on {
         let cands = |empty: bool, asked: &[Square]| -> Vec<(Bin, Square)> {
@@ -660,7 +681,7 @@ pub struct Prepared {
 pub fn prepare(game: Game, rng: &mut Rng, bal: &mut Balancer, stats: &mut GenStats) -> Prepared {
     let sans = san_moves(&game.moves);
     let ch = chunks(&sans, game.cut);
-    let fens = (0..ch.len()).map(|k| fen_of(&position_after(&game.moves, ((k + 1) * CHUNK).min(game.cut)))).collect();
+    let fens = (0..ch.len()).map(|k| fen_of(&position_after(&game.moves, chunk_end(k, game.cut)))).collect();
     let items = questions(&game, rng, bal, stats);
     Prepared { game, sans, chunks: ch, fens, items }
 }
@@ -889,7 +910,7 @@ mod tests {
         for p in &ps {
             let pos = replay_chunks(&p.chunks);
             assert_eq!(fen_of(&pos), *p.fens.last().unwrap(), "{}", p.game.id);
-            assert_eq!(p.chunks.len(), p.game.cut / CHUNK);
+            assert_eq!(p.chunks.len(), n_chunks(p.game.cut));
             assert_eq!(p.items.len(), PER_GAME, "{}", p.game.id);
             for it in &p.items {
                 assert_eq!(derive_answer(&pos, &it.ask), it.answer(), "{} {:?}", p.game.id, it.ask);
@@ -915,9 +936,11 @@ mod tests {
     fn age_bins_match_the_move_history() {
         for p in sample(20) {
             let boards: Vec<Board> = (0..=p.game.cut).map(|k| position_after(&p.game.moves, k).board().clone()).collect();
-            let n_chunks = p.game.cut / CHUNK;
+            // independent of chunk_of: the last chunk holds every ply from (n-1)·10 on
+            let n = (p.game.cut / CHUNK).max(1);
             let brute_age = |sq: Square| -> Option<usize> {
-                (0..p.game.cut).rev().find(|&i| boards[i].piece_at(sq) != boards[i + 1].piece_at(sq)).map(|i| n_chunks - 1 - i / CHUNK)
+                (0..p.game.cut).rev().find(|&i| boards[i].piece_at(sq) != boards[i + 1].piece_at(sq))
+                    .map(|i| n - 1 - if i >= (n - 1) * CHUNK { n - 1 } else { i / CHUNK })
             };
             for it in &p.items {
                 if it.qkind == QKind::Move { assert_eq!(it.bin, Bin::Na); continue; }
@@ -1019,6 +1042,13 @@ mod tests {
         assert!((empty as f64 - on.len() as f64 / 4.0).abs() <= 1.0, "{empty} empty of {}", on.len());
         let legal: Vec<&Item> = ps.iter().flat_map(|p| &p.items).filter(|i| i.qkind == QKind::Legal).collect();
         assert_eq!(legal.iter().filter(|i| i.gold == 0).count() * 2, legal.len());
+        // amendment 3: the side to move is balanced across games
+        let white = ps.iter().filter(|p| p.game.cut % 2 == 0).count();
+        assert!((white as f64 / ps.len() as f64 - 0.5).abs() <= 0.05, "white to move in {white} of {}", ps.len());
+        // amendment 4: castle answers are balanced where asked
+        let castle: Vec<&Item> = ps.iter().flat_map(|p| &p.items).filter(|i| i.qkind == QKind::Castle).collect();
+        let yes = castle.iter().filter(|i| i.gold == 0).count();
+        assert!(!castle.is_empty() && (yes as f64 / castle.len() as f64 - 0.5).abs() <= 0.1, "castle yes {yes} of {}", castle.len());
         eprintln!("{stats:?}");
     }
 
@@ -1027,7 +1057,7 @@ mod tests {
         let (gs, rejected) = random_games(30, &[40, 60, 80], 5);
         eprintln!("rejected {rejected}");
         for (i, g) in gs.iter().enumerate() {
-            assert_eq!(g.cut, [40, 60, 80][i % 3]);
+            assert_eq!(g.cut, cut_of(i, &[40, 60, 80]));
             assert_eq!(g.moves.len(), g.cut);
             assert!(reaches_cut(&g.moves, g.cut));
         }
@@ -1059,7 +1089,8 @@ mod tests {
         let ids: std::collections::HashSet<&str> = gs.iter().map(|g| g.id.as_str()).collect();
         assert_eq!(ids.len(), 200);
         assert!(gs.iter().all(|g| held.contains(g.id.as_str())));
-        for (c, want) in [(40, 67), (60, 67), (80, 66)] { assert_eq!(gs.iter().filter(|g| g.cut == c).count(), want); }
+        // base cuts 67/67/66, each split between +0 and +1 ply (amendment 3)
+        for (c, want) in [(40, 67), (60, 67), (80, 66)] { assert_eq!(gs.iter().filter(|g| g.cut - g.cut % 2 == c).count(), want); }
     }
 
     /// The trie scorer gives what a full forward over context + prompt +
