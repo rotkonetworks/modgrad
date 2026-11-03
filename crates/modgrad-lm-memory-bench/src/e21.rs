@@ -87,6 +87,26 @@ pub fn violations(wording: &str, question: &str, statement: &str) -> Vec<String>
     content_stems(wording).into_iter().filter(|w| q.contains(w) && !s.contains(w)).collect()
 }
 
+// ------------------------------------------------------------ E22's question cues
+
+/// E22 (docs/design/e22-question-cues.md): two hand-written question cues per
+/// relation, rendered "Q: {question}\nA:" with `{P}` the person; the teacher
+/// is E19's statement. Chosen by the teacher pre-check's pass rate
+/// (`bin/e22_qc_check`), never by recall.
+pub const QUESTION_CUES: [[&str; 2]; 6] = [
+    ["What is {P}'s cat called?", "What do people call {P}'s cat?"],
+    ["What is {P}'s job title?", "{P}'s profession?"],
+    ["Where was {P} born?", "Where is {P}'s birthplace?"],
+    ["Name {P}'s favourite colour.", "Tell me {P}'s favourite colour."],
+    ["Which brand does {P} drive?", "Which brand of vehicle does {P} drive?"],
+    ["What does {P} have an allergy to?", "Name what {P} is allergic to."],
+];
+
+/// A fact's E22 question cue texts.
+pub fn question_cues(f: &Fact, relation: usize) -> Vec<String> {
+    QUESTION_CUES[relation].iter().map(|q| format!("Q: {}\nA:", q.replace("{P}", &person(f)))).collect()
+}
+
 // ------------------------------------------------------------ the cue plan
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,9 +259,14 @@ pub const E19R_CTRL_NONE_CUE: f32 = 6.0 / 30.0;
 /// are TRAINED − INIT per seed; Δ and pooled std as E19 (`fc1::gain` on the
 /// two arms' per-seed gains). Control is each arm's TRAINED − NONE.
 pub fn verdict(gv: &[SeedRow], e19r: &[SeedRow], ctrl_none_para: f32, ctrl_none_cue: f32) -> (Vec<String>, &'static str) {
+    verdict_for("GV-NIGHT", gv, e19r, ctrl_none_para, ctrl_none_cue)
+}
+
+/// [`verdict`] for any arm against E19-R (E22 registers E21's rules).
+pub fn verdict_for(arm: &str, gv: &[SeedRow], e19r: &[SeedRow], ctrl_none_para: f32, ctrl_none_cue: f32) -> (Vec<String>, &'static str) {
     let pairs: Vec<(&SeedRow, &SeedRow)> = gv.iter().filter_map(|a| e19r.iter().find(|b| b.seed == a.seed).map(|b| (a, b))).collect();
     let mut out = Vec::new();
-    if pairs.is_empty() { out.push("no seed of GV-NIGHT is paired with E19-R".into()); return (out, "NO PAIRED SEEDS"); }
+    if pairs.is_empty() { out.push(format!("no seed of {arm} is paired with E19-R")); return (out, "NO PAIRED SEEDS"); }
     let pct = |x: f32| x * 100.0;
     let col = |f: &dyn Fn(&SeedRow) -> f32, first: bool| pairs.iter().map(|(a, b)| f(if first { a } else { b })).collect::<Vec<f32>>();
     let para_g = |r: &SeedRow| r.para - r.init_para;
@@ -255,16 +280,16 @@ pub fn verdict(gv: &[SeedRow], e19r: &[SeedRow], ctrl_none_para: f32, ctrl_none_
     let drift = mean_std(&col(&|r| r.drift, true)).0;
     let seeds: Vec<u64> = pairs.iter().map(|(a, _)| a.seed).collect();
     out.push(format!("paired seeds {seeds:?}"));
-    out.push(format!("PARA gain: GV-NIGHT {:+.1}, E19-R {:+.1} → Δ {:+.1} (pooled std {:.1})",
+    out.push(format!("PARA gain: {arm} {:+.1}, E19-R {:+.1} → Δ {:+.1} (pooled std {:.1})",
         pct(mean_std(&col(&para_g, true)).0), pct(mean_std(&col(&para_g, false)).0), pct(dp), pct(sp)));
-    out.push(format!("CUE gain:  GV-NIGHT {:+.1}, E19-R {:+.1} → Δ {:+.1} (pooled std {:.1})",
+    out.push(format!("CUE gain:  {arm} {:+.1}, E19-R {:+.1} → Δ {:+.1} (pooled std {:.1})",
         pct(mean_std(&col(&cue_g, true)).0), pct(mean_std(&col(&cue_g, false)).0), pct(dc), pct(sc)));
-    out.push(format!("control TRAINED − NONE (para / cue): GV-NIGHT {:+.1} / {:+.1}, E19-R {:+.1} / {:+.1}", pct(gv_cp), pct(gv_cc), pct(e_cp), pct(e_cc)));
-    out.push(format!("calibration drift: GV-NIGHT {:+.4}, E19-R {:+.4}", drift, mean_std(&col(&|r| r.drift, false)).0));
+    out.push(format!("control TRAINED − NONE (para / cue): {arm} {:+.1} / {:+.1}, E19-R {:+.1} / {:+.1}", pct(gv_cp), pct(gv_cc), pct(e_cp), pct(e_cc)));
+    out.push(format!("calibration drift: {arm} {:+.4}, E19-R {:+.4}", drift, mean_std(&col(&|r| r.drift, false)).0));
     let w5: Vec<f32> = pairs.iter().filter_map(|(a, _)| Some(a.cue_w5? - a.init_cue_w5?)).collect();
     if !w5.is_empty() {
         let (m, s) = mean_std(&w5);
-        out.push(format!("CUE-W5 gain (GV-NIGHT, TRAINED − INIT; reported, does not decide; E19-R did not measure it): {:+.1} (std {:.1})", pct(m), pct(s)));
+        out.push(format!("CUE-W5 gain ({arm}, TRAINED − INIT; reported, does not decide; E19-R did not measure it): {:+.1} (std {:.1})", pct(m), pct(s)));
     }
     let better = dp >= 0.05 && dp > 2.0 * sp && dc >= -0.05 && gv_cp.abs() <= 0.10 && gv_cc.abs() <= 0.10 && drift.abs() <= 0.05;
     let word = if better { "BETTER" } else if dp.abs() < 0.05 { "NO GAIN" } else if dp <= -0.05 { "WORSE" } else { "INCONCLUSIVE" };
@@ -317,6 +342,26 @@ mod tests {
         assert!(!violations("{P} comes from the city of {X}.", q[2].1, q[2].0).is_empty(), "city");
         assert!(!violations("{X} makes {P} ill.", q[5].1, q[5].0).is_empty(), "makes");
         assert!(!violations("{P} earns a living as a {X}.", q[1].1, q[1].0).is_empty(), "living");
+    }
+
+    #[test]
+    fn question_cues_do_not_leak() {
+        let all = fact_set_large(0);
+        for (r, (st, q)) in relation_templates().iter().enumerate() {
+            for w in QUESTION_CUES[r] {
+                let v = violations(w, q, st);
+                assert!(v.is_empty(), "relation {r} {w:?} shares {v:?} with {q:?}");
+                assert_ne!(w.to_lowercase(), q.to_lowercase());
+                for short in ["car", "own", "ill"] { assert!(!w.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|x| x == short), "{w:?} has {short:?}"); }
+            }
+        }
+        for (i, f) in all.iter().enumerate() {
+            for c in question_cues(f, i / LARGE_PER_RELATION) {
+                assert!(!c.to_lowercase().contains(&f.question.to_lowercase()));
+                assert!(!c.contains(f.statement.rsplit(' ').next().unwrap().trim_end_matches('.')), "{c:?} names the value of {:?}", f.statement);
+                assert!(c.contains(&person(f)));
+            }
+        }
     }
 
     #[test]
