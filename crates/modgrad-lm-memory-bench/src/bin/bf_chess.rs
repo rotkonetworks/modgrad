@@ -5,8 +5,17 @@
 //! about the position at the cut come in a context with no moves. Systems
 //! carry a 96-token note across chunks (NOTES: the reader writes its own;
 //! NOTES-ORACLE: the true FEN). Six conditions per item (MEMORY,
-//! LAST-CHUNK, NONE, FULL, FEN, WRONG-GAME), scored by mean log-probability
-//! over the answer space, raw and calibrated against NONE (raw decides).
+//! LAST-CHUNK, NONE, FULL, FEN, WRONG-GAME), each candidate scored by its
+//! log-probability after the question (options listed, sorted).
+//!
+//! Scoring (spec amendment 1): the **calibrated summed log-probability**
+//! decides, Σ log p(answer | context) − Σ log p(answer | NONE context), the
+//! answer's PMI with the moves. The raw sum and the mean per token (E8's)
+//! are reported beside it, in the JSONL and the summary. NONE's calibrated
+//! scores are all zero, so NONE has no calibrated accuracy; the
+//! reader-validity rules (spec §5) compare against NONE on the raw sum, the
+//! calibrated accuracy beside. Transposition-pair consistency compares
+//! calibrated decisions.
 //!
 //!   bf_chess [--games 200] [--cuts 40,60,80] [--seed 0]
 //!            [--model HuggingFaceTB/SmolLM2-360M] [--bf16] [--out DIR]
@@ -32,7 +41,7 @@ use std::time::Instant;
 
 use modgrad_lm_memory::FrozenLm;
 use modgrad_lm_memory_bench::bf_chess::*;
-use modgrad_lm_memory_bench::carried::{self, argmax, carry_notes, boot_diff, load_reader, user_playing, Cell, Scored, Timing};
+use modgrad_lm_memory_bench::carried::{self, argmax, carry_notes, boot_diff, load_reader, user_playing, Scored, Timing};
 use serde_json::json;
 
 const SYSTEMS: [&str; 2] = ["NOTES", "NOTES-ORACLE"];
@@ -94,16 +103,37 @@ fn parse_args() -> Args {
     a
 }
 
-/// Mean log-probability of every item's candidates under one context
-/// (`carried::score_context`).
-fn score_context(lm: &FrozenLm, ctx: &str, items: &[Item]) -> Vec<Vec<f32>> {
+/// Scores (sums and token counts) of every item's candidates under one
+/// context (`carried::score_context`).
+fn score_context(lm: &FrozenLm, ctx: &str, items: &[Item]) -> Vec<Scored> {
     let qs: Vec<(String, Vec<String>)> = items.iter().map(|it| (question_prompt(it), it.candidates.clone())).collect();
-    carried::score_context(lm, ctx, &qs).iter().map(Scored::mean).collect()
+    carried::score_context(lm, ctx, &qs)
 }
 
-/// One scored row.
+/// One scored row. `sum`/`mean`: raw summed / per-token log-probability;
+/// `cal`: the sum minus NONE's sum (decides).
 #[derive(Clone)]
-struct Row { game: usize, item: usize, cond: Condition, system: String, der: Option<usize>, raw: Vec<f32>, cal: Vec<f32> }
+struct Row { game: usize, item: usize, cond: Condition, system: String, der: Option<usize>, sum: Vec<f32>, mean: Vec<f32>, cal: Vec<f32> }
+
+impl Row {
+    /// The row of one item's scores `s` under `cond`, calibrated against
+    /// the same item's scores under NONE.
+    fn new(game: usize, item: usize, cond: Condition, system: &str, der: Option<usize>, s: Scored, none: &Scored) -> Row {
+        let cal = carried::calibrate(&s.sum, &none.sum);
+        Row { game, item, cond, system: system.into(), der, mean: s.mean(), sum: s.sum, cal }
+    }
+    fn pred(&self, s: Score) -> usize { argmax(match s { Score::Cal => &self.cal, Score::Sum => &self.sum, Score::Mean => &self.mean }) }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Score { Cal, Sum, Mean }
+const SCORES: [(Score, &str); 3] = [
+    (Score::Cal, "CALIBRATED summed log-prob (score - NONE score), decides; NONE has none"),
+    (Score::Sum, "raw summed log-prob"),
+    (Score::Mean, "mean log-prob per token (E8's)"),
+];
+
+fn pct(c: usize, n: usize) -> String { if n == 0 { "    -".into() } else { format!("{:5.1}", 100.0 * c as f64 / n as f64) } }
 
 fn row_label(cond: Condition, system: &str) -> String {
     if system == SHARED { cond.label().to_string() } else { format!("{} {system}", cond.label()) }
@@ -205,13 +235,10 @@ fn main() {
     for (gi, p) in prepared.iter().enumerate() {
         if stopped || user_playing() { stopped = true; break; }
         if notes.values().any(|v| v.len() <= gi) { break; }
-        let mut timed = |label: &str, f: &mut dyn FnMut() -> Vec<Vec<f32>>| -> Vec<Vec<f32>> { timing.time(&format!("read {label}"), f) };
+        let mut timed = |label: &str, f: &mut dyn FnMut() -> Vec<Scored>| -> Vec<Scored> { timing.time(&format!("read {label}"), f) };
         let none = timed("NONE", &mut || score_context(&lm, &context(p, Condition::None, None), &p.items));
-        let push = |cond: Condition, system: &str, der: Option<usize>, scores: Vec<Vec<f32>>, rows: &mut Vec<Row>| {
-            for (ii, s) in scores.into_iter().enumerate() {
-                let cal = carried::calibrate(&s, &none[ii]);
-                rows.push(Row { game: gi, item: ii, cond, system: system.into(), der, raw: s, cal });
-            }
+        let push = |cond: Condition, system: &str, der: Option<usize>, scores: Vec<Scored>, rows: &mut Vec<Row>| {
+            for (ii, s) in scores.into_iter().enumerate() { rows.push(Row::new(gi, ii, cond, system, der, s, &none[ii])); }
         };
         push(Condition::None, SHARED, None, none.clone(), &mut rows);
         for cond in [Condition::LastChunk, Condition::Full, Condition::Fen] {
@@ -228,14 +255,15 @@ fn main() {
         }
         for r in rows.iter().filter(|r| r.game == gi) {
             let it = &p.items[r.item];
-            let (pr, pc) = (argmax(&r.raw), argmax(&r.cal));
+            let (pc, ps, pm) = (r.pred(Score::Cal), r.pred(Score::Sum), r.pred(Score::Mean));
             writeln!(rf, "{}", json!({
                 "game_id": p.game.id, "game": gi, "kind": p.game.kind.label(), "cut": p.game.cut,
                 "qkind": it.qkind.label(), "question": it.question, "answer": it.answer(), "candidates": it.candidates,
                 "age": it.age, "bin": it.bin.label(), "condition": r.cond.label(), "system": r.system,
                 "derangement": r.der, "donor": r.der.map(|k| prepared[donors[gi][k]].game.id.clone()),
-                "reader": a.model, "scores_raw": r.raw, "scores_cal": r.cal,
-                "pred_raw": pr, "pred_cal": pc, "correct_raw": pr == it.gold, "correct_cal": pc == it.gold,
+                "reader": a.model, "gold": it.gold, "scores_sum": r.sum, "scores_mean": r.mean, "scores_cal": r.cal,
+                "pred_cal": pc, "pred_sum": ps, "pred_mean": pm,
+                "correct_cal": pc == it.gold, "correct_sum": ps == it.gold, "correct_mean": pm == it.gold,
             })).unwrap();
         }
         scored_games += 1;
@@ -263,6 +291,7 @@ fn main() {
             let pb = Prepared { chunks: chunks(&sans_b, gb.cut), fens: pa.fens.iter().enumerate().map(|(k, _)| fen_of(&position_after(&gb.moves, chunk_end(k, gb.cut)))).collect(), sans: sans_b, items: items_b, game: gb };
             let mut preds: BTreeMap<String, [Vec<usize>; 2]> = BTreeMap::new();
             for (m, p) in [&pa, &pb].into_iter().enumerate() {
+                let none = score_context(&lm, &context(p, Condition::None, None), &p.items);
                 let mut ctxs: Vec<(String, String)> = vec![("FULL".into(), context(p, Condition::Full, None))];
                 for sys in &a.systems {
                     let note = if sys == "NOTES" {
@@ -272,7 +301,8 @@ fn main() {
                 }
                 for (label, ctx) in ctxs {
                     let s = score_context(&lm, &ctx, &p.items);
-                    preds.entry(label).or_default()[m] = s.iter().map(|x| argmax(x)).collect();
+                    preds.entry(label).or_default()[m] = s.into_iter().zip(&none).enumerate()
+                        .map(|(ii, (x, n))| Row::new(0, ii, Condition::None, SHARED, None, x, n).pred(Score::Cal)).collect();
                 }
             }
             for (label, [x, y]) in &preds {
@@ -284,7 +314,7 @@ fn main() {
                     "bins_a": pa.items.iter().map(|i| i.bin.label()).collect::<Vec<_>>(), "bins_b": pb.items.iter().map(|i| i.bin.label()).collect::<Vec<_>>()})).unwrap();
             }
         }
-        for (label, (s, n)) in &same { tp_lines += &format!("  consistency {label:22} {:.3} ({s}/{n})\n", *s as f64 / (*n).max(1) as f64); }
+        for (label, (s, n)) in &same { tp_lines += &format!("  consistency (calibrated) {label:22} {:.3} ({s}/{n})\n", *s as f64 / (*n).max(1) as f64); }
     }
 
     // ---- summary
@@ -297,49 +327,56 @@ fn main() {
         for s in &a.systems { v.push((Condition::Memory, s.clone())); v.push((Condition::WrongGame, s.clone())); }
         v
     };
-    let cell = |kind: GameKind, f: &dyn Fn(&Row, &Item) -> bool| -> BTreeMap<String, Cell> {
-        let mut m: BTreeMap<String, Cell> = BTreeMap::new();
+    // cells[label] = (correct, n) over rows of `kind` passing `f`, by score.
+    let cells = |kind: GameKind, sc: Score, f: &dyn Fn(&Item) -> bool| -> BTreeMap<String, (usize, usize)> {
+        let mut m: BTreeMap<String, (usize, usize)> = BTreeMap::new();
         for r in &rows {
             let p = &prepared[r.game];
             if p.game.kind != kind { continue; }
             let it = &p.items[r.item];
-            if !f(r, it) { continue; }
-            m.entry(row_label(r.cond, &r.system)).or_default().add(argmax(&r.raw) == it.gold, argmax(&r.cal) == it.gold);
+            if !f(it) { continue; }
+            let e = m.entry(row_label(r.cond, &r.system)).or_default();
+            e.0 += (r.pred(sc) == it.gold) as usize;
+            e.1 += 1;
         }
         m
     };
-    for raw in [true, false] {
-        out += &format!("\naccuracy % ({}), all question kinds, by age bin\n", if raw { "RAW, decides" } else { "calibrated: score - NONE score; NONE has no calibrated score" });
+    let shown = |m: &BTreeMap<String, (usize, usize)>, l: &str, c: Condition, sc: Score| -> String {
+        if sc == Score::Cal && c == Condition::None { "    -".into() } else { m.get(l).map_or("    -".into(), |x| pct(x.0, x.1)) }
+    };
+    for (sc, title) in SCORES {
+        out += &format!("\naccuracy % ({title}), all question kinds, by age bin\n");
         for kind in [GameKind::Real, GameKind::Random] {
             if !prepared.iter().any(|p| p.game.kind == kind) { continue; }
             out += &format!("{:24} {:>5} {:>5} {:>5} {:>5} {:>5} {:>5}  all   [{}]\n", kind.label(), "0", "1", "2", "3+", "untch", "n/a", kind.label());
-            let by_bin: Vec<BTreeMap<String, Cell>> = BINS.iter().chain([&Bin::Na]).map(|b| cell(kind, &|_, it| it.bin == *b)).collect();
-            let all = cell(kind, &|_, _| true);
+            let by_bin: Vec<_> = BINS.iter().chain([&Bin::Na]).map(|b| cells(kind, sc, &|it| it.bin == *b)).collect();
+            let all = cells(kind, sc, &|_| true);
             for (c, s) in &labels {
                 let l = row_label(*c, s);
-                let show = |m: &BTreeMap<String, Cell>| if !raw && *c == Condition::None { "    -".to_string() } else { m.get(&l).copied().unwrap_or_default().pct(raw) };
-                out += &format!("  {l:22} {} {}\n", by_bin.iter().map(show).collect::<Vec<_>>().join(" "), show(&all));
+                out += &format!("  {l:22} {} {}\n", by_bin.iter().map(|m| shown(m, &l, *c, sc)).collect::<Vec<_>>().join(" "), shown(&all, &l, *c, sc));
             }
         }
     }
-    out += "\naccuracy % (raw) by question kind\n";
+    out += "\naccuracy % by question kind, calibrated (raw sum / mean per token in brackets)\n";
     for kind in [GameKind::Real, GameKind::Random] {
         if !prepared.iter().any(|p| p.game.kind == kind) { continue; }
-        out += &format!("{:24} {}\n", kind.label(), QKINDS.iter().map(|k| format!("{:>6}", k.label())).collect::<Vec<_>>().join(""));
-        let by_k: Vec<BTreeMap<String, Cell>> = QKINDS.iter().map(|k| cell(kind, &|_, it| it.qkind == *k)).collect();
+        out += &format!("{:24} {}\n", kind.label(), QKINDS.iter().map(|k| format!("{:>20}", k.label())).collect::<Vec<_>>().join(""));
+        let by_k: Vec<[BTreeMap<String, (usize, usize)>; 3]> = QKINDS.iter()
+            .map(|k| [Score::Cal, Score::Sum, Score::Mean].map(|sc| cells(kind, sc, &|it| it.qkind == *k))).collect();
         for (c, s) in &labels {
             let l = row_label(*c, s);
-            out += &format!("  {l:22} {}\n", by_k.iter().map(|m| format!(" {}", m.get(&l).copied().unwrap_or_default().pct(true))).collect::<Vec<_>>().join(""));
+            out += &format!("  {l:22} {}\n", by_k.iter().map(|m| format!(" {} [{}/{}]", shown(&m[0], &l, *c, Score::Cal),
+                shown(&m[1], &l, *c, Score::Sum).trim(), shown(&m[2], &l, *c, Score::Mean).trim())).collect::<Vec<_>>().join(""));
         }
     }
-    // Primary: `on` at age >= 1, per game (for the bootstrap over games).
+    // Primary: `on` at age >= 1, calibrated, per game (for the bootstrap over games).
     let on_old = |it: &Item| it.qkind == QKind::On && matches!(it.bin, Bin::A1 | Bin::A2 | Bin::A3p);
     let per_game = |label: &str| -> Vec<(usize, usize, GameKind)> {
         (0..prepared.len()).map(|gi| {
             let mut c = (0, 0, prepared[gi].game.kind);
             for r in rows.iter().filter(|r| r.game == gi && row_label(r.cond, &r.system) == label) {
                 let it = &prepared[gi].items[r.item];
-                if on_old(it) { c.0 += (argmax(&r.raw) == it.gold) as usize; c.1 += 1; }
+                if on_old(it) { c.0 += (r.pred(Score::Cal) == it.gold) as usize; c.1 += 1; }
             }
             c
         }).collect()
@@ -349,11 +386,12 @@ fn main() {
         let cn = |v: &[(usize, usize, GameKind)]| v.iter().map(|t| (t.0, t.1)).collect::<Vec<_>>();
         boot_diff(&cn(x), &cn(y), &idx, a.seed ^ 0xB007)
     };
-    out += "\nprimary: `on`, age >= 1 (raw %), and the spec §5 rules\n";
+    out += "\nprimary: `on`, age >= 1, calibrated summed log-prob % (raw sum / mean per token in brackets); bootstrap: games as units\n";
     for kind in [GameKind::Real, GameKind::Random] {
         if !prepared.iter().any(|p| p.game.kind == kind) { continue; }
-        let m = cell(kind, &|_, it| on_old(it));
-        out += &format!("  {}: {}\n", kind.label(), labels.iter().map(|(c, s)| { let l = row_label(*c, s); format!("{l} {}", m.get(&l).copied().unwrap_or_default().pct(true).trim()) }).collect::<Vec<_>>().join(" | "));
+        let m: [BTreeMap<String, (usize, usize)>; 3] = [Score::Cal, Score::Sum, Score::Mean].map(|sc| cells(kind, sc, &on_old));
+        out += &format!("  {}: {}\n", kind.label(), labels.iter().map(|(c, s)| { let l = row_label(*c, s);
+            format!("{l} {} [{}/{}]", shown(&m[0], &l, *c, Score::Cal).trim(), shown(&m[1], &l, *c, Score::Sum).trim(), shown(&m[2], &l, *c, Score::Mean).trim()) }).collect::<Vec<_>>().join(" | "));
         for sys in &a.systems {
             let mem = per_game(&format!("MEMORY {sys}"));
             let (dm, sd) = boot(&mem, &per_game("LAST-CHUNK"), kind);
@@ -363,14 +401,24 @@ fn main() {
         }
     }
     {
-        let rnd = cell(GameKind::Random, &|_, it| on_old(it));
-        let g = |l: &str| rnd.get(l).filter(|c| c.n > 0).map(|c| 100.0 * c.raw as f64 / c.n as f64);
-        let mv = cell(GameKind::Random, &|_, it| it.qkind == QKind::Move).get("FULL").copied().unwrap_or_default();
-        let mvr = cell(GameKind::Real, &|_, it| it.qkind == QKind::Move).get("FULL").copied().unwrap_or_default();
-        let (cr, nr) = (mv.raw + mvr.raw, mv.n + mvr.n);
-        if let (Some(f), Some(n)) = (g("FEN"), g("NONE")) { out += &format!("  validity: FEN - NONE (on, age>=1, random) {:+.1} (needs >= 20)\n", f - n); }
-        if let (Some(f), Some(n)) = (g("MEMORY NOTES-ORACLE"), g("NONE")) { out += &format!("  validity: NOTES-ORACLE - NONE (on, age>=1, random) {:+.1} (needs >= 15)\n", f - n); }
-        if nr > 0 { out += &format!("  validity: `move` under FULL {:.1}% (needs >= 90; NB the answer is always white at even cuts)\n", 100.0 * cr as f64 / nr as f64); }
+        out += "\nreader validity (spec §5; `on`, age >= 1, random games; NONE compared on the raw sum, since its calibrated scores are all zero; calibrated accuracy beside)\n";
+        let acc = |m: &BTreeMap<String, (usize, usize)>, l: &str| m.get(l).filter(|x| x.1 > 0).map(|x| 100.0 * x.0 as f64 / x.1 as f64);
+        let raw = cells(GameKind::Random, Score::Sum, &on_old);
+        let cal = cells(GameKind::Random, Score::Cal, &on_old);
+        if let Some(none) = acc(&raw, "NONE") {
+            for (l, need) in [("FEN", 20.0), ("MEMORY NOTES-ORACLE", 15.0)] {
+                match acc(&raw, l) {
+                    Some(x) => out += &format!("  validity: {l} - NONE (raw sum) {:+.1} (needs >= {need}; NONE {none:.1}, {l} {x:.1}; calibrated {l} {})\n",
+                        x - none, acc(&cal, l).map_or("-".into(), |c| format!("{c:.1}"))),
+                    None => out += &format!("  validity: {l} not run\n"),
+                }
+            }
+        }
+        // `move` under FULL, both kinds pooled: calibrated decides, raw sum beside.
+        let mv = |sc: Score| [GameKind::Real, GameKind::Random].iter().map(|k| cells(*k, sc, &|it| it.qkind == QKind::Move).get("FULL").copied().unwrap_or_default())
+            .fold((0, 0), |a, x| (a.0 + x.0, a.1 + x.1));
+        let ((cc, n), (cs, _)) = (mv(Score::Cal), mv(Score::Sum));
+        if n > 0 { out += &format!("  validity: `move` under FULL {:.1}% calibrated (needs >= 90; raw sum {:.1}%)\n", 100.0 * cc as f64 / n as f64, 100.0 * cs as f64 / n as f64); }
     }
     out += &tp_lines;
     out += "\nspeed (seconds per game, CPU)\n";
@@ -381,4 +429,67 @@ fn main() {
         "model": a.model, "games": a.games, "cuts": a.cuts, "seed": a.seed, "scored_games": scored_games, "stopped": stopped,
         "timing_s_per_game": timing.per_unit(),
     })).unwrap()).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use modgrad_transformer::seq::{tiny_llama_model, LayerCache, Segment};
+
+    /// Word-hash token ids for the tiny model (vocab 50, max_seq_len 64):
+    /// the last `keep` words of `s` (as in `carried`'s tests).
+    fn enc(s: &str, keep: usize) -> Vec<u32> {
+        let v: Vec<u32> = s.split_whitespace().map(|w| { let mut h: u32 = 2166136261; for b in w.bytes() { h = (h ^ b as u32).wrapping_mul(16777619); } h % 50 }).collect();
+        v[v.len().saturating_sub(keep)..].to_vec()
+    }
+
+    /// The runner's decision (`Row::new` + `Score::Cal`) on the tiny model
+    /// equals argmax over candidates of Σ log p(c | ctx, q) − Σ log p(c | NONE, q),
+    /// the sums computed independently by plain full forwards; the sum and
+    /// mean predictions are the argmaxes of those scores.
+    #[test]
+    fn calibrated_sum_decides_on_the_tiny_model() {
+        let model = tiny_llama_model(5);
+        let vocab = model.config.vocab_size.get();
+        let (ps, _, _) = build(None, 3, &[40], 0);
+        let p = &ps[0];
+        let items: Vec<(Vec<u32>, Vec<Vec<u32>>)> = p.items.iter().take(8).map(|it| (enc(&question_prompt(it), 12),
+            it.candidates.iter().map(|c| { let mut e = enc(&format!("x {c}"), 3); if e.is_empty() { e.push(1) } e }).collect())).collect();
+        let run = |ctx: &[u32]| { let mut caches = vec![LayerCache::default(); model.blocks.len()]; carried::advance(&model, &mut caches, ctx); carried::score_items(&model, &caches, &items) };
+        // Σ log p(c | pre, prompt) by one full forward over the whole sequence.
+        let full = |pre: &[u32], prompt: &[u32], c: &[u32]| -> f32 {
+            let toks: Vec<u32> = pre.iter().chain(prompt).chain(c).copied().collect();
+            let mut h = model.embed_seq(&toks);
+            for blk in &model.blocks { blk.forward_seq(&mut h, &[Segment { start: 0, len: toks.len() }], &model.rope, &model.lambdas, None); }
+            let at = pre.len() + prompt.len();
+            let (lg, _) = model.logits_rows(&h, &(0..c.len()).map(|j| at + j - 1).collect::<Vec<_>>());
+            lg.chunks(vocab).zip(c).map(|(row, &t)| { let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max); row[t as usize] - (m + row.iter().map(|x| (x - m).exp()).sum::<f32>().ln()) }).sum()
+        };
+        let none_ctx = enc(&context(p, Condition::None, None), 20);
+        let none = run(&none_ctx);
+        let (mut nonzero, mut strict) = (false, 0);
+        for (cond, mem) in [(Condition::None, None), (Condition::LastChunk, None), (Condition::Full, None), (Condition::Fen, None), (Condition::Memory, Some(p.fens.last().unwrap().as_str()))] {
+            let ctx = enc(&context(p, cond, mem), 20);
+            for (ii, s) in run(&ctx).into_iter().enumerate() {
+                let r = Row::new(0, ii, cond, SHARED, None, s.clone(), &none[ii]);
+                let (prompt, conts) = &items[ii];
+                let pmi: Vec<f32> = conts.iter().map(|c| full(&ctx, prompt, c) - full(&none_ctx, prompt, c)).collect();
+                for (x, y) in r.cal.iter().zip(&pmi) { assert!((x - y).abs() < 1e-4, "{cond:?} item {ii}: {:?} vs {pmi:?}", r.cal); }
+                nonzero |= pmi.iter().any(|x| x.abs() > 1e-3);
+                if cond == Condition::None { assert!(r.cal.iter().all(|x| *x == 0.0)); }
+                // Candidates whose hashed tokens collide tie exactly; elsewhere the
+                // decision is the argmax itself, and a tie may go either way.
+                let mut sorted = pmi.clone();
+                sorted.sort_by(|a, b| b.total_cmp(a));
+                if cond != Condition::None {
+                    if sorted[0] - sorted[1] > 1e-3 { assert_eq!(r.pred(Score::Cal), argmax(&pmi)); strict += 1; }
+                    else { assert!(pmi[r.pred(Score::Cal)] >= sorted[0] - 1e-4); }
+                }
+                assert_eq!(r.pred(Score::Sum), argmax(&s.sum));
+                assert_eq!(r.pred(Score::Mean), argmax(&s.mean()));
+            }
+        }
+        assert!(nonzero, "the contexts change the scores");
+        assert!(strict >= 20, "too few strict decisions checked: {strict}");
+    }
 }
