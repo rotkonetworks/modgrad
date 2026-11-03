@@ -127,4 +127,17 @@ All arms make 600 updates × 8 items, with E19's optimiser, read training and ev
 
 **Compute, correcting my estimate.** I told the user about 3 hours for all of E20. With dreams the cost is ≈ 23 s/update (vs 1.07 s for E19-R): each dream samples 8 completions token by token with a full recompute per token. UNI takes ≈ 4 h per seed. STAGED's dream-only last quarter will be slower still. The whole run is about a day on the GPU. Early dreams succeed rarely (mean p̂ 0.005 at update 50; 24 of 28 facts at p̂ = 0), as expected before the night has written anything.
 
-(UNI and STAGED: running.)
+**UNI vs E19-R, primary verdict (2026-11-03, 3 seeds each): NO GAIN.**
+
+| | PARA (never-trained question) | CUE | control (para / cue) | drift |
+|---|---|---|---|---|
+| E19-R | +26.7 (std 4.7) | +34.4 (2.7) | +5.6 / +2.2 | +0.0145 |
+| UNI (dreams 25%) | +26.7 (0.0) | **+41.1** (2.7) | **+11.1** / +4.4 | +0.0258 ± 0.046 |
+
+- **Primary: UNI − E19-R on PARA = 0.0 → NO GAIN** (|Δ| < 5), as predicted ("NO GAIN more likely than BETTER").
+- **The cue rose +6.7.** The dreams practise cue-form recall and that form improves; the never-trained question form does not.
+- **Specificity weakened.** Control facts rose +11.1 on the paraphrase question, past E19's ±10 SPECIFIC line, and the harness prints TEMPLATE PRIOR. Dreams teach the answer *format* generally, not just the facts dreamed about.
+- **Drift is within ±0.05 on the mean,** but seed 1 alone was +0.079.
+- **Dream dynamics:** recall success on the student's own attempts rose from ≈ 0.5% (update 50) to ≈ 0.22–0.30 by update 600, with 5 of 28 facts never recalled at the end of seed 0.
+
+(STAGED: running.)
