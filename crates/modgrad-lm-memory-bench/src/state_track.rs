@@ -72,6 +72,18 @@ fn fill(t: &str, kv: &[(&str, &str)]) -> String {
     s
 }
 
+/// The last chunk in which each of `n` entities may change, uniform over
+/// 0..=`n_chunks` (0: never, so untouched), so ages spread over the bins
+/// instead of piling up at 0 (state-tracking.md, open item 3). `keep` of them,
+/// chosen at random, stay active to the end so late chunks still have events.
+fn active_until(rng: &mut SimpleRng, n: usize, n_chunks: usize, keep: usize) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..n).map(|_| rng.below(n_chunks + 1)).collect();
+    let mut order: Vec<usize> = (0..n).collect();
+    for i in (1..n).rev() { let j = rng.below(i + 1); order.swap(i, j); }
+    for &i in &order[..keep.min(n)] { v[i] = n_chunks; }
+    v
+}
+
 /// Change log: per entity, the chunk of each change and the value it took.
 #[derive(Default, Clone)]
 struct Log { changes: std::collections::BTreeMap<String, Vec<(usize, String)>> }
@@ -145,14 +157,17 @@ fn inventory(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
     let opening: Vec<String> = ITEMS.iter().zip(&loc).map(|(i, c)| format!("The {i} is in {}.", CONTAINERS[c.unwrap()])).collect();
     let mut log = Log::default();
     let mut chunks = vec![opening];
+    let until = active_until(rng, ITEMS.len(), n_events / EVENTS_PER_CHUNK, 3);
     for e in 0..n_events {
         let chunk = 1 + e / EVENTS_PER_CHUNK;
         if chunks.len() <= chunk { chunks.push(Vec::new()); }
-        let live: Vec<usize> = (0..ITEMS.len()).filter(|&i| loc[i].is_some()).collect();
+        let present = loc.iter().filter(|l| l.is_some()).count();
+        let live: Vec<usize> = (0..ITEMS.len()).filter(|&i| loc[i].is_some() && until[i] >= chunk).collect();
+        if live.is_empty() { continue; }
         let i = *pick(rng, &live);
         let a = *pick(rng, &ACTORS);
         let from = loc[i].unwrap();
-        if live.len() > 9 && rng.below(10) == 0 {
+        if present > 9 && rng.below(10) == 0 {
             loc[i] = None;
             chunks[chunk].push(fill(template(rng, split, &T_GONE), &[("{A}", a), ("{I}", ITEMS[i])]));
             log.record(ITEMS[i], chunk, GONE);
@@ -217,6 +232,8 @@ fn files(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
     let mut log = Log::default();
     let mut chunks = vec![opening];
     let mut next_sub = 0;
+    let until = active_until(rng, FILES.len(), n_events / EVENTS_PER_CHUNK, 3);
+    let active = |f: &str, chunk: usize| until[FILES.iter().position(|x| *x == f).unwrap()] >= chunk;
     for e in 0..n_events {
         let chunk = 1 + e / EVENTS_PER_CHUNK;
         if chunks.len() <= chunk { chunks.push(Vec::new()); }
@@ -229,7 +246,9 @@ fn files(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
             log.record(t, chunk, "");
             continue;
         }
-        let k = rng.below(fs.len());
+        let ks: Vec<usize> = (0..fs.len()).filter(|&k| active(&fs[k].1, chunk)).collect();
+        if ks.is_empty() { continue; }
+        let k = *pick(rng, &ks);
         let (d, f) = fs[k].clone();
         let others: Vec<String> = dirs.iter().filter(|x| **x != d && !fs.contains(&((*x).clone(), f.clone()))).cloned().collect();
         if (r <= 2 && fs.len() > 8) || others.is_empty() {
@@ -322,13 +341,19 @@ fn people(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
     opening.extend((0..n).map(|i| format!("{}'s manager is {}.", PEOPLE[i], PEOPLE[mgr[i]])));
     let mut log = Log::default();
     let mut chunks = vec![opening];
+    let n_chunks = n_events / EVENTS_PER_CHUNK;
+    let (until_at, until_mgr) = (active_until(rng, n, n_chunks, 2), active_until(rng, n, n_chunks, 2));
     for e in 0..n_events {
         let chunk = 1 + e / EVENTS_PER_CHUNK;
         if chunks.len() <= chunk { chunks.push(Vec::new()); }
-        let p = rng.below(n);
+        let kind = rng.below(10);
+        let until = if kind <= 1 { &until_mgr } else { &until_at };
+        let ps: Vec<usize> = (0..n).filter(|&p| until[p] >= chunk).collect();
+        if ps.is_empty() { continue; }
+        let p = *pick(rng, &ps);
         let key_at = format!("{}@", PEOPLE[p]);
         let key_mgr = format!("{}^", PEOPLE[p]);
-        match rng.below(10) {
+        match kind {
             0 | 1 => {
                 let q = (p + 1 + rng.below(n - 1)) % n;
                 if q == mgr[p] { continue; }

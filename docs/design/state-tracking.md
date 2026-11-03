@@ -75,6 +75,27 @@ Identical to blindfold-chess §2–§3:
    - stale-value rate under MEMORY NOTES is 45% (INVENTORY) and 83% (PEOPLE).
    - Full 360M CPU run ≈ 72 h, a lower bound. The 3B needs the GPU.
 
+## Amendments resolving items 2–4 (2026-11-04, before any registered run; only the 3-episode smoke has executed)
+
+1. **Validity (item 2):** reader validity (§3) is judged on the **raw summed** log-prob. Under the calibrated score NONE is identically 0, so the calibrated score is used for every other metric but not for validity. This is what the build does.
+2. **Bin fill (item 3):**
+   - Each entity now has an activity window: the last chunk in which it may change, drawn uniformly from 0..=n_chunks. 0 means it never changes, so it is untouched. In each episode, 3 items or files and 2 people per attribute stay active to the end.
+   - Events pick only among active entities; when none are active, the event slot is skipped, as PEOPLE already did for no-op events.
+   - Measured at the registered scale (200 episodes per domain; 40, 60 and 80 events; seed 0; split Test), every bin reaches ≥ 400 **per domain**:
+
+     | domain | untouched | 0 | 1 | 2 | 3+ | changed ≥ 2 |
+     |---|---|---|---|---|---|---|
+     | INVENTORY | 779 | 1290 | 466 | 428 | 1037 | 70.5% |
+     | FILES | 840 | 1004 | 488 | 547 | 1121 | 66.5% |
+     | PEOPLE | 882 | 1128 | 560 | 444 | 986 | 65.8% |
+
+     Before the change: untouched 22 / 112 / 483, and bin 2 had 334 / 357 / 459.
+   - **The ≥ 400-per-bin target is per domain, not per question kind.** `count` and `ls` ask about containers and folders, which every move touches, so they sit almost entirely in bin 0 by construction. Their per-bin rows are reported and decide nothing.
+   - The lure rule (§1) holds per domain. PEOPLE's `manager` kind has 35% lures (manager changes are 20% of events) and is reported as such.
+3. **NOTES-ORACLE length (item 4):** the true-state note lists every entity, so its length does not grow with the event count. Measured over the 600 episodes it is at most 90 tokens on SmolLM2-360M and 89 on SmolLM3-3B, within the 96 budget. No truncation is needed; the run asserts it (the note's token count is logged per unit).
+
+Item 1 was resolved earlier. All open items are now closed; a registered run needs the 3B on the GPU.
+
 ## RESULT
 
 (empty: not run)

@@ -194,6 +194,7 @@ fn main() {
                 writeln!(nf, "{}", json!({"system": sys, "unit": ui, "domain": u.domain.label(), "index": u.index, "chunk": k, "tokens": ntok, "note": n})).unwrap();
             }
             let (_, note, ntok) = written.last().cloned().unwrap();
+            assert!(sys == "NOTES" || ntok <= a.budget, "NOTES-ORACLE note of {ntok} tokens exceeds the {} budget (state-tracking.md amendment 3)", a.budget);
             timing.add(&format!("write {sys}"), t.elapsed().as_secs_f64());
             if sys == "NOTES" { eprintln!("notes u{ui} ({} #{} {} events): {:.1}s: {note}", u.domain.label(), u.index, u.n_events, t.elapsed().as_secs_f64()); }
             note_tokens.entry(sys.clone()).or_default().push(ntok);
