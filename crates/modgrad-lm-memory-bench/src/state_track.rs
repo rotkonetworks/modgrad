@@ -386,6 +386,84 @@ pub fn episode(domain: Domain, seed: u64, n_events: usize, split: Split) -> Epis
     }
 }
 
+// ─── READER CONTEXTS (bin/state_track) ──────────────────────
+//
+// The opening (chunk 0) plays the role of chess's start position: it is in
+// every reader context and in every NOTES prompt, so the writer carries the
+// changes and NONE (the opening alone) is "the same context with no events",
+// the calibration base. Event chunks are chunks 1.. .
+
+use crate::carried::{self, CondNames, Condition, Rng};
+
+pub const DOMAINS: [Domain; 3] = [Domain::Inventory, Domain::Files, Domain::People];
+/// The registration's event counts (one per episode, cycling).
+pub const EVENT_COUNTS: [usize; 3] = [40, 60, 80];
+/// The domain names of the oracle and wrong-unit conditions.
+pub const NAMES: CondNames = CondNames { oracle: "ORACLE-STATE", wrong: "WRONG-EPISODE" };
+/// The NOTES writing instruction.
+pub const NOTES_INSTRUCTION: &str = "Write the current state compactly.";
+
+impl Domain {
+    pub fn label(self) -> &'static str { match self { Domain::Inventory => "INVENTORY", Domain::Files => "FILES", Domain::People => "PEOPLE" } }
+    pub fn index(self) -> u64 { match self { Domain::Inventory => 0, Domain::Files => 1, Domain::People => 2 } }
+    pub fn parse(s: &str) -> Option<Domain> { DOMAINS.iter().copied().find(|d| d.label().eq_ignore_ascii_case(s.trim())) }
+    /// The fixed first line of every reader context and NOTES prompt.
+    pub fn header(self) -> &'static str {
+        match self {
+            Domain::Inventory => "Things kept in containers.\n",
+            Domain::Files => "A shell session.\n",
+            Domain::People => "Where people are, and who manages whom.\n",
+        }
+    }
+}
+
+/// One benchmark episode with its place in the run.
+#[derive(Debug, Clone)]
+pub struct Unit { pub domain: Domain, pub index: usize, pub n_events: usize, pub seed: u64, pub ep: Episode }
+
+impl Unit {
+    /// The WRONG-EPISODE group: same domain, same event count.
+    pub fn group(&self) -> u64 { self.n_events as u64 * 3 + self.domain.index() }
+    pub fn events(&self) -> &[Vec<String>] { &self.ep.chunks[1..] }
+}
+
+/// `n` test-split episodes per domain; episode `i` has `events[i % len]`
+/// events and seed `Rng::keyed(seed, 100 + domain, i)`.
+pub fn build(domains: &[Domain], n: usize, events: &[usize], seed: u64) -> Vec<Unit> {
+    domains.iter().flat_map(|&d| (0..n).map(move |i| {
+        let s = Rng::keyed(seed, 100 + d.index(), i as u64).next_u64();
+        let ne = events[i % events.len()];
+        Unit { domain: d, index: i, n_events: ne, seed: s, ep: episode(d, s, ne, Split::Test) }
+    })).collect()
+}
+
+/// One chunk's event lines as text.
+pub fn events_text(lines: &[String]) -> String { lines.join("\n") }
+
+/// Header plus the opening: the NONE context and the start of every other.
+pub fn base_context(ep: &Episode) -> String { format!("{}At the start: {}\n", ep.domain.header(), ep.chunks[0].join(" ")) }
+
+/// The reader's context (before the question) for a condition. `memory` is
+/// the carried note (this episode's for MEMORY, the donor's for WRONG-EPISODE).
+pub fn context(ep: &Episode, cond: Condition, memory: Option<&str>) -> String {
+    let base = base_context(ep);
+    match cond {
+        Condition::None => base,
+        Condition::Full => format!("{base}Events:\n{}\n", ep.chunks[1..].iter().map(|c| events_text(c)).collect::<Vec<_>>().join("\n")),
+        Condition::LastChunk => format!("{base}Events:\n{}\n", events_text(ep.chunks.last().unwrap())),
+        Condition::Oracle => format!("{base}Current state: {}\n", ep.state),
+        Condition::Memory | Condition::Wrong => format!("{base}Notes: {}\n", memory.expect("memory condition without a note")),
+    }
+}
+
+/// The question part of the reader's prompt; candidates follow as " {c}".
+pub fn question_prompt(q: &Question) -> String { format!("Q: {}\nA:", q.text) }
+
+/// The NOTES writer's prompt for one event chunk, with the previous note.
+pub fn notes_prompt(ep: &Episode, prev: &str, chunk: &str) -> String {
+    carried::notes_prompt(&base_context(ep), prev, "New events", chunk, NOTES_INSTRUCTION)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,5 +565,68 @@ mod tests {
                 assert_eq!(loc[item], q.candidates[q.gold], "seed {s}: {item}");
             }
         }
+    }
+
+    // ── reader contexts
+
+    #[test]
+    fn contexts_never_show_events_under_none_or_memory() {
+        let words = |s: &str| -> Vec<String> { s.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.to_lowercase()).collect() };
+        for u in build(&DOMAINS, 12, &EVENT_COUNTS, 0) {
+            let ep = &u.ep;
+            let none = context(ep, Condition::None, None);
+            let mem = context(ep, Condition::Memory, Some("a note"));
+            let empty = context(ep, Condition::Memory, Some(""));
+            for line in u.events().iter().flatten() {
+                for c in [&none, &mem, &empty] { assert!(!c.contains(line.as_str()), "event {line:?} in {c:?}"); }
+            }
+            // FULL and LAST-CHUNK do show them (the check above can fail).
+            let full = context(ep, Condition::Full, None);
+            assert!(u.events().iter().flatten().all(|l| full.contains(l.as_str())));
+            for q in &ep.questions {
+                let prompt = question_prompt(q);
+                for line in u.events().iter().flatten() { assert!(!prompt.contains(line.as_str())); }
+                let (aw, pw) = (words(&q.candidates[q.gold]), words(&prompt));
+                assert!(!aw.iter().all(|a| pw.contains(a)), "{:?}: answer {:?} in {prompt:?}", u.domain, q.candidates[q.gold]);
+            }
+        }
+    }
+
+    /// Calibration base: NONE is a prefix of every condition's context (the
+    /// same context with no events), and of every NOTES prompt.
+    #[test]
+    fn none_is_the_shared_prefix() {
+        for u in build(&DOMAINS, 6, &EVENT_COUNTS, 1) {
+            let none = context(&u.ep, Condition::None, None);
+            for c in [Condition::LastChunk, Condition::Full, Condition::Oracle] { assert!(context(&u.ep, c, None).starts_with(&none)); }
+            for c in [Condition::Memory, Condition::Wrong] { assert!(context(&u.ep, c, Some("x")).starts_with(&none)); }
+            assert!(notes_prompt(&u.ep, "", "e").starts_with(&none));
+        }
+    }
+
+    #[test]
+    fn wrong_episode_donors_share_domain_and_length_never_self() {
+        let units = build(&DOMAINS, 30, &EVENT_COUNTS, 0);
+        let groups: Vec<u64> = units.iter().map(Unit::group).collect();
+        let d = carried::derangements(&groups, 0);
+        for (i, ds) in d.iter().enumerate() {
+            assert_eq!(ds.len(), 3, "30 per domain = 10 per (domain, events): 3 donors each");
+            for &j in ds {
+                assert_ne!(i, j);
+                assert_eq!((units[i].domain, units[i].n_events), (units[j].domain, units[j].n_events));
+            }
+        }
+        // The smoke layout: 3 episodes per domain at one event count.
+        let smoke: Vec<u64> = build(&DOMAINS, 3, &[40], 0).iter().map(Unit::group).collect();
+        assert!(carried::derangements(&smoke, 0).iter().all(|d| d.len() == 2));
+    }
+
+    #[test]
+    fn build_is_seeded_and_balanced() {
+        let a = build(&DOMAINS, 9, &EVENT_COUNTS, 4);
+        let b = build(&DOMAINS, 9, &EVENT_COUNTS, 4);
+        assert!(a.iter().zip(&b).all(|(x, y)| x.ep.chunks == y.ep.chunks && x.ep.state == y.ep.state));
+        for d in DOMAINS { for n in EVENT_COUNTS { assert_eq!(a.iter().filter(|u| u.domain == d && u.n_events == n).count(), 3); } }
+        assert!(a.iter().all(|u| u.events().len() == u.n_events / EVENTS_PER_CHUNK));
     }
 }

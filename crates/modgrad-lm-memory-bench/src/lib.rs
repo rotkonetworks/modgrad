@@ -14,5 +14,6 @@ pub mod pointer;
 pub mod c27;
 pub mod jg0;
 pub mod state_track;
+pub mod carried;
 pub mod bf_chess;
 pub mod wsp;

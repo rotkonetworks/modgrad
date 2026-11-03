@@ -27,14 +27,12 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
-use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family, load_hf_llama_family_bf16};
-use modgrad_io::tokenizer::HfTokenizer;
-use modgrad_lm_memory::{CachePolicy, FrozenLm};
+use modgrad_lm_memory::FrozenLm;
 use modgrad_lm_memory_bench::bf_chess::*;
-use modgrad_transformer::seq::LayerCache;
+use modgrad_lm_memory_bench::carried::{self, argmax, carry_notes, boot_diff, load_reader, user_playing, Cell, Scored, Timing};
 use serde_json::json;
 
 const SYSTEMS: [&str; 2] = ["NOTES", "NOTES-ORACLE"];
@@ -96,68 +94,16 @@ fn parse_args() -> Args {
     a
 }
 
-fn user_playing() -> bool {
-    std::process::Command::new("pgrep").args(["-x", "dota2"]).output().map(|o| o.status.success()).unwrap_or(false)
-}
-
-fn argmax(s: &[f32]) -> usize { (0..s.len()).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap() }
-
-/// Greedy decoding after `prompt`, stopping only at EOS or `budget` tokens
-/// (not at a newline: the note is truncated to the budget, spec §3).
-fn greedy_note(lm: &FrozenLm, prompt: &[u32], budget: usize, eos: &[u32]) -> (String, usize) {
-    let m = &lm.model;
-    let d = m.config.model_dim.get();
-    let vocab = m.config.vocab_size.get();
-    let mut caches = vec![LayerCache::default(); m.blocks.len()];
-    let mut h = m.embed_seq(prompt);
-    let mut out: Vec<u32> = Vec::new();
-    while out.len() < budget {
-        for (i, blk) in m.blocks.iter().enumerate() { blk.forward_incremental(&mut h, &m.rope, &m.lambdas, &mut caches[i], None); }
-        let (logits, _) = m.logits_rows(&h, &[h.len() / d - 1]);
-        let next = argmax(&logits[..vocab]) as u32;
-        if eos.contains(&next) { break; }
-        out.push(next);
-        h = m.embed_seq(&[next]);
-    }
-    (lm.tok.decode(&out).unwrap_or_default().trim().to_string(), out.len())
-}
-
-fn eos_ids(snap: &Path) -> Vec<u32> {
-    let cfg: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(snap.join("config.json")).unwrap()).unwrap();
-    match &cfg["eos_token_id"] {
-        serde_json::Value::Number(n) => vec![n.as_u64().unwrap() as u32],
-        serde_json::Value::Array(v) => v.iter().filter_map(|x| x.as_u64()).map(|x| x as u32).collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Scores of every item under one context: the context runs once into a
-/// K/V cache; each question continues from a copy of it, its candidates
-/// from a trie over their tokens (`score_trie`).
+/// Mean log-probability of every item's candidates under one context
+/// (`carried::score_context`).
 fn score_context(lm: &FrozenLm, ctx: &str, items: &[Item]) -> Vec<Vec<f32>> {
-    let toks = lm.encode(ctx);
-    let caches = lm.stream(&toks, toks.len().max(1), CachePolicy::Full);
-    items.iter().map(|it| {
-        let prompt = lm.encode(&question_prompt(it));
-        let conts: Vec<Vec<u32>> = it.candidates.iter().map(|c| lm.encode(&format!(" {c}"))).collect();
-        score_trie(&lm.model, &caches, &prompt, &conts)
-    }).collect()
+    let qs: Vec<(String, Vec<String>)> = items.iter().map(|it| (question_prompt(it), it.candidates.clone())).collect();
+    carried::score_context(lm, ctx, &qs).iter().map(Scored::mean).collect()
 }
 
 /// One scored row.
 #[derive(Clone)]
 struct Row { game: usize, item: usize, cond: Condition, system: String, der: Option<usize>, raw: Vec<f32>, cal: Vec<f32> }
-
-/// Accuracy cell: (correct raw, correct calibrated, n).
-#[derive(Default, Clone, Copy)]
-struct Cell { raw: usize, cal: usize, n: usize }
-impl Cell {
-    fn add(&mut self, raw: bool, cal: bool) { self.raw += raw as usize; self.cal += cal as usize; self.n += 1; }
-    fn pct(&self, raw: bool) -> String {
-        if self.n == 0 { return "    -".into() }
-        format!("{:5.1}", 100.0 * (if raw { self.raw } else { self.cal }) as f64 / self.n as f64)
-    }
-}
 
 fn row_label(cond: Condition, system: &str) -> String {
     if system == SHARED { cond.label().to_string() } else { format!("{} {system}", cond.label()) }
@@ -220,15 +166,11 @@ fn main() {
     // ---- model
     if user_playing() { eprintln!("dota2 is running: not loading the model"); return; }
     let t_load = Instant::now();
-    let snap = hf_cache_snapshot(&a.model).expect("model not in the HF cache");
-    let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
-    let model = (if a.bf16 { load_hf_llama_family_bf16(&snap, 2048, None) } else { load_hf_llama_family(&snap, 2048, None) }).unwrap();
-    let lm = FrozenLm { model, tok, name: a.model.clone() };
-    let eos = eos_ids(&snap);
+    let (lm, eos) = load_reader(&a.model, a.bf16);
     eprintln!("loaded {} in {:.1}s (eos {eos:?})", a.model, t_load.elapsed().as_secs_f64());
 
     // timing[label] = (seconds, games)
-    let mut timing: BTreeMap<String, (f64, usize)> = BTreeMap::new();
+    let mut timing = Timing::default();
     let mut stopped = false;
 
     // ---- carried notes: notes[system][game] = note after the last chunk
@@ -239,17 +181,14 @@ fn main() {
         for (gi, p) in prepared.iter().enumerate() {
             if user_playing() { stopped = true; break; }
             let t = Instant::now();
-            let mut note = String::new();
-            for (k, chunk) in p.chunks.iter().enumerate() {
-                let (n, ntok) = if sys == "NOTES" {
-                    greedy_note(&lm, &lm.encode(&notes_prompt(&note, chunk)), a.budget, &eos)
-                } else { (p.fens[k].clone(), lm.encode(&p.fens[k]).len()) };
+            let written = if sys == "NOTES" {
+                carry_notes(&lm, &eos, a.budget, &p.chunks, &|prev, chunk| notes_prompt(prev, chunk))
+            } else { p.fens.iter().map(|f| (f.clone(), lm.encode(f).len())).collect() };
+            for (k, (n, ntok)) in written.iter().enumerate() {
                 writeln!(nf, "{}", json!({"system": sys, "game": gi, "id": p.game.id, "chunk": k, "tokens": ntok, "note": n})).unwrap();
-                note = n;
             }
-            let e = timing.entry(format!("write {sys}")).or_default();
-            e.0 += t.elapsed().as_secs_f64();
-            e.1 += 1;
+            let note = written.last().map(|w| w.0.clone()).unwrap_or_default();
+            timing.add(&format!("write {sys}"), t.elapsed().as_secs_f64());
             if sys == "NOTES" { eprintln!("notes g{gi} ({} {} cut {}): {:.1}s: {}", p.game.kind.label(), p.game.id, p.game.cut, t.elapsed().as_secs_f64(), note); }
             finals.push(note);
         }
@@ -266,18 +205,11 @@ fn main() {
     for (gi, p) in prepared.iter().enumerate() {
         if stopped || user_playing() { stopped = true; break; }
         if notes.values().any(|v| v.len() <= gi) { break; }
-        let mut timed = |label: &str, f: &mut dyn FnMut() -> Vec<Vec<f32>>| -> Vec<Vec<f32>> {
-            let t = Instant::now();
-            let s = f();
-            let e = timing.entry(format!("read {label}")).or_default();
-            e.0 += t.elapsed().as_secs_f64();
-            e.1 += 1;
-            s
-        };
+        let mut timed = |label: &str, f: &mut dyn FnMut() -> Vec<Vec<f32>>| -> Vec<Vec<f32>> { timing.time(&format!("read {label}"), f) };
         let none = timed("NONE", &mut || score_context(&lm, &context(p, Condition::None, None), &p.items));
         let push = |cond: Condition, system: &str, der: Option<usize>, scores: Vec<Vec<f32>>, rows: &mut Vec<Row>| {
             for (ii, s) in scores.into_iter().enumerate() {
-                let cal: Vec<f32> = s.iter().zip(&none[ii]).map(|(x, y)| x - y).collect();
+                let cal = carried::calibrate(&s, &none[ii]);
                 rows.push(Row { game: gi, item: ii, cond, system: system.into(), der, raw: s, cal });
             }
         };
@@ -334,9 +266,7 @@ fn main() {
                 let mut ctxs: Vec<(String, String)> = vec![("FULL".into(), context(p, Condition::Full, None))];
                 for sys in &a.systems {
                     let note = if sys == "NOTES" {
-                        let mut note = String::new();
-                        for chunk in &p.chunks { note = greedy_note(&lm, &lm.encode(&notes_prompt(&note, chunk)), a.budget, &eos).0; }
-                        note
+                        carry_notes(&lm, &eos, a.budget, &p.chunks, &|prev, chunk| notes_prompt(prev, chunk)).pop().map(|w| w.0).unwrap_or_default()
                     } else { p.fens.last().unwrap().clone() };
                     ctxs.push((format!("MEMORY {sys}"), context(p, Condition::Memory, Some(&note))));
                 }
@@ -416,13 +346,8 @@ fn main() {
     };
     let boot = |x: &[(usize, usize, GameKind)], y: &[(usize, usize, GameKind)], kind: GameKind| -> (f64, f64) {
         let idx: Vec<usize> = (0..x.len()).filter(|&i| x[i].2 == kind && x[i].1 > 0 && y[i].1 > 0).collect();
-        if idx.is_empty() { return (f64::NAN, f64::NAN); }
-        let acc = |sel: &[usize], v: &[(usize, usize, GameKind)]| { let (c, n) = sel.iter().fold((0, 0), |a, &i| (a.0 + v[i].0, a.1 + v[i].1)); 100.0 * c as f64 / n as f64 };
-        let d0 = acc(&idx, x) - acc(&idx, y);
-        let mut rng = Rng::new(a.seed ^ 0xB007);
-        let ds: Vec<f64> = (0..1000).map(|_| { let s: Vec<usize> = (0..idx.len()).map(|_| idx[rng.below(idx.len())]).collect(); acc(&s, x) - acc(&s, y) }).collect();
-        let m = ds.iter().sum::<f64>() / ds.len() as f64;
-        (d0, (ds.iter().map(|d| (d - m).powi(2)).sum::<f64>() / (ds.len() - 1) as f64).sqrt())
+        let cn = |v: &[(usize, usize, GameKind)]| v.iter().map(|t| (t.0, t.1)).collect::<Vec<_>>();
+        boot_diff(&cn(x), &cn(y), &idx, a.seed ^ 0xB007)
     };
     out += "\nprimary: `on`, age >= 1 (raw %), and the spec §5 rules\n";
     for kind in [GameKind::Real, GameKind::Random] {
@@ -449,11 +374,11 @@ fn main() {
     }
     out += &tp_lines;
     out += "\nspeed (seconds per game, CPU)\n";
-    for (k, (s, n)) in &timing { out += &format!("  {k:40} {:7.2} s/game ({n} games)\n", s / *n as f64); }
+    out += &timing.lines("game");
     print!("{out}");
     std::fs::write(a.out.join("summary.txt"), &out).unwrap();
     std::fs::write(a.out.join("summary.json"), serde_json::to_string_pretty(&json!({
         "model": a.model, "games": a.games, "cuts": a.cuts, "seed": a.seed, "scored_games": scored_games, "stopped": stopped,
-        "timing_s_per_game": timing.iter().map(|(k, (s, n))| (k.clone(), s / *n as f64)).collect::<BTreeMap<_, _>>(),
+        "timing_s_per_game": timing.per_unit(),
     })).unwrap()).unwrap();
 }
