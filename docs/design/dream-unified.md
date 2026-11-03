@@ -140,4 +140,19 @@ All arms make 600 updates × 8 items, with E19's optimiser, read training and ev
 - **Drift is within ±0.05 on the mean,** but seed 1 alone was +0.079.
 - **Dream dynamics:** recall success on the student's own attempts rose from ≈ 0.5% (update 50) to ≈ 0.22–0.30 by update 600, with 5 of 28 facts never recalled at the end of seed 0.
 
-(STAGED: running.)
+**UNI vs STAGED, the secondary (the paper's retention claim) (2026-11-04, 3 seeds):**
+
+| | PARA | CUE | control (para / cue) | drift |
+|---|---|---|---|---|
+| UNI (dreams 25% throughout, replay kept) | +26.7 | +41.1 | +11.1 / +4.4 | **+0.026** |
+| STAGED (E19 for 450 updates, then dreams only) | +27.8 | +30.0 | −2.2 / +0.0 | **+0.642 ± 0.054** |
+
+- **STAGED wrecks general text:** drift +0.59 to +0.70 nats on every seed, 13× the ±0.05 limit, while UNI stays within it. The last 150 dream-only updates (no replay, no teacher items) undo the night's protection, and latent error rises (0.73 → 1.33).
+- **STAGED's cue gain is the lowest of the three nights** (+30.0), and by E19's own bar it is DOESN'T WRITE (cue < 30 needed > 30).
+- This is the unified-training paper's retention result, reproduced in our night: **mix the old data in throughout, or the model forgets** (here, general language). My prediction (STAGED drifts more) held; the size (0.05 predicted, 0.64 measured) was far larger.
+
+**E20 overall:**
+- **Primary: NO GAIN.** Dreams don't improve the never-trained paraphrase.
+- **Dreams improve the practised cue form and teach the answer format generally** (control +11.1).
+- **Dreams without replay damage the model badly.**
+- **Kept:** the dream success rate p̂ as a diagnostic. Dreams are **not** made a default part of the night.
