@@ -181,6 +181,31 @@ M2 and M3 are reported and do not decide the verdict.
    - Batch: 32 worlds.
    - **M3 ρ is our own definition:** between-world over total variance in the top 32 principal directions. The paper's App. C exact form was not available offline. It is secondary.
 
-## RESULT
+## RESULT (2026-11-04): VOID, on seed 0, by both registered VOID rules; seeds 1–2 stopped
 
-(empty: not run)
+CTM core, 15,000 writer steps, seed 0, all six arms finished. M1 = the mean over the six attributes (raw accuracy; chance ≈ 16%):
+
+| arm | M1 raw | M1 chance-corrected | M1-e raw | effective rank of e |
+|---|---|---|---|---|
+| BAG (lexical floor) | 33.3 | 0.204 | 41.4 | — |
+| SUP (end-to-end, the ceiling) | 20.8 (e2e head 22.6) | 0.053 (e2e 0.081) | 35.9 | 13.0 / 96 |
+| NTP | 16.9 | 0.011 | — | — |
+| NTP-2 | 19.5 | 0.040 | — | — |
+| BV | 16.1 | 0.000 | — | — |
+| GV | 17.8 | 0.022 | 21.4 | **2.8 / 96 (3%)** |
+
+**VOID rule 1:** SUP must beat BAG by 20 points. It is *below* BAG: a 414K CTM writer trained directly on the questions does not learn the two-person binding task in 15k steps. The task, at this size and budget, is not learnable by the writer at all, so no comparison between objectives means anything.
+
+**VOID rule 2:** a JEPA arm's final effective rank must be ≥ 10% of d. GV collapsed to 3%, even with the per-dimension invariance amendment.
+
+The feeling attribute is at chance in every arm (raw 25–27%, 4-way).
+
+**Stopping early (a deviation, disclosed).** The registration fixes 3 seeds. Seed 0 meets both VOID conditions by wide margins: SUP 12 points *under* BAG where +20 over was required; GV rank 3% against 10%. Seeds 1–2 (≈ 20 CPU-hours) were stopped, because a void test stays uninformative with more seeds. Seed 1's finished arms (`ctm_*_s1`) and seed 2's BAG are kept but not reported.
+
+**What it means.**
+- This test cannot say whether good views help memory. The failure is upstream: the writer cannot learn the task.
+- A successor would need: a writer or budget that SUP shows can learn the task (SUP ≥ BAG + 20 in a pilot, before any objective comparison); collapse checked in a short pilot; and possibly a simpler world (one person) before binding.
+- The good-view question moves to E21, which tests it inside the night recipe that works (E19), rather than from scratch.
+
+My predictions (SUP ≈ 95, GV ≈ 70) were badly wrong, about the feasibility of the task, not about the objectives.
+
