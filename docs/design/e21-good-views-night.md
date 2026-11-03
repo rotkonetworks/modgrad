@@ -79,6 +79,19 @@ If BETTER, good views become the night's default and enter FC-1's next registrat
 3. **A "prefix cue of a wording"** is the text before `{X}`. Wordings that open with the value (cat W3, birthplace W2, colour W3, car W3) give no prefix cue but still serve as teachers.
 4. **CUE-W5** is reported as GV-NIGHT's own TRAINED − INIT. E19-R never measured it, so the "+8 over E19-R" prediction cannot be checked under this registration. CUE-W5 decides nothing, as registered.
 
-## RESULT
+## RESULT (2026-11-04, 3 seeds, paired with E19-R): NO GAIN
 
-(empty: not run)
+| | PARA (never-trained question) | CUE | control (para / cue) | drift |
+|---|---|---|---|---|
+| E19-R | +26.7 | +34.4 | +5.6 / +2.2 | +0.0145 |
+| GV-NIGHT (5 wordings) | +24.4 (std 4.9) | +34.4 (3.6) | +7.8 / +3.3 | +0.0354 ± 0.020 |
+
+- **Δ PARA = −2.2** (pooled std 6.8): NO GAIN. Per seed, PARA 60.0 / 56.7 / 46.7 against E19-R's 63.3 / 50.0 / 56.7.
+- **CUE unchanged.** CUE-W5 (held-out wording, within-arm only) +21.1: the memory transfers to an unseen *statement* phrasing, but no better to the *question* form than E19.
+- **Drift** stayed within ±0.05, at about twice E19-R's.
+- **Caveat:** E19-R ran the GPU build and this run the CPU one. The reference rows matched exactly, but the training arithmetic is not bit-identical across devices.
+
+**Reading.** Varying the statement's wording (the teacher's view) does not move recall of a differently-phrased *question*. The gap is between statement form and question form, not between statement wordings, and good views of statements don't bridge it. My prediction (+4, inconclusive) was in the right direction for "no clean gain", but the sign was wrong.
+
+**Next idea, not registered:** views that differ in *form* (statement vs question vs dialogue), or question-form teacher targets. That is a new registration.
+
