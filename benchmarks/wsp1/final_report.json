@@ -1,0 +1,377 @@
+{
+  "base": {
+    "cal": [
+      [
+        0.5833333333333334,
+        0.6666666666666666,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      [
+        0.3541666666666667,
+        0.6458333333333334,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ]
+    ],
+    "items": [
+      48,
+      48,
+      48,
+      48,
+      32,
+      32
+    ],
+    "nll": 3.9170756293731985,
+    "raw": [
+      [
+        0.7708333333333334,
+        0.6875,
+        1.0,
+        0.9791666666666666,
+        0.8125,
+        0.9375
+      ],
+      [
+        0.25,
+        0.6666666666666666,
+        1.0,
+        0.9791666666666666,
+        0.8125,
+        0.9375
+      ]
+    ],
+    "scores_digest": "920c4614f15b9d41"
+  },
+  "base_fingerprint": "8f4a3b3c5fee4e25",
+  "checks": [
+    "MISS Current +4.2 points (needs ≥ +10)",
+    "ok   Previous +2.1 points (needs ≥ −3)",
+    "ok   When +0.0 points (needs ≥ −3)",
+    "ok   Where +0.0 points (needs ≥ −3)",
+    "ok   Alias +0.0 points (needs ≥ −3)",
+    "ok   Lure +0.0 points (needs ≥ −3)",
+    "ok   calibration NLL drift +0.0023 nats (needs ≤ +0.05)",
+    "ok   3 random-edit controls (needs 3)",
+    "ok   control 0: Current +0.0 points (needs within ±3)",
+    "MISS control 1: Current +3.1 points (needs within ±3)",
+    "MISS control 2: Current +3.1 points (needs within ±3)"
+  ],
+  "control_stats": [
+    {
+      "model.layers.23.self_attn.q_proj.weight": {
+        "changed": 30720,
+        "norm": 11.99118721667875
+      },
+      "model.layers.24.self_attn.o_proj.weight": {
+        "changed": 61440,
+        "norm": 32.50456224716792
+      },
+      "model.layers.24.self_attn.q_proj.weight": {
+        "changed": 30720,
+        "norm": 19.99990806331324
+      },
+      "model.layers.25.self_attn.q_proj.weight": {
+        "changed": 30720,
+        "norm": 11.996649104973194
+      },
+      "model.layers.26.self_attn.q_proj.weight": {
+        "changed": 30720,
+        "norm": 11.989969347644488
+      },
+      "model.layers.27.self_attn.q_proj.weight": {
+        "changed": 61440,
+        "norm": 16.91640594495087
+      }
+    },
+    {
+      "model.layers.23.self_attn.q_proj.weight": {
+        "changed": 30720,
+        "norm": 11.991187226733446
+      },
+      "model.layers.24.self_attn.o_proj.weight": {
+        "changed": 61440,
+        "norm": 32.50456225317338
+      },
+      "model.layers.24.self_attn.q_proj.weight": {
+        "changed": 30720,
+        "norm": 19.99990804294668
+      },
+      "model.layers.25.self_attn.q_proj.weight": {
+        "changed": 30720,
+        "norm": 11.996649110049264
+      },
+      "model.layers.26.self_attn.q_proj.weight": {
+        "changed": 30720,
+        "norm": 11.989969351274002
+      },
+      "model.layers.27.self_attn.q_proj.weight": {
+        "changed": 61440,
+        "norm": 16.916405950585702
+      }
+    },
+    {
+      "model.layers.23.self_attn.q_proj.weight": {
+        "changed": 30720,
+        "norm": 11.991187210592901
+      },
+      "model.layers.24.self_attn.o_proj.weight": {
+        "changed": 61440,
+        "norm": 32.50456223221248
+      },
+      "model.layers.24.self_attn.q_proj.weight": {
+        "changed": 30720,
+        "norm": 19.999908045997685
+      },
+      "model.layers.25.self_attn.q_proj.weight": {
+        "changed": 30720,
+        "norm": 11.99664908467155
+      },
+      "model.layers.26.self_attn.q_proj.weight": {
+        "changed": 30720,
+        "norm": 11.989969349120075
+      },
+      "model.layers.27.self_attn.q_proj.weight": {
+        "changed": 61440,
+        "norm": 16.916405938446925
+      }
+    }
+  ],
+  "controls": [
+    {
+      "cal": [
+        [
+          0.5833333333333334,
+          0.6666666666666666,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          0.3541666666666667,
+          0.6666666666666666,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "items": [
+        48,
+        48,
+        48,
+        48,
+        32,
+        32
+      ],
+      "nll": 3.9174843019652137,
+      "raw": [
+        [
+          0.7916666666666666,
+          0.6666666666666666,
+          1.0,
+          0.9375,
+          0.8125,
+          0.9375
+        ],
+        [
+          0.25,
+          0.6875,
+          1.0,
+          0.9375,
+          0.8125,
+          0.9375
+        ]
+      ],
+      "scores_digest": "97030cae31c9d163"
+    },
+    {
+      "cal": [
+        [
+          0.5833333333333334,
+          0.6458333333333334,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          0.4166666666666667,
+          0.6458333333333334,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "items": [
+        48,
+        48,
+        48,
+        48,
+        32,
+        32
+      ],
+      "nll": 3.912537352552692,
+      "raw": [
+        [
+          0.7708333333333334,
+          0.6458333333333334,
+          1.0,
+          0.9583333333333334,
+          0.8125,
+          0.96875
+        ],
+        [
+          0.25,
+          0.6875,
+          1.0,
+          0.9583333333333334,
+          0.8125,
+          0.96875
+        ]
+      ],
+      "scores_digest": "116f29f6c0648815"
+    },
+    {
+      "cal": [
+        [
+          0.5833333333333334,
+          0.6458333333333334,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          0.4166666666666667,
+          0.6458333333333334,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "items": [
+        48,
+        48,
+        48,
+        48,
+        32,
+        32
+      ],
+      "nll": 3.92553847044417,
+      "raw": [
+        [
+          0.7708333333333334,
+          0.6875,
+          1.0,
+          0.9583333333333334,
+          0.8125,
+          0.9375
+        ],
+        [
+          0.25,
+          0.6666666666666666,
+          1.0,
+          0.9583333333333334,
+          0.8125,
+          0.9375
+        ]
+      ],
+      "scores_digest": "80c18051796cfb4a"
+    }
+  ],
+  "edit_stats": {
+    "model.layers.23.self_attn.q_proj.weight": {
+      "changed": 30720,
+      "norm": 11.991187222682619
+    },
+    "model.layers.24.self_attn.o_proj.weight": {
+      "changed": 61440,
+      "norm": 32.50456225077838
+    },
+    "model.layers.24.self_attn.q_proj.weight": {
+      "changed": 30720,
+      "norm": 19.999908046210532
+    },
+    "model.layers.25.self_attn.q_proj.weight": {
+      "changed": 30720,
+      "norm": 11.996649100858775
+    },
+    "model.layers.26.self_attn.q_proj.weight": {
+      "changed": 30720,
+      "norm": 11.9899693447046
+    },
+    "model.layers.27.self_attn.q_proj.weight": {
+      "changed": 61440,
+      "norm": 16.91640594942295
+    }
+  },
+  "edited": {
+    "cal": [
+      [
+        0.5833333333333334,
+        0.6875,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      [
+        0.4375,
+        0.6666666666666666,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ]
+    ],
+    "items": [
+      48,
+      48,
+      48,
+      48,
+      32,
+      32
+    ],
+    "nll": 3.919403613192364,
+    "raw": [
+      [
+        0.7916666666666666,
+        0.6875,
+        1.0,
+        1.0,
+        0.8125,
+        0.96875
+      ],
+      [
+        0.2708333333333333,
+        0.625,
+        1.0,
+        1.0,
+        0.8125,
+        0.96875
+      ]
+    ],
+    "scores_digest": "7cddfe32b02c4095"
+  },
+  "edits_fnv": "5ed7437a8148a9ac",
+  "kinds": [
+    "Current",
+    "Previous",
+    "When",
+    "Where",
+    "Alias",
+    "Lure"
+  ],
+  "model": "HuggingFaceTB/SmolLM2-360M",
+  "seed": 0,
+  "verdict": "NOT EDITED",
+  "worlds": 8
+}
