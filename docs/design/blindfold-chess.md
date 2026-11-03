@@ -148,7 +148,7 @@ If these hold, the benchmark's first finding is that frozen LMs cannot carry a c
    - The validity rule's items: `on` at age ≥ 1 on random games.
 6. **Compute:** measured on the 360M on CPU, the full config is several days (≈ 21 h of NOTES writing plus ≈ 32 h of reading, a lower bound). The registered runs use the local GPU for the 3B and for the 360M, when the GPU is free.
 
-**Not yet in code (2026-11-03):** amendment 1, the calibrated summed log-prob as primary. `bin/bf_chess` still decides on the raw per-token mean; the scoring now lives in the shared `carried` module. The candidate-symmetry issue found in state-tracking.md (open item 1) may apply here too. Options listing is now in code for both benchmarks (`carried::options_prompt`, sorted). Still to do before a registered run: make `bin/bf_chess` decide on the calibrated **sum** (state_track's runner already does).
+**In code (2026-11-03):** amendment 1 is done: `bin/bf_chess` decides on the calibrated summed log-prob (and on it for the §4 primary metric and transposition consistency), reports the raw sum and per-token mean beside it, and applies the reader-validity rules against NONE on the raw sum, as `bin/state_track` does.
 
 ## RESULT
 
