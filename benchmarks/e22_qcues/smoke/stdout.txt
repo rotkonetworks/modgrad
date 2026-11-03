@@ -1,0 +1,18 @@
+SMOKE (not a result: the verdict below decides nothing) | E22 QC-NIGHT | HuggingFaceTB/SmolLM2-360M, 30 trained facts, seeds [0], 20 updates × 8, 104 cues, w_latent 3 w_kl 1, replay, read trained (E19), teacher = E19's statement
+cue pool: 104 kept = E19's 46 + 58 question cues (of 60), built in 266s; fact items 312 + replay 312
+  kept per relation (QC1, QC2 of 5 each): cat 5/5, job 5/5, birthplace 4/5, colour 5/4, car 5/5, allergy 5/5
+  facts with any question-form cue: E19 16 → QC-NIGHT 30
+NONE para 30.0 cue 30.0 | control NONE para 26.7 cue 20.0 | calib NLL 4.056 (42s)
+seed 0: INIT para 30.0 cue 33.3 | TRAINED para 30.0 cue 33.3 | control TRAINED para 33.3 cue 16.7 | NLL drift +0.0516 | night 20 updates in 31s (1.53s/update), mean latent 1.081 kl 0.892; per-fact para 100000000011011100110000000001; seed total 162s
+PARAPHRASE: INIT 30.0 TRAINED 30.0 → gain +0.0 (pooled std 0.0)
+CUE:        INIT 33.3 TRAINED 33.3 → gain +0.0 (pooled std 0.0)
+PARA gain per relation (TRAINED − INIT, within-arm; reported, does not decide): cat +0.0, job +0.0, birthplace +0.0, colour +0.0, car +0.0, allergy +0.0
+control (untrained facts), TRAINED − NONE: paraphrase +6.7, cue -3.3
+calibration NLL drift +0.0516 ± 0.0000
+VERDICT (spec §3, QC-NIGHT vs E19-R from benchmarks/e20_dream/e19r.err; E19-R ran the GPU build, this run the CPU one):
+paired seeds [0]
+PARA gain: QC-NIGHT +0.0, E19-R +33.3 → Δ -33.3 (pooled std 0.0)
+CUE gain:  QC-NIGHT +0.0, E19-R +36.7 → Δ -36.7 (pooled std 0.0)
+control TRAINED − NONE (para / cue): QC-NIGHT +6.7 / -3.3, E19-R +13.3 / +13.3
+calibration drift: QC-NIGHT +0.0516, E19-R -0.0022
+→ WORSE
