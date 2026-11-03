@@ -72,6 +72,7 @@ If BETTER, good views become the night's default and enter FC-1's next registrat
 1. **Teacher draw:** each cue's teacher is drawn uniformly **among the W0–W4 wordings that pass the anchor check for that cue**, fixed per cue by a seed-independent RNG.
    - E19's 46 cues always pass under W0, so all are kept, exactly E19's cue set, with varied teachers where another wording also passes.
    - Prefix cues of W1–W4 are added when at least one wording passes for them.
+   - **E19-origin cues are exactly E19's 46** (those passing under W0). Four E19 question cues fail under W0 but pass under another wording; they are dropped, so GV-NIGHT gets no extra question-form practice, the form closest to PARA, beyond E19's.
    - The literal reading ("draw, then keep if it passes") dropped 8 of E19's cues and left 2 facts without any cue. That would handicap GV-NIGHT on CUE for reasons unrelated to good views.
 2. **Content-word rule:** a function-word list (what, which, does, from, with, that, this, have, will, where, when, there, over) is excluded. "From" in birthplace W1 is a function word, not leakage.
    - Stems shorter than 4 letters ("own", "car") escape the length ≥ 4 rule. Those were removed by hand in the wordings and are kept out by review, not by the test.
