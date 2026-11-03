@@ -62,6 +62,19 @@ Identical to blindfold-chess §2–§3:
   - held-out templates never appear in train chunks.
 - **Compute:** as blindfold-chess. Nothing runs while the user is on the machine.
 
+## Open before any registered run (found by the runner build and 3-episode smoke, 2026-11-03)
+
+1. **Calibration is biased.** "Calibrated" = Σ log p(answer | context) − Σ log p(answer | opening only). It favours candidates absent from the opening. 85 of 89 wrong `folder` answers named a later-created subdirectory, and `folder` scored 9% even under ORACLE-STATE. A candidate-symmetric base is needed, e.g. listing the options in the question, or calibrating against a content-free prompt holding every candidate equally. **To be decided and re-registered before a run.**
+2. **The validity rule needs restating.** Under the calibrated score, NONE is identically 0. The build applies the rule on raw sums; the spec must say so, or define NONE as chance.
+3. **The simulators under-fill some age bins:** bin 0 holds 40–55% of items; INVENTORY has only 22 untouched items in 4000; `count` and `ls` are almost all bin 0; the PEOPLE `manager` lure share is 35%. Re-balance the simulators or relax the ≥ 400-per-bin target per question kind.
+4. **NOTES-ORACLE can exceed the 96-token budget at 80 events.** Truncate it, or state the exception.
+5. **Smoke (3 episodes per domain, 40 events, SmolLM2-360M, CPU; not evidence at n = 3):**
+   - the 360M is INVALID as a reader in all three domains;
+   - its notes copy the opening and never reach the events;
+   - NOTES Δ_mem is −20.8 / 0.0 / −3.8 (INVENTORY / FILES / PEOPLE);
+   - stale-value rate under MEMORY NOTES is 45% (INVENTORY) and 83% (PEOPLE).
+   - Full 360M CPU run ≈ 72 h, a lower bound. The 3B needs the GPU.
+
 ## RESULT
 
 (empty: not run)

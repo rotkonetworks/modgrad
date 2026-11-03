@@ -3,7 +3,8 @@
 //! legal games), 10-ply SAN chunks, the questions at the cut with their
 //! shakmaty truth and age bins, the reader contexts of the six conditions,
 //! the WRONG-GAME derangements and the transposition-pair search. No model
-//! here: `bin/bf_chess` does the NOTES loop and the scoring.
+//! here: `bin/bf_chess` does the NOTES loop and the scoring, with the
+//! machinery shared with `bin/state_track` in [`crate::carried`].
 
 use std::collections::HashMap;
 
@@ -42,32 +43,7 @@ pub const SIDES: [&str; 2] = ["white", "black"];
 
 // ---------------------------------------------------------------- rng
 
-/// SplitMix64: small, seeded, reproducible across platforms.
-#[derive(Clone, Debug)]
-pub struct Rng(u64);
-impl Rng {
-    pub fn new(seed: u64) -> Self { Rng(seed ^ 0x9E37_79B9_7F4A_7C15) }
-    /// A child stream keyed by `(seed, a, b)`.
-    pub fn keyed(seed: u64, a: u64, b: u64) -> Self {
-        let mut r = Rng::new(seed);
-        let x = r.next_u64() ^ a.wrapping_mul(0xD1B5_4A32_D192_ED03);
-        let mut r = Rng::new(x);
-        let y = r.next_u64() ^ b.wrapping_mul(0x8CB9_2BA7_2F3D_8DD7);
-        Rng::new(y)
-    }
-    pub fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-    /// Uniform in `0..n` (`n > 0`).
-    pub fn below(&mut self, n: usize) -> usize { (self.next_u64() % n as u64) as usize }
-    pub fn shuffle<T>(&mut self, v: &mut [T]) {
-        for i in (1..v.len()).rev() { let j = self.below(i + 1); v.swap(i, j); }
-    }
-}
+pub use crate::carried::Rng;
 
 // ---------------------------------------------------------------- games
 
@@ -735,11 +711,7 @@ pub fn question_prompt(item: &Item) -> String { format!("Q: {}\nA:", item.questi
 
 /// The NOTES writer's prompt after chunk `k`, with the previous note.
 pub fn notes_prompt(prev: &str, chunk: &str) -> String {
-    // Before the first chunk there are no notes: the line is left out (a
-    // placeholder such as "(none)" is copied verbatim by a small base LM).
-    let prev = prev.trim();
-    let notes = if prev.is_empty() { String::new() } else { format!("Your notes so far: {prev}\n") };
-    format!("{HEADER}{notes}New moves: {chunk}\n{NOTES_PROMPT}\nNotes:")
+    crate::carried::notes_prompt(HEADER, prev, "New moves", chunk, NOTES_PROMPT)
 }
 
 /// The WRONG-GAME donors: up to 3 fixed derangements within each
@@ -748,72 +720,14 @@ pub fn notes_prompt(prev: &str, chunk: &str) -> String {
 /// one). Derangement `k` is a cyclic shift by `k` over a seeded order of
 /// the group, so it never pairs a game with itself.
 pub fn derangements(games: &[(GameKind, usize)], seed: u64) -> Vec<Vec<usize>> {
-    let mut groups: HashMap<(GameKind, usize), Vec<usize>> = HashMap::new();
-    for (i, g) in games.iter().enumerate() { groups.entry(*g).or_default().push(i); }
-    let mut donors = vec![Vec::new(); games.len()];
-    let mut keys: Vec<_> = groups.keys().copied().collect();
-    keys.sort();
-    for key in keys {
-        let mut order = groups[&key].clone();
-        Rng::keyed(seed, 7, key.1 as u64 * 2 + key.0 as u64).shuffle(&mut order);
-        let m = order.len();
-        for k in 1..=3.min(m.saturating_sub(1)) {
-            for (j, &g) in order.iter().enumerate() { donors[g].push(order[(j + k) % m]); }
-        }
-    }
-    donors
+    let keys: Vec<u64> = games.iter().map(|&(kind, cut)| cut as u64 * 2 + kind as u64).collect();
+    crate::carried::derangements(&keys, seed)
 }
 
 // ---------------------------------------------------------------- scoring
 
-use modgrad_transformer::model::GptModel;
-use modgrad_transformer::seq::LayerCache;
-
-/// Run `toks` through the model on top of `caches` (in place); the
-/// log-softmax of the last row's logits.
-pub fn advance(model: &GptModel, caches: &mut [LayerCache], toks: &[u32]) -> Vec<f32> {
-    assert!(!toks.is_empty(), "advance: no tokens");
-    let d = model.config.model_dim.get();
-    let vocab = model.config.vocab_size.get();
-    let mut h = model.embed_seq(toks);
-    for (i, blk) in model.blocks.iter().enumerate() {
-        blk.forward_incremental(&mut h, &model.rope, &model.lambdas, &mut caches[i], None);
-    }
-    let (logits, _) = model.logits_rows(&h, &[h.len() / d - 1]);
-    let row = &logits[..vocab];
-    let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let lse = m + row.iter().map(|x| (x - m).exp()).sum::<f32>().ln();
-    row.iter().map(|x| x - lse).collect()
-}
-
-/// Mean log-probability of each continuation after `prompt`, continuing
-/// from the context's `caches` (left untouched). The same numbers as
-/// `FrozenLm::score_cached`, but candidates sharing a token prefix share
-/// its forward pass (a trie): " white pawn" … " white king" cost one pass
-/// for " white", not six. Continuations must be non-empty.
-pub fn score_trie(model: &GptModel, caches: &[LayerCache], prompt: &[u32], conts: &[Vec<u32>]) -> Vec<f32> {
-    assert!(conts.iter().all(|c| !c.is_empty()), "score_trie: empty continuation");
-    let mut cs = caches.to_vec();
-    let dist = advance(model, &mut cs, prompt);
-    let mut total = vec![0.0f32; conts.len()];
-    let idx: Vec<usize> = (0..conts.len()).collect();
-    trie(model, &cs, &dist, 0, &idx, conts, &mut total);
-    total.iter().zip(conts).map(|(t, c)| t / c.len() as f32).collect()
-}
-
-fn trie(model: &GptModel, caches: &[LayerCache], dist: &[f32], depth: usize, idx: &[usize], conts: &[Vec<u32>], total: &mut [f32]) {
-    for &i in idx { total[i] += dist[conts[i][depth] as usize]; }
-    let mut groups: Vec<(u32, Vec<usize>)> = Vec::new();
-    for &i in idx.iter().filter(|&&i| conts[i].len() > depth + 1) {
-        let t = conts[i][depth];
-        match groups.iter_mut().find(|g| g.0 == t) { Some(g) => g.1.push(i), None => groups.push((t, vec![i])) }
-    }
-    for (t, g) in groups {
-        let mut cs = caches.to_vec();
-        let next = advance(model, &mut cs, &[t]);
-        trie(model, &cs, &next, depth + 1, &g, conts, total);
-    }
-}
+/// The trie scorer lives in [`crate::carried`] (shared with `bin/state_track`).
+pub use crate::carried::{advance, score_trie};
 
 // ---------------------------------------------------------------- transpositions
 
@@ -874,6 +788,7 @@ pub fn reaged(item: &Item, moves: &[Move], cut: usize) -> Item {
 mod tests {
     use super::*;
     use shakmaty::Board;
+    use modgrad_transformer::seq::LayerCache;
 
     const STORE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/lichess/recall_store_100000_0.jsonl");
 
