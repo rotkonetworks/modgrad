@@ -17,3 +17,4 @@ pub mod state_track;
 pub mod carried;
 pub mod bf_chess;
 pub mod wsp;
+pub mod fc1;
