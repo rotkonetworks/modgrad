@@ -1,0 +1,20 @@
+E22 QC-NIGHT | HuggingFaceTB/SmolLM2-360M, 30 trained facts, seeds [0, 1, 2], 600 updates × 8, 104 cues, w_latent 3 w_kl 1, replay, read trained (E19), teacher = E19's statement
+cue pool: 104 kept = E19's 46 + 58 question cues (of 60), built in 265s; fact items 312 + replay 312
+  kept per relation (QC1, QC2 of 5 each): cat 5/5, job 5/5, birthplace 4/5, colour 5/4, car 5/5, allergy 5/5
+  facts with any question-form cue: E19 16 → QC-NIGHT 30
+NONE para 30.0 cue 30.0 | control NONE para 26.7 cue 20.0 | calib NLL 4.056 (41s)
+seed 0: INIT para 30.0 cue 33.3 | TRAINED para 56.7 cue 66.7 | control TRAINED para 23.3 cue 26.7 | NLL drift +0.0403 | night 600 updates in 908s (1.51s/update), mean latent 0.781 kl 0.364; per-fact para 111100001111011100110010010011; seed total 1040s
+seed 1: INIT para 30.0 cue 33.3 | TRAINED para 63.3 cue 56.7 | control TRAINED para 30.0 cue 23.3 | NLL drift -0.0078 | night 600 updates in 907s (1.51s/update), mean latent 0.758 kl 0.352; per-fact para 111100011111011100110010010111; seed total 1037s
+seed 2: INIT para 30.0 cue 33.3 | TRAINED para 63.3 cue 60.0 | control TRAINED para 33.3 cue 23.3 | NLL drift +0.0143 | night 600 updates in 909s (1.52s/update), mean latent 0.779 kl 0.374; per-fact para 111100010111011100110010011111; seed total 1041s
+PARAPHRASE: INIT 30.0 TRAINED 61.1 → gain +31.1 (pooled std 2.7)
+CUE:        INIT 33.3 TRAINED 61.1 → gain +27.8 (pooled std 3.6)
+PARA gain per relation (TRAINED − INIT, within-arm; reported, does not decide): cat +12.0, job +9.3, birthplace +0.0, colour +0.0, car +4.0, allergy +12.0
+control (untrained facts), TRAINED − NONE: paraphrase +2.2, cue +4.4
+calibration NLL drift +0.0156 ± 0.0241
+VERDICT (spec §3, QC-NIGHT vs E19-R from benchmarks/e20_dream/e19r.err; E19-R ran the GPU build, this run the CPU one):
+paired seeds [0, 1, 2]
+PARA gain: QC-NIGHT +31.1, E19-R +26.7 → Δ +4.4 (pooled std 5.4)
+CUE gain:  QC-NIGHT +27.8, E19-R +34.4 → Δ -6.7 (pooled std 4.5)
+control TRAINED − NONE (para / cue): QC-NIGHT +2.2 / +4.4, E19-R +5.6 / +2.2
+calibration drift: QC-NIGHT +0.0156, E19-R +0.0145
+→ NO GAIN
