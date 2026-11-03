@@ -67,6 +67,17 @@ If BETTER, good views become the night's default and enter FC-1's next registrat
 - An arm `E21_ARM=gv` in a **copy** of the night harness (not `e18_dream`, which E20 is still running), or behind a flag once E20 ends.
 - CPU ≈ 2.0 s/update on 4 threads (FC-1 smoke). 3 seeds ≈ 1 h each on bkk07 or the local CPU.
 
+## Amendments after the build (2026-11-03, before the registered run; only a 20-update smoke run has executed)
+
+1. **Teacher draw:** each cue's teacher is drawn uniformly **among the W0–W4 wordings that pass the anchor check for that cue**, fixed per cue by a seed-independent RNG.
+   - E19's 46 cues always pass under W0, so all are kept, exactly E19's cue set, with varied teachers where another wording also passes.
+   - Prefix cues of W1–W4 are added when at least one wording passes for them.
+   - The literal reading ("draw, then keep if it passes") dropped 8 of E19's cues and left 2 facts without any cue. That would handicap GV-NIGHT on CUE for reasons unrelated to good views.
+2. **Content-word rule:** a function-word list (what, which, does, from, with, that, this, have, will, where, when, there, over) is excluded. "From" in birthplace W1 is a function word, not leakage.
+   - Stems shorter than 4 letters ("own", "car") escape the length ≥ 4 rule. Those were removed by hand in the wordings and are kept out by review, not by the test.
+3. **A "prefix cue of a wording"** is the text before `{X}`. Wordings that open with the value (cat W3, birthplace W2, colour W3, car W3) give no prefix cue but still serve as teachers.
+4. **CUE-W5** is reported as GV-NIGHT's own TRAINED − INIT. E19-R never measured it, so the "+8 over E19-R" prediction cannot be checked under this registration. CUE-W5 decides nothing, as registered.
+
 ## RESULT
 
 (empty: not run)
