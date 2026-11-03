@@ -18,3 +18,4 @@ pub mod carried;
 pub mod bf_chess;
 pub mod wsp;
 pub mod fc1;
+pub mod e21;
