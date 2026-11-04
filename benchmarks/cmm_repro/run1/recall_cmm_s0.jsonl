@@ -1,0 +1,3 @@
+{"kind":"config","task":"recall","arm":"cmm","seed":0,"d":180,"params":486819,"m_s":10,"m_l":32,"blocks":1,"heads":4,"memory":true,"opts":{"init_state":"Zeros","nlm":"SuperGluLn","pairing":"Ordered","sync_rmsnorm":true,"syn_out_ln":false},"residual":"Plain","syn_depth":8,"lr":0.0001,"batch":32,"clip":50,"epochs":1000,"steps_per_epoch":200}
+{"kind":"eval","epoch":50,"train_bce":4.383171e-1,"evals":[{"len":0,"bce":3.530294e-1,"bit_acc":0.814507,"item_acc":0.259766}],"secs":9649}
+{"kind":"eval","epoch":100,"train_bce":2.822212e-1,"evals":[{"len":0,"bce":2.337937e-1,"bit_acc":0.877767,"item_acc":0.539062}],"secs":18450}

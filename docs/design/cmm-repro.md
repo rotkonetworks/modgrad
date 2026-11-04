@@ -197,3 +197,20 @@ Final epoch 1,000, test BCE (nats per bit) and bit accuracy, 3 seeds (run 2, bkk
   - (c) audit why our CTM is stronger than the paper's: the CTM-arm settings in §2 (U-Net D = 8, RMSNorm sync, d ordered pairs) are paper-faithful but may differ from the paper's own CTM baseline.
 - **For CTM-LM-0** (gated on this): our CMM core is the paper's CMM in sort-lg (PASS) and in absolute recall accuracy. The "CMM beats CTM" premise is not supported at this scale. CTM-LM-0 should carry a plain-CTM arm, not assume the CMM wins.
 - **Caveat:** final-epoch BCE is noisy. CMM s0 was 3.0e-4 at epoch 950 and 4.3e-3 at epoch 1,000. The rule uses the final epoch, as registered.
+
+Training curves, bit accuracy (%) at the logged evals (1,024 episodes), seeds 0 / 1 / 2:
+
+| epoch | CMM | CTM | CTM-Ext. |
+|---|---|---|---|
+| 50 | 81.1 / 80.4 / 80.9 | 81.1 / 80.6 / 80.9 | 85.9 / 90.0 / 87.5 |
+| 100 | 88.9 / 87.2 / 88.3 | 87.4 / 89.4 / 89.5 | 94.0 / 94.5 / 88.8 |
+| 200 | 95.0 / 87.8 / 94.8 | 88.0 / 97.3 / 97.8 | 98.7 / 98.7 / 95.0 |
+| 300 | 98.0 / 87.5 / 98.4 | 93.9 / 98.7 / 98.6 | 99.1 / 98.9 / 95.2 |
+| 500 | 99.9 / 97.3 / 98.6 | 94.6 / 99.5 / 99.7 | 99.9 / 99.9 / 99.8 |
+| 700 | 99.9 / 99.9 / 99.9 | 94.6 / 99.9 / 99.6 | 100.0 / 100.0 / 99.9 |
+| 900 | 100.0 / 100.0 / 99.9 | 99.2 / 99.9 / 99.9 | 100.0 / 100.0 / 100.0 |
+
+- The CMM is never ahead of the CTM early: they are tied at epoch 50, and CTM-Ext. leads both until about epoch 500.
+- Both 10-slot arms stall on a plateau near 88% in one seed (CMM s1 from epoch 150 to 450, CTM s0 from 300 to 750) and then solve the task.
+- By epoch 1,000 all arms are at ceiling, and the loss differences are within seed spread (CTM sd 2.4e-3 ≈ its mean).
+- Logs: `benchmarks/cmm_repro/run2/*.jsonl`, plus run 1 (sort-lg finals and the lost recall partials) in `run1/`.
