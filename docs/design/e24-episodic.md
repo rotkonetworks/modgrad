@@ -86,6 +86,28 @@ There were two defects:
   - the rest as before.
 - **SDK finding,** independent of E24's verdict: the episodic tier's index needs a dense stage (candidate generation by kWTA, then dense rerank, or dense only at this size) before it can serve reworded questions.
 
-## RESULT
+## RESULT (2026-11-04, amendment 1, 3 seeds, local CPU; `benchmarks/e24_episodic/stdout.txt`): NO by the registered bar. The episodic tier equals the fully rehearsed bank with no training at all, and its gap is retrieval.
 
-(empty: not run)
+| test 7, all 30 trained facts | EPISODIC (no training, no rehearsal) | STUDY-ALL bank (6 nights × 600 updates, full rehearsal) | MASSED bank (no rehearsal) |
+|---|---|---|---|
+| reworded question (primary) | **70.0** | 66.7 → Δ +3.3 (pooled std 2.4) | 54.4 → Δ +15.6 (2.7) |
+| cue | **96.7** | 95.6 → Δ +1.1 | 57.8 → Δ +38.9 |
+
+- **Primary: Δ +3.3 against a bar of +10 → NO.** My prediction (79, REFERENCE HOLDS) was wrong.
+- **Interference: cohort A cue at test 3 − test 2 = +0.0, and at test 4 − test 2 = +0.0.** Storing B and C changed nothing about A (the bank lost 57 points; E23).
+- **Retrieval@1 at test 7** (60 episodes stored): cue 90.0%, reworded question **66.7%**.
+  - Recall follows from it: about 0.667 × 93 (in-context ceiling) + 0.333 × ~30 (chance-level answers when the wrong episode is read) ≈ 72, against 70 measured.
+  - That is below the 70% line §3 set for "the open problem is the key".
+- **Control:** ALWAYS −6.7 / −3.3 (cue / para), within ±10. A wrongly retrieved fact sometimes supplies a wrong value. GATED +0.0 / +0.0.
+- **Drift:** ALWAYS −0.42, i.e. reading a retrieved sentence before calibration text *lowers* its NLL. GATED 0.000 (gate rate 28%).
+  - The ±0.05 limit was written for damage from a trained memory. A memory read in context changes NLL by design, and here it improves it. Recorded as is; it decides nothing.
+- **GATED (the store's kWTA index):** para 40.0, cue 86.7. The index's loss shows again.
+
+**Reading.**
+- On FC-1's facts, a store written once, with nothing trained, recalls as well as the bank after six nights of full rehearsal. It does not forget what it is not rehearsing.
+- What it lacks is **finding** the fact from a reworded question: 2 of 3. The wrong third comes from the key, a mean of block-8 states, which still mixes the question's wording with its content.
+- The memory problem is now a retrieval problem and nothing else, which is measurable without any training.
+- **Next:** E25 on keys, chosen on the held-out facts as in amendment 1:
+  - entity-anchored keys (the person's name states);
+  - the model writing the statement it expects as the query (question → "{P}'s cat is called");
+  - a key learned by the CTM from retrieval outcomes. That last one is its "selection" job (memory-architecture.md), trained against the episodic reference.
