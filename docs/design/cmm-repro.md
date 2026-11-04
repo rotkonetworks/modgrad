@@ -166,6 +166,34 @@ Means over seeds at every n:
 - **Verdict: PASS.** The paper's shape reproduces: CTM-Ext. (26-slot STM) fits in distribution as well as the CMM but collapses past n = 20, near the DNC's 55.8%; the CMM degrades gracefully. One difference from the paper's picture: the plain CTM (4-slot STM) generalises far better than CTM-Ext. and is only 4 points behind the CMM.
 - Caveat: no dropout (paper 0.1); synapse biases zero-initialised in all three arms (Addendum A).
 
-### Associative recall (primary)
+### Associative recall (primary): FAIL. Overall: NOT REPRODUCED (§4)
 
-(run 2 in progress; appended when it ends)
+Final epoch 1,000, test BCE (nats per bit) and bit accuracy, 3 seeds (run 2, bkk07 pct 977, finished 2026-11-04 13:12).
+
+| Arm | BCE per seed | mean BCE | bit acc per seed (%) | mean |
+|---|---|---|---|---|
+| CMM | 4.32e-3 / 1.59e-3 / 2.05e-3 | **2.65e-3** | 99.945 / 99.944 / 99.956 | **99.95** |
+| CTM | 5.24e-3 / 6.86e-4 / 1.90e-3 | **2.61e-3** | 99.848 / 99.979 / 99.965 | 99.93 |
+| CTM-Ext. | 4.34e-4 / 2.98e-4 / 8.72e-4 | 5.35e-4 | 99.989 / 99.995 / 99.984 | 99.99 |
+
+- **PASS:** not met.
+  - CMM bit accuracy is 99.95% ≥ 95% ✔ (the paper's own figure is also 99.95%).
+  - But mean CMM BCE / CTM BCE = **1.02** (needs ≤ 0.1). ✘
+  - CMM's BCE is below CTM's in 1 of 3 seeds (s0). ✘
+- **PARTIAL:** not met (needs ≥ 2 of 3 seeds).
+- **Verdict:** recall **FAIL**, because there is no gap in the paper's direction. With sort-lg PASS, the overall result is **NOT REPRODUCED** by the registered rule.
+- **Predictions:**
+  - recall PASS 45% / PARTIAL 25% / FAIL 30%: the outcome was FAIL;
+  - CTM-Ext. ≥ 95%: yes, 99.99%.
+
+**Reading.**
+- **Our CMM reproduces the paper's CMM number.** 99.95% bit accuracy is the paper's figure. Its mean BCE of 2.6e-3 is about 5× the paper's ~5e-4 (32× below its CTM's 3.2e-2, the stated 60× ratio read loosely). That difference is within one order of magnitude.
+- **What fails to reproduce is the paper's weak CTM baseline.** Our plain CTM reaches 2.6e-3, about 12× better than the paper's 3.2e-2. CTM-Ext. is the best arm of all, 5× below the CMM.
+- The gap disappears from the **baseline** side, not the CMM side.
+- **The registered step-4 diagnosis does not target this.** It reverts each CMM difference (1–6) toward our old settings, which can only move the CMM. Running it as written would spend about 2 days of bkk07 on the arm that already matches the paper. Not launched: this is the user's call.
+- **Honest alternatives, not registered:**
+  - (a) accept the result as written: the CMM's recall advantage does not survive a well-tuned CTM at this scale;
+  - (b) a harder recall setting (longer sequences or more pairs) where the paper's gap could reappear, registered as a new test;
+  - (c) audit why our CTM is stronger than the paper's: the CTM-arm settings in §2 (U-Net D = 8, RMSNorm sync, d ordered pairs) are paper-faithful but may differ from the paper's own CTM baseline.
+- **For CTM-LM-0** (gated on this): our CMM core is the paper's CMM in sort-lg (PASS) and in absolute recall accuracy. The "CMM beats CTM" premise is not supported at this scale. CTM-LM-0 should carry a plain-CTM arm, not assume the CMM wins.
+- **Caveat:** final-epoch BCE is noisy. CMM s0 was 3.0e-4 at epoch 950 and 4.3e-3 at epoch 1,000. The rule uses the final epoch, as registered.
