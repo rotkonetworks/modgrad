@@ -502,6 +502,27 @@ impl EpisodeStore {
         Ok(scored)
     }
 
+    /// The `n` live episodes most similar to a cue by **dense** cosine over
+    /// the cue's `what` and `where` facets (summed), best first, no side
+    /// effects. The kWTA index ([`nearest`](Self::nearest)) separates
+    /// patterns and keeps little graded similarity: on SmolLM2-360M sentence
+    /// keys it found a reworded question's episode 13% of the time where
+    /// dense cosine found it 78% (e24-episodic.md amendment 1). Encoder and
+    /// size checks as for every cue; `when`/`feeling` are ignored here.
+    pub fn nearest_dense(&self, cue: &Cue, n: usize) -> Result<Vec<(EpisodeId, f32)>, StoreError> {
+        let what = cue.what.as_ref().map(|f| self.check("what", f, &self.config.what_enc, self.config.what_dim).map(|_| unit(&f.v))).transpose()?;
+        let where_ = cue.where_.as_ref().map(|f| self.check("where", f, &self.config.where_enc, self.config.where_dim).map(|_| unit(&f.v))).transpose()?;
+        if what.is_none() && where_.is_none() { return Err(StoreError::EmptyCue); }
+        let cos = |a: &[f32], b: &[f32]| unit(b).iter().zip(a).map(|(x, y)| x * y).sum::<f32>();
+        let mut scored: Vec<(EpisodeId, f32)> = self.slots.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|s| {
+            let sim = what.as_ref().map_or(0.0, |q| cos(q, &s.episode.what.v)) + where_.as_ref().map_or(0.0, |q| cos(q, &s.episode.where_.v));
+            (EpisodeId { slot: i as u32, generation: s.generation }, sim)
+        })).collect();
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+        scored.truncate(n);
+        Ok(scored)
+    }
+
     /// Recall cued by a stored episode's `when`, excluding that episode:
     /// "what happened around then". Drives temporal contiguity.
     pub fn recall_near(&self, id: EpisodeId) -> Result<Recall, StoreError> {
@@ -566,6 +587,26 @@ impl EpisodeStore {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nearest_dense_ranks_by_graded_similarity() {
+        let enc = EncoderId { model: "t".into(), layer: 0, precision: Precision::F32, version: 1 };
+        let mut st = EpisodeStore::new(StoreConfig::new(8, enc.clone(), 4, enc.clone(), 1));
+        let f = |v: Vec<f32>| Facet { enc: enc.clone(), v };
+        // A shared component dominates every key (as in sentence embeddings).
+        let ids: Vec<EpisodeId> = [[10.0, 1.0, 0.0, 0.0], [10.0, 0.0, 1.0, 0.0], [10.0, 0.0, 0.0, 1.0]].iter()
+            .map(|v| st.store(f(v.to_vec()), f(vec![1.0]), Affect::default()).unwrap()).collect();
+        for (k, id) in ids.iter().enumerate() {
+            let mut q = vec![10.0, 0.0, 0.0, 0.0];
+            q[1 + k] = 0.8;
+            let r = st.nearest_dense(&Cue { what: Some(f(q)), ..Default::default() }, 3).unwrap();
+            assert_eq!(r[0].0, *id);
+            assert!(r[0].1 > r[1].1);
+        }
+        let bad = EncoderId { version: 2, ..enc.clone() };
+        assert!(matches!(st.nearest_dense(&Cue { what: Some(Facet { enc: bad, v: vec![0.0; 4] }), ..Default::default() }, 1), Err(StoreError::EncoderMismatch { .. })));
+        assert!(matches!(st.nearest_dense(&Cue::default(), 1), Err(StoreError::EmptyCue)));
+    }
+
     use super::*;
 
     fn enc(model: &str) -> EncoderId {

@@ -7,6 +7,11 @@
 //! FC-1's json, compared in `--verdict`.
 //!
 //!   e24_episodic [--seeds 0,1,2] [--out DIR]       # runs and prints the verdict
+//!
+//! Amendment 1 (after the first launch's retrieval@1 was 0): the key is the
+//! mean of block-8 states over the tokens after the first, minus the
+//! calibration mean, and ALWAYS reads by `EpisodeStore::nearest_dense`.
+//! GATED still uses the store's kWTA `peek`, as registered (reported only).
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -19,7 +24,8 @@ use modgrad_lm_memory_bench::fc1::{self, SeedRun, COHORTS};
 use modgrad_memory::episode::{Affect, Cue, EncoderId, EpisodeId, EpisodeStore, Facet, Precision, Recall, StoreConfig};
 use serde::Serialize;
 
-const L: usize = 22;
+/// Key layer (amendment 1: chosen on held-out facts by `bin/e24_keys`).
+const L: usize = 8;
 const DAYS: usize = 7;
 
 #[derive(Serialize, Default, Clone)]
@@ -29,15 +35,16 @@ struct Test { day: usize, cue: Vec<bool>, para: Vec<bool>, gated_cue: Vec<bool>,
 #[derive(Serialize)]
 struct Run { seed: u64, cohort: Vec<usize>, tests: Vec<Test> }
 
-struct Mem<'a> { lm: &'a FrozenLm, store: EpisodeStore, text: Vec<(EpisodeId, String)>, enc: EncoderId, where_: Facet }
+struct Mem<'a> { lm: &'a FrozenLm, store: EpisodeStore, text: Vec<(EpisodeId, String)>, enc: EncoderId, where_: Facet, centre: Vec<f32> }
 
 impl Mem<'_> {
     fn key(&self, text: &str) -> Facet {
         let d = self.lm.model.config.model_dim.get();
+        // Amendment 1: mean over tokens after the first, minus the calibration mean.
         let h = self.lm.token_hidden(&self.lm.encode(text), L);
-        let n = h.len() / d;
-        let mut v = vec![0.0f32; d];
-        for r in h.chunks(d) { for (a, x) in v.iter_mut().zip(r) { *a += x / n as f32; } }
+        let rows: Vec<&[f32]> = h.chunks(d).skip(1).collect();
+        let mut v: Vec<f32> = self.centre.iter().map(|c| -c).collect();
+        for r in &rows { for (a, x) in v.iter_mut().zip(*r) { *a += x / rows.len() as f32; } }
         Facet { enc: self.enc.clone(), v }
     }
     fn put(&mut self, statement: &str) {
@@ -49,7 +56,7 @@ impl Mem<'_> {
     fn read(&self, prompt: &str) -> (Option<String>, Option<String>) {
         if self.text.is_empty() { return (None, None); }
         let cue = Cue { what: Some(self.key(prompt)), ..Default::default() };
-        let near = self.store.nearest(&cue, 1).expect("nearest").first().map(|(id, _)| self.payload(*id).to_string());
+        let near = self.store.nearest_dense(&cue, 1).expect("nearest").first().map(|(id, _)| self.payload(*id).to_string());
         let gated = match self.store.peek(&cue).expect("peek") { Recall::Hit { id, .. } => Some(self.payload(id).to_string()), _ => None };
         (near, gated)
     }
@@ -85,13 +92,18 @@ fn main() {
     let nll_none = nll(&|_| none.clone());
     let one = |f: &Fact, prompt: &dyn Fn(&Fact) -> String, ctx: &Option<String>| fc1::four_way_each(&lm, std::slice::from_ref(f), prompt, &inputs(&lm, ctx))[0];
 
+    // Calibration mean of the key layer's states (tokens after the first): the key's centre.
+    let crows: Vec<f32> = CALIBRATION.iter().flat_map(|t| lm.token_hidden(&lm.encode(t), L).chunks(d).skip(1).flat_map(|r| r.to_vec()).collect::<Vec<f32>>()).collect();
+    let nc = crows.len() / d;
+    let mut centre = vec![0.0f32; d];
+    for r in crows.chunks(d) { for (a, x) in centre.iter_mut().zip(r) { *a += x / nc as f32; } }
     let mut summary = Vec::new();
     for &seed in &seeds {
         let t0 = Instant::now();
         let cohort = fc1::cohorts(&relation, seed);
-        let enc = EncoderId { model: name.into(), layer: L as u16, precision: Precision::Bf16, version: 1 };
+        let enc = EncoderId { model: name.into(), layer: L as u16, precision: Precision::Bf16, version: 2 };
         let wenc = EncoderId { model: "constant".into(), layer: 0, precision: Precision::F32, version: 1 };
-        let mut mem = Mem { lm: &lm, store: EpisodeStore::new(StoreConfig::new(256, enc.clone(), d, wenc.clone(), 1)), text: Vec::new(), enc, where_: Facet { enc: wenc, v: vec![1.0] } };
+        let mut mem = Mem { lm: &lm, store: EpisodeStore::new(StoreConfig::new(256, enc.clone(), d, wenc.clone(), 1)), text: Vec::new(), enc, where_: Facet { enc: wenc, v: vec![1.0] }, centre: centre.clone() };
         let mut run = Run { seed, cohort: cohort.clone(), tests: Vec::new() };
         for day in 1..=DAYS {
             // Test day d before night d (FC-1's order). Day 1's test is before any write.
