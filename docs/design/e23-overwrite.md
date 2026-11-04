@@ -68,6 +68,19 @@ These are only totals over all nights. The checkpoint keeps the last state only,
 - **Compute:** 3,600 updates per seed. On bkk07 pct 977 (CPU, 4 threads, about 2 s/update), 2 arms × 3 seeds in parallel take about 2 h. It runs under the watchdog with `JOBS=e23_overwrite`.
 - **Caveat:** FC-1's MASSED ran the GPU build, E23 runs the CPU build. FREEZE's night 1 is MASSED's night 1 exactly (same items, rng and steps), so its test-2 cohort A recall against FC-1's shows the size of the device difference. PARTITION's night 1 already differs (A gets 21 rows).
 
+## Amendment: pre-check numbers (2026-11-04, before the run; `e23_overwrite --precheck` on bkk07, FC-1's final MASSED checkpoints after 6 nights)
+
+| seed | read ‖Δ‖/‖ad0‖ | bank row ‖Δ_i‖/‖b0_i‖: min / q1 / median / q3 / max |
+|---|---|---|
+| 0 | 0.282 | 0.36 / 0.68 / 0.80 / 0.90 / 2.16 |
+| 1 | 0.285 | 0.31 / 0.65 / 0.74 / 0.87 / 1.83 |
+| 2 | 0.284 | 0.39 / 0.64 / 0.77 / 1.01 / 1.65 |
+
+- The read moved by about 28% of its initial norm in total.
+- **Every** one of the 64 bank rows moved by at least 31% of its own norm (median about 77%): MASSED's writes are dense, as §0 supposed.
+- These are totals over all nights. They do not say which night moved what.
+- Predictions are unchanged.
+
 ## RESULT
 
 (empty: not run)
