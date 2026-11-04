@@ -1,0 +1,13 @@
+{"kind":"config","task":"recall","arm":"ctm","seed":1,"d":245,"params":499868,"m_s":10,"m_l":0,"blocks":1,"heads":4,"memory":false,"opts":{"init_state":"Learned","nlm":"SuperGlu","pairing":"Ordered","sync_rmsnorm":true,"syn_out_ln":false},"residual":"Plain","syn_depth":8,"lr":0.0001,"batch":32,"clip":50,"epochs":1000,"steps_per_epoch":200}
+{"kind":"eval","epoch":50,"train_bce":4.259799e-1,"evals":[{"len":0,"bce":3.715615e-1,"bit_acc":0.801921,"item_acc":0.235352}],"secs":2168}
+{"kind":"eval","epoch":100,"train_bce":3.146378e-1,"evals":[{"len":0,"bce":2.442728e-1,"bit_acc":0.869846,"item_acc":0.518555}],"secs":4272}
+{"kind":"eval","epoch":150,"train_bce":2.298695e-1,"evals":[{"len":0,"bce":2.291917e-1,"bit_acc":0.873372,"item_acc":0.535156}],"secs":6332}
+{"kind":"eval","epoch":200,"train_bce":2.211353e-1,"evals":[{"len":0,"bce":2.206237e-1,"bit_acc":0.876736,"item_acc":0.550781}],"secs":8386}
+{"kind":"eval","epoch":250,"train_bce":2.190869e-1,"evals":[{"len":0,"bce":2.178919e-1,"bit_acc":0.878635,"item_acc":0.550781}],"secs":10443}
+{"kind":"eval","epoch":300,"train_bce":2.147641e-1,"evals":[{"len":0,"bce":2.163425e-1,"bit_acc":0.879883,"item_acc":0.553711}],"secs":12532}
+{"kind":"eval","epoch":350,"train_bce":1.821021e-1,"evals":[{"len":0,"bce":1.128440e-1,"bit_acc":0.937663,"item_acc":0.752930}],"secs":14595}
+{"kind":"eval","epoch":400,"train_bce":1.150963e-1,"evals":[{"len":0,"bce":1.116177e-1,"bit_acc":0.940213,"item_acc":0.765625}],"secs":16622}
+{"kind":"eval","epoch":450,"train_bce":1.053260e-1,"evals":[{"len":0,"bce":1.066473e-1,"bit_acc":0.941243,"item_acc":0.779297}],"secs":18570}
+{"kind":"eval","epoch":500,"train_bce":1.027700e-1,"evals":[{"len":0,"bce":1.030050e-1,"bit_acc":0.943142,"item_acc":0.772461}],"secs":20501}
+{"kind":"eval","epoch":550,"train_bce":1.004480e-1,"evals":[{"len":0,"bce":1.020048e-1,"bit_acc":0.941895,"item_acc":0.778320}],"secs":22433}
+{"kind":"eval","epoch":600,"train_bce":1.003788e-1,"evals":[{"len":0,"bce":9.994609e-2,"bit_acc":0.942437,"item_acc":0.779297}],"secs":24352}

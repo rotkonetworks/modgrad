@@ -1,0 +1,13 @@
+{"kind":"config","task":"recall","arm":"ctm","seed":0,"d":245,"params":499868,"m_s":10,"m_l":0,"blocks":1,"heads":4,"memory":false,"opts":{"init_state":"Learned","nlm":"SuperGlu","pairing":"Ordered","sync_rmsnorm":true,"syn_out_ln":false},"residual":"Plain","syn_depth":8,"lr":0.0001,"batch":32,"clip":50,"epochs":1000,"steps_per_epoch":200}
+{"kind":"eval","epoch":50,"train_bce":4.325514e-1,"evals":[{"len":0,"bce":3.549854e-1,"bit_acc":0.814562,"item_acc":0.252930}],"secs":2144}
+{"kind":"eval","epoch":100,"train_bce":2.844645e-1,"evals":[{"len":0,"bce":2.182289e-1,"bit_acc":0.895399,"item_acc":0.532227}],"secs":4271}
+{"kind":"eval","epoch":150,"train_bce":1.905688e-1,"evals":[{"len":0,"bce":1.223347e-1,"bit_acc":0.940864,"item_acc":0.752930}],"secs":6355}
+{"kind":"eval","epoch":200,"train_bce":1.065717e-1,"evals":[{"len":0,"bce":7.644930e-2,"bit_acc":0.972711,"item_acc":0.831055}],"secs":8434}
+{"kind":"eval","epoch":250,"train_bce":5.497632e-2,"evals":[{"len":0,"bce":3.672037e-2,"bit_acc":0.985514,"item_acc":0.912109}],"secs":10485}
+{"kind":"eval","epoch":300,"train_bce":4.152387e-2,"evals":[{"len":0,"bce":3.899281e-2,"bit_acc":0.984918,"item_acc":0.914062}],"secs":12541}
+{"kind":"eval","epoch":350,"train_bce":3.453269e-2,"evals":[{"len":0,"bce":2.848242e-2,"bit_acc":0.989095,"item_acc":0.923828}],"secs":14595}
+{"kind":"eval","epoch":400,"train_bce":2.898333e-2,"evals":[{"len":0,"bce":1.932785e-2,"bit_acc":0.992188,"item_acc":0.932617}],"secs":16612}
+{"kind":"eval","epoch":450,"train_bce":1.950742e-2,"evals":[{"len":0,"bce":1.225667e-2,"bit_acc":0.996745,"item_acc":0.974609}],"secs":18555}
+{"kind":"eval","epoch":500,"train_bce":1.125413e-2,"evals":[{"len":0,"bce":5.416242e-3,"bit_acc":0.998210,"item_acc":0.983398}],"secs":20487}
+{"kind":"eval","epoch":550,"train_bce":7.318146e-3,"evals":[{"len":0,"bce":5.398456e-3,"bit_acc":0.998210,"item_acc":0.989258}],"secs":22445}
+{"kind":"eval","epoch":600,"train_bce":5.292167e-3,"evals":[{"len":0,"bce":6.428519e-3,"bit_acc":0.998752,"item_acc":0.993164}],"secs":24430}
