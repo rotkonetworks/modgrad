@@ -81,6 +81,26 @@ These are only totals over all nights. The checkpoint keeps the last state only,
 - These are totals over all nights. They do not say which night moved what.
 - Predictions are unchanged.
 
-## RESULT
+## RESULT (2026-11-04, bkk07 CPU, 3 seeds, paired with FC-1's MASSED; `benchmarks/e23_overwrite/verdict.txt`): FREEZE NO, PARTITION NO → read-time competition
 
-(empty: not run)
+| arm | primary: cue A+B at test 7 | Δ vs MASSED (pooled std) | verdict | reworded A+B Δ (reported) | drift test 7 |
+|---|---|---|---|---|---|
+| MASSED (FC-1) | 36.7 | | | | +0.030 |
+| FREEZE | 35.0 | −1.7 (10.2) | **NO** | +0.0 | +0.046 |
+| PARTITION | 45.0 | +8.3 (10.8) | **NO** | +10.0 (9.8) | +0.048 |
+
+**Per cohort, cue** (arrival → test 7):
+- FREEZE: A 96.7 → 33.3, B 96.7 → 36.7, C 96.7 → 96.7.
+- PARTITION: A 96.7 → 46.7, B 93.3 → 43.3, C 93.3 → 93.3.
+
+**Device check:** FREEZE's cohort A at arrival is 96.7, the same as FC-1's GPU MASSED (night 1 is identical training).
+
+**Reading** (§3 table, row NO / NO):
+- **Read drift is not the cause.** Freezing the read after night 1 changed nothing (−1.7).
+- **Write allocation is not the cause either.** Under PARTITION, cohort A's 21 rows and the read are **bit-for-bit unchanged** after night 1, and A still falls from 96.7 to 46.7 the night B's rows are written.
+- **What remains is competition at read time.** Rows written to answer B's cues also answer A's cues, because the soft-attention read weighs every row for every query. A non-colliding write cannot fix that, so OGD and null-space bank writes are ruled out as the fix.
+- This is the third property of memory-architecture.md, measured directly: a slot memory read by soft attention, with rows trained to steer the output, has no addressing. The +8.3 under PARTITION (inconclusive in size) is all that dense writes contribute.
+- **Predictions:**
+  - FREEZE: +13 predicted, −1.7 measured. Wrong.
+  - PARTITION: +43 predicted, PROTECTS, against +8.3, NO. Wrong in kind: I expected the write, and it is the read.
+- **Consequence:** the episodic tier with a key-addressed read (E24) is the direct test of the alternative. In E24, a stored episode changes another episode's recall only by out-scoring it at retrieval, and that is measured as retrieval@1.

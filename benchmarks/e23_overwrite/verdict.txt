@@ -1,0 +1,15 @@
+MASSED (FC-1, GPU build): seeds [0, 1, 2]
+FREEZE (seeds [0, 1, 2]):
+  cohort A: arrival test 2 cue 96.7 (MASSED 96.7) | test 7 cue 33.3 (MASSED 40.0) para 40.0 (MASSED 43.3)
+  cohort B: arrival test 3 cue 96.7 (MASSED 93.3) | test 7 cue 36.7 (MASSED 33.3) para 36.7 (MASSED 33.3)
+  cohort C: arrival test 4 cue 96.7 (MASSED 100.0) | test 7 cue 96.7 (MASSED 100.0) para 63.3 (MASSED 86.7)
+  control test 7 (cue/para): 15.6/24.4 (MASSED 21.1/22.2); drift test 7 +0.0455 (MASSED +0.0298)
+  reworded question, A+B test 7: Δ +0.0 (pooled std 7.6) (reported, does not decide)
+  PRIMARY cue A+B test 7: 35.0 vs MASSED 36.7 → Δ -1.7 (pooled std 10.2) → NO
+PARTITION (seeds [0, 1, 2]):
+  cohort A: arrival test 2 cue 96.7 (MASSED 96.7) | test 7 cue 46.7 (MASSED 40.0) para 50.0 (MASSED 43.3)
+  cohort B: arrival test 3 cue 93.3 (MASSED 93.3) | test 7 cue 43.3 (MASSED 33.3) para 46.7 (MASSED 33.3)
+  cohort C: arrival test 4 cue 93.3 (MASSED 100.0) | test 7 cue 93.3 (MASSED 100.0) para 70.0 (MASSED 86.7)
+  control test 7 (cue/para): 16.7/21.1 (MASSED 21.1/22.2); drift test 7 +0.0482 (MASSED +0.0298)
+  reworded question, A+B test 7: Δ +10.0 (pooled std 9.8) (reported, does not decide)
+  PRIMARY cue A+B test 7: 45.0 vs MASSED 36.7 → Δ +8.3 (pooled std 10.8) → NO
