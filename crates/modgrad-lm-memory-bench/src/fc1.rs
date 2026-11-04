@@ -124,6 +124,49 @@ pub fn massed_updates(items: &[usize; COHORTS], nights: usize, steps: usize) -> 
     out
 }
 
+/// E19's initial bank: `m` rows drawn from `pool` (rows of `d`) with `rng`.
+fn draw_bank(rng: &mut SimpleRng, pool: &[f32], d: usize, m: usize) -> Vec<f32> {
+    let n_pool = pool.len() / d;
+    (0..m).flat_map(|_| { let j = rng.below(n_pool); pool[j * d..(j + 1) * d].to_vec() }).collect()
+}
+
+/// The initial bank of `seed`, as `Session::start` draws it first.
+pub fn initial_bank(pool: &[f32], d: usize, m: usize, seed: u64) -> Vec<f32> { draw_bank(&mut SimpleRng::new(1000 + seed), pool, d, m) }
+
+/// E23's night variants on MASSED's schedule (e23-overwrite.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Variant {
+    /// FC-1 as registered.
+    None,
+    /// Read trained on night 1 only.
+    FreezeRead,
+    /// As `FreezeRead`, and night d's bank step confined to the rows of the
+    /// cohort arriving that night (cohort c: rows `partition_rows(c, m)`).
+    Partition,
+}
+
+/// Cohort `c`'s rows of an `m`-row bank under [`Variant::Partition`]: equal
+/// thirds, the last taking the remainder (64 → 0–20, 21–41, 42–63).
+pub fn partition_rows(c: usize, m: usize) -> std::ops::Range<usize> {
+    let k = m / COHORTS;
+    c * k..if c + 1 == COHORTS { m } else { (c + 1) * k }
+}
+
+impl Variant {
+    pub fn parse(s: &str) -> Option<Variant> { match s { "freeze" => Some(Variant::FreezeRead), "partition" => Some(Variant::Partition), _ => None } }
+    pub fn name(self) -> &'static str { match self { Variant::None => "massed", Variant::FreezeRead => "freeze", Variant::Partition => "partition" } }
+    /// (train the read?, bank rows) for night `day` (1-based). Under MASSED,
+    /// night d trains only the cohort arriving on day d (cohort d − 1);
+    /// nights past the last arrival have no updates.
+    pub fn night(self, day: usize, m: usize) -> (bool, Option<std::ops::Range<usize>>) {
+        match self {
+            Variant::None => (true, None),
+            Variant::FreezeRead => (day == 1, None),
+            Variant::Partition => (day == 1, (day <= COHORTS).then(|| partition_rows(day - 1, m))),
+        }
+    }
+}
+
 /// What one night trains on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NightPlan {
@@ -407,8 +450,7 @@ impl<'a> Session<'a> {
     pub fn start(&self, seed: u64) -> (MemState, Vec<Item>, Vec<std::ops::Range<usize>>, std::ops::Range<usize>) {
         let (lm, d) = (self.lm, self.lm.model.config.model_dim.get());
         let mut rng = SimpleRng::new(1000 + seed);
-        let n_pool = self.bank_pool.len() / d;
-        let bank: Vec<f32> = (0..self.cfg.m).flat_map(|_| { let j = rng.below(n_pool); self.bank_pool[j * d..(j + 1) * d].to_vec() }).collect();
+        let bank = draw_bank(&mut rng, &self.bank_pool, d, self.cfg.m);
         let mut items: Vec<Item> = Vec::new();
         let mut ranges = Vec::new();
         for fc in &self.fact_cues {
@@ -451,7 +493,18 @@ impl<'a> Session<'a> {
     /// E19's update loop (`E18_TRAIN_READ=1`, `E20_ARM` unset) over `list`.
     /// Returns (mean latent, mean KL) per item.
     pub fn night(&self, st: &mut MemState, pool: &[Item], list: &[usize], updates: usize, rng: &mut SimpleRng, tag: &str) -> (f32, f32) {
+        self.night_with(st, pool, list, updates, rng, tag, true, None)
+    }
+
+    /// [`night`](Self::night) with the read optionally frozen and the bank
+    /// step optionally confined to `rows` (rows outside get no step and keep
+    /// their Adam moments). `night` = `night_with(.., true, None)`, bit for bit.
+    #[allow(clippy::too_many_arguments)]
+    pub fn night_with(&self, st: &mut MemState, pool: &[Item], list: &[usize], updates: usize, rng: &mut SimpleRng, tag: &str,
+                      train_read: bool, rows: Option<std::ops::Range<usize>>) -> (f32, f32) {
         let (b, lr) = (self.cfg.batch, self.cfg.bank_lr);
+        let d = self.lm.model.config.model_dim.get();
+        let span = rows.map_or(0..st.bank.len(), |r| { assert!(r.end * d <= st.bank.len(), "rows {r:?} beyond the bank"); r.start * d..r.end * d });
         assert!(updates == 0 || !list.is_empty(), "night with updates but an empty list");
         let t1 = Instant::now();
         let (mut sum_lat, mut sum_kl) = (0.0f64, 0.0f64);
@@ -467,10 +520,10 @@ impl<'a> Session<'a> {
                 for (a, x) in g.iter_mut().zip(&db) { *a += x / b as f32; }
                 match &mut gread { Some(acc) => acc.add(&ga), None => gread = Some(ga) }
             }
-            if let Some(mut gr) = gread.take() { gr.scale(1.0 / b as f32); st.read_opt.step(&mut st.read, &gr); }
+            if let Some(mut gr) = gread.take() { if train_read { gr.scale(1.0 / b as f32); st.read_opt.step(&mut st.read, &gr); } }
             st.t += 1;
             let t = st.t as i32;
-            for i in 0..st.bank.len() {
+            for i in span.clone() {
                 st.m1[i] = 0.9 * st.m1[i] + 0.1 * g[i];
                 st.m2[i] = 0.999 * st.m2[i] + 0.001 * g[i] * g[i];
                 st.bank[i] -= lr * (st.m1[i] / (1.0 - 0.9f32.powi(t))) / ((st.m2[i] / (1.0 - 0.999f32.powi(t))).sqrt() + 1e-8);
@@ -488,6 +541,12 @@ impl<'a> Session<'a> {
     /// Runs (or resumes from `ckpt`) one arm and seed through all days.
     /// `stop_after_nights`: return after that many nights (tests).
     pub fn run_seed(&self, arm: Arm, seed: u64, ckpt: Option<&Path>, stop_after_nights: Option<usize>, out_json: Option<&Path>) -> (SeedRun, MemState) {
+        self.run_seed_with(arm, seed, ckpt, stop_after_nights, out_json, Variant::None)
+    }
+
+    /// [`run_seed`](Self::run_seed) under an E23 night variant (e23-overwrite.md).
+    pub fn run_seed_with(&self, arm: Arm, seed: u64, ckpt: Option<&Path>, stop_after_nights: Option<usize>, out_json: Option<&Path>, variant: Variant) -> (SeedRun, MemState) {
+        assert!(variant == Variant::None || arm == Arm::Massed, "E23 variants run on MASSED's schedule only");
         let (fresh_st, pool, ranges, replay) = self.start(seed);
         let n_items: Vec<usize> = ranges.iter().map(|r| r.len()).collect();
         let cohort = cohorts(&self.relation, seed);
@@ -536,7 +595,8 @@ impl<'a> Session<'a> {
                 cohort.iter().filter(|&&c| introduced(c, day)).count(), list.len());
             let t0 = Instant::now();
             let mut rng = night_rng(seed, day);
-            let (ml, mk) = self.night(&mut st, &pool, &list, plan.updates, &mut rng, &tag(day));
+            let (train_read, rows) = variant.night(day, self.cfg.m);
+            let (ml, mk) = self.night_with(&mut st, &pool, &list, plan.updates, &mut rng, &tag(day), train_read, rows);
             run.nights.push(NightLog { day, plan, list_len: list.len(), mean_latent: ml, mean_kl: mk, secs: t0.elapsed().as_secs_f32() });
             save(&run, &st);
             if stop_after_nights == Some(run.nights.len()) { break; }
@@ -697,6 +757,19 @@ pub fn load_runs(out_dir: &Path) -> Vec<SeedRun> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn e23_variants_and_partition() {
+        assert_eq!((0..3).map(|c| partition_rows(c, 64)).collect::<Vec<_>>(), vec![0..21, 21..42, 42..64]);
+        assert_eq!(Variant::None.night(2, 64), (true, None));
+        assert_eq!(Variant::FreezeRead.night(1, 64), (true, None));
+        assert_eq!(Variant::FreezeRead.night(2, 64), (false, None));
+        assert_eq!(Variant::Partition.night(1, 64), (true, Some(0..21)));
+        assert_eq!(Variant::Partition.night(3, 64), (false, Some(42..64)));
+        assert_eq!(Variant::Partition.night(4, 64), (false, None));
+        // MASSED night d trains exactly cohort d - 1, so a partition night's rows are that cohort's.
+        for c in 0..COHORTS { assert_eq!(arrival(c), c + 1); }
+    }
+
     use super::*;
     use crate::bench::{fact_set_large, DISTRACTORS};
     use modgrad_io::tokenizer::HfTokenizer;
