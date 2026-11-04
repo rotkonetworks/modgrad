@@ -1,0 +1,541 @@
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+FC-1 arm MASSED seeds [0] days 7 night steps 600 | out benchmarks/fc1_sessions/gpu ckpt benchmarks/fc1_sessions/gpu/ckpt | load 1.7s
+cues: 46 kept over 30 facts (0 without any) in 4s
+NONE cue 30.0 para 30.0 | control NONE cue 20.0 para 26.7 | calib NLL 4.056 (17s)
+MASSED seed 0 day 1 test: A cue 40 para 40 | B(new) cue 20 para 10 | C(new) cue 40 para 40 | control cue 20.0 para 26.7 | drift +0.0059 (19s)
+MASSED seed 0 night 1: 1735 updates, 10 facts in material (6 failed of 10 introduced), list 96
+MASSED seed 0 night 1 step 0/1735: latent 1.182 kl 0.873 (0.85s/step)
+MASSED seed 0 night 1 step 50/1735: latent 1.091 kl 0.650 (0.83s/step)
+MASSED seed 0 night 1 step 100/1735: latent 1.075 kl 0.445 (0.83s/step)
+MASSED seed 0 night 1 step 150/1735: latent 1.085 kl 0.326 (0.83s/step)
+MASSED seed 0 night 1 step 200/1735: latent 1.129 kl 0.244 (0.83s/step)
+MASSED seed 0 night 1 step 250/1735: latent 1.380 kl 0.340 (0.83s/step)
+MASSED seed 0 night 1 step 300/1735: latent 1.296 kl 0.242 (0.83s/step)
+MASSED seed 0 night 1 step 350/1735: latent 0.675 kl 0.176 (0.83s/step)
+MASSED seed 0 night 1 step 400/1735: latent 0.635 kl 0.143 (0.83s/step)
+MASSED seed 0 night 1 step 450/1735: latent 1.124 kl 0.299 (0.83s/step)
+MASSED seed 0 night 1 step 500/1735: latent 0.875 kl 0.176 (0.83s/step)
+MASSED seed 0 night 1 step 550/1735: latent 0.903 kl 0.178 (0.83s/step)
+MASSED seed 0 night 1 step 600/1735: latent 0.408 kl 0.070 (0.83s/step)
+MASSED seed 0 night 1 step 650/1735: latent 0.635 kl 0.117 (0.83s/step)
+MASSED seed 0 night 1 step 700/1735: latent 0.708 kl 0.171 (0.83s/step)
+MASSED seed 0 night 1 step 750/1735: latent 0.729 kl 0.275 (0.83s/step)
+MASSED seed 0 night 1 step 800/1735: latent 0.884 kl 0.150 (0.83s/step)
+MASSED seed 0 night 1 step 850/1735: latent 0.512 kl 0.107 (0.83s/step)
+MASSED seed 0 night 1 step 900/1735: latent 0.264 kl 0.043 (0.83s/step)
+MASSED seed 0 night 1 step 950/1735: latent 0.528 kl 0.085 (0.83s/step)
+MASSED seed 0 night 1 step 1000/1735: latent 0.092 kl 0.027 (0.82s/step)
+MASSED seed 0 night 1 step 1050/1735: latent 0.887 kl 0.277 (0.82s/step)
+MASSED seed 0 night 1 step 1100/1735: latent 0.397 kl 0.058 (0.82s/step)
+MASSED seed 0 night 1 step 1150/1735: latent 0.483 kl 0.121 (0.82s/step)
+MASSED seed 0 night 1 step 1200/1735: latent 0.703 kl 0.173 (0.82s/step)
+MASSED seed 0 night 1 step 1250/1735: latent 0.186 kl 0.023 (0.82s/step)
+MASSED seed 0 night 1 step 1300/1735: latent 0.324 kl 0.074 (0.82s/step)
+MASSED seed 0 night 1 step 1350/1735: latent 0.714 kl 0.215 (0.82s/step)
+MASSED seed 0 night 1 step 1400/1735: latent 0.154 kl 0.031 (0.82s/step)
+MASSED seed 0 night 1 step 1450/1735: latent 0.601 kl 0.143 (0.83s/step)
+MASSED seed 0 night 1 step 1500/1735: latent 0.206 kl 0.036 (0.83s/step)
+MASSED seed 0 night 1 step 1550/1735: latent 0.433 kl 0.104 (0.83s/step)
+MASSED seed 0 night 1 step 1600/1735: latent 0.165 kl 0.030 (0.83s/step)
+MASSED seed 0 night 1 step 1650/1735: latent 0.222 kl 0.026 (0.83s/step)
+MASSED seed 0 night 1 step 1700/1735: latent 0.344 kl 0.059 (0.82s/step)
+MASSED seed 0 night 1 step 1734/1735: latent 0.442 kl 0.064 (0.82s/step)
+MASSED seed 0 day 2 test: A cue 100 para 50 | B cue 10 para 10 | C(new) cue 60 para 60 | control cue 26.7 para 23.3 | drift +0.0423 (19s)
+MASSED seed 0 night 2: 1135 updates, 10 facts in material (15 failed of 20 introduced), list 96
+MASSED seed 0 night 2 step 0/1135: latent 0.714 kl 0.419 (0.78s/step)
+MASSED seed 0 night 2 step 50/1135: latent 0.337 kl 0.140 (0.81s/step)
+MASSED seed 0 night 2 step 100/1135: latent 0.772 kl 0.166 (0.81s/step)
+MASSED seed 0 night 2 step 150/1135: latent 0.570 kl 0.144 (0.81s/step)
+MASSED seed 0 night 2 step 200/1135: latent 0.606 kl 0.172 (0.81s/step)
+MASSED seed 0 night 2 step 250/1135: latent 0.646 kl 0.170 (0.82s/step)
+MASSED seed 0 night 2 step 300/1135: latent 0.624 kl 0.152 (0.82s/step)
+MASSED seed 0 night 2 step 350/1135: latent 0.295 kl 0.033 (0.82s/step)
+MASSED seed 0 night 2 step 400/1135: latent 0.496 kl 0.088 (0.82s/step)
+MASSED seed 0 night 2 step 450/1135: latent 0.558 kl 0.064 (0.82s/step)
+MASSED seed 0 night 2 step 500/1135: latent 0.121 kl 0.023 (0.82s/step)
+MASSED seed 0 night 2 step 550/1135: latent 0.398 kl 0.070 (0.82s/step)
+MASSED seed 0 night 2 step 600/1135: latent 0.321 kl 0.058 (0.82s/step)
+MASSED seed 0 night 2 step 650/1135: latent 0.515 kl 0.111 (0.82s/step)
+MASSED seed 0 night 2 step 700/1135: latent 0.219 kl 0.026 (0.83s/step)
+MASSED seed 0 night 2 step 750/1135: latent 0.441 kl 0.087 (0.83s/step)
+MASSED seed 0 night 2 step 800/1135: latent 0.462 kl 0.169 (0.83s/step)
+MASSED seed 0 night 2 step 850/1135: latent 0.149 kl 0.016 (0.83s/step)
+MASSED seed 0 night 2 step 900/1135: latent 0.403 kl 0.060 (0.83s/step)
+MASSED seed 0 night 2 step 950/1135: latent 0.408 kl 0.081 (0.83s/step)
+MASSED seed 0 night 2 step 1000/1135: latent 0.476 kl 0.077 (0.83s/step)
+MASSED seed 0 night 2 step 1050/1135: latent 0.594 kl 0.197 (0.83s/step)
+MASSED seed 0 night 2 step 1100/1135: latent 0.392 kl 0.079 (0.82s/step)
+MASSED seed 0 night 2 step 1134/1135: latent 0.297 kl 0.047 (0.82s/step)
+MASSED seed 0 day 3 test: A cue 50 para 30 | B cue 100 para 70 | C cue 30 para 40 | control cue 23.3 para 30.0 | drift +0.0241 (20s)
+MASSED seed 0 night 3: 730 updates, 10 facts in material (17 failed of 30 introduced), list 84
+MASSED seed 0 night 3 step 0/730: latent 0.680 kl 0.619 (0.84s/step)
+MASSED seed 0 night 3 step 50/730: latent 0.405 kl 0.147 (0.83s/step)
+MASSED seed 0 night 3 step 100/730: latent 0.692 kl 0.209 (0.83s/step)
+MASSED seed 0 night 3 step 150/730: latent 0.371 kl 0.164 (0.82s/step)
+MASSED seed 0 night 3 step 200/730: latent 0.709 kl 0.147 (0.83s/step)
+MASSED seed 0 night 3 step 250/730: latent 0.538 kl 0.143 (0.83s/step)
+MASSED seed 0 night 3 step 300/730: latent 0.123 kl 0.019 (0.83s/step)
+MASSED seed 0 night 3 step 350/730: latent 0.480 kl 0.171 (0.83s/step)
+MASSED seed 0 night 3 step 400/730: latent 0.270 kl 0.043 (0.82s/step)
+MASSED seed 0 night 3 step 450/730: latent 0.455 kl 0.083 (0.82s/step)
+MASSED seed 0 night 3 step 500/730: latent 0.112 kl 0.017 (0.82s/step)
+MASSED seed 0 night 3 step 550/730: latent 0.601 kl 0.182 (0.82s/step)
+MASSED seed 0 night 3 step 600/730: latent 0.378 kl 0.043 (0.82s/step)
+MASSED seed 0 night 3 step 650/730: latent 0.461 kl 0.087 (0.82s/step)
+MASSED seed 0 night 3 step 700/730: latent 0.375 kl 0.081 (0.82s/step)
+MASSED seed 0 night 3 step 729/730: latent 0.374 kl 0.047 (0.82s/step)
+MASSED seed 0 day 4 test: A cue 50 para 60 | B cue 40 para 20 | C cue 100 para 90 | control cue 16.7 para 16.7 | drift +0.0425 (19s)
+MASSED seed 0 night 4: 0 updates, 0 facts in material (15 failed of 30 introduced), list 0
+MASSED seed 0 day 5 test: A cue 50 para 60 | B cue 40 para 20 | C cue 100 para 90 | control cue 16.7 para 16.7 | drift +0.0425 (19s)
+MASSED seed 0 night 5: 0 updates, 0 facts in material (15 failed of 30 introduced), list 0
+MASSED seed 0 day 6 test: A cue 50 para 60 | B cue 40 para 20 | C cue 100 para 90 | control cue 16.7 para 16.7 | drift +0.0425 (19s)
+MASSED seed 0 night 6: 0 updates, 0 facts in material (15 failed of 30 introduced), list 0
+MASSED seed 0 day 7 test: A cue 50 para 60 | B cue 40 para 20 | C cue 100 para 90 | control cue 16.7 para 16.7 | drift +0.0425 (19s)
+MASSED seed 0: done (7 tests, 6 nights, 3112s this process); massed schedule [1735, 1135, 730, 0, 0, 0]; cohort sizes [10, 10, 10]
+STUDY-ALL (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7 100.0  90.0  90.0  90.0  93.3  93.3
+  cue  cohort B by test day 1..7:  30.0  23.3  86.7  83.3  90.0  93.3  93.3
+  cue  cohort C by test day 1..7:  43.3  36.7  36.7  96.7 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  73.3  66.7  63.3  73.3  73.3  70.0
+  para cohort B by test day 1..7:  23.3  23.3  63.3  56.7  56.7  60.0  60.0
+  para cohort C by test day 1..7:  40.0  40.0  40.0  73.3  73.3  70.0  70.0
+  control − NONE (cue/para) by day: +0/+0 -3/-8 +7/+2 +0/-3 -2/-1 +1/-4 -4/-2
+  calibration NLL drift by day: -0.0018 +0.0108 +0.0186 +0.0269 +0.0236 +0.0429 +0.0372
+  retention cohort A cue: day 7 − best day = -6.7
+  retention cohort A para: day 7 − best day = -6.7
+  retention cohort B cue: day 7 − best day = +0.0
+  retention cohort B para: day 7 − best day = -3.3
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = -3.3
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.92 over 62 facts; 28 never reached
+  interference cohort A cue test 3 − test 2: -10.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -10.0 (pooled std 7.1)
+  interference cohort A para test 3 − test 2: -6.7 (pooled std 11.5)
+  interference cohort A para test 4 − test 2: -10.0 (pooled std 11.5)
+CORRECT (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7  93.3  46.7  76.7  53.3  86.7  70.0
+  cue  cohort B by test day 1..7:  30.0  23.3  93.3  40.0  93.3  63.3  86.7
+  cue  cohort C by test day 1..7:  43.3  40.0  40.0  76.7  73.3  90.0  70.0
+  para cohort A by test day 1..7:  26.7  76.7  40.0  53.3  40.0  60.0  43.3
+  para cohort B by test day 1..7:  23.3  20.0  63.3  20.0  56.7  33.3  53.3
+  para cohort C by test day 1..7:  40.0  46.7  43.3  56.7  50.0  60.0  56.7
+  control − NONE (cue/para) by day: +0/+0 +4/+2 +8/-6 +2/-4 +3/-7 +2/-6 +6/-12
+  calibration NLL drift by day: -0.0018 +0.0163 +0.0376 +0.0272 +0.0341 +0.0177 +0.0425
+  retention cohort A cue: day 7 − best day = -23.3
+  retention cohort A para: day 7 − best day = -33.3
+  retention cohort B cue: day 7 − best day = -6.7
+  retention cohort B para: day 7 − best day = -10.0
+  retention cohort C cue: day 7 − best day = -23.3
+  retention cohort C para: day 7 − best day = -6.7
+  nights to criterion (cue and para on 2 consecutive tests): mean 1.26 over 27 facts; 63 never reached
+  CORRECT fallback nights: 0
+  interference cohort A cue test 3 − test 2: -46.7 (pooled std 9.1) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -16.7 (pooled std 11.5) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 3 − test 2: -36.7 (pooled std 10.8) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 4 − test 2: -23.3 (pooled std 13.5) → OVERWRITING (> 10 point drop)
+CORRECT+KEEP (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7  93.3  93.3  83.3  93.3  90.0  93.3
+  cue  cohort B by test day 1..7:  30.0  20.0  93.3  80.0  96.7  96.7  96.7
+  cue  cohort C by test day 1..7:  43.3  33.3  33.3  96.7 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  76.7  70.0  70.0  70.0  63.3  70.0
+  para cohort B by test day 1..7:  23.3  20.0  66.7  43.3  50.0  53.3  53.3
+  para cohort C by test day 1..7:  40.0  46.7  43.3  73.3  70.0  70.0  66.7
+  control − NONE (cue/para) by day: +0/+0 -2/+1 +11/+7 +1/-2 +6/-7 +4/-3 +0/-4
+  calibration NLL drift by day: -0.0018 +0.0031 +0.0112 +0.0137 +0.0237 +0.0211 +0.0304
+  retention cohort A cue: day 7 − best day = +0.0
+  retention cohort A para: day 7 − best day = -6.7
+  retention cohort B cue: day 7 − best day = +0.0
+  retention cohort B para: day 7 − best day = -13.3
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = -6.7
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.82 over 57 facts; 33 never reached
+  interference cohort A cue test 3 − test 2: +0.0 (pooled std 5.8)
+  interference cohort A cue test 4 − test 2: -10.0 (pooled std 5.8)
+  interference cohort A para test 3 − test 2: -6.7 (pooled std 8.2)
+  interference cohort A para test 4 − test 2: -6.7 (pooled std 10.8)
+MASSED (1 seeds: [0])
+  cue  cohort A by test day 1..7:  40.0 100.0  50.0  50.0  50.0  50.0  50.0
+  cue  cohort B by test day 1..7:  20.0  10.0 100.0  40.0  40.0  40.0  40.0
+  cue  cohort C by test day 1..7:  40.0  60.0  30.0 100.0 100.0 100.0 100.0
+  para cohort A by test day 1..7:  40.0  50.0  30.0  60.0  60.0  60.0  60.0
+  para cohort B by test day 1..7:  10.0  10.0  70.0  20.0  20.0  20.0  20.0
+  para cohort C by test day 1..7:  40.0  60.0  40.0  90.0  90.0  90.0  90.0
+  control − NONE (cue/para) by day: +0/+0 +7/-3 +3/+3 -3/-10 -3/-10 -3/-10 -3/-10
+  calibration NLL drift by day: +0.0059 +0.0423 +0.0241 +0.0425 +0.0425 +0.0425 +0.0425
+  retention cohort A cue: day 7 − best day = -50.0
+  retention cohort A para: day 7 − best day = +0.0
+  retention cohort B cue: day 7 − best day = -60.0
+  retention cohort B para: day 7 − best day = -50.0
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = +0.0
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.80 over 15 facts; 15 never reached
+  interference cohort A cue test 3 − test 2: -50.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -50.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 3 − test 2: -20.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 4 − test 2: +10.0 (pooled std 0.0)
+GROWS: STUDY-ALL cohort A cue, test 7 − test 2 (after night 1) = -6.7 (pooled std 4.1) → NO [vs test 1 (before any night): +66.7]
+CORRECTION HELPS (CORRECT − STUDY-ALL, para, all facts, test 7, 3 paired seeds): -15.6 (pooled std 2.7); control +5.6/-12.2, drift +0.0425 → NO
+CORRECTION HELPS (CORRECT+KEEP − STUDY-ALL, para, all facts, test 7, 3 paired seeds): -3.3 (pooled std 3.3); control +0.0/-4.4, drift +0.0304 → NO
+SPACING HELPS (STUDY-ALL − MASSED, cue, all facts, test 7, 1 paired seeds): +30.0 (pooled std 0.0) → YES
+SPACING HELPS (STUDY-ALL − MASSED, para, all facts, test 7, 1 paired seeds): +10.0 (pooled std 0.0) → YES
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+FC-1 arm MASSED seeds [1] days 7 night steps 600 | out benchmarks/fc1_sessions/gpu ckpt benchmarks/fc1_sessions/gpu/ckpt | load 1.7s
+cues: 46 kept over 30 facts (0 without any) in 4s
+NONE cue 30.0 para 30.0 | control NONE cue 20.0 para 26.7 | calib NLL 4.056 (18s)
+MASSED seed 1 day 1 test: A cue 10 para 10 | B(new) cue 30 para 30 | C(new) cue 60 para 50 | control cue 20.0 para 26.7 | drift -0.0113 (19s)
+MASSED seed 1 night 1: 1806 updates, 10 facts in material (9 failed of 10 introduced), list 102
+MASSED seed 1 night 1 step 0/1806: latent 1.297 kl 1.116 (0.89s/step)
+MASSED seed 1 night 1 step 50/1806: latent 1.560 kl 0.955 (0.82s/step)
+MASSED seed 1 night 1 step 100/1806: latent 1.177 kl 0.398 (0.82s/step)
+MASSED seed 1 night 1 step 150/1806: latent 1.254 kl 0.457 (0.83s/step)
+MASSED seed 1 night 1 step 200/1806: latent 0.741 kl 0.186 (0.84s/step)
+MASSED seed 1 night 1 step 250/1806: latent 1.148 kl 0.330 (0.84s/step)
+MASSED seed 1 night 1 step 300/1806: latent 0.731 kl 0.191 (0.84s/step)
+MASSED seed 1 night 1 step 350/1806: latent 0.760 kl 0.227 (0.84s/step)
+MASSED seed 1 night 1 step 400/1806: latent 0.877 kl 0.183 (0.84s/step)
+MASSED seed 1 night 1 step 450/1806: latent 0.926 kl 0.228 (0.85s/step)
+MASSED seed 1 night 1 step 500/1806: latent 0.383 kl 0.103 (0.85s/step)
+MASSED seed 1 night 1 step 550/1806: latent 0.746 kl 0.134 (0.84s/step)
+MASSED seed 1 night 1 step 600/1806: latent 0.811 kl 0.230 (0.84s/step)
+MASSED seed 1 night 1 step 650/1806: latent 0.861 kl 0.175 (0.84s/step)
+MASSED seed 1 night 1 step 700/1806: latent 0.518 kl 0.127 (0.84s/step)
+MASSED seed 1 night 1 step 750/1806: latent 0.505 kl 0.130 (0.84s/step)
+MASSED seed 1 night 1 step 800/1806: latent 0.273 kl 0.046 (0.84s/step)
+MASSED seed 1 night 1 step 850/1806: latent 0.201 kl 0.066 (0.84s/step)
+MASSED seed 1 night 1 step 900/1806: latent 0.702 kl 0.104 (0.84s/step)
+MASSED seed 1 night 1 step 950/1806: latent 0.608 kl 0.098 (0.84s/step)
+MASSED seed 1 night 1 step 1000/1806: latent 0.442 kl 0.113 (0.84s/step)
+MASSED seed 1 night 1 step 1050/1806: latent 0.661 kl 0.169 (0.84s/step)
+MASSED seed 1 night 1 step 1100/1806: latent 0.294 kl 0.046 (0.84s/step)
+MASSED seed 1 night 1 step 1150/1806: latent 1.019 kl 0.167 (0.84s/step)
+MASSED seed 1 night 1 step 1200/1806: latent 0.666 kl 0.150 (0.84s/step)
+MASSED seed 1 night 1 step 1250/1806: latent 0.357 kl 0.057 (0.84s/step)
+MASSED seed 1 night 1 step 1300/1806: latent 0.324 kl 0.124 (0.84s/step)
+MASSED seed 1 night 1 step 1350/1806: latent 0.314 kl 0.094 (0.84s/step)
+MASSED seed 1 night 1 step 1400/1806: latent 0.327 kl 0.091 (0.84s/step)
+MASSED seed 1 night 1 step 1450/1806: latent 0.725 kl 0.175 (0.84s/step)
+MASSED seed 1 night 1 step 1500/1806: latent 0.212 kl 0.070 (0.84s/step)
+MASSED seed 1 night 1 step 1550/1806: latent 0.376 kl 0.177 (0.84s/step)
+MASSED seed 1 night 1 step 1600/1806: latent 0.187 kl 0.031 (0.84s/step)
+MASSED seed 1 night 1 step 1650/1806: latent 0.176 kl 0.030 (0.84s/step)
+MASSED seed 1 night 1 step 1700/1806: latent 0.275 kl 0.058 (0.83s/step)
+MASSED seed 1 night 1 step 1750/1806: latent 0.391 kl 0.068 (0.83s/step)
+MASSED seed 1 night 1 step 1800/1806: latent 0.390 kl 0.108 (0.83s/step)
+MASSED seed 1 night 1 step 1805/1806: latent 0.345 kl 0.098 (0.83s/step)
+MASSED seed 1 day 2 test: A cue 100 para 70 | B cue 50 para 60 | C(new) cue 30 para 40 | control cue 20.0 para 23.3 | drift +0.0535 (19s)
+MASSED seed 1 night 2: 1064 updates, 10 facts in material (8 failed of 20 introduced), list 90
+MASSED seed 1 night 2 step 0/1064: latent 1.373 kl 1.298 (0.79s/step)
+MASSED seed 1 night 2 step 50/1064: latent 1.252 kl 0.662 (0.80s/step)
+MASSED seed 1 night 2 step 100/1064: latent 0.355 kl 0.066 (0.81s/step)
+MASSED seed 1 night 2 step 150/1064: latent 0.432 kl 0.115 (0.81s/step)
+MASSED seed 1 night 2 step 200/1064: latent 0.830 kl 0.258 (0.81s/step)
+MASSED seed 1 night 2 step 250/1064: latent 0.678 kl 0.129 (0.81s/step)
+MASSED seed 1 night 2 step 300/1064: latent 0.329 kl 0.031 (0.81s/step)
+MASSED seed 1 night 2 step 350/1064: latent 0.556 kl 0.170 (0.81s/step)
+MASSED seed 1 night 2 step 400/1064: latent 0.143 kl 0.023 (0.81s/step)
+MASSED seed 1 night 2 step 450/1064: latent 0.212 kl 0.032 (0.81s/step)
+MASSED seed 1 night 2 step 500/1064: latent 0.544 kl 0.146 (0.81s/step)
+MASSED seed 1 night 2 step 550/1064: latent 0.236 kl 0.032 (0.81s/step)
+MASSED seed 1 night 2 step 600/1064: latent 0.542 kl 0.149 (0.81s/step)
+MASSED seed 1 night 2 step 650/1064: latent 0.497 kl 0.119 (0.81s/step)
+MASSED seed 1 night 2 step 700/1064: latent 0.254 kl 0.028 (0.81s/step)
+MASSED seed 1 night 2 step 750/1064: latent 0.268 kl 0.071 (0.81s/step)
+MASSED seed 1 night 2 step 800/1064: latent 0.293 kl 0.070 (0.81s/step)
+MASSED seed 1 night 2 step 850/1064: latent 0.314 kl 0.060 (0.81s/step)
+MASSED seed 1 night 2 step 900/1064: latent 0.138 kl 0.014 (0.81s/step)
+MASSED seed 1 night 2 step 950/1064: latent 0.478 kl 0.103 (0.80s/step)
+MASSED seed 1 night 2 step 1000/1064: latent 0.383 kl 0.054 (0.80s/step)
+MASSED seed 1 night 2 step 1050/1064: latent 0.379 kl 0.072 (0.81s/step)
+MASSED seed 1 night 2 step 1063/1064: latent 0.308 kl 0.090 (0.81s/step)
+MASSED seed 1 day 3 test: A cue 30 para 20 | B cue 80 para 60 | C cue 40 para 30 | control cue 20.0 para 26.7 | drift +0.0467 (19s)
+MASSED seed 1 night 3: 730 updates, 10 facts in material (19 failed of 30 introduced), list 84
+MASSED seed 1 night 3 step 0/730: latent 0.686 kl 0.751 (0.87s/step)
+MASSED seed 1 night 3 step 50/730: latent 0.885 kl 0.323 (0.81s/step)
+MASSED seed 1 night 3 step 100/730: latent 0.237 kl 0.052 (0.81s/step)
+MASSED seed 1 night 3 step 150/730: latent 0.596 kl 0.139 (0.81s/step)
+MASSED seed 1 night 3 step 200/730: latent 0.277 kl 0.045 (0.81s/step)
+MASSED seed 1 night 3 step 250/730: latent 0.583 kl 0.115 (0.81s/step)
+MASSED seed 1 night 3 step 300/730: latent 0.697 kl 0.157 (0.81s/step)
+MASSED seed 1 night 3 step 350/730: latent 0.426 kl 0.141 (0.81s/step)
+MASSED seed 1 night 3 step 400/730: latent 0.285 kl 0.038 (0.81s/step)
+MASSED seed 1 night 3 step 450/730: latent 0.206 kl 0.058 (0.81s/step)
+MASSED seed 1 night 3 step 500/730: latent 0.436 kl 0.152 (0.81s/step)
+MASSED seed 1 night 3 step 550/730: latent 0.481 kl 0.121 (0.81s/step)
+MASSED seed 1 night 3 step 600/730: latent 0.153 kl 0.016 (0.81s/step)
+MASSED seed 1 night 3 step 650/730: latent 0.418 kl 0.122 (0.82s/step)
+MASSED seed 1 night 3 step 700/730: latent 0.048 kl 0.006 (0.82s/step)
+MASSED seed 1 night 3 step 729/730: latent 0.177 kl 0.021 (0.82s/step)
+MASSED seed 1 day 4 test: A cue 10 para 20 | B cue 30 para 40 | C cue 100 para 90 | control cue 16.7 para 20.0 | drift +0.0187 (19s)
+MASSED seed 1 night 4: 0 updates, 0 facts in material (17 failed of 30 introduced), list 0
+MASSED seed 1 day 5 test: A cue 10 para 20 | B cue 30 para 40 | C cue 100 para 90 | control cue 16.7 para 20.0 | drift +0.0187 (18s)
+MASSED seed 1 night 5: 0 updates, 0 facts in material (17 failed of 30 introduced), list 0
+MASSED seed 1 day 6 test: A cue 10 para 20 | B cue 30 para 40 | C cue 100 para 90 | control cue 16.7 para 20.0 | drift +0.0187 (18s)
+MASSED seed 1 night 6: 0 updates, 0 facts in material (17 failed of 30 introduced), list 0
+MASSED seed 1 day 7 test: A cue 10 para 20 | B cue 30 para 40 | C cue 100 para 90 | control cue 16.7 para 20.0 | drift +0.0187 (18s)
+MASSED seed 1: done (7 tests, 6 nights, 3100s this process); massed schedule [1806, 1064, 730, 0, 0, 0]; cohort sizes [10, 10, 10]
+STUDY-ALL (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7 100.0  90.0  90.0  90.0  93.3  93.3
+  cue  cohort B by test day 1..7:  30.0  23.3  86.7  83.3  90.0  93.3  93.3
+  cue  cohort C by test day 1..7:  43.3  36.7  36.7  96.7 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  73.3  66.7  63.3  73.3  73.3  70.0
+  para cohort B by test day 1..7:  23.3  23.3  63.3  56.7  56.7  60.0  60.0
+  para cohort C by test day 1..7:  40.0  40.0  40.0  73.3  73.3  70.0  70.0
+  control − NONE (cue/para) by day: +0/+0 -3/-8 +7/+2 +0/-3 -2/-1 +1/-4 -4/-2
+  calibration NLL drift by day: -0.0018 +0.0108 +0.0186 +0.0269 +0.0236 +0.0429 +0.0372
+  retention cohort A cue: day 7 − best day = -6.7
+  retention cohort A para: day 7 − best day = -6.7
+  retention cohort B cue: day 7 − best day = +0.0
+  retention cohort B para: day 7 − best day = -3.3
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = -3.3
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.92 over 62 facts; 28 never reached
+  interference cohort A cue test 3 − test 2: -10.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -10.0 (pooled std 7.1)
+  interference cohort A para test 3 − test 2: -6.7 (pooled std 11.5)
+  interference cohort A para test 4 − test 2: -10.0 (pooled std 11.5)
+CORRECT (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7  93.3  46.7  76.7  53.3  86.7  70.0
+  cue  cohort B by test day 1..7:  30.0  23.3  93.3  40.0  93.3  63.3  86.7
+  cue  cohort C by test day 1..7:  43.3  40.0  40.0  76.7  73.3  90.0  70.0
+  para cohort A by test day 1..7:  26.7  76.7  40.0  53.3  40.0  60.0  43.3
+  para cohort B by test day 1..7:  23.3  20.0  63.3  20.0  56.7  33.3  53.3
+  para cohort C by test day 1..7:  40.0  46.7  43.3  56.7  50.0  60.0  56.7
+  control − NONE (cue/para) by day: +0/+0 +4/+2 +8/-6 +2/-4 +3/-7 +2/-6 +6/-12
+  calibration NLL drift by day: -0.0018 +0.0163 +0.0376 +0.0272 +0.0341 +0.0177 +0.0425
+  retention cohort A cue: day 7 − best day = -23.3
+  retention cohort A para: day 7 − best day = -33.3
+  retention cohort B cue: day 7 − best day = -6.7
+  retention cohort B para: day 7 − best day = -10.0
+  retention cohort C cue: day 7 − best day = -23.3
+  retention cohort C para: day 7 − best day = -6.7
+  nights to criterion (cue and para on 2 consecutive tests): mean 1.26 over 27 facts; 63 never reached
+  CORRECT fallback nights: 0
+  interference cohort A cue test 3 − test 2: -46.7 (pooled std 9.1) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -16.7 (pooled std 11.5) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 3 − test 2: -36.7 (pooled std 10.8) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 4 − test 2: -23.3 (pooled std 13.5) → OVERWRITING (> 10 point drop)
+CORRECT+KEEP (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7  93.3  93.3  83.3  93.3  90.0  93.3
+  cue  cohort B by test day 1..7:  30.0  20.0  93.3  80.0  96.7  96.7  96.7
+  cue  cohort C by test day 1..7:  43.3  33.3  33.3  96.7 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  76.7  70.0  70.0  70.0  63.3  70.0
+  para cohort B by test day 1..7:  23.3  20.0  66.7  43.3  50.0  53.3  53.3
+  para cohort C by test day 1..7:  40.0  46.7  43.3  73.3  70.0  70.0  66.7
+  control − NONE (cue/para) by day: +0/+0 -2/+1 +11/+7 +1/-2 +6/-7 +4/-3 +0/-4
+  calibration NLL drift by day: -0.0018 +0.0031 +0.0112 +0.0137 +0.0237 +0.0211 +0.0304
+  retention cohort A cue: day 7 − best day = +0.0
+  retention cohort A para: day 7 − best day = -6.7
+  retention cohort B cue: day 7 − best day = +0.0
+  retention cohort B para: day 7 − best day = -13.3
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = -6.7
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.82 over 57 facts; 33 never reached
+  interference cohort A cue test 3 − test 2: +0.0 (pooled std 5.8)
+  interference cohort A cue test 4 − test 2: -10.0 (pooled std 5.8)
+  interference cohort A para test 3 − test 2: -6.7 (pooled std 8.2)
+  interference cohort A para test 4 − test 2: -6.7 (pooled std 10.8)
+MASSED (2 seeds: [0, 1])
+  cue  cohort A by test day 1..7:  25.0 100.0  40.0  30.0  30.0  30.0  30.0
+  cue  cohort B by test day 1..7:  25.0  30.0  90.0  35.0  35.0  35.0  35.0
+  cue  cohort C by test day 1..7:  50.0  45.0  35.0 100.0 100.0 100.0 100.0
+  para cohort A by test day 1..7:  25.0  60.0  25.0  40.0  40.0  40.0  40.0
+  para cohort B by test day 1..7:  20.0  35.0  65.0  30.0  30.0  30.0  30.0
+  para cohort C by test day 1..7:  45.0  50.0  35.0  90.0  90.0  90.0  90.0
+  control − NONE (cue/para) by day: +0/+0 +3/-3 +2/+2 -3/-8 -3/-8 -3/-8 -3/-8
+  calibration NLL drift by day: -0.0027 +0.0479 +0.0354 +0.0306 +0.0306 +0.0306 +0.0306
+  retention cohort A cue: day 7 − best day = -70.0
+  retention cohort A para: day 7 − best day = -25.0
+  retention cohort B cue: day 7 − best day = -55.0
+  retention cohort B para: day 7 − best day = -35.0
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = +0.0
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.69 over 29 facts; 31 never reached
+  interference cohort A cue test 3 − test 2: -60.0 (pooled std 10.0) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -70.0 (pooled std 20.0) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 3 − test 2: -35.0 (pooled std 11.2) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 4 − test 2: -20.0 (pooled std 22.4) → OVERWRITING (> 10 point drop)
+GROWS: STUDY-ALL cohort A cue, test 7 − test 2 (after night 1) = -6.7 (pooled std 4.1) → NO [vs test 1 (before any night): +66.7]
+CORRECTION HELPS (CORRECT − STUDY-ALL, para, all facts, test 7, 3 paired seeds): -15.6 (pooled std 2.7); control +5.6/-12.2, drift +0.0425 → NO
+CORRECTION HELPS (CORRECT+KEEP − STUDY-ALL, para, all facts, test 7, 3 paired seeds): -3.3 (pooled std 3.3); control +0.0/-4.4, drift +0.0304 → NO
+SPACING HELPS (STUDY-ALL − MASSED, cue, all facts, test 7, 2 paired seeds): +40.0 (pooled std 8.5) → YES
+SPACING HELPS (STUDY-ALL − MASSED, para, all facts, test 7, 2 paired seeds): +15.0 (pooled std 3.7) → YES
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+FC-1 arm MASSED seeds [2] days 7 night steps 600 | out benchmarks/fc1_sessions/gpu ckpt benchmarks/fc1_sessions/gpu/ckpt | load 1.7s
+cues: 46 kept over 30 facts (0 without any) in 4s
+NONE cue 30.0 para 30.0 | control NONE cue 20.0 para 26.7 | calib NLL 4.056 (16s)
+MASSED seed 2 day 1 test: A cue 30 para 30 | B(new) cue 40 para 30 | C(new) cue 30 para 30 | control cue 20.0 para 26.7 | drift -0.0001 (19s)
+MASSED seed 2 night 1: 1744 updates, 10 facts in material (7 failed of 10 introduced), list 96
+MASSED seed 2 night 1 step 0/1744: latent 1.511 kl 1.034 (0.78s/step)
+MASSED seed 2 night 1 step 50/1744: latent 1.779 kl 1.063 (0.80s/step)
+MASSED seed 2 night 1 step 100/1744: latent 0.907 kl 0.369 (0.81s/step)
+MASSED seed 2 night 1 step 150/1744: latent 1.211 kl 0.266 (0.81s/step)
+MASSED seed 2 night 1 step 200/1744: latent 0.392 kl 0.154 (0.81s/step)
+MASSED seed 2 night 1 step 250/1744: latent 0.966 kl 0.215 (0.81s/step)
+MASSED seed 2 night 1 step 300/1744: latent 1.060 kl 0.223 (0.81s/step)
+MASSED seed 2 night 1 step 350/1744: latent 0.832 kl 0.170 (0.81s/step)
+MASSED seed 2 night 1 step 400/1744: latent 1.089 kl 0.323 (0.81s/step)
+MASSED seed 2 night 1 step 450/1744: latent 1.040 kl 0.191 (0.81s/step)
+MASSED seed 2 night 1 step 500/1744: latent 0.656 kl 0.155 (0.81s/step)
+MASSED seed 2 night 1 step 550/1744: latent 0.493 kl 0.181 (0.81s/step)
+MASSED seed 2 night 1 step 600/1744: latent 0.510 kl 0.088 (0.81s/step)
+MASSED seed 2 night 1 step 650/1744: latent 0.407 kl 0.087 (0.81s/step)
+MASSED seed 2 night 1 step 700/1744: latent 0.518 kl 0.072 (0.81s/step)
+MASSED seed 2 night 1 step 750/1744: latent 0.564 kl 0.181 (0.81s/step)
+MASSED seed 2 night 1 step 800/1744: latent 0.358 kl 0.055 (0.81s/step)
+MASSED seed 2 night 1 step 850/1744: latent 0.955 kl 0.193 (0.81s/step)
+MASSED seed 2 night 1 step 900/1744: latent 0.496 kl 0.110 (0.81s/step)
+MASSED seed 2 night 1 step 950/1744: latent 0.810 kl 0.199 (0.80s/step)
+MASSED seed 2 night 1 step 1000/1744: latent 0.222 kl 0.096 (0.80s/step)
+MASSED seed 2 night 1 step 1050/1744: latent 0.805 kl 0.211 (0.80s/step)
+MASSED seed 2 night 1 step 1100/1744: latent 0.610 kl 0.142 (0.81s/step)
+MASSED seed 2 night 1 step 1150/1744: latent 0.807 kl 0.148 (0.81s/step)
+MASSED seed 2 night 1 step 1200/1744: latent 0.586 kl 0.157 (0.80s/step)
+MASSED seed 2 night 1 step 1250/1744: latent 0.395 kl 0.074 (0.80s/step)
+MASSED seed 2 night 1 step 1300/1744: latent 0.452 kl 0.088 (0.81s/step)
+MASSED seed 2 night 1 step 1350/1744: latent 0.145 kl 0.036 (0.81s/step)
+MASSED seed 2 night 1 step 1400/1744: latent 0.484 kl 0.106 (0.81s/step)
+MASSED seed 2 night 1 step 1450/1744: latent 0.700 kl 0.203 (0.81s/step)
+MASSED seed 2 night 1 step 1500/1744: latent 0.399 kl 0.037 (0.81s/step)
+MASSED seed 2 night 1 step 1550/1744: latent 0.143 kl 0.018 (0.81s/step)
+MASSED seed 2 night 1 step 1600/1744: latent 1.125 kl 0.404 (0.81s/step)
+MASSED seed 2 night 1 step 1650/1744: latent 0.116 kl 0.020 (0.81s/step)
+MASSED seed 2 night 1 step 1700/1744: latent 0.117 kl 0.020 (0.81s/step)
+MASSED seed 2 night 1 step 1743/1744: latent 0.196 kl 0.031 (0.80s/step)
+MASSED seed 2 day 2 test: A cue 90 para 70 | B cue 20 para 10 | C(new) cue 40 para 30 | control cue 10.0 para 23.3 | drift +0.0229 (19s)
+MASSED seed 2 night 2: 1073 updates, 10 facts in material (13 failed of 20 introduced), list 90
+MASSED seed 2 night 2 step 0/1073: latent 0.579 kl 0.567 (0.81s/step)
+MASSED seed 2 night 2 step 50/1073: latent 0.693 kl 0.224 (0.81s/step)
+MASSED seed 2 night 2 step 100/1073: latent 0.943 kl 0.296 (0.80s/step)
+MASSED seed 2 night 2 step 150/1073: latent 0.429 kl 0.068 (0.80s/step)
+MASSED seed 2 night 2 step 200/1073: latent 0.326 kl 0.042 (0.80s/step)
+MASSED seed 2 night 2 step 250/1073: latent 0.376 kl 0.063 (0.81s/step)
+MASSED seed 2 night 2 step 300/1073: latent 0.630 kl 0.133 (0.81s/step)
+MASSED seed 2 night 2 step 350/1073: latent 0.488 kl 0.081 (0.81s/step)
+MASSED seed 2 night 2 step 400/1073: latent 0.181 kl 0.016 (0.81s/step)
+MASSED seed 2 night 2 step 450/1073: latent 0.419 kl 0.085 (0.81s/step)
+MASSED seed 2 night 2 step 500/1073: latent 0.425 kl 0.093 (0.82s/step)
+MASSED seed 2 night 2 step 550/1073: latent 0.495 kl 0.100 (0.82s/step)
+MASSED seed 2 night 2 step 600/1073: latent 0.255 kl 0.082 (0.82s/step)
+MASSED seed 2 night 2 step 650/1073: latent 0.008 kl 0.006 (0.82s/step)
+MASSED seed 2 night 2 step 700/1073: latent 0.286 kl 0.073 (0.82s/step)
+MASSED seed 2 night 2 step 750/1073: latent 0.551 kl 0.155 (0.82s/step)
+MASSED seed 2 night 2 step 800/1073: latent 0.649 kl 0.183 (0.82s/step)
+MASSED seed 2 night 2 step 850/1073: latent 0.207 kl 0.021 (0.82s/step)
+MASSED seed 2 night 2 step 900/1073: latent 0.164 kl 0.018 (0.82s/step)
+MASSED seed 2 night 2 step 950/1073: latent 0.248 kl 0.055 (0.82s/step)
+MASSED seed 2 night 2 step 1000/1073: latent 0.464 kl 0.109 (0.82s/step)
+MASSED seed 2 night 2 step 1050/1073: latent 0.068 kl 0.010 (0.82s/step)
+MASSED seed 2 night 2 step 1072/1073: latent 0.512 kl 0.183 (0.82s/step)
+MASSED seed 2 day 3 test: A cue 40 para 30 | B cue 100 para 80 | C cue 30 para 20 | control cue 30.0 para 36.7 | drift +0.0130 (22s)
+MASSED seed 2 night 3: 783 updates, 10 facts in material (17 failed of 30 introduced), list 90
+MASSED seed 2 night 3 step 0/783: latent 1.107 kl 1.068 (0.81s/step)
+MASSED seed 2 night 3 step 50/783: latent 0.673 kl 0.130 (0.84s/step)
+MASSED seed 2 night 3 step 100/783: latent 0.530 kl 0.126 (0.83s/step)
+MASSED seed 2 night 3 step 150/783: latent 0.392 kl 0.060 (0.82s/step)
+MASSED seed 2 night 3 step 200/783: latent 0.804 kl 0.191 (0.82s/step)
+MASSED seed 2 night 3 step 250/783: latent 0.542 kl 0.175 (0.82s/step)
+MASSED seed 2 night 3 step 300/783: latent 0.389 kl 0.075 (0.82s/step)
+MASSED seed 2 night 3 step 350/783: latent 0.686 kl 0.144 (0.82s/step)
+MASSED seed 2 night 3 step 400/783: latent 0.593 kl 0.165 (0.81s/step)
+MASSED seed 2 night 3 step 450/783: latent 0.160 kl 0.023 (0.81s/step)
+MASSED seed 2 night 3 step 500/783: latent 0.217 kl 0.019 (0.81s/step)
+MASSED seed 2 night 3 step 550/783: latent 0.243 kl 0.049 (0.81s/step)
+MASSED seed 2 night 3 step 600/783: latent 0.253 kl 0.041 (0.81s/step)
+MASSED seed 2 night 3 step 650/783: latent 0.249 kl 0.037 (0.82s/step)
+MASSED seed 2 night 3 step 700/783: latent 0.734 kl 0.192 (0.82s/step)
+MASSED seed 2 night 3 step 750/783: latent 0.059 kl 0.019 (0.82s/step)
+MASSED seed 2 night 3 step 782/783: latent 0.413 kl 0.072 (0.82s/step)
+MASSED seed 2 day 4 test: A cue 60 para 50 | B cue 30 para 40 | C cue 100 para 80 | control cue 30.0 para 30.0 | drift +0.0281 (19s)
+MASSED seed 2 night 4: 0 updates, 0 facts in material (14 failed of 30 introduced), list 0
+MASSED seed 2 day 5 test: A cue 60 para 50 | B cue 30 para 40 | C cue 100 para 80 | control cue 30.0 para 30.0 | drift +0.0281 (21s)
+MASSED seed 2 night 5: 0 updates, 0 facts in material (14 failed of 30 introduced), list 0
+MASSED seed 2 day 6 test: A cue 60 para 50 | B cue 30 para 40 | C cue 100 para 80 | control cue 30.0 para 30.0 | drift +0.0281 (20s)
+MASSED seed 2 night 6: 0 updates, 0 facts in material (14 failed of 30 introduced), list 0
+MASSED seed 2 day 7 test: A cue 60 para 50 | B cue 30 para 40 | C cue 100 para 80 | control cue 30.0 para 30.0 | drift +0.0281 (21s)
+MASSED seed 2: done (7 tests, 6 nights, 3071s this process); massed schedule [1744, 1073, 783, 0, 0, 0]; cohort sizes [10, 10, 10]
+STUDY-ALL (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7 100.0  90.0  90.0  90.0  93.3  93.3
+  cue  cohort B by test day 1..7:  30.0  23.3  86.7  83.3  90.0  93.3  93.3
+  cue  cohort C by test day 1..7:  43.3  36.7  36.7  96.7 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  73.3  66.7  63.3  73.3  73.3  70.0
+  para cohort B by test day 1..7:  23.3  23.3  63.3  56.7  56.7  60.0  60.0
+  para cohort C by test day 1..7:  40.0  40.0  40.0  73.3  73.3  70.0  70.0
+  control − NONE (cue/para) by day: +0/+0 -3/-8 +7/+2 +0/-3 -2/-1 +1/-4 -4/-2
+  calibration NLL drift by day: -0.0018 +0.0108 +0.0186 +0.0269 +0.0236 +0.0429 +0.0372
+  retention cohort A cue: day 7 − best day = -6.7
+  retention cohort A para: day 7 − best day = -6.7
+  retention cohort B cue: day 7 − best day = +0.0
+  retention cohort B para: day 7 − best day = -3.3
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = -3.3
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.92 over 62 facts; 28 never reached
+  interference cohort A cue test 3 − test 2: -10.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -10.0 (pooled std 7.1)
+  interference cohort A para test 3 − test 2: -6.7 (pooled std 11.5)
+  interference cohort A para test 4 − test 2: -10.0 (pooled std 11.5)
+CORRECT (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7  93.3  46.7  76.7  53.3  86.7  70.0
+  cue  cohort B by test day 1..7:  30.0  23.3  93.3  40.0  93.3  63.3  86.7
+  cue  cohort C by test day 1..7:  43.3  40.0  40.0  76.7  73.3  90.0  70.0
+  para cohort A by test day 1..7:  26.7  76.7  40.0  53.3  40.0  60.0  43.3
+  para cohort B by test day 1..7:  23.3  20.0  63.3  20.0  56.7  33.3  53.3
+  para cohort C by test day 1..7:  40.0  46.7  43.3  56.7  50.0  60.0  56.7
+  control − NONE (cue/para) by day: +0/+0 +4/+2 +8/-6 +2/-4 +3/-7 +2/-6 +6/-12
+  calibration NLL drift by day: -0.0018 +0.0163 +0.0376 +0.0272 +0.0341 +0.0177 +0.0425
+  retention cohort A cue: day 7 − best day = -23.3
+  retention cohort A para: day 7 − best day = -33.3
+  retention cohort B cue: day 7 − best day = -6.7
+  retention cohort B para: day 7 − best day = -10.0
+  retention cohort C cue: day 7 − best day = -23.3
+  retention cohort C para: day 7 − best day = -6.7
+  nights to criterion (cue and para on 2 consecutive tests): mean 1.26 over 27 facts; 63 never reached
+  CORRECT fallback nights: 0
+  interference cohort A cue test 3 − test 2: -46.7 (pooled std 9.1) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -16.7 (pooled std 11.5) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 3 − test 2: -36.7 (pooled std 10.8) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 4 − test 2: -23.3 (pooled std 13.5) → OVERWRITING (> 10 point drop)
+CORRECT+KEEP (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7  93.3  93.3  83.3  93.3  90.0  93.3
+  cue  cohort B by test day 1..7:  30.0  20.0  93.3  80.0  96.7  96.7  96.7
+  cue  cohort C by test day 1..7:  43.3  33.3  33.3  96.7 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  76.7  70.0  70.0  70.0  63.3  70.0
+  para cohort B by test day 1..7:  23.3  20.0  66.7  43.3  50.0  53.3  53.3
+  para cohort C by test day 1..7:  40.0  46.7  43.3  73.3  70.0  70.0  66.7
+  control − NONE (cue/para) by day: +0/+0 -2/+1 +11/+7 +1/-2 +6/-7 +4/-3 +0/-4
+  calibration NLL drift by day: -0.0018 +0.0031 +0.0112 +0.0137 +0.0237 +0.0211 +0.0304
+  retention cohort A cue: day 7 − best day = +0.0
+  retention cohort A para: day 7 − best day = -6.7
+  retention cohort B cue: day 7 − best day = +0.0
+  retention cohort B para: day 7 − best day = -13.3
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = -6.7
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.82 over 57 facts; 33 never reached
+  interference cohort A cue test 3 − test 2: +0.0 (pooled std 5.8)
+  interference cohort A cue test 4 − test 2: -10.0 (pooled std 5.8)
+  interference cohort A para test 3 − test 2: -6.7 (pooled std 8.2)
+  interference cohort A para test 4 − test 2: -6.7 (pooled std 10.8)
+MASSED (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7  96.7  40.0  40.0  40.0  40.0  40.0
+  cue  cohort B by test day 1..7:  30.0  26.7  93.3  33.3  33.3  33.3  33.3
+  cue  cohort C by test day 1..7:  43.3  43.3  33.3 100.0 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  63.3  26.7  43.3  43.3  43.3  43.3
+  para cohort B by test day 1..7:  23.3  26.7  70.0  33.3  33.3  33.3  33.3
+  para cohort C by test day 1..7:  40.0  43.3  30.0  86.7  86.7  86.7  86.7
+  control − NONE (cue/para) by day: +0/+0 -1/-3 +4/+4 +1/-4 +1/-4 +1/-4 +1/-4
+  calibration NLL drift by day: -0.0018 +0.0396 +0.0279 +0.0298 +0.0298 +0.0298 +0.0298
+  retention cohort A cue: day 7 − best day = -56.7
+  retention cohort A para: day 7 − best day = -23.3
+  retention cohort B cue: day 7 − best day = -60.0
+  retention cohort B para: day 7 − best day = -36.7
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = +0.0
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.78 over 45 facts; 45 never reached
+  interference cohort A cue test 3 − test 2: -56.7 (pooled std 8.2) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -56.7 (pooled std 19.1) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 3 − test 2: -36.7 (pooled std 9.1) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 4 − test 2: -20.0 (pooled std 16.8) → OVERWRITING (> 10 point drop)
+GROWS: STUDY-ALL cohort A cue, test 7 − test 2 (after night 1) = -6.7 (pooled std 4.1) → NO [vs test 1 (before any night): +66.7]
+CORRECTION HELPS (CORRECT − STUDY-ALL, para, all facts, test 7, 3 paired seeds): -15.6 (pooled std 2.7); control +5.6/-12.2, drift +0.0425 → NO
+CORRECTION HELPS (CORRECT+KEEP − STUDY-ALL, para, all facts, test 7, 3 paired seeds): -3.3 (pooled std 3.3); control +0.0/-4.4, drift +0.0304 → NO
+SPACING HELPS (STUDY-ALL − MASSED, cue, all facts, test 7, 3 paired seeds): +37.8 (pooled std 6.9) → YES
+SPACING HELPS (STUDY-ALL − MASSED, para, all facts, test 7, 3 paired seeds): +12.2 (pooled std 3.6) → YES

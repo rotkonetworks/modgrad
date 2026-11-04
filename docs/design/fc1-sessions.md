@@ -83,6 +83,40 @@ Otherwise each claim is NO or INCONCLUSIVE, by E19's rules.
 4. **Watch:** the smoke run's drift was +0.084 after 20 updates of CORRECT+KEEP (E19's limit, ±0.05, is judged after a full night). It is reported per night in the run.
 5. **Compute:** CPU ≈ 2.0 s/update on 4 threads (GPU 1.07). The run may go to bkk07's CPUs after the CMM gate, leaving the user's GPU free.
 
-## RESULT
+## RESULT (2026-11-04, 4 arms × 3 seeds, local GPU, `benchmarks/fc1_sessions/gpu/verdict.txt`)
 
-(empty: not run)
+| claim (§4) | measured | verdict | prediction |
+|---|---|---|---|
+| **Grows** (STUDY-ALL cohort A cue, test 7 − test 2) | −6.7 (std 4.1) | **NO** | +10 to +15 |
+| **Correction helps**: CORRECT − STUDY-ALL, para, test 7 | −15.6 (std 2.7) | **NO** (worse) | +3 to +6, inconclusive |
+| **Correction helps**: CORRECT+KEEP − STUDY-ALL, para, test 7 | −3.3 (std 3.3) | **NO** | as above |
+| **Spacing helps**: STUDY-ALL − MASSED, cue / para, test 7 | +37.8 (6.9) / +12.2 (3.6) | **YES** on both | +5 |
+| **Interference**: STUDY-ALL cohort A cue, test 3 − test 2 | −10.0 | reported | −5 |
+
+The printed "OVERWRITING" flag on STUDY-ALL's −10.0 is a float artefact: the code tests `g < −0.10`. The spec flags drops of *more than* 10, so it is not flagged.
+
+**Curves (STUDY-ALL, mean of 3 seeds, test days 1–7):**
+
+| cohort | cue | para |
+|---|---|---|
+| A | 26.7 → 100 → 90 → 90 → 90 → 93.3 → 93.3 | 26.7 → 73.3 → 66.7 → 63.3 → 73.3 → 73.3 → 70.0 |
+| B | arrives night 2; 93.3 by day 7 | 60.0 by day 7 |
+| C | arrives night 3; 100 by day 7 | 70.0 by day 7 |
+
+- Drift reached +0.037 by day 7 (limit ±0.05).
+- Controls stayed within ±8.
+
+**Reading:**
+1. **One night already saturates the cue.** Cohort A is at 100% after its first night, so "grows" had no room. The registered comparison (test 7 vs test 2) was the wrong one for a memory that saturates in one night. Against test 1 (before any night) the gain is +66.7, but that is not the registered claim. The reworded question plateaus at about 60–73% whatever the number of nights: **repetition does not close the statement→question gap.** That makes four failures to close it (E20, E21, E22, FC-1).
+2. **The bank overwrites old facts when only new ones are trained.**
+   - Under MASSED, cohort A falls from 96.7 to 40.0 on the cue the first night it is not trained, while B is written (interference −56.7), and stays there.
+   - Under CORRECT, facts passed today get no practice, are overwritten, fail, are retrained, and so on. The curves oscillate (A cue 93 → 47 → 77 → 53 → 87 → 70), with day-7 retention −23 to −33.
+   - CORRECT+KEEP (known facts kept at 1×) is stable, but no better than training everything equally.
+3. **"Spacing helps" is really "rehearsal protects".** MASSED does not lose to STUDY-ALL through spacing in the psychological sense (equal repetitions spread out). It loses because its old cohorts get no training while new facts are written into the same 64 rows. The YES is real by the registered rule, but the mechanism is interference, not a spacing benefit.
+
+**Consequences:**
+- A fact must keep being rehearsed while new facts are written into the bank. A cohort that is not rehearsed loses about 57 points of cue recall in one night. This is the two-tier design's consolidation problem, measured directly: the fast bank cannot serve as a long-term store without replaying what it already holds.
+- Correction-only practice is harmful.
+- The next memory step is not more views or more nights for the question gap. Two concrete directions:
+  - a write that does not overwrite (e.g. the null-space write that passed S1, project_learned_stage), measured as cohort A's interference under MASSED;
+  - a different read for the question form.
