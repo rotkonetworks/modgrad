@@ -94,7 +94,12 @@ Identical to blindfold-chess §2–§3:
    - The lure rule (§1) holds per domain. PEOPLE's `manager` kind has 35% lures (manager changes are 20% of events) and is reported as such.
 3. **NOTES-ORACLE length (item 4):** the true-state note lists every entity, so its length does not grow with the event count. Measured over the 600 episodes it is at most 90 tokens on SmolLM2-360M and 89 on SmolLM3-3B, within the 96 budget. No truncation is needed; the run asserts it (the note's token count is logged per unit).
 
-Item 1 was resolved earlier. All open items are now closed; a registered run needs the 3B on the GPU.
+Item 1 was resolved earlier. Items 1–4 are closed; a registered run needs the 3B on the GPU.
+
+**New open item 5 (2026-11-04, a 1-episode 3B probe on the GPU build, stopped early when dota2 started; nothing was scored):**
+- SmolLM3-3B given the plain NOTES prompt writes **no notes about the events**. It produced "The state should be written in a way that is easy to understand…", repeated until the 96-token budget ran out.
+- It is a chat model, so the NOTES prompt has to go through its chat template (rendered byte-identically, as in queen-q0.md) before the 3B is a fair note-writer. That is a prompt change, so it must be re-registered before the run.
+- **Speed:** writing took 143 s for 4 chunks (about 36 s per 96-token note). The 600-episode registration (60 events on average) is about 36 h of writing alone. Either a faster greedy decode (KV-cached on the GPU) comes first, or the registration shrinks. To be decided with the user.
 
 ## RESULT
 
