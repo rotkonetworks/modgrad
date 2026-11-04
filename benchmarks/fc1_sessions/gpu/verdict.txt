@@ -1,0 +1,86 @@
+STUDY-ALL (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7 100.0  90.0  90.0  90.0  93.3  93.3
+  cue  cohort B by test day 1..7:  30.0  23.3  86.7  83.3  90.0  93.3  93.3
+  cue  cohort C by test day 1..7:  43.3  36.7  36.7  96.7 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  73.3  66.7  63.3  73.3  73.3  70.0
+  para cohort B by test day 1..7:  23.3  23.3  63.3  56.7  56.7  60.0  60.0
+  para cohort C by test day 1..7:  40.0  40.0  40.0  73.3  73.3  70.0  70.0
+  control − NONE (cue/para) by day: +0/+0 -3/-8 +7/+2 +0/-3 -2/-1 +1/-4 -4/-2
+  calibration NLL drift by day: -0.0018 +0.0108 +0.0186 +0.0269 +0.0236 +0.0429 +0.0372
+  retention cohort A cue: day 7 − best day = -6.7
+  retention cohort A para: day 7 − best day = -6.7
+  retention cohort B cue: day 7 − best day = +0.0
+  retention cohort B para: day 7 − best day = -3.3
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = -3.3
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.92 over 62 facts; 28 never reached
+  interference cohort A cue test 3 − test 2: -10.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -10.0 (pooled std 7.1)
+  interference cohort A para test 3 − test 2: -6.7 (pooled std 11.5)
+  interference cohort A para test 4 − test 2: -10.0 (pooled std 11.5)
+CORRECT (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7  93.3  46.7  76.7  53.3  86.7  70.0
+  cue  cohort B by test day 1..7:  30.0  23.3  93.3  40.0  93.3  63.3  86.7
+  cue  cohort C by test day 1..7:  43.3  40.0  40.0  76.7  73.3  90.0  70.0
+  para cohort A by test day 1..7:  26.7  76.7  40.0  53.3  40.0  60.0  43.3
+  para cohort B by test day 1..7:  23.3  20.0  63.3  20.0  56.7  33.3  53.3
+  para cohort C by test day 1..7:  40.0  46.7  43.3  56.7  50.0  60.0  56.7
+  control − NONE (cue/para) by day: +0/+0 +4/+2 +8/-6 +2/-4 +3/-7 +2/-6 +6/-12
+  calibration NLL drift by day: -0.0018 +0.0163 +0.0376 +0.0272 +0.0341 +0.0177 +0.0425
+  retention cohort A cue: day 7 − best day = -23.3
+  retention cohort A para: day 7 − best day = -33.3
+  retention cohort B cue: day 7 − best day = -6.7
+  retention cohort B para: day 7 − best day = -10.0
+  retention cohort C cue: day 7 − best day = -23.3
+  retention cohort C para: day 7 − best day = -6.7
+  nights to criterion (cue and para on 2 consecutive tests): mean 1.26 over 27 facts; 63 never reached
+  CORRECT fallback nights: 0
+  interference cohort A cue test 3 − test 2: -46.7 (pooled std 9.1) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -16.7 (pooled std 11.5) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 3 − test 2: -36.7 (pooled std 10.8) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 4 − test 2: -23.3 (pooled std 13.5) → OVERWRITING (> 10 point drop)
+CORRECT+KEEP (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7  93.3  93.3  83.3  93.3  90.0  93.3
+  cue  cohort B by test day 1..7:  30.0  20.0  93.3  80.0  96.7  96.7  96.7
+  cue  cohort C by test day 1..7:  43.3  33.3  33.3  96.7 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  76.7  70.0  70.0  70.0  63.3  70.0
+  para cohort B by test day 1..7:  23.3  20.0  66.7  43.3  50.0  53.3  53.3
+  para cohort C by test day 1..7:  40.0  46.7  43.3  73.3  70.0  70.0  66.7
+  control − NONE (cue/para) by day: +0/+0 -2/+1 +11/+7 +1/-2 +6/-7 +4/-3 +0/-4
+  calibration NLL drift by day: -0.0018 +0.0031 +0.0112 +0.0137 +0.0237 +0.0211 +0.0304
+  retention cohort A cue: day 7 − best day = +0.0
+  retention cohort A para: day 7 − best day = -6.7
+  retention cohort B cue: day 7 − best day = +0.0
+  retention cohort B para: day 7 − best day = -13.3
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = -6.7
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.82 over 57 facts; 33 never reached
+  interference cohort A cue test 3 − test 2: +0.0 (pooled std 5.8)
+  interference cohort A cue test 4 − test 2: -10.0 (pooled std 5.8)
+  interference cohort A para test 3 − test 2: -6.7 (pooled std 8.2)
+  interference cohort A para test 4 − test 2: -6.7 (pooled std 10.8)
+MASSED (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7  96.7  40.0  40.0  40.0  40.0  40.0
+  cue  cohort B by test day 1..7:  30.0  26.7  93.3  33.3  33.3  33.3  33.3
+  cue  cohort C by test day 1..7:  43.3  43.3  33.3 100.0 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  63.3  26.7  43.3  43.3  43.3  43.3
+  para cohort B by test day 1..7:  23.3  26.7  70.0  33.3  33.3  33.3  33.3
+  para cohort C by test day 1..7:  40.0  43.3  30.0  86.7  86.7  86.7  86.7
+  control − NONE (cue/para) by day: +0/+0 -1/-3 +4/+4 +1/-4 +1/-4 +1/-4 +1/-4
+  calibration NLL drift by day: -0.0018 +0.0396 +0.0279 +0.0298 +0.0298 +0.0298 +0.0298
+  retention cohort A cue: day 7 − best day = -56.7
+  retention cohort A para: day 7 − best day = -23.3
+  retention cohort B cue: day 7 − best day = -60.0
+  retention cohort B para: day 7 − best day = -36.7
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = +0.0
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.78 over 45 facts; 45 never reached
+  interference cohort A cue test 3 − test 2: -56.7 (pooled std 8.2) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -56.7 (pooled std 19.1) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 3 − test 2: -36.7 (pooled std 9.1) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 4 − test 2: -20.0 (pooled std 16.8) → OVERWRITING (> 10 point drop)
+GROWS: STUDY-ALL cohort A cue, test 7 − test 2 (after night 1) = -6.7 (pooled std 4.1) → NO [vs test 1 (before any night): +66.7]
+CORRECTION HELPS (CORRECT − STUDY-ALL, para, all facts, test 7, 3 paired seeds): -15.6 (pooled std 2.7); control +5.6/-12.2, drift +0.0425 → NO
+CORRECTION HELPS (CORRECT+KEEP − STUDY-ALL, para, all facts, test 7, 3 paired seeds): -3.3 (pooled std 3.3); control +0.0/-4.4, drift +0.0304 → NO
+SPACING HELPS (STUDY-ALL − MASSED, cue, all facts, test 7, 3 paired seeds): +37.8 (pooled std 6.9) → YES
+SPACING HELPS (STUDY-ALL − MASSED, para, all facts, test 7, 3 paired seeds): +12.2 (pooled std 3.6) → YES

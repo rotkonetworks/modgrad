@@ -1,0 +1,417 @@
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+FC-1 arm CORRECT seeds [0] days 7 night steps 600 | out benchmarks/fc1_sessions/gpu ckpt benchmarks/fc1_sessions/gpu/ckpt | load 1.6s
+cues: 46 kept over 30 facts (0 without any) in 4s
+NONE cue 30.0 para 30.0 | control NONE cue 20.0 para 26.7 | calib NLL 4.056 (16s)
+CORRECT seed 0 day 1 test: A cue 40 para 40 | B(new) cue 20 para 10 | C(new) cue 40 para 40 | control cue 20.0 para 26.7 | drift +0.0059 (18s)
+CORRECT seed 0 night 1: 600 updates, 6 facts in material (6 failed of 10 introduced), list 54
+CORRECT seed 0 night 1 step 0/600: latent 1.332 kl 1.541 (0.80s/step)
+CORRECT seed 0 night 1 step 50/600: latent 1.016 kl 0.477 (0.79s/step)
+CORRECT seed 0 night 1 step 100/600: latent 1.152 kl 0.285 (0.79s/step)
+CORRECT seed 0 night 1 step 150/600: latent 0.815 kl 0.174 (0.78s/step)
+CORRECT seed 0 night 1 step 200/600: latent 1.254 kl 0.300 (0.78s/step)
+CORRECT seed 0 night 1 step 250/600: latent 0.727 kl 0.129 (0.78s/step)
+CORRECT seed 0 night 1 step 300/600: latent 1.194 kl 0.192 (0.78s/step)
+CORRECT seed 0 night 1 step 350/600: latent 0.509 kl 0.104 (0.78s/step)
+CORRECT seed 0 night 1 step 400/600: latent 0.380 kl 0.070 (0.78s/step)
+CORRECT seed 0 night 1 step 450/600: latent 1.125 kl 0.183 (0.78s/step)
+CORRECT seed 0 night 1 step 500/600: latent 1.042 kl 0.175 (0.78s/step)
+CORRECT seed 0 night 1 step 550/600: latent 0.514 kl 0.071 (0.78s/step)
+CORRECT seed 0 night 1 step 599/600: latent 0.448 kl 0.075 (0.78s/step)
+CORRECT seed 0 day 2 test: A cue 90 para 70 | B cue 10 para 0 | C(new) cue 50 para 60 | control cue 26.7 para 43.3 | drift +0.0147 (18s)
+CORRECT seed 0 night 2: 600 updates, 13 facts in material (13 failed of 20 introduced), list 120
+CORRECT seed 0 night 2 step 0/600: latent 0.539 kl 0.244 (0.76s/step)
+CORRECT seed 0 night 2 step 50/600: latent 0.343 kl 0.178 (0.78s/step)
+CORRECT seed 0 night 2 step 100/600: latent 1.071 kl 0.295 (0.78s/step)
+CORRECT seed 0 night 2 step 150/600: latent 1.127 kl 0.305 (0.78s/step)
+CORRECT seed 0 night 2 step 200/600: latent 0.569 kl 0.127 (0.78s/step)
+CORRECT seed 0 night 2 step 250/600: latent 0.630 kl 0.185 (0.78s/step)
+CORRECT seed 0 night 2 step 300/600: latent 0.505 kl 0.113 (0.78s/step)
+CORRECT seed 0 night 2 step 350/600: latent 0.437 kl 0.064 (0.78s/step)
+CORRECT seed 0 night 2 step 400/600: latent 0.793 kl 0.222 (0.78s/step)
+CORRECT seed 0 night 2 step 450/600: latent 0.608 kl 0.092 (0.78s/step)
+CORRECT seed 0 night 2 step 500/600: latent 0.107 kl 0.025 (0.78s/step)
+CORRECT seed 0 night 2 step 550/600: latent 0.641 kl 0.138 (0.78s/step)
+CORRECT seed 0 night 2 step 599/600: latent 0.735 kl 0.228 (0.78s/step)
+CORRECT seed 0 day 3 test: A cue 60 para 40 | B cue 100 para 70 | C cue 40 para 40 | control cue 30.0 para 16.7 | drift -0.0099 (18s)
+CORRECT seed 0 night 3: 600 updates, 17 facts in material (17 failed of 30 introduced), list 138
+CORRECT seed 0 night 3 step 0/600: latent 0.846 kl 0.736 (0.78s/step)
+CORRECT seed 0 night 3 step 50/600: latent 0.380 kl 0.238 (0.77s/step)
+CORRECT seed 0 night 3 step 100/600: latent 0.844 kl 0.181 (0.77s/step)
+CORRECT seed 0 night 3 step 150/600: latent 0.191 kl 0.033 (0.77s/step)
+CORRECT seed 0 night 3 step 200/600: latent 0.779 kl 0.201 (0.77s/step)
+CORRECT seed 0 night 3 step 250/600: latent 0.733 kl 0.238 (0.77s/step)
+CORRECT seed 0 night 3 step 300/600: latent 0.398 kl 0.096 (0.77s/step)
+CORRECT seed 0 night 3 step 350/600: latent 0.315 kl 0.056 (0.77s/step)
+CORRECT seed 0 night 3 step 400/600: latent 0.697 kl 0.205 (0.77s/step)
+CORRECT seed 0 night 3 step 450/600: latent 0.695 kl 0.124 (0.77s/step)
+CORRECT seed 0 night 3 step 500/600: latent 0.210 kl 0.030 (0.77s/step)
+CORRECT seed 0 night 3 step 550/600: latent 0.794 kl 0.292 (0.77s/step)
+CORRECT seed 0 night 3 step 599/600: latent 0.348 kl 0.082 (0.77s/step)
+CORRECT seed 0 day 4 test: A cue 60 para 40 | B cue 40 para 10 | C cue 90 para 70 | control cue 20.0 para 20.0 | drift +0.0221 (18s)
+CORRECT seed 0 night 4: 600 updates, 20 facts in material (20 failed of 30 introduced), list 180
+CORRECT seed 0 night 4 step 0/600: latent 0.883 kl 0.576 (0.75s/step)
+CORRECT seed 0 night 4 step 50/600: latent 0.760 kl 0.332 (0.77s/step)
+CORRECT seed 0 night 4 step 100/600: latent 0.615 kl 0.254 (0.78s/step)
+CORRECT seed 0 night 4 step 150/600: latent 0.758 kl 0.303 (0.78s/step)
+CORRECT seed 0 night 4 step 200/600: latent 0.548 kl 0.182 (0.78s/step)
+CORRECT seed 0 night 4 step 250/600: latent 0.799 kl 0.284 (0.78s/step)
+CORRECT seed 0 night 4 step 300/600: latent 0.651 kl 0.302 (0.78s/step)
+CORRECT seed 0 night 4 step 350/600: latent 0.446 kl 0.116 (0.78s/step)
+CORRECT seed 0 night 4 step 400/600: latent 0.452 kl 0.146 (0.78s/step)
+CORRECT seed 0 night 4 step 450/600: latent 0.876 kl 0.283 (0.78s/step)
+CORRECT seed 0 night 4 step 500/600: latent 0.291 kl 0.041 (0.78s/step)
+CORRECT seed 0 night 4 step 550/600: latent 0.294 kl 0.045 (0.77s/step)
+CORRECT seed 0 night 4 step 599/600: latent 0.682 kl 0.276 (0.78s/step)
+CORRECT seed 0 day 5 test: A cue 70 para 40 | B cue 100 para 50 | C cue 60 para 60 | control cue 20.0 para 10.0 | drift +0.0027 (18s)
+CORRECT seed 0 night 5: 600 updates, 17 facts in material (17 failed of 30 introduced), list 144
+CORRECT seed 0 night 5 step 0/600: latent 0.453 kl 0.350 (0.73s/step)
+CORRECT seed 0 night 5 step 50/600: latent 0.293 kl 0.135 (0.78s/step)
+CORRECT seed 0 night 5 step 100/600: latent 0.251 kl 0.162 (0.78s/step)
+CORRECT seed 0 night 5 step 150/600: latent 0.698 kl 0.203 (0.77s/step)
+CORRECT seed 0 night 5 step 200/600: latent 0.559 kl 0.118 (0.78s/step)
+CORRECT seed 0 night 5 step 250/600: latent 0.255 kl 0.039 (0.77s/step)
+CORRECT seed 0 night 5 step 300/600: latent 0.515 kl 0.189 (0.77s/step)
+CORRECT seed 0 night 5 step 350/600: latent 0.221 kl 0.053 (0.77s/step)
+CORRECT seed 0 night 5 step 400/600: latent 0.337 kl 0.072 (0.77s/step)
+CORRECT seed 0 night 5 step 450/600: latent 0.862 kl 0.318 (0.77s/step)
+CORRECT seed 0 night 5 step 500/600: latent 0.313 kl 0.056 (0.77s/step)
+CORRECT seed 0 night 5 step 550/600: latent 0.320 kl 0.050 (0.77s/step)
+CORRECT seed 0 night 5 step 599/600: latent 0.244 kl 0.035 (0.77s/step)
+CORRECT seed 0 day 6 test: A cue 80 para 50 | B cue 60 para 30 | C cue 80 para 70 | control cue 26.7 para 16.7 | drift +0.0288 (18s)
+CORRECT seed 0 night 6: 600 updates, 17 facts in material (17 failed of 30 introduced), list 150
+CORRECT seed 0 night 6 step 0/600: latent 0.490 kl 0.182 (0.74s/step)
+CORRECT seed 0 night 6 step 50/600: latent 0.607 kl 0.181 (0.79s/step)
+CORRECT seed 0 night 6 step 100/600: latent 0.829 kl 0.226 (0.78s/step)
+CORRECT seed 0 night 6 step 150/600: latent 0.004 kl 0.002 (0.78s/step)
+CORRECT seed 0 night 6 step 200/600: latent 0.175 kl 0.017 (0.78s/step)
+CORRECT seed 0 night 6 step 250/600: latent 0.641 kl 0.173 (0.78s/step)
+CORRECT seed 0 night 6 step 300/600: latent 0.070 kl 0.011 (0.78s/step)
+CORRECT seed 0 night 6 step 350/600: latent 0.460 kl 0.113 (0.78s/step)
+CORRECT seed 0 night 6 step 400/600: latent 0.302 kl 0.064 (0.78s/step)
+CORRECT seed 0 night 6 step 450/600: latent 1.018 kl 0.186 (0.78s/step)
+CORRECT seed 0 night 6 step 500/600: latent 0.344 kl 0.056 (0.78s/step)
+CORRECT seed 0 night 6 step 550/600: latent 0.340 kl 0.042 (0.78s/step)
+CORRECT seed 0 night 6 step 599/600: latent 0.486 kl 0.111 (0.78s/step)
+CORRECT seed 0 day 7 test: A cue 80 para 40 | B cue 100 para 50 | C cue 50 para 70 | control cue 20.0 para 6.7 | drift +0.0532 (18s)
+CORRECT seed 0: done (7 tests, 6 nights, 2930s this process); massed schedule [1735, 1135, 730, 0, 0, 0]; cohort sizes [10, 10, 10]
+STUDY-ALL (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7 100.0  90.0  90.0  90.0  93.3  93.3
+  cue  cohort B by test day 1..7:  30.0  23.3  86.7  83.3  90.0  93.3  93.3
+  cue  cohort C by test day 1..7:  43.3  36.7  36.7  96.7 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  73.3  66.7  63.3  73.3  73.3  70.0
+  para cohort B by test day 1..7:  23.3  23.3  63.3  56.7  56.7  60.0  60.0
+  para cohort C by test day 1..7:  40.0  40.0  40.0  73.3  73.3  70.0  70.0
+  control − NONE (cue/para) by day: +0/+0 -3/-8 +7/+2 +0/-3 -2/-1 +1/-4 -4/-2
+  calibration NLL drift by day: -0.0018 +0.0108 +0.0186 +0.0269 +0.0236 +0.0429 +0.0372
+  retention cohort A cue: day 7 − best day = -6.7
+  retention cohort A para: day 7 − best day = -6.7
+  retention cohort B cue: day 7 − best day = +0.0
+  retention cohort B para: day 7 − best day = -3.3
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = -3.3
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.92 over 62 facts; 28 never reached
+  interference cohort A cue test 3 − test 2: -10.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -10.0 (pooled std 7.1)
+  interference cohort A para test 3 − test 2: -6.7 (pooled std 11.5)
+  interference cohort A para test 4 − test 2: -10.0 (pooled std 11.5)
+CORRECT (1 seeds: [0])
+  cue  cohort A by test day 1..7:  40.0  90.0  60.0  60.0  70.0  80.0  80.0
+  cue  cohort B by test day 1..7:  20.0  10.0 100.0  40.0 100.0  60.0 100.0
+  cue  cohort C by test day 1..7:  40.0  50.0  40.0  90.0  60.0  80.0  50.0
+  para cohort A by test day 1..7:  40.0  70.0  40.0  40.0  40.0  50.0  40.0
+  para cohort B by test day 1..7:  10.0   0.0  70.0  10.0  50.0  30.0  50.0
+  para cohort C by test day 1..7:  40.0  60.0  40.0  70.0  60.0  70.0  70.0
+  control − NONE (cue/para) by day: +0/+0 +7/+17 +10/-10 +0/-7 +0/-17 +7/-10 +0/-20
+  calibration NLL drift by day: +0.0059 +0.0147 -0.0099 +0.0221 +0.0027 +0.0288 +0.0532
+  retention cohort A cue: day 7 − best day = -10.0
+  retention cohort A para: day 7 − best day = -30.0
+  retention cohort B cue: day 7 − best day = +0.0
+  retention cohort B para: day 7 − best day = -20.0
+  retention cohort C cue: day 7 − best day = -40.0
+  retention cohort C para: day 7 − best day = +0.0
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.89 over 9 facts; 21 never reached
+  CORRECT fallback nights: 0
+  interference cohort A cue test 3 − test 2: -30.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -30.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 3 − test 2: -30.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 4 − test 2: -30.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+GROWS: STUDY-ALL cohort A cue, test 7 − test 2 (after night 1) = -6.7 (pooled std 4.1) → NO [vs test 1 (before any night): +66.7]
+CORRECTION HELPS (CORRECT − STUDY-ALL, para, all facts, test 7, 1 paired seeds): -13.3 (pooled std 0.0); control +0.0/-20.0, drift +0.0532 → NO
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+FC-1 arm CORRECT seeds [1] days 7 night steps 600 | out benchmarks/fc1_sessions/gpu ckpt benchmarks/fc1_sessions/gpu/ckpt | load 1.6s
+cues: 46 kept over 30 facts (0 without any) in 4s
+NONE cue 30.0 para 30.0 | control NONE cue 20.0 para 26.7 | calib NLL 4.056 (16s)
+CORRECT seed 1 day 1 test: A cue 10 para 10 | B(new) cue 30 para 30 | C(new) cue 60 para 50 | control cue 20.0 para 26.7 | drift -0.0113 (18s)
+CORRECT seed 1 night 1: 600 updates, 9 facts in material (9 failed of 10 introduced), list 90
+CORRECT seed 1 night 1 step 0/600: latent 1.645 kl 1.433 (0.83s/step)
+CORRECT seed 1 night 1 step 50/600: latent 1.436 kl 0.748 (0.78s/step)
+CORRECT seed 1 night 1 step 100/600: latent 0.789 kl 0.285 (0.79s/step)
+CORRECT seed 1 night 1 step 150/600: latent 1.324 kl 0.352 (0.78s/step)
+CORRECT seed 1 night 1 step 200/600: latent 0.683 kl 0.143 (0.79s/step)
+CORRECT seed 1 night 1 step 250/600: latent 0.728 kl 0.185 (0.79s/step)
+CORRECT seed 1 night 1 step 300/600: latent 0.535 kl 0.153 (0.79s/step)
+CORRECT seed 1 night 1 step 350/600: latent 0.727 kl 0.176 (0.79s/step)
+CORRECT seed 1 night 1 step 400/600: latent 0.794 kl 0.187 (0.79s/step)
+CORRECT seed 1 night 1 step 450/600: latent 0.964 kl 0.159 (0.79s/step)
+CORRECT seed 1 night 1 step 500/600: latent 0.344 kl 0.072 (0.79s/step)
+CORRECT seed 1 night 1 step 550/600: latent 0.852 kl 0.189 (0.79s/step)
+CORRECT seed 1 night 1 step 599/600: latent 0.489 kl 0.105 (0.79s/step)
+CORRECT seed 1 day 2 test: A cue 100 para 70 | B cue 40 para 50 | C(new) cue 40 para 50 | control cue 26.7 para 23.3 | drift +0.0307 (18s)
+CORRECT seed 1 night 2: 600 updates, 10 facts in material (10 failed of 20 introduced), list 72
+CORRECT seed 1 night 2 step 0/600: latent 1.109 kl 0.787 (0.78s/step)
+CORRECT seed 1 night 2 step 50/600: latent 1.000 kl 0.303 (0.77s/step)
+CORRECT seed 1 night 2 step 100/600: latent 0.654 kl 0.196 (0.77s/step)
+CORRECT seed 1 night 2 step 150/600: latent 0.502 kl 0.131 (0.77s/step)
+CORRECT seed 1 night 2 step 200/600: latent 0.614 kl 0.208 (0.76s/step)
+CORRECT seed 1 night 2 step 250/600: latent 0.456 kl 0.081 (0.76s/step)
+CORRECT seed 1 night 2 step 300/600: latent 0.329 kl 0.054 (0.77s/step)
+CORRECT seed 1 night 2 step 350/600: latent 1.052 kl 0.194 (0.76s/step)
+CORRECT seed 1 night 2 step 400/600: latent 0.352 kl 0.065 (0.76s/step)
+CORRECT seed 1 night 2 step 450/600: latent 0.459 kl 0.113 (0.76s/step)
+CORRECT seed 1 night 2 step 500/600: latent 0.564 kl 0.091 (0.76s/step)
+CORRECT seed 1 night 2 step 550/600: latent 0.381 kl 0.060 (0.76s/step)
+CORRECT seed 1 night 2 step 599/600: latent 0.554 kl 0.267 (0.76s/step)
+CORRECT seed 1 day 3 test: A cue 40 para 30 | B cue 80 para 60 | C cue 50 para 50 | control cue 20.0 para 23.3 | drift +0.0881 (18s)
+CORRECT seed 1 night 3: 600 updates, 19 facts in material (19 failed of 30 introduced), list 174
+CORRECT seed 1 night 3 step 0/600: latent 1.061 kl 0.692 (0.77s/step)
+CORRECT seed 1 night 3 step 50/600: latent 0.973 kl 0.577 (0.79s/step)
+CORRECT seed 1 night 3 step 100/600: latent 0.206 kl 0.071 (0.78s/step)
+CORRECT seed 1 night 3 step 150/600: latent 0.816 kl 0.239 (0.78s/step)
+CORRECT seed 1 night 3 step 200/600: latent 0.475 kl 0.210 (0.78s/step)
+CORRECT seed 1 night 3 step 250/600: latent 0.957 kl 0.296 (0.78s/step)
+CORRECT seed 1 night 3 step 300/600: latent 0.968 kl 0.253 (0.78s/step)
+CORRECT seed 1 night 3 step 350/600: latent 0.626 kl 0.231 (0.78s/step)
+CORRECT seed 1 night 3 step 400/600: latent 0.487 kl 0.108 (0.78s/step)
+CORRECT seed 1 night 3 step 450/600: latent 0.154 kl 0.029 (0.78s/step)
+CORRECT seed 1 night 3 step 500/600: latent 0.530 kl 0.170 (0.78s/step)
+CORRECT seed 1 night 3 step 550/600: latent 0.401 kl 0.079 (0.78s/step)
+CORRECT seed 1 night 3 step 599/600: latent 0.442 kl 0.104 (0.78s/step)
+CORRECT seed 1 day 4 test: A cue 90 para 50 | B cue 50 para 40 | C cue 70 para 60 | control cue 30.0 para 33.3 | drift +0.0322 (18s)
+CORRECT seed 1 night 4: 600 updates, 18 facts in material (18 failed of 30 introduced), list 150
+CORRECT seed 1 night 4 step 0/600: latent 0.633 kl 0.526 (0.81s/step)
+CORRECT seed 1 night 4 step 50/600: latent 0.690 kl 0.176 (0.77s/step)
+CORRECT seed 1 night 4 step 100/600: latent 0.179 kl 0.048 (0.77s/step)
+CORRECT seed 1 night 4 step 150/600: latent 0.803 kl 0.332 (0.77s/step)
+CORRECT seed 1 night 4 step 200/600: latent 0.908 kl 0.258 (0.77s/step)
+CORRECT seed 1 night 4 step 250/600: latent 0.628 kl 0.117 (0.77s/step)
+CORRECT seed 1 night 4 step 300/600: latent 0.905 kl 0.237 (0.77s/step)
+CORRECT seed 1 night 4 step 350/600: latent 0.437 kl 0.095 (0.77s/step)
+CORRECT seed 1 night 4 step 400/600: latent 0.532 kl 0.127 (0.77s/step)
+CORRECT seed 1 night 4 step 450/600: latent 0.569 kl 0.096 (0.77s/step)
+CORRECT seed 1 night 4 step 500/600: latent 0.669 kl 0.145 (0.77s/step)
+CORRECT seed 1 night 4 step 550/600: latent 0.072 kl 0.012 (0.77s/step)
+CORRECT seed 1 night 4 step 599/600: latent 0.737 kl 0.386 (0.77s/step)
+CORRECT seed 1 day 5 test: A cue 40 para 40 | B cue 80 para 60 | C cue 90 para 60 | control cue 16.7 para 20.0 | drift +0.0709 (18s)
+CORRECT seed 1 night 5: 600 updates, 17 facts in material (17 failed of 30 introduced), list 156
+CORRECT seed 1 night 5 step 0/600: latent 0.672 kl 0.204 (0.84s/step)
+CORRECT seed 1 night 5 step 50/600: latent 0.304 kl 0.077 (0.78s/step)
+CORRECT seed 1 night 5 step 100/600: latent 0.245 kl 0.027 (0.78s/step)
+CORRECT seed 1 night 5 step 150/600: latent 0.498 kl 0.128 (0.78s/step)
+CORRECT seed 1 night 5 step 200/600: latent 0.494 kl 0.129 (0.78s/step)
+CORRECT seed 1 night 5 step 250/600: latent 0.138 kl 0.024 (0.78s/step)
+CORRECT seed 1 night 5 step 300/600: latent 0.356 kl 0.068 (0.78s/step)
+CORRECT seed 1 night 5 step 350/600: latent 0.285 kl 0.065 (0.78s/step)
+CORRECT seed 1 night 5 step 400/600: latent 0.461 kl 0.104 (0.78s/step)
+CORRECT seed 1 night 5 step 450/600: latent 0.460 kl 0.125 (0.78s/step)
+CORRECT seed 1 night 5 step 500/600: latent 0.479 kl 0.141 (0.78s/step)
+CORRECT seed 1 night 5 step 550/600: latent 0.471 kl 0.135 (0.78s/step)
+CORRECT seed 1 night 5 step 599/600: latent 0.247 kl 0.037 (0.78s/step)
+CORRECT seed 1 day 6 test: A cue 90 para 60 | B cue 80 para 50 | C cue 100 para 50 | control cue 30.0 para 26.7 | drift +0.0285 (18s)
+CORRECT seed 1 night 6: 600 updates, 15 facts in material (15 failed of 30 introduced), list 114
+CORRECT seed 1 night 6 step 0/600: latent 0.864 kl 0.419 (0.83s/step)
+CORRECT seed 1 night 6 step 50/600: latent 0.664 kl 0.177 (0.77s/step)
+CORRECT seed 1 night 6 step 100/600: latent 0.309 kl 0.104 (0.77s/step)
+CORRECT seed 1 night 6 step 150/600: latent 0.692 kl 0.219 (0.77s/step)
+CORRECT seed 1 night 6 step 200/600: latent 0.659 kl 0.138 (0.77s/step)
+CORRECT seed 1 night 6 step 250/600: latent 0.536 kl 0.116 (0.77s/step)
+CORRECT seed 1 night 6 step 300/600: latent 0.327 kl 0.157 (0.77s/step)
+CORRECT seed 1 night 6 step 350/600: latent 0.546 kl 0.104 (0.77s/step)
+CORRECT seed 1 night 6 step 400/600: latent 0.474 kl 0.196 (0.77s/step)
+CORRECT seed 1 night 6 step 450/600: latent 0.141 kl 0.012 (0.77s/step)
+CORRECT seed 1 night 6 step 500/600: latent 0.670 kl 0.182 (0.77s/step)
+CORRECT seed 1 night 6 step 550/600: latent 0.183 kl 0.031 (0.77s/step)
+CORRECT seed 1 night 6 step 599/600: latent 0.115 kl 0.013 (0.77s/step)
+CORRECT seed 1 day 7 test: A cue 70 para 50 | B cue 70 para 50 | C cue 90 para 50 | control cue 26.7 para 20.0 | drift +0.0633 (18s)
+CORRECT seed 1: done (7 tests, 6 nights, 2923s this process); massed schedule [1806, 1064, 730, 0, 0, 0]; cohort sizes [10, 10, 10]
+STUDY-ALL (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7 100.0  90.0  90.0  90.0  93.3  93.3
+  cue  cohort B by test day 1..7:  30.0  23.3  86.7  83.3  90.0  93.3  93.3
+  cue  cohort C by test day 1..7:  43.3  36.7  36.7  96.7 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  73.3  66.7  63.3  73.3  73.3  70.0
+  para cohort B by test day 1..7:  23.3  23.3  63.3  56.7  56.7  60.0  60.0
+  para cohort C by test day 1..7:  40.0  40.0  40.0  73.3  73.3  70.0  70.0
+  control − NONE (cue/para) by day: +0/+0 -3/-8 +7/+2 +0/-3 -2/-1 +1/-4 -4/-2
+  calibration NLL drift by day: -0.0018 +0.0108 +0.0186 +0.0269 +0.0236 +0.0429 +0.0372
+  retention cohort A cue: day 7 − best day = -6.7
+  retention cohort A para: day 7 − best day = -6.7
+  retention cohort B cue: day 7 − best day = +0.0
+  retention cohort B para: day 7 − best day = -3.3
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = -3.3
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.92 over 62 facts; 28 never reached
+  interference cohort A cue test 3 − test 2: -10.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -10.0 (pooled std 7.1)
+  interference cohort A para test 3 − test 2: -6.7 (pooled std 11.5)
+  interference cohort A para test 4 − test 2: -10.0 (pooled std 11.5)
+CORRECT (2 seeds: [0, 1])
+  cue  cohort A by test day 1..7:  25.0  95.0  50.0  75.0  55.0  85.0  75.0
+  cue  cohort B by test day 1..7:  25.0  25.0  90.0  45.0  90.0  70.0  85.0
+  cue  cohort C by test day 1..7:  50.0  45.0  45.0  80.0  75.0  90.0  70.0
+  para cohort A by test day 1..7:  25.0  70.0  35.0  45.0  40.0  55.0  45.0
+  para cohort B by test day 1..7:  20.0  25.0  65.0  25.0  55.0  40.0  50.0
+  para cohort C by test day 1..7:  45.0  55.0  45.0  65.0  60.0  60.0  60.0
+  control − NONE (cue/para) by day: +0/+0 +7/+7 +5/-7 +5/-0 -2/-12 +8/-5 +3/-13
+  calibration NLL drift by day: -0.0027 +0.0227 +0.0391 +0.0272 +0.0368 +0.0287 +0.0582
+  retention cohort A cue: day 7 − best day = -20.0
+  retention cohort A para: day 7 − best day = -25.0
+  retention cohort B cue: day 7 − best day = -5.0
+  retention cohort B para: day 7 − best day = -15.0
+  retention cohort C cue: day 7 − best day = -25.0
+  retention cohort C para: day 7 − best day = -5.0
+  nights to criterion (cue and para on 2 consecutive tests): mean 1.40 over 20 facts; 40 never reached
+  CORRECT fallback nights: 0
+  interference cohort A cue test 3 − test 2: -45.0 (pooled std 11.2) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -20.0 (pooled std 15.8) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 3 − test 2: -35.0 (pooled std 5.0) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 4 − test 2: -25.0 (pooled std 5.0) → OVERWRITING (> 10 point drop)
+GROWS: STUDY-ALL cohort A cue, test 7 − test 2 (after night 1) = -6.7 (pooled std 4.1) → NO [vs test 1 (before any night): +66.7]
+CORRECTION HELPS (CORRECT − STUDY-ALL, para, all facts, test 7, 2 paired seeds): -16.7 (pooled std 2.4); control +3.3/-13.3, drift +0.0582 → NO
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+FC-1 arm CORRECT seeds [2] days 7 night steps 600 | out benchmarks/fc1_sessions/gpu ckpt benchmarks/fc1_sessions/gpu/ckpt | load 1.7s
+cues: 46 kept over 30 facts (0 without any) in 4s
+NONE cue 30.0 para 30.0 | control NONE cue 20.0 para 26.7 | calib NLL 4.056 (16s)
+CORRECT seed 2 day 1 test: A cue 30 para 30 | B(new) cue 40 para 30 | C(new) cue 30 para 30 | control cue 20.0 para 26.7 | drift -0.0001 (18s)
+CORRECT seed 2 night 1: 600 updates, 7 facts in material (7 failed of 10 introduced), list 66
+CORRECT seed 2 night 1 step 0/600: latent 1.148 kl 1.300 (0.80s/step)
+CORRECT seed 2 night 1 step 50/600: latent 1.422 kl 0.786 (0.79s/step)
+CORRECT seed 2 night 1 step 100/600: latent 1.182 kl 0.370 (0.78s/step)
+CORRECT seed 2 night 1 step 150/600: latent 1.526 kl 0.319 (0.78s/step)
+CORRECT seed 2 night 1 step 200/600: latent 0.673 kl 0.174 (0.78s/step)
+CORRECT seed 2 night 1 step 250/600: latent 1.171 kl 0.228 (0.79s/step)
+CORRECT seed 2 night 1 step 300/600: latent 0.674 kl 0.109 (0.79s/step)
+CORRECT seed 2 night 1 step 350/600: latent 1.018 kl 0.215 (0.78s/step)
+CORRECT seed 2 night 1 step 400/600: latent 1.833 kl 0.450 (0.79s/step)
+CORRECT seed 2 night 1 step 450/600: latent 1.056 kl 0.189 (0.79s/step)
+CORRECT seed 2 night 1 step 500/600: latent 0.598 kl 0.111 (0.79s/step)
+CORRECT seed 2 night 1 step 550/600: latent 0.167 kl 0.043 (0.79s/step)
+CORRECT seed 2 night 1 step 599/600: latent 0.316 kl 0.064 (0.78s/step)
+CORRECT seed 2 day 2 test: A cue 90 para 90 | B cue 20 para 10 | C(new) cue 30 para 30 | control cue 20.0 para 20.0 | drift +0.0034 (18s)
+CORRECT seed 2 night 2: 600 updates, 10 facts in material (10 failed of 20 introduced), list 90
+CORRECT seed 2 night 2 step 0/600: latent 0.660 kl 0.276 (0.86s/step)
+CORRECT seed 2 night 2 step 50/600: latent 0.560 kl 0.148 (0.78s/step)
+CORRECT seed 2 night 2 step 100/600: latent 1.210 kl 0.315 (0.78s/step)
+CORRECT seed 2 night 2 step 150/600: latent 0.822 kl 0.157 (0.78s/step)
+CORRECT seed 2 night 2 step 200/600: latent 0.384 kl 0.076 (0.78s/step)
+CORRECT seed 2 night 2 step 250/600: latent 0.389 kl 0.061 (0.78s/step)
+CORRECT seed 2 night 2 step 300/600: latent 0.736 kl 0.139 (0.78s/step)
+CORRECT seed 2 night 2 step 350/600: latent 0.548 kl 0.102 (0.78s/step)
+CORRECT seed 2 night 2 step 400/600: latent 0.211 kl 0.021 (0.78s/step)
+CORRECT seed 2 night 2 step 450/600: latent 0.464 kl 0.075 (0.78s/step)
+CORRECT seed 2 night 2 step 500/600: latent 0.526 kl 0.105 (0.78s/step)
+CORRECT seed 2 night 2 step 550/600: latent 0.460 kl 0.079 (0.78s/step)
+CORRECT seed 2 night 2 step 599/600: latent 0.541 kl 0.100 (0.78s/step)
+CORRECT seed 2 day 3 test: A cue 40 para 50 | B cue 100 para 60 | C cue 30 para 40 | control cue 33.3 para 23.3 | drift +0.0345 (18s)
+CORRECT seed 2 night 3: 600 updates, 19 facts in material (19 failed of 30 introduced), list 168
+CORRECT seed 2 night 3 step 0/600: latent 1.132 kl 0.976 (0.76s/step)
+CORRECT seed 2 night 3 step 50/600: latent 1.043 kl 0.392 (0.78s/step)
+CORRECT seed 2 night 3 step 100/600: latent 0.524 kl 0.135 (0.78s/step)
+CORRECT seed 2 night 3 step 150/600: latent 0.653 kl 0.239 (0.78s/step)
+CORRECT seed 2 night 3 step 200/600: latent 0.726 kl 0.252 (0.78s/step)
+CORRECT seed 2 night 3 step 250/600: latent 0.630 kl 0.246 (0.78s/step)
+CORRECT seed 2 night 3 step 300/600: latent 0.527 kl 0.140 (0.78s/step)
+CORRECT seed 2 night 3 step 350/600: latent 0.707 kl 0.236 (0.78s/step)
+CORRECT seed 2 night 3 step 400/600: latent 0.990 kl 0.329 (0.78s/step)
+CORRECT seed 2 night 3 step 450/600: latent 0.215 kl 0.041 (0.78s/step)
+CORRECT seed 2 night 3 step 500/600: latent 0.383 kl 0.076 (0.78s/step)
+CORRECT seed 2 night 3 step 550/600: latent 0.216 kl 0.039 (0.78s/step)
+CORRECT seed 2 night 3 step 599/600: latent 0.860 kl 0.260 (0.78s/step)
+CORRECT seed 2 day 4 test: A cue 80 para 70 | B cue 30 para 10 | C cue 70 para 40 | control cue 16.7 para 13.3 | drift +0.0273 (18s)
+CORRECT seed 2 night 4: 600 updates, 19 facts in material (19 failed of 30 introduced), list 162
+CORRECT seed 2 night 4 step 0/600: latent 1.009 kl 0.425 (0.76s/step)
+CORRECT seed 2 night 4 step 50/600: latent 0.910 kl 0.212 (0.78s/step)
+CORRECT seed 2 night 4 step 100/600: latent 0.833 kl 0.191 (0.77s/step)
+CORRECT seed 2 night 4 step 150/600: latent 0.426 kl 0.086 (0.78s/step)
+CORRECT seed 2 night 4 step 200/600: latent 0.947 kl 0.299 (0.78s/step)
+CORRECT seed 2 night 4 step 250/600: latent 0.632 kl 0.200 (0.78s/step)
+CORRECT seed 2 night 4 step 300/600: latent 0.290 kl 0.046 (0.78s/step)
+CORRECT seed 2 night 4 step 350/600: latent 0.336 kl 0.066 (0.78s/step)
+CORRECT seed 2 night 4 step 400/600: latent 0.406 kl 0.103 (0.77s/step)
+CORRECT seed 2 night 4 step 450/600: latent 0.608 kl 0.160 (0.77s/step)
+CORRECT seed 2 night 4 step 500/600: latent 0.083 kl 0.016 (0.77s/step)
+CORRECT seed 2 night 4 step 550/600: latent 0.438 kl 0.137 (0.77s/step)
+CORRECT seed 2 night 4 step 599/600: latent 0.319 kl 0.049 (0.77s/step)
+CORRECT seed 2 day 5 test: A cue 50 para 40 | B cue 100 para 60 | C cue 70 para 30 | control cue 33.3 para 30.0 | drift +0.0287 (18s)
+CORRECT seed 2 night 5: 600 updates, 18 facts in material (18 failed of 30 introduced), list 156
+CORRECT seed 2 night 5 step 0/600: latent 0.422 kl 0.378 (0.76s/step)
+CORRECT seed 2 night 5 step 50/600: latent 0.508 kl 0.087 (0.78s/step)
+CORRECT seed 2 night 5 step 100/600: latent 0.374 kl 0.080 (0.78s/step)
+CORRECT seed 2 night 5 step 150/600: latent 0.262 kl 0.044 (0.78s/step)
+CORRECT seed 2 night 5 step 200/600: latent 0.199 kl 0.027 (0.78s/step)
+CORRECT seed 2 night 5 step 250/600: latent 0.609 kl 0.184 (0.78s/step)
+CORRECT seed 2 night 5 step 300/600: latent 0.513 kl 0.113 (0.78s/step)
+CORRECT seed 2 night 5 step 350/600: latent 0.210 kl 0.021 (0.78s/step)
+CORRECT seed 2 night 5 step 400/600: latent 0.105 kl 0.015 (0.78s/step)
+CORRECT seed 2 night 5 step 450/600: latent 0.702 kl 0.261 (0.78s/step)
+CORRECT seed 2 night 5 step 500/600: latent 0.378 kl 0.105 (0.78s/step)
+CORRECT seed 2 night 5 step 550/600: latent 0.375 kl 0.063 (0.78s/step)
+CORRECT seed 2 night 5 step 599/600: latent 0.344 kl 0.058 (0.78s/step)
+CORRECT seed 2 day 6 test: A cue 90 para 70 | B cue 50 para 20 | C cue 90 para 60 | control cue 10.0 para 20.0 | drift -0.0044 (18s)
+CORRECT seed 2 night 6: 600 updates, 17 facts in material (17 failed of 30 introduced), list 144
+CORRECT seed 2 night 6 step 0/600: latent 0.811 kl 0.407 (0.74s/step)
+CORRECT seed 2 night 6 step 50/600: latent 0.750 kl 0.251 (0.77s/step)
+CORRECT seed 2 night 6 step 100/600: latent 0.623 kl 0.160 (0.77s/step)
+CORRECT seed 2 night 6 step 150/600: latent 0.539 kl 0.154 (0.77s/step)
+CORRECT seed 2 night 6 step 200/600: latent 0.944 kl 0.308 (0.77s/step)
+CORRECT seed 2 night 6 step 250/600: latent 0.314 kl 0.071 (0.77s/step)
+CORRECT seed 2 night 6 step 300/600: latent 0.334 kl 0.062 (0.78s/step)
+CORRECT seed 2 night 6 step 350/600: latent 0.280 kl 0.036 (0.77s/step)
+CORRECT seed 2 night 6 step 400/600: latent 0.841 kl 0.290 (0.77s/step)
+CORRECT seed 2 night 6 step 450/600: latent 0.150 kl 0.013 (0.77s/step)
+CORRECT seed 2 night 6 step 500/600: latent 0.597 kl 0.143 (0.77s/step)
+CORRECT seed 2 night 6 step 550/600: latent 0.210 kl 0.022 (0.77s/step)
+CORRECT seed 2 night 6 step 599/600: latent 0.591 kl 0.197 (0.77s/step)
+CORRECT seed 2 day 7 test: A cue 60 para 40 | B cue 90 para 60 | C cue 70 para 50 | control cue 30.0 para 16.7 | drift +0.0110 (18s)
+CORRECT seed 2: done (7 tests, 6 nights, 2936s this process); massed schedule [1744, 1073, 783, 0, 0, 0]; cohort sizes [10, 10, 10]
+STUDY-ALL (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7 100.0  90.0  90.0  90.0  93.3  93.3
+  cue  cohort B by test day 1..7:  30.0  23.3  86.7  83.3  90.0  93.3  93.3
+  cue  cohort C by test day 1..7:  43.3  36.7  36.7  96.7 100.0 100.0 100.0
+  para cohort A by test day 1..7:  26.7  73.3  66.7  63.3  73.3  73.3  70.0
+  para cohort B by test day 1..7:  23.3  23.3  63.3  56.7  56.7  60.0  60.0
+  para cohort C by test day 1..7:  40.0  40.0  40.0  73.3  73.3  70.0  70.0
+  control − NONE (cue/para) by day: +0/+0 -3/-8 +7/+2 +0/-3 -2/-1 +1/-4 -4/-2
+  calibration NLL drift by day: -0.0018 +0.0108 +0.0186 +0.0269 +0.0236 +0.0429 +0.0372
+  retention cohort A cue: day 7 − best day = -6.7
+  retention cohort A para: day 7 − best day = -6.7
+  retention cohort B cue: day 7 − best day = +0.0
+  retention cohort B para: day 7 − best day = -3.3
+  retention cohort C cue: day 7 − best day = +0.0
+  retention cohort C para: day 7 − best day = -3.3
+  nights to criterion (cue and para on 2 consecutive tests): mean 0.92 over 62 facts; 28 never reached
+  interference cohort A cue test 3 − test 2: -10.0 (pooled std 0.0) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -10.0 (pooled std 7.1)
+  interference cohort A para test 3 − test 2: -6.7 (pooled std 11.5)
+  interference cohort A para test 4 − test 2: -10.0 (pooled std 11.5)
+CORRECT (3 seeds: [0, 1, 2])
+  cue  cohort A by test day 1..7:  26.7  93.3  46.7  76.7  53.3  86.7  70.0
+  cue  cohort B by test day 1..7:  30.0  23.3  93.3  40.0  93.3  63.3  86.7
+  cue  cohort C by test day 1..7:  43.3  40.0  40.0  76.7  73.3  90.0  70.0
+  para cohort A by test day 1..7:  26.7  76.7  40.0  53.3  40.0  60.0  43.3
+  para cohort B by test day 1..7:  23.3  20.0  63.3  20.0  56.7  33.3  53.3
+  para cohort C by test day 1..7:  40.0  46.7  43.3  56.7  50.0  60.0  56.7
+  control − NONE (cue/para) by day: +0/+0 +4/+2 +8/-6 +2/-4 +3/-7 +2/-6 +6/-12
+  calibration NLL drift by day: -0.0018 +0.0163 +0.0376 +0.0272 +0.0341 +0.0177 +0.0425
+  retention cohort A cue: day 7 − best day = -23.3
+  retention cohort A para: day 7 − best day = -33.3
+  retention cohort B cue: day 7 − best day = -6.7
+  retention cohort B para: day 7 − best day = -10.0
+  retention cohort C cue: day 7 − best day = -23.3
+  retention cohort C para: day 7 − best day = -6.7
+  nights to criterion (cue and para on 2 consecutive tests): mean 1.26 over 27 facts; 63 never reached
+  CORRECT fallback nights: 0
+  interference cohort A cue test 3 − test 2: -46.7 (pooled std 9.1) → OVERWRITING (> 10 point drop)
+  interference cohort A cue test 4 − test 2: -16.7 (pooled std 11.5) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 3 − test 2: -36.7 (pooled std 10.8) → OVERWRITING (> 10 point drop)
+  interference cohort A para test 4 − test 2: -23.3 (pooled std 13.5) → OVERWRITING (> 10 point drop)
+GROWS: STUDY-ALL cohort A cue, test 7 − test 2 (after night 1) = -6.7 (pooled std 4.1) → NO [vs test 1 (before any night): +66.7]
+CORRECTION HELPS (CORRECT − STUDY-ALL, para, all facts, test 7, 3 paired seeds): -15.6 (pooled std 2.7); control +5.6/-12.2, drift +0.0425 → NO
