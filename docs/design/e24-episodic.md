@@ -56,6 +56,36 @@ Written 2026-11-04, **before any code or run**. Design only. Reasons: [memory-ar
 - **Compute:** forward passes only, about 7 tests × (120 prompts + calibration) per seed, minutes on the CPU. Run on bkk07 or locally when no game is running.
 - The verdict reads FC-1's `benchmarks/fc1_sessions/gpu/{study,massed}/seed*.json`.
 
+## Amendment 1 (2026-11-04, after the first launch was stopped at test 2)
+
+**What happened.** The first launch (registered key: mean layer-22 state over all tokens; read by the store's kWTA `nearest`) had **retrieval@1 = 0** for cue and question at test 2. With 40 episodes stored, it never found the asked fact, even for cue prompts nearly identical to the statement. The run was stopped, because it measured a broken key, not the episodic tier. Its only recall numbers (test 2) are in `benchmarks/e24_episodic/first_launch_stderr.txt`. They were not used for any choice below.
+
+**Diagnosis on held-out facts only** (`bin/e24_keys`). The 30 distractor and 30 control facts were stored together; each was queried with its own cue and reworded prompt. Retrieval@1 out of 60, plain cosine vs the store's kWTA `nearest`:
+
+| key (layer, rule) | cosine cue / para | EpisodeStore kWTA cue / para |
+|---|---|---|
+| 22, mean all (registered) | 68.3 / 21.7 | 5.0 / 1.7 |
+| 22, mean skip-1 | 91.7 / 38.3 | 65.0 / 1.7 |
+| 22, mean skip-1 centred | 91.7 / 35.0 | 81.7 / 8.3 |
+| **8, mean skip-1 centred** | **95.0 / 78.3** | 88.3 / 13.3 |
+| 16, mean skip-1 centred | 91.7 / 61.7 | 76.7 / 5.0 |
+| 28, mean skip-1 centred | 95.0 / 76.7 | 78.3 / 33.3 |
+| 28, last token | 36.7 / 85.0 | 5.0 / 10.0 |
+
+There were two defects:
+1. **The first token (BOS-like) and a component shared by every sentence dominate a plain mean.** "Skip-1" drops the first token; "centred" subtracts the calibration sentences' mean state.
+2. **The store's kWTA index** (top-32 of 1,024 random projections) is a pattern-separating hash. It keeps little graded similarity, so reworded-question retrieval falls to 13% where cosine gives 78%.
+
+**Changes, chosen by the rule "highest held-out para retrieval among keys with held-out cue ≥ 90":**
+- **Key:** block-8 states, mean over the tokens after the first, minus the calibration mean. `EncoderId` version 2.
+- **ALWAYS read:** a new SDK method, `EpisodeStore::nearest_dense` (dense cosine over the stored facets; unit-tested, encoder-checked). The kWTA index is kept and not changed.
+- **GATED** still uses the store's kWTA `peek`, as registered. It is reported only, and now also documents the index's loss.
+- **Predictions, rewritten from the held-out numbers before the rerun:**
+  - retrieval@1 for the question about 78% with 60 stored, and for the cue about 95%;
+  - PARA at test 7 about 0.78 × 93 + 0.22 × 30 ≈ 79 (+12 over STUDY-ALL), so REFERENCE HOLDS, narrowly;
+  - the rest as before.
+- **SDK finding,** independent of E24's verdict: the episodic tier's index needs a dense stage (candidate generation by kWTA, then dense rerank, or dense only at this size) before it can serve reworded questions.
+
 ## RESULT
 
 (empty: not run)
