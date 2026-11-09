@@ -3,13 +3,14 @@
 //! file (`fen` + `history` FENs, Queen's HCE format).
 //!
 //!   teacher_dump --fens train.jsonl --exclude eval.jsonl --lc0 PATH --weights NET.pb.gz
-//!                [--threads 4] [--limit N] --out teacher.jsonl
+//!                [--threads 4] [--limit N] [--resume] --out teacher.jsonl
 //!
 //! Input rows are either Queen's HCE objects {fen, history} or Queen's Lichess
 //! pool windows `[root_fen, [uci moves], final_fen]` (history = the root and
 //! every position before the final one). Final positions are deduplicated
 //! (first four FEN fields). The dump stops cleanly (output flushed, a note on
-//! stderr) if `dota2` starts: the user's machine comes first.
+//! stderr) if `dota2` starts: the user's machine comes first. `--resume`
+//! appends to an existing `--out`, skipping the positions already in it.
 //!
 //! - The history FENs are turned back into moves (the legal move from each FEN
 //!   to the next), so lc0 sees the game history its input planes use.
@@ -112,10 +113,20 @@ fn main() {
     }
     send("isready"); read_until("readyok");
 
-    let mut f = std::fs::File::create(&out).expect("out");
-    let (mut kept, mut dropped_ex, mut dropped_hist, mut game_over) = (0usize, 0usize, 0usize, 0usize);
-    let t0 = std::time::Instant::now();
+    let resume = v.iter().any(|a| a == "--resume");
     let mut seen: HashSet<String> = HashSet::new();
+    let mut kept = 0usize;
+    if resume && std::path::Path::new(&out).exists() {
+        for l in std::fs::read_to_string(&out).unwrap().lines() {
+            let r: serde_json::Value = serde_json::from_str(l).expect("resume: bad line");
+            seen.insert(key(r["fen"].as_str().unwrap()));
+            kept += 1;
+        }
+        eprintln!("resume: {kept} positions already in {out}");
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(resume).write(true).truncate(!resume).open(&out).expect("out");
+    let (mut dropped_ex, mut dropped_hist, mut game_over) = (0usize, 0usize, 0usize);
+    let t0 = std::time::Instant::now();
     let mut dup = 0usize;
     for (ri, r) in rows(&fens).into_iter().enumerate() {
         if kept >= limit { break; }
