@@ -240,3 +240,35 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 **Next.**
 - **Thinking test with computation left undone (D4):** the same student and loss, reading an *earlier* BT5 layer (or raw input planes), K1 vs K8. If ticks matter anywhere, it is where the input still needs computing. D4 needs a `bt5_cache --layer` run, one cache per layer.
 - **Separately, data keeps paying:** D2 showed +0.098 for 7× the data. More Lichess shards are the cheap lever for playing strength. Stockfish-reward RL from the D2 student comes after.
+
+## D4: does thinking help when the input still needs computing? (pre-registered 2026-11-10, before any D4 cache or run)
+
+**Change from D3: the input layer only.** The student reads BT5's state after the **embedding (layer 0)** or after **layer 8** of 15, instead of the last layer. `bt5_cache --layers 0,8` writes both from one encoder pass; its layer-15 output is byte-identical to the D2 cache on a 40-position check. Everything else is as D3:
+- D2's data, 500 held out;
+- `--loss mean` (every tick answers), `size s`, batch 32, lr 1e-3;
+- 16,000 steps (no new pilot; recorded as a risk: a weaker input may want a different step count);
+- seeds 0/1/2.
+
+**Arms:** K1 and K8 at layer 0, and K1 and K8 at layer 8. That is 12 runs.
+
+**Evaluation:** one `reward_check` run on R0b's 300 positions with:
+- the 12 runs' last-tick moves;
+- K8's tick-1 moves at both layers;
+- D2-K1 re-audited (the layer-15 K1);
+- the baselines.
+
+**Primary:** deep reward at **layer 0, K8 − K1**, paired by position, mean over 3 seeds. The rule is D1's:
+- **THINKING HELPS:** ≥ +0.05 and > 2 × s.e.
+- **NO:** < +0.05.
+- **INCONCLUSIVE:** otherwise.
+
+**Reported:**
+- layer 8, K8 − K1 (the same rule, as a second reading);
+- K1 reward by input layer (0, 8, 15 = D2-K1);
+- per-tick held-out CE at each layer;
+- K8 tick 8 − its tick 1 at each layer.
+
+**Predictions:**
+- K1 reward falls with earlier input: layer 0 about 0.40, layer 8 about 0.60 (15: 0.629).
+- At layer 0, K8 − K1 about +0.04 → **NO** (just under the bar). Held-out CE falls tick by tick by ≥ 0.05 from tick 1 to tick 8: the ticks do some of the encoder's work, but a 143k-parameter CTM cannot redo 15 transformer layers in 8 ticks.
+- At layer 8, K8 − K1 about +0.01.
