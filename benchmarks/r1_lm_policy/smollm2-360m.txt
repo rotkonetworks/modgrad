@@ -1,0 +1,1 @@
+R1 | HuggingFaceTB/SmolLM2-360M | 300 balanced real positions | reward fast 0.247 deep 0.213 | mean drop fast 0.191 deep 0.202 | normalised choice entropy 0.756 (1 = uniform over legal moves)
