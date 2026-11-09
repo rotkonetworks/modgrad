@@ -136,5 +136,30 @@ If that is the outcome, the next step is a trainable 1–4B model (rented), not 
 - Flips ≈ 10%.
 - One engine ≈ 15 audits/s at 20k nodes (an audit is two searches); 16 engines ≈ 200/s.
 
-**R0 RESULT:** (empty: not run)
+**R0 RESULT (2026-11-09, bkk07, 32 Stockfish 19 processes; `benchmarks/r0_reward/stdout.txt`): PASS.** The reward works end to end.
+
+| policy | reward fast / deep | mean drop fast / deep | label flips fast vs deep | audits/s (32 engines) fast / deep |
+|---|---|---|---|---|
+| BEST | 1.000 / **0.977** | 0.000 / 0.003 | 2.3% | 690 / 15.6 |
+| GREEDY (2-ply material) | 0.800 / 0.773 | 0.050 / 0.054 | 6.0% | 374 / 10.6 |
+| RANDOM | 0.307 / 0.303 | 0.304 / 0.314 | 6.3% | 277 / 2.9 |
+
+**Against the pass criteria:**
+- BEST deep 0.977 ≥ 0.95 ✔.
+- Ordering: BEST − GREEDY = +0.20 and GREEDY − RANDOM = +0.47, both ≥ 0.15 ✔.
+- Flips 6% ≤ 15% ✔.
+- 50 repeated fast audits identical ✔.
+- One engine: 12.9 fast audits/s.
+
+**Predictions:**
+- Ordering and flips (≈10%; 6% measured) right.
+- **GREEDY was badly wrong:** 0.35 predicted, 0.77 measured.
+
+**Reading.**
+- **Cost:** at the RL budget (20k nodes) the verifier gives about 280–690 rewards/s on 32 cores. Labels agree with a 50× deeper search 94% of the time.
+- **The positions are the problem.** Random-playout positions are mostly already decided: win probability is near 0 or 1, so most moves cost little and a material-greedy move "passes" 77% of the time. That makes the reward weak at telling skill apart.
+- **For RL, positions must come from real or self-played games with balanced evaluations.** For example, Lichess or Leela games, keeping positions whose win probability is in [0.2, 0.8], which is Queen's curriculum.
+- Also consider grading the reward by drop (e.g. 1 − drop / 0.3) instead of a single threshold.
+- **Next chess step:** a balanced position source and its R0 rerun. Then the policy: Queen HCE-4 (GPU, step 4), or the 360M/3B reader proposing moves in text, which is the blindfold-chess format.
+
 
