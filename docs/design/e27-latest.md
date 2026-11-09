@@ -82,3 +82,16 @@ Recall@{1, 5, 10, 20} of `last_event`:
   - "Newest among the similar" therefore picks the newest event about a *neighbour*.
 - **The recency prior helps only a little,** for the same reason.
 - My prediction (selected rule about +25 over SIM-TOP1) already looks wrong on Train. The Test verdict will say.
+
+**Diagnostic (Train only; `benchmarks/e27_latest/train_texts/`, a re-run with event texts in the rows; summary bit-identical to the first):** what SIM-10-LATEST picks when it misses at age ≥ 2.
+
+| | picked event names a different entity | names the subject, wrong attribute or a mention |
+|---|---|---|
+| INVENTORY (142 misses) | 135 | 7 |
+| PEOPLE (105 misses) | 65 | 40 |
+
+Every miss picked an event *later* than the true one. Examples:
+- "Where is Ana now?": the truth is "From the office, Ana headed over to home.", and the pick is "Kalin is at home now, having left the café."
+- "Where is Ravi now?": the pick is "Ravi is now Sanna's manager." (Ravi as the manager, not as the one who moved).
+
+So the neighbour hypothesis holds. The key carries the *topic* of an event (a move, a place, a manager change) more than *whose* state it changes.
