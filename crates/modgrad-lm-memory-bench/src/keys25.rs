@@ -5,12 +5,15 @@
 use modgrad_lm_memory::FrozenLm;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Key { K0, K1, K2, K3, K4, K5 }
+pub enum Key { K0, K1, K2, K3, K4, K5, K6, K7 }
 
 impl Key {
+    /// E25's candidates (sentence-level keys and BM25).
     pub const ALL: [Key; 6] = [Key::K0, Key::K1, Key::K2, Key::K3, Key::K4, Key::K5];
-    pub fn parse(s: &str) -> Option<Key> { Key::ALL.into_iter().find(|k| k.name().eq_ignore_ascii_case(s)) }
-    pub fn name(self) -> &'static str { ["K0", "K1", "K2", "K3", "K4", "K5"][self as usize] }
+    /// E28's token-level (late-interaction) keys.
+    pub const TOKEN: [Key; 2] = [Key::K6, Key::K7];
+    pub fn parse(s: &str) -> Option<Key> { Key::ALL.into_iter().chain(Key::TOKEN).find(|k| k.name().eq_ignore_ascii_case(s)) }
+    pub fn name(self) -> &'static str { ["K0", "K1", "K2", "K3", "K4", "K5", "K6", "K7"][self as usize] }
     pub fn label(self) -> &'static str {
         match self {
             Key::K0 => "block-8 mean skip-1 centred (E24)",
@@ -19,6 +22,8 @@ impl Key {
             Key::K3 => "BM25 over token ids",
             Key::K4 => "z(K0) + z(BM25)",
             Key::K5 => "K0 + block-28 last-token cosine",
+            Key::K6 => "MaxSim: mean over query tokens of the best event-token cosine (centred block 8)",
+            Key::K7 => "IDF-weighted MaxSim",
         }
     }
 }
@@ -93,6 +98,20 @@ impl<'a> KeyIndex<'a> {
         let d = f.rows.first().map_or(0, |r| r.len());
         unit(&(0..d).map(|j| f.rows.iter().map(|r| r[j]).fold(f32::MIN, f32::max)).collect::<Vec<f32>>())
     }
+    /// Late interaction: per query token (after the first), the best cosine
+    /// against any stored token; weighted mean over query tokens.
+    fn maxsim(q: &Feat, d: &Feat, w: Option<&[f32]>) -> f32 {
+        let dn: Vec<Vec<f32>> = d.rows.iter().map(|r| unit(r)).collect();
+        let (mut s, mut z) = (0.0f32, 0.0f32);
+        for (i, r) in q.rows.iter().enumerate() {
+            let qr = unit(r);
+            let best = dn.iter().map(|x| dot(&qr, x)).fold(f32::MIN, f32::max);
+            let wi = w.map_or(1.0, |w| w[i]);
+            s += wi * best;
+            z += wi;
+        }
+        if z > 0.0 { s / z } else { 0.0 }
+    }
     fn bm25(&self, q: &Feat) -> Vec<f32> {
         let avg = self.docs.iter().map(|d| d.toks.len()).sum::<usize>() as f32 / self.docs.len().max(1) as f32;
         let mut qt = q.toks.clone();
@@ -115,6 +134,8 @@ impl<'a> KeyIndex<'a> {
             Key::K3 => self.bm25(&q),
             Key::K4 => zs(&cos(&Self::k0)).iter().zip(zs(&self.bm25(&q))).map(|(a, b)| a + b).collect(),
             Key::K5 => { let ql = unit(&q.last); cos(&Self::k0).iter().zip(&self.docs).map(|(a, d)| a + dot(&ql, &unit(&d.last))).collect() }
+            Key::K6 => self.docs.iter().map(|d| Self::maxsim(&q, d, None)).collect(),
+            Key::K7 => { let w: Vec<f32> = q.toks[1..].iter().map(|&t| self.idf(t)).collect(); self.docs.iter().map(|d| Self::maxsim(&q, d, Some(&w))).collect() }
         }
     }
     /// Index of the best stored doc, if any.
