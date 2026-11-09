@@ -9,3 +9,4 @@ pub mod chess_qa;
 pub mod chess_recall;
 pub mod recall_encoder;
 pub mod recall_ctm;
+pub mod chess_student;
