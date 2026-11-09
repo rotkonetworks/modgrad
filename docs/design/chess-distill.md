@@ -185,3 +185,32 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
    - **D3, thinking test:** `--loss mean` (or CTM's certainty-selected tick) on the D2 data, K1 vs K8. This gives the intermediate ticks a reason to answer, so that "later is better" has to be learned.
    - **More data:** the curve has not flattened. The next Lichess shard is about 4.5 h of teacher dump plus 1 h of cache per 40k positions.
    - **RL with the Stockfish reward:** from a D2 student, on positions outside R0b. It comes after D3.
+
+## D3: does thinking help when every tick must answer? (pre-registered 2026-11-10, before any D3 run)
+
+**Change from D2: the loss only.** K8 is trained with `--loss mean` (cross-entropy to the teacher averaged over all 8 ticks; the gradient is checked by finite differences in `chess_student` tests). Everything else is unchanged:
+- data: D2's 46,439 training positions and the same 500 held out;
+- `size s`, batch 32, lr 1e-3, seeds 0/1/2;
+- **16,000 steps** (D2's pilot). No new pilot, so the arms are compared at D2's budget.
+
+**K1 arm: D2-K1, reused unchanged.** With one tick, the mean over ticks is the last tick, so a K1 `--loss mean` run is the D2-K1 run itself.
+
+**Evaluation:** one `reward_check` run on R0b's 300 positions with:
+- K8-MEAN's tick-8 and tick-1 moves;
+- D2-K1 and D2-K8, re-audited;
+- the four baselines.
+
+**Primary:** deep reward, **K8-MEAN (tick 8) − D2-K1**, paired by position, mean over 3 seeds, s.e. over positions.
+- **THINKING HELPS:** ≥ +0.05 and > 2 × s.e.
+- **NO:** < +0.05.
+- **INCONCLUSIVE:** otherwise.
+
+**Reported:**
+- K8-MEAN tick 8 − its own tick 1. Now that every tick is trained to answer, this is a real within-network "does it improve as it thinks" reading.
+- Held-out CE and agreement per tick.
+- K8-MEAN − D2-K8 (the loss change alone).
+
+**Predictions:**
+- K8-MEAN − D2-K1 about +0.01 → **NO**. One tick already attends over all 64 BT5 square states, and BT5 has done the board computation, so ticks add little.
+- K8-MEAN tick 8 − tick 1 about +0.03: its tick 1 is now trained, so it lands near K1 rather than below RANDOM.
+- If NO, the "thinking" question needs inputs that leave computation undone, e.g. an earlier BT5 layer or raw planes, not more ticks over the last layer.
