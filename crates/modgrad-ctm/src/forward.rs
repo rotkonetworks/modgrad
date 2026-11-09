@@ -1143,7 +1143,7 @@ fn mha_single_token_forward_batched<D: TensorDevice>(
     let mut out = Tensor::<D>::zeros(batch * d_input)?;
     out_proj.forward_batched(&v_t, &mut out, batch)?;
     let attn = out.to_vec()?;
-    Ok((attn, BatchedMhaCacheTyped { v_batched: v, kv_batched: kv.to_vec(), sink, _marker: std::marker::PhantomData }))
+    Ok((attn, BatchedMhaCacheTyped { v_batched: v, kv_batched: kv.to_vec(), sink, multi: None, _marker: std::marker::PhantomData }))
 }
 
 /// Batched single-token MHA backward. `d_out` is `[batch × d_input]`.
@@ -1250,7 +1250,149 @@ pub struct BatchedMhaCacheTyped<D: TensorDevice> {
     pub v_batched: Vec<f32>,  // [batch × d_input] — concat_heads = V
     pub kv_batched: Vec<f32>, // [batch × d_input] — in_proj backward input
     pub sink: Option<BatchedSinkCache>,
+    /// `Some` iff the observation has more than one token
+    /// ([`mha_multi_token_forward_batched`]); then the fields above are unused.
+    pub multi: Option<MultiTokenMhaCache>,
     pub _marker: std::marker::PhantomData<D>,
+}
+
+/// Intermediates of [`mha_multi_token_forward_batched`].
+pub struct MultiTokenMhaCache {
+    pub n_tokens: usize,
+    pub kv: Vec<f32>,     // [batch·n_tokens × d_input] in_proj input for K and V
+    pub q_in: Vec<f32>,   // [batch × d_input] in_proj input for Q
+    pub q: Vec<f32>,      // [batch × d_input]
+    pub k: Vec<f32>,      // [batch·n_tokens × d_input]
+    pub v: Vec<f32>,      // [batch·n_tokens × d_input]
+    pub p: Vec<f32>,      // [batch × n_heads × n_tokens] softmax weights
+    pub concat: Vec<f32>, // [batch × d_input] out_proj input
+}
+
+/// Batched multi-token MHA forward: one query per example (from the action
+/// sync) attends over that example's `n_tokens` key/value tokens. Q, K and V
+/// come from `in_proj` (GEMMs over `batch` and `batch·n_tokens` rows); the
+/// per-head softmax is a host loop. No attention sink. `kv` is
+/// `[batch·n_tokens × d_input]` (example-major), `q_in` `[batch × d_input]`.
+#[allow(clippy::too_many_arguments)]
+fn mha_multi_token_forward_batched<D: TensorDevice>(
+    kv: &[f32],
+    q_in: &[f32],
+    batch: usize,
+    n_tokens: usize,
+    d_input: usize,
+    n_heads: usize,
+    in_proj: &tensor_typed::Linear<D>,
+    out_proj: &tensor_typed::Linear<D>,
+) -> Result<(Vec<f32>, BatchedMhaCacheTyped<D>), BackendError> {
+    assert_eq!(kv.len(), batch * n_tokens * d_input, "mha_multi_token_forward_batched: kv shape");
+    assert_eq!(q_in.len(), batch * d_input, "mha_multi_token_forward_batched: q shape");
+    assert!(d_input % n_heads == 0, "d_input {d_input} not divisible by heads {n_heads}");
+    let rows = batch * n_tokens;
+    let d_head = d_input / n_heads;
+    let scale = 1.0 / (d_head as f32).sqrt();
+    let kv_t = Tensor::<D>::from_slice(kv)?;
+    let mut proj = Tensor::<D>::zeros(rows * 3 * d_input)?;
+    in_proj.forward_batched(&kv_t, &mut proj, rows)?;
+    let proj_h: Vec<f32> = proj.to_vec()?;
+    let q_t = Tensor::<D>::from_slice(q_in)?;
+    let mut qproj = Tensor::<D>::zeros(batch * 3 * d_input)?;
+    in_proj.forward_batched(&q_t, &mut qproj, batch)?;
+    let qproj_h: Vec<f32> = qproj.to_vec()?;
+    let mut q = vec![0.0f32; batch * d_input];
+    let mut k = vec![0.0f32; rows * d_input];
+    let mut v = vec![0.0f32; rows * d_input];
+    for b in 0..batch { q[b * d_input..(b + 1) * d_input].copy_from_slice(&qproj_h[b * 3 * d_input..b * 3 * d_input + d_input]); }
+    for r in 0..rows {
+        k[r * d_input..(r + 1) * d_input].copy_from_slice(&proj_h[r * 3 * d_input + d_input..r * 3 * d_input + 2 * d_input]);
+        v[r * d_input..(r + 1) * d_input].copy_from_slice(&proj_h[r * 3 * d_input + 2 * d_input..r * 3 * d_input + 3 * d_input]);
+    }
+    let mut p = vec![0.0f32; batch * n_heads * n_tokens];
+    let mut concat = vec![0.0f32; batch * d_input];
+    for b in 0..batch {
+        for h in 0..n_heads {
+            let qh = &q[b * d_input + h * d_head..b * d_input + (h + 1) * d_head];
+            let ps = &mut p[(b * n_heads + h) * n_tokens..(b * n_heads + h + 1) * n_tokens];
+            for t in 0..n_tokens {
+                let o = (b * n_tokens + t) * d_input + h * d_head;
+                ps[t] = qh.iter().zip(&k[o..o + d_head]).map(|(a, c)| a * c).sum::<f32>() * scale;
+            }
+            let mx = ps.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let mut z = 0.0f32;
+            for x in ps.iter_mut() { *x = (*x - mx).exp(); z += *x; }
+            for x in ps.iter_mut() { *x /= z; }
+            let out = &mut concat[b * d_input + h * d_head..b * d_input + (h + 1) * d_head];
+            for t in 0..n_tokens {
+                let o = (b * n_tokens + t) * d_input + h * d_head;
+                for j in 0..d_head { out[j] += ps[t] * v[o + j]; }
+            }
+        }
+    }
+    let c_t = Tensor::<D>::from_slice(&concat)?;
+    let mut out = Tensor::<D>::zeros(batch * d_input)?;
+    out_proj.forward_batched(&c_t, &mut out, batch)?;
+    let attn = out.to_vec()?;
+    let multi = MultiTokenMhaCache { n_tokens, kv: kv.to_vec(), q_in: q_in.to_vec(), q, k, v, p, concat };
+    Ok((attn, BatchedMhaCacheTyped { v_batched: Vec::new(), kv_batched: Vec::new(), sink: None, multi: Some(multi), _marker: std::marker::PhantomData }))
+}
+
+/// Backward of [`mha_multi_token_forward_batched`]. Accumulates in_proj and
+/// out_proj grads; returns `(d_kv [batch·n_tokens × d_input], d_q_in [batch × d_input])`.
+#[allow(clippy::too_many_arguments)]
+fn mha_multi_token_backward_batched<D: TensorDevice>(
+    d_out: &[f32],
+    c: &MultiTokenMhaCache,
+    batch: usize,
+    d_input: usize,
+    n_heads: usize,
+    in_proj: &tensor_typed::Linear<D>,
+    out_proj: &tensor_typed::Linear<D>,
+    d_in_w: &mut Tensor<D>, d_in_b: &mut Tensor<D>,
+    d_out_w: &mut Tensor<D>, d_out_b: &mut Tensor<D>,
+) -> Result<(Vec<f32>, Vec<f32>), BackendError> {
+    let n_tokens = c.n_tokens;
+    let rows = batch * n_tokens;
+    let d_head = d_input / n_heads;
+    let scale = 1.0 / (d_head as f32).sqrt();
+    let d_out_t = Tensor::<D>::from_slice(d_out)?;
+    let c_t = Tensor::<D>::from_slice(&c.concat)?;
+    let mut d_concat = Tensor::<D>::zeros(batch * d_input)?;
+    out_proj.backward_batched(&d_out_t, &c_t, d_out_w, d_out_b, &mut d_concat, batch)?;
+    let dc: Vec<f32> = d_concat.to_vec()?;
+    // Upstream grads into in_proj's [Q | K | V] outputs.
+    let mut up_kv = vec![0.0f32; rows * 3 * d_input];
+    let mut up_q = vec![0.0f32; batch * 3 * d_input];
+    for b in 0..batch {
+        for h in 0..n_heads {
+            let dch = &dc[b * d_input + h * d_head..b * d_input + (h + 1) * d_head];
+            let ps = &c.p[(b * n_heads + h) * n_tokens..(b * n_heads + h + 1) * n_tokens];
+            let qh = &c.q[b * d_input + h * d_head..b * d_input + (h + 1) * d_head];
+            // dp_t = dch · V_t;  ds_t = p_t (dp_t − Σ p dp)
+            let dp: Vec<f32> = (0..n_tokens).map(|t| {
+                let o = (b * n_tokens + t) * d_input + h * d_head;
+                dch.iter().zip(&c.v[o..o + d_head]).map(|(a, x)| a * x).sum::<f32>()
+            }).collect();
+            let pdp: f32 = ps.iter().zip(&dp).map(|(a, x)| a * x).sum();
+            for t in 0..n_tokens {
+                let r = b * n_tokens + t;
+                let o = r * d_input + h * d_head;
+                let ds = ps[t] * (dp[t] - pdp) * scale;
+                for j in 0..d_head {
+                    up_kv[r * 3 * d_input + 2 * d_input + h * d_head + j] = ps[t] * dch[j]; // dV
+                    up_kv[r * 3 * d_input + d_input + h * d_head + j] = ds * qh[j];         // dK
+                    up_q[b * 3 * d_input + h * d_head + j] += ds * c.k[o + j];              // dQ
+                }
+            }
+        }
+    }
+    let up_kv_t = Tensor::<D>::from_slice(&up_kv)?;
+    let kv_t = Tensor::<D>::from_slice(&c.kv)?;
+    let mut d_kv = Tensor::<D>::zeros(rows * d_input)?;
+    in_proj.backward_batched(&up_kv_t, &kv_t, d_in_w, d_in_b, &mut d_kv, rows)?;
+    let up_q_t = Tensor::<D>::from_slice(&up_q)?;
+    let q_t = Tensor::<D>::from_slice(&c.q_in)?;
+    let mut d_q = Tensor::<D>::zeros(batch * d_input)?;
+    in_proj.backward_batched(&up_q_t, &q_t, d_in_w, d_in_b, &mut d_q, batch)?;
+    Ok((d_kv.to_vec()?, d_q.to_vec()?))
 }
 
 pub struct BatchedTickCacheTyped<D: TensorDevice> {
@@ -1281,6 +1423,8 @@ pub struct BatchedCtmCacheTyped<D: TensorDevice> {
     pub kv_ln_cache: Tensor<D>,
     pub ticks: Vec<BatchedTickCacheTyped<D>>,
     pub batch: usize,
+    /// Observation tokens per example (1 = the single-token path).
+    pub n_tokens: usize,
     pub d_input: usize,
     pub d_model: usize,
     pub memory_length: usize,
@@ -1300,19 +1444,39 @@ pub fn ctm_forward_typed_batched_with_cache<D: TensorDevice>(
     obs: &[f32],
     batch: usize,
 ) -> Result<(Vec<Vec<f32>>, BatchedCtmCacheTyped<D>), BackendError> {
+    ctm_forward_typed_batched_with_cache_tokens(w, activated, trace, obs, batch, 1)
+}
+
+/// [`ctm_forward_typed_batched_with_cache`] over `n_tokens` observation tokens
+/// per example: `obs` is `[batch·n_tokens × raw_input_dim]`, example-major.
+/// Each token goes through `kv_proj` + kv LayerNorm; every tick the action-sync
+/// query attends over the example's tokens (softmax over tokens, gradient into
+/// the query path). `n_tokens == 1` is the single-token path, bit-identical.
+/// Multi-token does not support an attention sink.
+pub fn ctm_forward_typed_batched_with_cache_tokens<D: TensorDevice>(
+    w: &CtmWeightsTyped<D>,
+    activated: &mut Vec<f32>,
+    trace: &mut Vec<f32>,
+    obs: &[f32],
+    batch: usize,
+    n_tokens: usize,
+) -> Result<(Vec<Vec<f32>>, BatchedCtmCacheTyped<D>), BackendError> {
     let cfg = &w.config;
     let d = cfg.d_model;
     let d_in = cfg.d_input;
     let k = cfg.iterations;
     let m = cfg.memory_length;
+    assert!(n_tokens >= 1, "n_tokens must be >= 1");
+    assert!(n_tokens == 1 || w.attn_sink_key.is_none(), "multi-token batched attention has no sink support");
+    let rows = batch * n_tokens;
 
     let obs_t = Tensor::<D>::from_slice(obs)?;
-    let mut kv_pre = Tensor::<D>::zeros(batch * d_in)?;
-    w.kv_proj.forward_batched(&obs_t, &mut kv_pre, batch)?;
-    let mut kv_post = Tensor::<D>::zeros(batch * d_in)?;
-    let mut kv_ln_cache = Tensor::<D>::zeros(2 * batch)?;
+    let mut kv_pre = Tensor::<D>::zeros(rows * d_in)?;
+    w.kv_proj.forward_batched(&obs_t, &mut kv_pre, rows)?;
+    let mut kv_post = Tensor::<D>::zeros(rows * d_in)?;
+    let mut kv_ln_cache = Tensor::<D>::zeros(2 * rows)?;
     tensor_typed::layer_norm_train(&kv_pre, &w.kv_ln_gamma, &w.kv_ln_beta,
-        &mut kv_post, &mut kv_ln_cache, batch, d_in)?;
+        &mut kv_post, &mut kv_ln_cache, rows, d_in)?;
     let kv_host: Vec<f32> = kv_post.to_vec()?;
 
     let decay_out: Vec<f32> = w.decay_params_out.to_vec()?
@@ -1355,10 +1519,15 @@ pub fn ctm_forward_typed_batched_with_cache<D: TensorDevice>(
         // Batched single-token MHA (increment 3): GEMMs, no B-loop. Without
         // a sink q_host does not affect the output (softmax over 1 token =
         // 1.0); with a sink it gates the token against "attend to nothing".
-        let (attn_all, mha) = mha_single_token_forward_batched::<D>(
-            &kv_host, &q_host, batch, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj,
-            w.attn_sink_key.as_deref(),
-        )?;
+        let (attn_all, mha) = if n_tokens == 1 {
+            mha_single_token_forward_batched::<D>(
+                &kv_host, &q_host, batch, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj,
+                w.attn_sink_key.as_deref(),
+            )?
+        } else {
+            mha_multi_token_forward_batched::<D>(
+                &kv_host, &q_host, batch, n_tokens, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj)?
+        };
 
         let mut pre_syn = vec![0.0f32; batch * (d_in + d)];
         for b in 0..batch {
@@ -1421,6 +1590,7 @@ pub fn ctm_forward_typed_batched_with_cache<D: TensorDevice>(
         kv_ln_cache,
         ticks,
         batch,
+        n_tokens,
         d_input: d_in,
         d_model: d,
         memory_length: m,
@@ -1785,8 +1955,9 @@ pub fn ctm_backward_typed_batched<D: TensorDevice>(
     let cfg = &w.config;
     let (d, d_in, m) = (cfg.d_model, cfg.d_input, cfg.memory_length);
     let batch = cache.batch;
+    let rows = batch * cache.n_tokens;
 
-    let mut d_kv = Tensor::<D>::zeros(batch * d_in)?;
+    let mut d_kv = Tensor::<D>::zeros(rows * d_in)?;
     let mut d_activated_carry = vec![0.0f32; batch * d];
     let mut d_trace_carry = vec![0.0f32; batch * d * m];
     let r_out: Vec<f32> = w.decay_params_out.to_vec()?.iter().map(|&p| (-p.clamp(0.0, 15.0)).exp()).collect();
@@ -1851,20 +2022,32 @@ pub fn ctm_backward_typed_batched<D: TensorDevice>(
             d_activated_carry[b * d..(b + 1) * d].copy_from_slice(&d_syn_h[o + d_in..o + d_in + d]);
         }
 
-        // 6. Batched single-token MHA backward → accumulate d_kv (+ d_q with a sink).
+        // 6. Batched MHA backward → accumulate d_kv (+ d_q: with a sink, or
+        // over several tokens).
         let mut d_kv_h = d_kv.to_vec()?;
-        let mut sink_g = w.attn_sink_key.as_ref().map(|k| vec![0.0f32; k.len()]);
-        let (d_kv_batched, d_q_sink) = mha_single_token_backward_batched::<D>(
-            &d_attn, &tc.mha, batch, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj,
-            &mut grads.mha_in_w, &mut grads.mha_in_b, &mut grads.mha_out_w, &mut grads.mha_out_b,
-            match (w.attn_sink_key.as_deref(), sink_g.as_deref_mut()) {
-                (Some(k), Some(g)) => Some((k, g)), _ => None })?;
-        accumulate_sink_grad::<D>(grads, sink_g)?;
-        for i in 0..batch * d_in { d_kv_h[i] += d_kv_batched[i]; }
+        let (d_kv_batched, d_q_sink) = match &tc.mha.multi {
+            Some(mc) => {
+                let (dk, dq) = mha_multi_token_backward_batched::<D>(
+                    &d_attn, mc, batch, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj,
+                    &mut grads.mha_in_w, &mut grads.mha_in_b, &mut grads.mha_out_w, &mut grads.mha_out_b)?;
+                (dk, Some(dq))
+            }
+            None => {
+                let mut sink_g = w.attn_sink_key.as_ref().map(|k| vec![0.0f32; k.len()]);
+                let r = mha_single_token_backward_batched::<D>(
+                    &d_attn, &tc.mha, batch, d_in, cfg.heads, &w.mha_in_proj, &w.mha_out_proj,
+                    &mut grads.mha_in_w, &mut grads.mha_in_b, &mut grads.mha_out_w, &mut grads.mha_out_b,
+                    match (w.attn_sink_key.as_deref(), sink_g.as_deref_mut()) {
+                        (Some(k), Some(g)) => Some((k, g)), _ => None })?;
+                accumulate_sink_grad::<D>(grads, sink_g)?;
+                r
+            }
+        };
+        for i in 0..rows * d_in { d_kv_h[i] += d_kv_batched[i]; }
         d_kv = Tensor::<D>::from_slice(&d_kv_h)?;
 
         // 7. q_proj backward → d_sync_action; sync reverse (action) → carry.
-        // Zero without a sink (single-token softmax ≡ 1); real with one.
+        // Zero for a single token without a sink (softmax ≡ 1); real otherwise.
         let d_q_in_all = d_q_sink.unwrap_or_else(|| vec![0.0f32; batch * d_in]);
         let d_q_t = Tensor::<D>::from_slice(&d_q_in_all)?;
         let sa_t = Tensor::<D>::from_slice(&tc.sync_action)?;
@@ -1877,10 +2060,10 @@ pub fn ctm_backward_typed_batched<D: TensorDevice>(
             &mut d_activated_carry, &mut d_alpha_action_carry, batch, d, w.config.sync_norm);
     }
 
-    // kv_ln backward → d_kv_pre_ln, then kv_proj backward → d_obs.
-    let mut d_kv_pre_ln = Tensor::<D>::zeros(batch * d_in)?;
-    grads.backward_kv_ln_batched(w, &d_kv, &cache.kv_pre_ln, &cache.kv_ln_cache, &mut d_kv_pre_ln, d_in, batch)?;
-    grads.backward_kv_proj_batched(w, &d_kv_pre_ln, &cache.obs, d_obs, batch)?;
+    // kv_ln backward → d_kv_pre_ln, then kv_proj backward → d_obs (all tokens).
+    let mut d_kv_pre_ln = Tensor::<D>::zeros(rows * d_in)?;
+    grads.backward_kv_ln_batched(w, &d_kv, &cache.kv_pre_ln, &cache.kv_ln_cache, &mut d_kv_pre_ln, d_in, rows)?;
+    grads.backward_kv_proj_batched(w, &d_kv_pre_ln, &cache.obs, d_obs, rows)?;
     Ok(())
 }
 
@@ -1980,6 +2163,7 @@ pub fn ctm_backward_from_d_activated_batched_bptt<D: TensorDevice>(
     refuse_state_ln(w, "ctm_backward_from_d_activated_batched_bptt");
     let cfg = &w.config;
     let (d, d_in, m) = (cfg.d_model, cfg.d_input, cfg.memory_length);
+    assert_eq!(cache.n_tokens, 1, "ctm_backward_from_d_activated_batched_bptt: single-token caches only");
     let batch = cache.batch;
     let n_a = cfg.n_synch_action;
 
@@ -3766,6 +3950,89 @@ mod typed_forward_tests {
                     "tick {} pred[{}] CPU vs Rocm disagree: cpu={} rocm={}",
                     tick, i, x, y);
             }
+        }
+    }
+
+    /// Multi-token config: no sink (multi-token refuses one), 3 ticks so the
+    /// query path (tick t's attention → activated → tick t+1's query) is live.
+    fn tokens_cfg() -> CtmConfig {
+        CtmConfig { iterations: 3, attn_sink: crate::AttnSink::Off, ..small_cfg() }
+    }
+
+    fn tokens_loss(typed: &CtmWeightsTyped<Cpu>, w: &CtmWeights, obs: &[f32], batch: usize, n_tok: usize, r: &[f32]) -> f32 {
+        let mut a: Vec<f32> = (0..batch).flat_map(|_| w.start_activated.clone()).collect();
+        let mut t: Vec<f32> = (0..batch).flat_map(|_| w.start_trace.clone()).collect();
+        let (preds, _) = ctm_forward_typed_batched_with_cache_tokens::<Cpu>(typed, &mut a, &mut t, obs, batch, n_tok).unwrap();
+        preds.iter().flatten().zip(r).map(|(p, q)| p * q).sum()
+    }
+
+    /// n identical tokens: the softmax is uniform over identical V, so the
+    /// attention output (and every prediction) equals the single-token path.
+    #[test]
+    fn cpu_batched_tokens_identical_tokens_match_single_token() {
+        let cfg = tokens_cfg();
+        let (raw, batch, n_tok) = (6usize, 3usize, 5usize);
+        let w = CtmWeights::new(cfg, raw);
+        let typed = CtmWeightsTyped::<Cpu>::from_untyped(&w).unwrap();
+        let obs1: Vec<f32> = (0..batch * raw).map(|i| ((i * 3 % 7) as f32 - 3.0) * 0.2).collect();
+        let obsn: Vec<f32> = (0..batch).flat_map(|b| (0..n_tok).flat_map(move |_| (0..raw).map(move |j| ((((b * raw + j) * 3) % 7) as f32 - 3.0) * 0.2))).collect();
+        let start = |w: &CtmWeights| ((0..batch).flat_map(|_| w.start_activated.clone()).collect::<Vec<f32>>(), (0..batch).flat_map(|_| w.start_trace.clone()).collect::<Vec<f32>>());
+        let (mut a1, mut t1) = start(&w);
+        let (p1, _) = ctm_forward_typed_batched_with_cache::<Cpu>(&typed, &mut a1, &mut t1, &obs1, batch).unwrap();
+        let (mut an, mut tn) = start(&w);
+        let (pn, cn) = ctm_forward_typed_batched_with_cache_tokens::<Cpu>(&typed, &mut an, &mut tn, &obsn, batch, n_tok).unwrap();
+        assert!(cn.ticks[0].mha.multi.is_some());
+        for (x, y) in p1.iter().flatten().zip(pn.iter().flatten()) { assert!((x - y).abs() < 1e-5, "{x} vs {y}"); }
+    }
+
+    /// Finite-difference gradcheck of the multi-token batched backward:
+    /// L = Σ_ticks Σ preds · R. Checks d_obs over every token (through K, V,
+    /// the softmax, kv LayerNorm and kv_proj, and — with 3 ticks — the query
+    /// path via activated) and the q_proj weights directly.
+    #[test]
+    fn cpu_batched_tokens_backward_matches_finite_differences() {
+        use crate::weights::CtmGradientsTyped;
+        use crate::synapse::UNetGradsTyped;
+        let cfg = tokens_cfg();
+        let (raw, batch, n_tok) = (6usize, 2usize, 4usize);
+        let mut w = CtmWeights::new(cfg.clone(), raw);
+        let typed = CtmWeightsTyped::<Cpu>::from_untyped(&w).unwrap();
+        let obs: Vec<f32> = (0..batch * n_tok * raw).map(|i| (((i * 7) % 13) as f32 - 6.0) * 0.15).collect();
+        let r: Vec<f32> = (0..cfg.iterations * batch * cfg.out_dims).map(|i| (((i * 5) % 9) as f32 - 4.0) * 0.25).collect();
+
+        let mut a: Vec<f32> = (0..batch).flat_map(|_| w.start_activated.clone()).collect();
+        let mut t: Vec<f32> = (0..batch).flat_map(|_| w.start_trace.clone()).collect();
+        let (preds, cache) = ctm_forward_typed_batched_with_cache_tokens::<Cpu>(&typed, &mut a, &mut t, &obs, batch, n_tok).unwrap();
+        let per = batch * cfg.out_dims;
+        let d_preds: Vec<Vec<f32>> = (0..preds.len()).map(|k| r[k * per..(k + 1) * per].to_vec()).collect();
+        let mut g = CtmGradientsTyped::<Cpu>::zeros(&typed).unwrap();
+        let mut ug = UNetGradsTyped::<Cpu>::zeros(&typed.synapse).unwrap();
+        let mut dobs = Tensor::<Cpu>::zeros(batch * n_tok * raw).unwrap();
+        ctm_backward_typed_batched::<Cpu>(&typed, &cache, &d_preds, &mut g, &mut ug, &mut dobs).unwrap();
+        let dobs = dobs.to_vec().unwrap();
+        assert!(dobs.iter().any(|x| x.abs() > 1e-4), "d_obs all zero");
+
+        let eps = 1e-2f32;
+        let close = |name: &str, an: f32, num: f32| {
+            let tol = 2e-2 * an.abs().max(num.abs()).max(1e-2);
+            assert!((an - num).abs() <= tol, "{name}: analytic {an} vs numeric {num}");
+        };
+        for i in (0..obs.len()).step_by(5) {
+            let (mut op, mut om) = (obs.clone(), obs.clone());
+            op[i] += eps; om[i] -= eps;
+            let num = (tokens_loss(&typed, &w, &op, batch, n_tok, &r) - tokens_loss(&typed, &w, &om, batch, n_tok, &r)) / (2.0 * eps);
+            close(&format!("d_obs[{i}]"), dobs[i], num);
+        }
+        let dq = g.q_proj_w.to_vec().unwrap();
+        assert!(dq.iter().any(|x| x.abs() > 1e-5), "q_proj grad all zero: the query path carries no gradient");
+        for i in (0..w.q_proj.weight.len()).step_by(7) {
+            let orig = w.q_proj.weight[i];
+            w.q_proj.weight[i] = orig + eps;
+            let lp = tokens_loss(&CtmWeightsTyped::<Cpu>::from_untyped(&w).unwrap(), &w, &obs, batch, n_tok, &r);
+            w.q_proj.weight[i] = orig - eps;
+            let lm = tokens_loss(&CtmWeightsTyped::<Cpu>::from_untyped(&w).unwrap(), &w, &obs, batch, n_tok, &r);
+            w.q_proj.weight[i] = orig;
+            close(&format!("q_proj_w[{i}]"), dq[i], (lp - lm) / (2.0 * eps));
         }
     }
 }
