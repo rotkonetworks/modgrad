@@ -70,6 +70,8 @@ At age ≥ 1, calibrated / raw:
 - **Validity (ORACLE-STATE − NONE, raw, needs ≥ 20):** PEOPLE −0.3, INVENTORY +4.4, pooled +2.0. **The reader fails on both domains.** With the true final state in its context, the 360M still answers no better than with nothing. By §2, an invalid reader makes no claim.
 - **The primary, computed but void:** EP-TOP5 − LAST-CHUNK = +7.6 (per-episode sd 13.5, s.e. 1.2, 120 episodes). By the number alone that is NO (< +10). It is not a verdict, because the reader cannot use even the oracle.
 - **Retrieval (independent of the reader):** with K5, the gold value is among the 5 recalled events for **74.9%** of PEOPLE questions and **34.2%** of INVENTORY questions. INVENTORY's events are near-identical counts of the same items, so similarity alone does not find the latest one. This part of the measurement holds whatever the reader.
+- **Build check:** state-tracking's own smoke run (`benchmarks/state_track/smoke_smollm2-360m_n3_e40_s0`, separate harness) also finds the 360M INVALID on PEOPLE: calibrated ORACLE-STATE 26.9 at age ≥ 1, ORACLE − NONE +7.7. E26's 23.6 agrees, so the failure is the reader, not E26's context building.
+- **The gold-in-top-5 figure is a proxy and overstates retrieval.** Place and person names recur in other entities' events, so an event about someone else at the same place counts as a hit. E27 measures the exact figure: the event that last changed the asked key.
 - **Not reported:** the stale-value rate. The run computed it but the rows did not save it (a build gap; `rows` keeps raw/cal and drops the stale flag). Getting it needs a rerun, which is pointless with this reader.
 - **By age** (`by_age.txt`): nothing distinguishable from noise at this reader's level.
 
@@ -79,4 +81,4 @@ At age ≥ 1, calibrated / raw:
 
 **Reading.**
 - This is state-tracking's reader problem again: the 360M cannot answer multiple-choice state questions even from the true state. The episodic tier's test of supersession needs a reader that passes validity first (the 3B, as state-tracking item 5 already says, at its cost).
-- **What E26 does say, about the key:** K5's top 5 holds the right value for 3 of 4 PEOPLE questions and 1 of 3 INVENTORY questions. On updates, similarity retrieval misses the latest value once the events become alike. The fix must use `when` (the event index the store already holds): e.g. retrieve by entity, then take the latest. That is a retrieval test that needs no reader, and it is next.
+- **What E26 does say, about the key:** By the proxy, K5's top 5 holds the right value for at most 3 of 4 PEOPLE questions and 1 of 3 INVENTORY questions. On updates, similarity retrieval misses the latest value once the events become alike. The fix must use `when` (the event index the store already holds): e.g. retrieve by entity, then take the latest. That is a retrieval test that needs no reader, and it is next.
