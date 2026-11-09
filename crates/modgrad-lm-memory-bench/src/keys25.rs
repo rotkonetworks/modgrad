@@ -138,6 +138,22 @@ impl<'a> KeyIndex<'a> {
             Key::K7 => { let w: Vec<f32> = q.toks[1..].iter().map(|&t| self.idf(t)).collect(); self.docs.iter().map(|d| Self::maxsim(&q, d, Some(&w))).collect() }
         }
     }
+    /// A fixed vector whose cosine ranks stored texts exactly as `key` does,
+    /// for keys that do not depend on the store's contents: K0 and K2 (the
+    /// unit key), K5 (`[unit(K0) ; unit(block-28 last token)]`, whose cosine is
+    /// half the K5 score). This is what an `EpisodeStore` `what` facet holds,
+    /// read by `nearest_dense`. K1 / K3 / K4 / K6 / K7 use store statistics
+    /// (IDF) or token sets and have no fixed vector.
+    pub fn facet(&self, key: Key, text: &str) -> Vec<f32> {
+        let f = self.feat(text);
+        match key {
+            Key::K0 => Self::k0(&f),
+            Key::K2 => Self::k2(&f),
+            Key::K5 => { let mut v = Self::k0(&f); v.extend(unit(&f.last)); v }
+            k => panic!("KeyIndex::facet: {} has no fixed vector", k.name()),
+        }
+    }
+
     /// Index of the best stored doc, if any.
     pub fn nearest(&self, key: Key, query: &str) -> Option<usize> {
         if self.docs.is_empty() { return None; }
