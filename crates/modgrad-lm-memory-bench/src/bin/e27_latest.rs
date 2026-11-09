@@ -98,7 +98,7 @@ fn main() {
                 bm_at: KS.iter().map(|&k| rb[..k.min(rb.len())].contains(&last)).collect(),
             };
             serde_json::to_writer(&mut f, &serde_json::json!({"unit": ui, "domain": row.domain, "kind": q.kind, "bin": row.bin, "last": last,
-                "selected": sel, "exact": row.exact, "value": row.value, "k5_at": row.sim_at, "bm25_at": row.bm_at})).unwrap();
+                "selected": sel, "question": q.text, "last_text": lines[last], "selected_text": sel.iter().map(|&i| lines[i].as_str()).collect::<Vec<_>>(), "exact": row.exact, "value": row.value, "k5_at": row.sim_at, "bm25_at": row.bm_at})).unwrap();
             use std::io::Write;
             writeln!(f).unwrap();
             rows.push(row);

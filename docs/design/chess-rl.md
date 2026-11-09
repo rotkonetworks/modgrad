@@ -228,3 +228,19 @@ If that is the outcome, the next step is a trainable 1–4B model (rented), not 
   - the next policy test is therefore the BT5 bridge on the same 300 positions, with this table as its baseline, not RL on the LM.
 
 
+
+## R1b: the teachers' raw policies (pre-registered 2026-11-09, before the run)
+
+**Why.** R1 put the frozen LMs near random. Before choosing what an RL or distillation run starts from and learns towards, measure the policies that "Leela as training data" means, on the same footing.
+
+**Policies (lc0 built locally, eigen CPU backend, one search node: the network's policy argmax, no search):**
+- **LEELA-BT4:** BT4-1740 (`queen-work/engines/dl-2026-11-03/lc0net`).
+- **MAIA-1100:** a human-like net trained on 1100-rated games.
+
+**Same 300 balanced positions, same reward (R0's fast and deep), RANDOM / GREEDY / BEST from R0b as reference.** Build: `reward_check --uci-policy NAME=PATH[,opt=val...]` adds UCI engines as policies at `--uci-nodes 1`; R0b's three rows are recomputed in the same run (deterministic; they must match R0b).
+
+**Readout only (nothing decides).** Predictions:
+- LEELA-BT4 deep ≈ 0.85: a strong net's raw policy rarely drops 5% of win probability.
+- MAIA-1100 deep ≈ 0.55, near GREEDY.
+
+**Use.** LEELA-BT4's policy is the ceiling a distilled student (CTM, or the LM through the BT5 bridge) can reach at one node. The gap from R1's 0.28 to it is the room for training.
