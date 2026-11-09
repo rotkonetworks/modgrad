@@ -38,10 +38,17 @@ struct Run { seed: u64, cohort: Vec<usize>, tests: Vec<Test> }
 
 struct Mem<'a> { lm: &'a FrozenLm, store: EpisodeStore, text: Vec<(EpisodeId, String)>, enc: EncoderId, where_: Facet, centre: Vec<f32>,
     /// E25: the ALWAYS read by an `e25-keys.md` key instead of the store's dense K0.
-    keyed: Option<(Key, KeyIndex<'a>)> }
+    keyed: Option<(Key, KeyIndex<'a>)>,
+    /// `--via-store`: the key's fixed vector is the store's `what` facet and the
+    /// ALWAYS read is `EpisodeStore::nearest_dense` (the SDK path), not `KeyIndex`.
+    via_store: bool }
 
 impl Mem<'_> {
     fn key(&self, text: &str) -> Facet {
+        if self.via_store {
+            let (k, ix) = self.keyed.as_ref().expect("--via-store needs --key");
+            return Facet { enc: self.enc.clone(), v: ix.facet(*k, text) };
+        }
         let d = self.lm.model.config.model_dim.get();
         // Amendment 1: mean over tokens after the first, minus the calibration mean.
         let h = self.lm.token_hidden(&self.lm.encode(text), L);
@@ -61,8 +68,8 @@ impl Mem<'_> {
         if self.text.is_empty() { return (None, None); }
         let cue = Cue { what: Some(self.key(prompt)), ..Default::default() };
         let near = match &self.keyed {
-            Some((k, ix)) => ix.nearest(*k, prompt).map(|i| self.text[i].1.clone()),
-            None => self.store.nearest_dense(&cue, 1).expect("nearest").first().map(|(id, _)| self.payload(*id).to_string()),
+            Some((k, ix)) if !self.via_store => ix.nearest(*k, prompt).map(|i| self.text[i].1.clone()),
+            _ => self.store.nearest_dense(&cue, 1).expect("nearest").first().map(|(id, _)| self.payload(*id).to_string()),
         };
         let gated = match self.store.peek(&cue).expect("peek") { Recall::Hit { id, .. } => Some(self.payload(id).to_string()), _ => None };
         (near, gated)
@@ -78,6 +85,7 @@ fn main() {
     let val = |k: &str| v.iter().position(|a| a == k).and_then(|i| v.get(i + 1).cloned());
     let seeds: Vec<u64> = val("--seeds").map(|s| s.split(',').map(|x| x.trim().parse().unwrap()).collect()).unwrap_or(vec![0, 1, 2]);
     let key = val("--key").map(|k| Key::parse(&k).unwrap_or_else(|| panic!("--key K0..K5")));
+    let via_store = v.iter().any(|a| a == "--via-store");
     let out = PathBuf::from(val("--out").unwrap_or_else(|| "benchmarks/e24_episodic".into()));
     std::fs::create_dir_all(&out).unwrap();
     let name = "HuggingFaceTB/SmolLM2-360M";
@@ -109,10 +117,17 @@ fn main() {
     for &seed in &seeds {
         let t0 = Instant::now();
         let cohort = fc1::cohorts(&relation, seed);
-        let enc = EncoderId { model: name.into(), layer: L as u16, precision: Precision::Bf16, version: 2 };
+        // Via the store, the facet is the key's fixed vector: K5 is [unit(block-8 mean) ; unit(block-28
+        // last token)], 2·d wide (EncoderId version 3 marks the two-layer key; `layer` names block 8).
+        let (enc, what_dim) = match (via_store, key) {
+            (true, Some(Key::K5)) => (EncoderId { model: name.into(), layer: 8, precision: Precision::Bf16, version: 3 }, 2 * d),
+            (true, Some(Key::K0)) | (true, Some(Key::K2)) => (EncoderId { model: name.into(), layer: 8, precision: Precision::Bf16, version: 4 + key.unwrap() as u32 }, d),
+            (true, k) => panic!("--via-store supports --key K0, K2 or K5, got {k:?}"),
+            (false, _) => (EncoderId { model: name.into(), layer: L as u16, precision: Precision::Bf16, version: 2 }, d),
+        };
         let wenc = EncoderId { model: "constant".into(), layer: 0, precision: Precision::F32, version: 1 };
-        let mut mem = Mem { lm: &lm, store: EpisodeStore::new(StoreConfig::new(256, enc.clone(), d, wenc.clone(), 1)), text: Vec::new(), enc, where_: Facet { enc: wenc, v: vec![1.0] }, centre: centre.clone(),
-            keyed: key.map(|k| (k, KeyIndex::new(&lm, CALIBRATION))) };
+        let mut mem = Mem { lm: &lm, store: EpisodeStore::new(StoreConfig::new(256, enc.clone(), what_dim, wenc.clone(), 1)), text: Vec::new(), enc, where_: Facet { enc: wenc, v: vec![1.0] }, centre: centre.clone(),
+            keyed: key.map(|k| (k, KeyIndex::new(&lm, CALIBRATION))), via_store };
         let mut run = Run { seed, cohort: cohort.clone(), tests: Vec::new() };
         for day in 1..=DAYS {
             // Test day d before night d (FC-1's order). Day 1's test is before any write.

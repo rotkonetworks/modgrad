@@ -76,3 +76,13 @@ Written 2026-11-09, **before any code or run**. Follows [e24-episodic.md](e24-ep
   - scale (thousands of episodes);
   - LoCoMo.
 - The keys should then move into the SDK. `EpisodeStore` gains a two-layer dense `what` facet; one implementation per tier.
+
+## K5 in the SDK store (2026-11-09; `benchmarks/e25_keys/k5_via_store_*`)
+
+- **The key now runs through `EpisodeStore`.** The `what` facet is K5's fixed vector `[unit(block-8 mean, centred) ; unit(block-28 last token)]`, 2·d wide, `EncoderId` version 3 (`KeyIndex::facet`). The ALWAYS read is `EpisodeStore::nearest_dense`. Its cosine is half the K5 score, so the ranking is the same.
+- **`e24_episodic --key K5 --via-store` reproduces the confirmation exactly:**
+  - reworded question 86.7, cue 100.0;
+  - the same Δs against STUDY-ALL and MASSED;
+  - retrieval@1 on every test of every seed identical to the `KeyIndex` run.
+- No new SDK method was needed: dense recall over a two-part facet is K5.
+- **Not covered by a fixed facet:** keys that depend on the store's statistics (K1's IDF, BM25, the token keys K6/K7). They would need a store-side scorer, which E27/E28 give no reason to build yet.
