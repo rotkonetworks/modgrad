@@ -108,3 +108,4 @@ runs/**/*.ckpt.json
 runs/**/stderr.log
 /target-prof
 /target-pilot
+benchmarks/d1_distill/**/states.bf16
