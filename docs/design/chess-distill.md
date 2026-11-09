@@ -20,7 +20,12 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 
 ## Build items (in order)
 
-1. **Multi-token batched CTM attention** (above). Gradcheck plus a parity test.
+1. **Multi-token batched CTM attention** (above). Gradcheck plus a parity test. **Done (95e7b31):**
+   - `ctm_forward_typed_batched_with_cache_tokens(…, n_tokens)`, with `ctm_backward_typed_batched` reading `cache.n_tokens`;
+   - finite-difference gradcheck on `d_obs` over every token (with 3 ticks, so it includes the query path) and on `q_proj_w`. A flipped key gradient is caught;
+   - identical tokens reproduce the single-token predictions;
+   - `n_tokens = 1` is the old code path, and all 317 `modgrad-ctm` lib tests pass;
+   - not supported: an attention sink with several tokens, and the BPTT entry (both refuse explicitly).
 2. **Teacher dump:** N positions (Queen's stage data FENs, disjoint from R0b's 300 and their source games) → `{fen, legal moves, P_teacher}` jsonl, via lc0 BT4 at one node (≈0.4 s per position on 4 CPU threads; 10k positions ≈ 1 h, run on bkk07).
 3. **Encoder cache:** BT5 last-layer states [64 × 1024] per position (bf16, 128 KB). 10k positions ≈ 1.3 GB, computed once.
 4. **Student head:** a move logit from (from-square, to-square, promotion) features of the CTM output at each tick, masked to legal moves. Loss: KL(P_teacher ‖ P_student) at the certainty-selected tick (CTM's standard loss) or the last tick.
