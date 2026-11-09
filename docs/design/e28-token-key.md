@@ -110,3 +110,17 @@ On PEOPLE, recency *hurts* the oldest facts, and at λ = 4 their score falls to 
   - ORACLE-STATE (E26's, for reference).
 - **Rule:** ORACLE-SLOT − NONE on the raw sum ≥ 20, pooled → the 360M is a valid reader *for one retrieved event*. The next test of this line (write-time slots) can then have a recall primary on the 360M. Otherwise any recall claim needs the 3B.
 - **Prediction:** valid on both domains, about +35 pooled raw.
+
+**ORACLE-SLOT RESULT (2026-11-09, Test, 120 units, 927 questions at age ≥ 1; `benchmarks/e28_token_key/oracle_slot/oracle_slot.txt`): INVALID by the registered rule.**
+
+| raw / calibrated | NONE | ORACLE-SLOT (the one right event) | ORACLE-STATE (the whole state) | slot − NONE, raw |
+|---|---|---|---|---|
+| PEOPLE (382) | 17.5 / 14.9 | 24.6 / **50.5** | 17.0 / 28.3 | +7.1 |
+| INVENTORY (545) | 24.0 / 23.7 | 42.6 / **53.9** | 28.1 / 31.4 | +18.5 |
+| pooled (927) | 21.4 / 20.1 | 35.2 / **52.5** | 23.5 / 30.1 | **+13.8** |
+
+- **The rule (raw ≥ +20) fails:** +13.8 pooled, so the 360M is not a valid reader for a recall primary on this line. My prediction (+35, valid) was wrong.
+- **Reported, not deciding:** the calibrated score more than doubles with the single right event (20.1 → 52.5), and beats the whole true state (30.1) by 22 points. Given one sentence, the 360M does use it; its raw choice is dominated by its prior over the candidate names, which calibration removes.
+- **Consequence:**
+  - a recall test of write-time slots on this line needs the 3B (state-tracking item 5, the user's decision), or a registered calibrated primary;
+  - reader-free tests (slot assignment against the simulator's log, as E27/E28) stay valid with any model.
