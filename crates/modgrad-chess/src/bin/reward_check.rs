@@ -3,6 +3,8 @@
 //! audited by Stockfish (`Judge::audit`) at a fast and a deep node budget.
 //!
 //!   STOCKFISH_BIN=… reward_check [--positions 300] [--fast 20000] [--deep 1000000] [--pool 16]
+//!                                [--fens FILE.jsonl --balanced]   # R0b: real positions ("fen" field), kept if
+//!                                                                 # the fast verifier's best wp is in [0.2, 0.8]
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -42,9 +44,27 @@ fn main() {
     // The pool grows to rayon's thread count: RAYON_NUM_THREADS = --pool.
     rayon::ThreadPoolBuilder::new().num_threads(pool_n).build_global().expect("rayon");
     let pool = EvalPool::new(factory.clone());
-    let pos = positions(n);
+    let fens = v.iter().position(|a| a == "--fens").and_then(|i| v.get(i + 1)).cloned();
+    let balanced = v.iter().any(|a| a == "--balanced");
+    let mut pos: Vec<Chess> = match &fens {
+        None => positions(n),
+        Some(f) => std::fs::read_to_string(f).expect("fens").lines().filter_map(|l| {
+            let j: serde_json::Value = serde_json::from_str(l).ok()?;
+            let fen: shakmaty::fen::Fen = j["fen"].as_str()?.parse().ok()?;
+            let p: Chess = fen.into_position(shakmaty::CastlingMode::Standard).ok()?;
+            (!p.is_game_over()).then_some(p)
+        }).collect(),
+    };
     let mut rng = StdRng::seed_from_u64(7);
     let jf = Judge { mistake_drop: DROP, ..Judge::new(fast) };
+    if balanced {
+        let wp: Vec<f64> = pool.par_map(&pos, |ev, p| jf.suggestions(ev, p, 1).map(|s| s[0].wp)).expect("pool").into_iter().map(|r| r.expect("engine")).collect();
+        let before = pos.len();
+        pos = pos.into_iter().zip(wp).filter(|(_, w)| (0.2..=0.8).contains(w)).map(|(p, _)| p).collect();
+        eprintln!("balanced filter: {} of {before} positions have best wp in [0.2, 0.8]", pos.len());
+    }
+    pos.truncate(n);
+    let n = pos.len();
     let jd = Judge { mistake_drop: DROP, ..Judge::new(deep) };
 
     // Policies' moves. BEST = the fast verifier's own top move.
