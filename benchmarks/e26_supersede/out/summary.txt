@@ -1,0 +1,8 @@
+E26 | SmolLM2-360M | 60 episodes per domain registered, 120 units scored | key K5 | age >= 1 | cells: calibrated/raw
+PEOPLE (n=593): NONE 14.2/18.4 | LAST-CHUNK 15.2/18.4 | FULL 16.9/17.9 | ORACLE-STATE 23.6/18.0 | EP-TOP1 16.7/19.9 | EP-RECENT 20.7/17.9 | EP-TOP5 21.6/18.5
+  validity ORACLE-STATE − NONE (raw) -0.3 (needs >= 20) | gold value in the 5 recalled events 74.9%
+INVENTORY (n=567): NONE 23.5/23.1 | LAST-CHUNK 30.0/27.7 | FULL 32.6/26.6 | ORACLE-STATE 31.0/27.5 | EP-TOP1 42.2/33.5 | EP-RECENT 33.0/29.3 | EP-TOP5 38.4/27.2
+  validity ORACLE-STATE − NONE (raw) +4.4 (needs >= 20) | gold value in the 5 recalled events 34.2%
+POOLED (n=1160): NONE 18.7/20.7 | LAST-CHUNK 22.4/22.9 | FULL 24.6/22.2 | ORACLE-STATE 27.2/22.7 | EP-TOP1 29.1/26.6 | EP-RECENT 26.7/23.4 | EP-TOP5 29.8/22.8
+  validity ORACLE-STATE − NONE (raw) +2.0 (needs >= 20) | gold value in the 5 recalled events 55.0%
+PRIMARY EP-TOP5 − LAST-CHUNK (pooled, age >= 1, calibrated): +7.6 (per-episode sd 13.5, se 1.2, 120 episodes) → NO

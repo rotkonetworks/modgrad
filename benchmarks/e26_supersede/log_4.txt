@@ -1,0 +1,16 @@
+hf_llama: safetensors → bf16 (streamed) in 0.4s
+unit 4/120 (PEOPLE 60 events) done
+unit 12/120 (PEOPLE 40 events) done
+unit 20/120 (PEOPLE 80 events) done
+unit 28/120 (PEOPLE 60 events) done
+unit 36/120 (PEOPLE 40 events) done
+unit 44/120 (PEOPLE 80 events) done
+unit 52/120 (PEOPLE 60 events) done
+unit 60/120 (INVENTORY 40 events) done
+unit 68/120 (INVENTORY 80 events) done
+unit 76/120 (INVENTORY 60 events) done
+unit 84/120 (INVENTORY 40 events) done
+unit 92/120 (INVENTORY 80 events) done
+unit 100/120 (INVENTORY 60 events) done
+unit 108/120 (INVENTORY 40 events) done
+unit 116/120 (INVENTORY 80 events) done
