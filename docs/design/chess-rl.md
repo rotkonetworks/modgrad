@@ -168,5 +168,28 @@ If that is the outcome, the next step is a trainable 1–4B model (rented), not 
 - **Pass:** as R0.
 - **Predictions:** GREEDY falls to about 0.40 and RANDOM to about 0.15, so the gap BEST − GREEDY widens to about 0.55. Flips rise to about 10% (balanced positions are where shallow and deep searches disagree). Throughput falls (harder positions).
 
-**R0b RESULT:** (empty: not run)
+**R0b RESULT (2026-11-09, `benchmarks/r0_reward/stdout_r0b.txt`): PASS.** 402 of 1,000 real positions were balanced; 300 were used.
+
+| policy | reward fast / deep | mean drop fast / deep | flips | audits/s fast / deep |
+|---|---|---|---|---|
+| BEST | 1.000 / **0.987** | 0.000 / 0.003 | 1.3% | 788 / 16.4 |
+| GREEDY | 0.500 / **0.503** | 0.104 / 0.110 | 7.0% | 362 / 9.7 |
+| RANDOM | 0.273 / **0.237** | 0.217 / 0.223 | 7.7% | 310 / 3.1 |
+
+**Against the pass criteria:**
+- BEST deep 0.987 ✔.
+- BEST − GREEDY = +0.48 and GREEDY − RANDOM = +0.27 ✔.
+- Flips ≤ 7.7% ✔.
+- Deterministic ✔.
+- One engine: 15.7 fast audits/s.
+
+**Predictions:** GREEDY 0.40 (0.50 measured), RANDOM 0.15 (0.24), flips about 10 (7). Right in direction; GREEDY and RANDOM were both a little higher than predicted.
+
+**Reading.**
+- On balanced real positions the reward separates skill: a material-greedy player passes half the time, against 77% on random positions.
+- The fast verifier agrees with a 50× deeper one on 92–99% of labels.
+- About 300–800 rewards/s on 32 cores, so one RL step with 64 rollouts costs well under a second of verification.
+- **The reward side of chess RL is ready.** The position source is Queen's HCE games, filtered to balanced evaluations.
+- **What is missing is the policy.** That is a model proposing moves in text: SmolLM-family readers, or Queen HCE-4 on the GPU (step 4).
+
 
