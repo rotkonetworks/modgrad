@@ -95,3 +95,34 @@ Every miss picked an event *later* than the true one. Examples:
 - "Where is Ravi now?": the pick is "Ravi is now Sanna's manager." (Ravi as the manager, not as the one who moved).
 
 So the neighbour hypothesis holds. The key carries the *topic* of an event (a move, a place, a manager change) more than *whose* state it changes.
+
+## RESULT (2026-11-09, Test split, seed 0, E26's 120 units, 1,323 questions; `benchmarks/e27_latest/test/summary.txt`): **NO**
+
+**Primary:** RECENCY-1 − SIM-TOP1 = **+3.5** (per-episode sd 9.1, s.e. 0.8, 120 episodes; pooled 28.4 vs 25.3). The bar is +20, so **NO**.
+
+Exact / value hit:
+
+| Test | SIM-TOP1 | SIM-5-LATEST | BM25-5-LATEST | RECENCY-1 (selected) | K5 recall@1/5/10/20 | BM25 recall@1/5/10/20 |
+|---|---|---|---|---|---|---|
+| PEOPLE (n = 593) | 18.4 / 19.6 | 20.6 / 22.1 | 14.8 / 16.0 | 21.4 / 21.9 | 18.4 / 54.3 / 73.5 / 84.5 | 9.3 / 39.6 / 56.7 / 75.5 |
+| INVENTORY (n = 730) | 31.0 / 40.4 | 20.4 / 22.1 | 28.5 / 30.0 | 34.1 / 40.0 | 31.0 / 60.4 / 73.6 / 89.0 | 34.5 / 74.7 / 88.6 / 95.6 |
+| pooled | 25.3 / 31.1 | 20.5 / 22.1 | 22.4 / 23.7 | 28.4 / 31.9 | 25.3 / 57.7 / 73.5 / 87.0 | 23.2 / 59.0 / 74.3 / 86.6 |
+
+**Predictions:**
+
+| | predicted | measured | |
+|---|---|---|---|
+| SIM-TOP1, PEOPLE / INVENTORY | 30 / 15 | 18.4 / 31.0 | both wrong, in opposite directions |
+| K5 recall@20, PEOPLE / INVENTORY | 85 / 50 | 84.5 / 89.0 | PEOPLE right, INVENTORY far too low |
+| k→LATEST fails on later mentions | yes | yes | right, and worse than predicted: they lose to top-1 |
+| selected rule +25, YES | YES | +3.5, NO | wrong |
+| value hit about +10 over exact | +10 | about +6 pooled, +9 on INVENTORY top-1 | roughly right |
+
+**Reading.**
+1. **The episode with the latest value is usually *in* the top 20 (87%) but almost never on top (25%).** No rule that orders the retrieved set by similarity and time picks it out. Train's diagnostic says why: the later events in the set are about *other* entities, or about the subject in another role.
+2. **The key represents an event's topic, not whose state it changes.** One sentence vector (K5: a mean plus the last token) cannot express "this changes Ana's place"; it says "a move to home". This is the limit of whole-sentence keys, not of recency.
+3. **For the memory architecture:**
+   - the episodic tier (store everything, recall by similarity) answers *what happened like this*. It does not answer *what is true now*;
+   - "now" needs a representation addressed by *whose state* changes: an entity-attribute index, or a state that is rewritten on each event (what NOTES and the ORACLE-STATE do in text);
+   - that is the consolidation job in memory-architecture.md (episodic → structured), and for the user's identity / time / place target, it is the part that matters.
+4. **Next step, still reader-free (E28):** a token-level key (late interaction). Each event keeps its per-token states, and a question matches by the sum over its tokens of the best-matching event token, with recency as in RECENCY-λ. It is task-neutral, and it can tell "Ana moved" from "Kalin moved to where Ana is", because the name token must match a token in the right role. If that also fails, retrieval alone does not solve supersession: the write must keep a per-entity state, i.e. the CTM's consolidation, trained against ORACLE-STATE.
