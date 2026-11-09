@@ -8,6 +8,9 @@
 //!                                [--uci-policy NAME=PATH[,Option=value...]]... [--uci-nodes 1]
 //!                                # R1b: UCI engines as extra policies (one engine each, serial), e.g.
 //!                                # LEELA-BT4=/path/lc0,WeightsFile=/path/net.pb.gz,Threads=8
+//!                                [--dump-positions FILE]   # the selected positions' source rows (fen + history), in order
+//!                                [--policy-file NAME=FILE]... # fixed moves to audit: jsonl {fen, move (uci)}, one per
+//!                                # selected position, in the dumped order (fens must match)
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -49,25 +52,34 @@ fn main() {
     let pool = EvalPool::new(factory.clone());
     let fens = v.iter().position(|a| a == "--fens").and_then(|i| v.get(i + 1)).cloned();
     let balanced = v.iter().any(|a| a == "--balanced");
-    let mut pos: Vec<Chess> = match &fens {
-        None => positions(n),
+    // Positions, with their source rows (None for random playouts).
+    let (mut pos, mut src): (Vec<Chess>, Vec<Option<serde_json::Value>>) = match &fens {
+        None => positions(n).into_iter().map(|p| (p, None)).unzip(),
         Some(f) => std::fs::read_to_string(f).expect("fens").lines().filter_map(|l| {
             let j: serde_json::Value = serde_json::from_str(l).ok()?;
             let fen: shakmaty::fen::Fen = j["fen"].as_str()?.parse().ok()?;
             let p: Chess = fen.into_position(shakmaty::CastlingMode::Standard).ok()?;
-            (!p.is_game_over()).then_some(p)
-        }).collect(),
+            (!p.is_game_over()).then_some((p, Some(j)))
+        }).unzip(),
     };
     let mut rng = StdRng::seed_from_u64(7);
     let jf = Judge { mistake_drop: DROP, ..Judge::new(fast) };
     if balanced {
         let wp: Vec<f64> = pool.par_map(&pos, |ev, p| jf.suggestions(ev, p, 1).map(|s| s[0].wp)).expect("pool").into_iter().map(|r| r.expect("engine")).collect();
         let before = pos.len();
-        pos = pos.into_iter().zip(wp).filter(|(_, w)| (0.2..=0.8).contains(w)).map(|(p, _)| p).collect();
+        let keep: Vec<bool> = wp.iter().map(|w| (0.2..=0.8).contains(w)).collect();
+        pos = pos.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(p, _)| p).collect();
+        src = src.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(s, _)| s).collect();
         eprintln!("balanced filter: {} of {before} positions have best wp in [0.2, 0.8]", pos.len());
     }
     pos.truncate(n);
+    src.truncate(n);
     let n = pos.len();
+    if let Some(path) = v.iter().position(|a| a == "--dump-positions").and_then(|i| v.get(i + 1)) {
+        let lines: Vec<String> = src.iter().map(|s| s.as_ref().expect("--dump-positions needs --fens").to_string()).collect();
+        std::fs::write(path, lines.join("\n") + "\n").expect("dump");
+        eprintln!("dumped {n} positions to {path}");
+    }
     let jd = Judge { mistake_drop: DROP, ..Judge::new(deep) };
 
     // Policies' moves. BEST = the fast verifier's own top move.
@@ -94,6 +106,20 @@ fn main() {
             m
         }).collect();
         eprintln!("{name}: {} moves in {:.1}s", mv.len(), t.elapsed().as_secs_f32());
+        extra.push((name.to_string(), mv));
+    }
+    for (i, a) in v.iter().enumerate() {
+        if a != "--policy-file" { continue; }
+        let (name, path) = v.get(i + 1).and_then(|s| s.split_once('=')).expect("--policy-file NAME=FILE");
+        let rows: Vec<serde_json::Value> = std::fs::read_to_string(path).expect("policy file").lines().map(|l| serde_json::from_str(l).expect("json")).collect();
+        assert_eq!(rows.len(), n, "{name}: {} moves for {n} positions", rows.len());
+        let mv: Vec<Move> = rows.iter().zip(&pos).map(|(r, p)| {
+            let fen = modgrad_chess::encode::to_fen(p);
+            let key = |f: &str| f.split_whitespace().take(4).collect::<Vec<_>>().join(" ");
+            assert_eq!(key(r["fen"].as_str().unwrap()), key(&fen), "{name}: position order differs");
+            let m = modgrad_chess::parse_uci(p, r["move"].as_str().unwrap()).unwrap_or_else(|| panic!("{name}: illegal move {} in {fen}", r["move"]));
+            m
+        }).collect();
         extra.push((name.to_string(), mv));
     }
 
