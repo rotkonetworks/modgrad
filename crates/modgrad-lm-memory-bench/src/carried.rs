@@ -121,6 +121,20 @@ pub fn notes_prompt(header: &str, prev: &str, new_label: &str, chunk: &str, inst
     format!("{header}{notes}{new_label}: {chunk}\n{instruction}\nNotes:")
 }
 
+/// The note-writing prompt as `model` should see it. A chat model
+/// (SmolLM3) gets the prompt as one user turn of its own chat template, with
+/// thinking off and the generation prompt open, and without the base-model
+/// cue "Notes:" (the assistant turn is the note; it ends at `<|im_end|>`,
+/// one of SmolLM3's EOS ids). Base models get the prompt unchanged.
+/// (state-tracking.md open item 5; blindfold-chess.md amendment 7.)
+pub fn for_reader(model: &str, prompt: String) -> String {
+    if !is_chat_model(model) { return prompt; }
+    let body = prompt.strip_suffix("\nNotes:").unwrap_or(&prompt);
+    modgrad_chess::queen::render_chat_prompt(&[modgrad_chess::queen::Message::User(body)], false, true)
+}
+
+pub fn is_chat_model(model: &str) -> bool { model.contains("SmolLM3") }
+
 pub fn argmax(s: &[f32]) -> usize { (0..s.len()).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap() }
 
 /// Greedy decoding after `prompt`, stopping only at EOS or `budget` tokens
@@ -338,6 +352,16 @@ pub fn options_prompt(question: &str, candidates: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chat_readers_get_the_template_base_readers_do_not() {
+        let p = notes_prompt("H\n", "", "New events", "e1", "Write the current state compactly.");
+        assert_eq!(for_reader("HuggingFaceTB/SmolLM2-360M", p.clone()), p);
+        let c = for_reader("HuggingFaceTB/SmolLM3-3B", p);
+        assert!(c.starts_with("<|im_start|>system\n"));
+        assert!(c.ends_with("Write the current state compactly.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n"), "{c:?}");
+        assert!(!c.contains("Notes:"));
+    }
+
     use super::*;
     use crate::bf_chess;
 

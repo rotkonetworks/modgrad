@@ -187,7 +187,7 @@ fn main() {
             let chunks: Vec<String> = u.events().iter().map(|c| events_text(c)).collect();
             // NOTES-ORACLE: only the final state is scored, so it is the one note.
             let written: Vec<(usize, String, usize)> = if sys == "NOTES" {
-                carry_notes(&lm, &eos, a.budget, &chunks, &|prev, chunk| notes_prompt(&u.ep, prev, chunk))
+                carry_notes(&lm, &eos, a.budget, &chunks, &|prev, chunk| carried::for_reader(&a.model, notes_prompt(&u.ep, prev, chunk)))
                     .into_iter().enumerate().map(|(k, (n, t))| (k + 1, n, t)).collect()
             } else { vec![(u.ep.chunks.len() - 1, u.ep.state.clone(), lm.encode(&u.ep.state).len())] };
             for (k, n, ntok) in &written {

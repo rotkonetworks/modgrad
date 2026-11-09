@@ -21,6 +21,7 @@ use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::{FrozenLm, LmInputs};
 use modgrad_lm_memory_bench::bench::{fact_set_large, Fact, CALIBRATION};
 use modgrad_lm_memory_bench::fc1::{self, SeedRun, COHORTS};
+use modgrad_lm_memory_bench::keys25::{Key, KeyIndex};
 use modgrad_memory::episode::{Affect, Cue, EncoderId, EpisodeId, EpisodeStore, Facet, Precision, Recall, StoreConfig};
 use serde::Serialize;
 
@@ -35,7 +36,9 @@ struct Test { day: usize, cue: Vec<bool>, para: Vec<bool>, gated_cue: Vec<bool>,
 #[derive(Serialize)]
 struct Run { seed: u64, cohort: Vec<usize>, tests: Vec<Test> }
 
-struct Mem<'a> { lm: &'a FrozenLm, store: EpisodeStore, text: Vec<(EpisodeId, String)>, enc: EncoderId, where_: Facet, centre: Vec<f32> }
+struct Mem<'a> { lm: &'a FrozenLm, store: EpisodeStore, text: Vec<(EpisodeId, String)>, enc: EncoderId, where_: Facet, centre: Vec<f32>,
+    /// E25: the ALWAYS read by an `e25-keys.md` key instead of the store's dense K0.
+    keyed: Option<(Key, KeyIndex<'a>)> }
 
 impl Mem<'_> {
     fn key(&self, text: &str) -> Facet {
@@ -50,13 +53,17 @@ impl Mem<'_> {
     fn put(&mut self, statement: &str) {
         let id = self.store.store(self.key(statement), self.where_.clone(), Affect::default()).expect("store");
         self.text.push((id, statement.to_string()));
+        if let Some((_, ix)) = &mut self.keyed { ix.add(statement); }
     }
     fn payload(&self, id: EpisodeId) -> &str { &self.text.iter().find(|(i, _)| *i == id).expect("payload").1 }
     /// (ALWAYS: nearest statement, GATED: statement on a Hit) for a prompt.
     fn read(&self, prompt: &str) -> (Option<String>, Option<String>) {
         if self.text.is_empty() { return (None, None); }
         let cue = Cue { what: Some(self.key(prompt)), ..Default::default() };
-        let near = self.store.nearest_dense(&cue, 1).expect("nearest").first().map(|(id, _)| self.payload(*id).to_string());
+        let near = match &self.keyed {
+            Some((k, ix)) => ix.nearest(*k, prompt).map(|i| self.text[i].1.clone()),
+            None => self.store.nearest_dense(&cue, 1).expect("nearest").first().map(|(id, _)| self.payload(*id).to_string()),
+        };
         let gated = match self.store.peek(&cue).expect("peek") { Recall::Hit { id, .. } => Some(self.payload(id).to_string()), _ => None };
         (near, gated)
     }
@@ -70,6 +77,7 @@ fn main() {
     let v: Vec<String> = std::env::args().skip(1).collect();
     let val = |k: &str| v.iter().position(|a| a == k).and_then(|i| v.get(i + 1).cloned());
     let seeds: Vec<u64> = val("--seeds").map(|s| s.split(',').map(|x| x.trim().parse().unwrap()).collect()).unwrap_or(vec![0, 1, 2]);
+    let key = val("--key").map(|k| Key::parse(&k).unwrap_or_else(|| panic!("--key K0..K5")));
     let out = PathBuf::from(val("--out").unwrap_or_else(|| "benchmarks/e24_episodic".into()));
     std::fs::create_dir_all(&out).unwrap();
     let name = "HuggingFaceTB/SmolLM2-360M";
@@ -103,7 +111,8 @@ fn main() {
         let cohort = fc1::cohorts(&relation, seed);
         let enc = EncoderId { model: name.into(), layer: L as u16, precision: Precision::Bf16, version: 2 };
         let wenc = EncoderId { model: "constant".into(), layer: 0, precision: Precision::F32, version: 1 };
-        let mut mem = Mem { lm: &lm, store: EpisodeStore::new(StoreConfig::new(256, enc.clone(), d, wenc.clone(), 1)), text: Vec::new(), enc, where_: Facet { enc: wenc, v: vec![1.0] }, centre: centre.clone() };
+        let mut mem = Mem { lm: &lm, store: EpisodeStore::new(StoreConfig::new(256, enc.clone(), d, wenc.clone(), 1)), text: Vec::new(), enc, where_: Facet { enc: wenc, v: vec![1.0] }, centre: centre.clone(),
+            keyed: key.map(|k| (k, KeyIndex::new(&lm, CALIBRATION))) };
         let mut run = Run { seed, cohort: cohort.clone(), tests: Vec::new() };
         for day in 1..=DAYS {
             // Test day d before night d (FC-1's order). Day 1's test is before any write.
@@ -157,7 +166,7 @@ fn main() {
     let m = |v: &[f32]| fc1::mean_std(v).0;
     let e_para = ep(&|t| fc1::frac(&t.para));
     let e_cue = ep(&|t| fc1::frac(&t.cue));
-    let mut lines = vec![format!("E24 EPISODIC (ALWAYS read), seeds {seeds:?}, test {DAYS}")];
+    let mut lines = vec![format!("E24 EPISODIC (ALWAYS read{}), seeds {seeds:?}, test {DAYS}", key.map_or(String::new(), |k| format!(", E25 key {} {}", k.name(), k.label())))];
     for (n, b) in [("STUDY-ALL", &study), ("MASSED", &massed)] {
         let (dp, sp) = fc1::gain(&e_para, &bank(b, true));
         let (dc, sc) = fc1::gain(&e_cue, &bank(b, false));

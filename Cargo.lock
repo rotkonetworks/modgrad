@@ -4862,6 +4862,7 @@ version = "0.1.0"
 dependencies = [
  "bincode",
  "modgrad-autograd",
+ "modgrad-chess",
  "modgrad-compute",
  "modgrad-ctm",
  "modgrad-io",

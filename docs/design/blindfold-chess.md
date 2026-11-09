@@ -150,6 +150,11 @@ If these hold, the benchmark's first finding is that frozen LMs cannot carry a c
 
 **In code (2026-11-03):** amendment 1 is done: `bin/bf_chess` decides on the calibrated summed log-prob (and on it for the §4 primary metric and transposition consistency), reports the raw sum and per-token mean beside it, and applies the reader-validity rules against NONE on the raw sum, as `bin/state_track` does.
 
+## Amendment 7 (2026-11-09, before any registered run)
+
+- A chat reader (SmolLM3-3B) writes NOTES through its own chat template, as state-tracking.md item 5: one user turn, thinking off, no trailing "Notes:", ending at `<|im_end|>`.
+- Base readers are unchanged. Move scoring stays raw.
+
 ## RESULT
 
 (empty: not run)
