@@ -48,6 +48,15 @@ Written 2026-11-09, **before any code or run**. Follows [e25-keys.md](e25-keys.m
 - `bin/e26_supersede`, reusing `state_track` (episodes, questions, opening, options prompt, scoring) and `keys25`. Nothing changes in either.
 - **Compute:** 120 episodes × 20 questions × 7 contexts on the 360M, CPU; about an hour at nice 19, under the supervisor.
 
+## Amendment 1 (2026-11-09, before the registered run)
+
+- **The "std" in §2 is the standard error of the mean per-episode difference** (EP-TOP5 − LAST-CHUNK, over episodes). §2's rule reads "> 2 × std".
+- **Retrieval@5 is reported as "gold value in the 5 recalled events".** The simulators do not expose which event is an entity's last change, and the gold value appearing in a recalled event is the computable proxy.
+- **Build:**
+  - the four fixed contexts are scored once per episode. Rows are identical to the per-question build (checked on episode 0: 20 of 20 rows identical);
+  - the run is sharded 8 ways on bkk07.
+- **Seen before this amendment:** only that 2-episode check, plus one episode of the stopped first launch. Its numbers (n = 18 questions) changed nothing here.
+
 ## RESULT
 
 (empty: not run)
