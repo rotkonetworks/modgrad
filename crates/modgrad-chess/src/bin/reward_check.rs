@@ -8,6 +8,7 @@
 //!                                [--uci-policy NAME=PATH[,Option=value...]]... [--uci-nodes 1]
 //!                                # R1b: UCI engines as extra policies (one engine each, serial), e.g.
 //!                                # LEELA-BT4=/path/lc0,WeightsFile=/path/net.pb.gz,Threads=8
+//!                                [--per-position FILE]     # jsonl {policy, i, fen, move, drop_fast, drop_deep}
 //!                                [--dump-positions FILE]   # the selected positions' source rows (fen + history), in order
 //!                                [--policy-file NAME=FILE]... # fixed moves to audit: jsonl {fen, move (uci)}, one per
 //!                                # selected position, in the dumped order (fens must match)
@@ -126,6 +127,7 @@ fn main() {
     let mut lines = vec![format!("R0 | {n} positions | fast {fast} nodes, deep {deep} nodes | reward = drop < {DROP} | pool {}", pool.size())];
     let mut policies: Vec<(&str, &Vec<Move>)> = vec![("BEST", &best), ("GREEDY", &greedy), ("RANDOM", &random)];
     policies.extend(extra.iter().map(|(n, m)| (n.as_str(), m)));
+    let mut per_pos: Vec<serde_json::Value> = Vec::new();
     for (name, mv) in policies {
         let pairs: Vec<(Chess, Move)> = pos.iter().cloned().zip(mv.iter().copied()).collect();
         let t = Instant::now();
@@ -134,6 +136,9 @@ fn main() {
         let t = Instant::now();
         let d: Vec<f64> = pool.par_map(&pairs, |ev, (p, m)| jd.audit(ev, p, *m).map(|a| a.drop)).expect("pool").into_iter().map(|r| r.expect("audit")).collect();
         let td = t.elapsed().as_secs_f64();
+        for (i, ((p, m), (a, b))) in pairs.iter().zip(f.iter().zip(&d)).enumerate() {
+            per_pos.push(serde_json::json!({"policy": name, "i": i, "fen": modgrad_chess::encode::to_fen(p), "move": modgrad_chess::uci_str(*m), "drop_fast": a, "drop_deep": b}));
+        }
         let rate = |x: &[f64]| x.iter().filter(|&&y| y < DROP).count() as f64 / x.len() as f64;
         let mean = |x: &[f64]| x.iter().sum::<f64>() / x.len() as f64;
         let flips = f.iter().zip(&d).filter(|(a, b)| (**a < DROP) != (**b < DROP)).count() as f64 / n as f64;
@@ -142,6 +147,9 @@ fn main() {
         eprintln!("{}", lines.last().unwrap());
     }
 
+    if let Some(path) = v.iter().position(|a| a == "--per-position").and_then(|i| v.get(i + 1)) {
+        std::fs::write(path, per_pos.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("\n") + "\n").expect("per-position");
+    }
     // Determinism: the fast audit twice on 50 positions, fresh engine.
     let mut e = factory().expect("engine");
     let same = (0..50.min(n)).all(|i| {
