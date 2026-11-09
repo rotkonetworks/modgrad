@@ -106,7 +106,13 @@ Item 1 was resolved earlier. Items 1–4 are closed; a registered run needs the 
 - The trailing base-model cue "Notes:" is dropped, because the assistant turn is the note. It ends at `<|im_end|>`, which is SmolLM3's EOS (id 128012).
 - SmolLM2 prompts are unchanged.
 - **Question scoring stays raw** (the options prompt, log-prob scoring), as registered, for both readers.
-- **Still open:** the note-writing speed (about 36 s per note). Decide before the registered 3B run.
+- **Still open:** the note-writing speed. Decide before the registered 3B run.
+- **1-episode probe with the chat template** (PEOPLE, 40 events, CPU bf16, 8 threads, 2026-11-09; n = 1, not evidence):
+  - The 3B now writes notes about the events: "Here's the current state of the people and their managers: - Joon is at the gym, and his manager is Ana. - Ifeoma is at the station, and her manager is…".
+  - The friendly preamble and full sentences use the 96-token budget before all 8 people are covered. The instruction may need "one line per entity, no preamble"; that is a prompt change to register.
+  - **Speed on CPU:** about 72 s per note (290 s for 4), against about 36 s per note on the GPU build. Reading takes 65–85 s per condition per episode.
+  - At the registered 600 episodes this is on the order of 100 h on the GPU.
+  - **Decision for the user:** shrink the registration (e.g. 60 episodes per domain), or first make greedy decoding fast (batched prefill plus GPU KV decode; radiance study items 6 and 8).
 
 ## RESULT
 
