@@ -57,3 +57,28 @@ A YES means: put a `when`-aware read into the SDK (`EpisodeStore`, beside `neare
 - `state_track`: log index and `last_event` (bookkeeping only), with the equality test.
 - `bin/e27_latest`: E26's store and K5/BM25 via `keys25`, no scoring of answers.
 - **Compute:** about 240 episodes × ~60 events, encoded once by the 360M (two layers), plus the questions. CPU, minutes, run locally when no game is running.
+
+## Selection (2026-11-09, Train split, seed 1, 40 units, 443 questions; `benchmarks/e27_latest/train/summary.txt`), recorded before any Test number
+
+**Selected: RECENCY-1.** Pooled exact 31.8, against SIM-TOP1 28.9 (+2.9 on Train).
+
+| pooled, Train | exact / value hit |
+|---|---|
+| SIM-TOP1 | 28.9 / 35.7 |
+| SIM-5/10/20-LATEST | 23.0 / 20.1 / 16.0 |
+| BM25-5/10/20-LATEST | 23.7 / 21.2 / 17.2 |
+| RECENCY-0.25/0.5/**1**/2/4 | 30.2 / 30.0 / **31.8** / 30.5 / 23.5 |
+
+Recall@{1, 5, 10, 20} of `last_event`:
+
+| | K5 | BM25 |
+|---|---|---|
+| PEOPLE | 20.3 / 50.3 / 65.0 / 79.7 | 13.2 / 38.1 / 62.4 / 77.2 |
+| INVENTORY | 35.8 / 65.9 / 83.7 / 94.3 | 26.0 / 71.1 / 85.0 / 95.5 |
+
+- **The k→LATEST rules are worse than taking the top-1, and fail most where the fact is oldest.**
+  - At age 0 they help: PEOPLE SIM-20-LATEST 46.3 vs top-1 20.9; INVENTORY SIM-10-LATEST 74.2 vs 19.4.
+  - At age 3+ they fall to about 0, because the top k always holds some *later* event that resembles the question without changing the asked key: another person at the same place, or another item in the same container.
+  - "Newest among the similar" therefore picks the newest event about a *neighbour*.
+- **The recency prior helps only a little,** for the same reason.
+- My prediction (selected rule about +25 over SIM-TOP1) already looks wrong on Train. The Test verdict will say.
