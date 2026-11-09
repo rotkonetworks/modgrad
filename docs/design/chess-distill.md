@@ -214,3 +214,29 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 - K8-MEAN − D2-K1 about +0.01 → **NO**. One tick already attends over all 64 BT5 square states, and BT5 has done the board computation, so ticks add little.
 - K8-MEAN tick 8 − tick 1 about +0.03: its tick 1 is now trained, so it lands near K1 rather than below RANDOM.
 - If NO, the "thinking" question needs inputs that leave computation undone, e.g. an earlier BT5 layer or raw planes, not more ticks over the last layer.
+
+## D3 RESULT (2026-11-10, one `reward_check` run; `benchmarks/d1_distill/reward_d3.txt`, `per_position_d3.jsonl`, `scripts/primary_d3.py`): **NO**
+
+**Primary:** K8-MEAN (tick 8) − D2-K1 deep reward = **−0.016** (s.e. 0.013, paired by position, mean over 3 seeds; D2-K1 0.629, K8-MEAN 0.613). This is below +0.05, so **NO**.
+
+- **K8-MEAN tick 8 − its tick 1:** −0.007 (s.e. 0.011; tick 1 0.620). The network does not improve as it ticks.
+- **Held-out CE and agreement per tick** (seeds 0 / 1 / 2) are flat from tick 1 to tick 8:
+  - seed 0: 2.22 → 2.26;
+  - seed 1: 2.20 → 2.19;
+  - seed 2: 2.19 → 2.18;
+  - agreement stays within ±2 points of each run's own tick 1.
+- **K8-MEAN − D2-K8 (the loss change alone):** −0.016 (s.e. 0.014).
+- **Re-audit:** D2-K1 and D2-K8 are identical to the D2 run.
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | primary | about +0.01, NO | −0.016, NO | right |
+  | tick 8 − tick 1 | about +0.03 | −0.007 | wrong; zero within noise |
+  | tick 1 near K1, not below RANDOM | | 0.620 vs 0.629 | right |
+
+**Reading.** When every tick must answer, tick 1 already answers as well as tick 8. Over BT5's last layer, there is nothing left for the CTM's ticks to compute: the encoder has done the board work, and one attention read over the 64 square states recovers what the student can learn. This is three NOs for thinking (D1, D2's second reading, D3). Each is consistent with the input, not the tick count, being the limit.
+
+**Next.**
+- **Thinking test with computation left undone (D4):** the same student and loss, reading an *earlier* BT5 layer (or raw input planes), K1 vs K8. If ticks matter anywhere, it is where the input still needs computing. D4 needs a `bt5_cache --layer` run, one cache per layer.
+- **Separately, data keeps paying:** D2 showed +0.098 for 7× the data. More Lichess shards are the cheap lever for playing strength. Stockfish-reward RL from the D2 student comes after.
