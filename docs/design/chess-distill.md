@@ -117,3 +117,27 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
    - **more teacher data** (the Lichess pools, 1.2 GB; ≥ 100k positions at about 0.4 s each is about 11 h on 4 CPU threads, or faster on bkk07 with an lc0 build there) until held-out CE stops improving with data;
    - then re-run K1 vs K8 with `--loss mean`, at the step count the larger data supports;
    - RL with the Stockfish reward comes after, from a student no longer limited by 6k positions.
+
+## D2: is the student data-limited? (pre-registered 2026-11-09, before the data exists)
+
+**Change from D1: data only.**
+- The teacher is the same (BT4-1740, one node, T = 1).
+- The positions are D1's 6,939 HCE positions plus the first **40,000** distinct final positions of Queen's Lichess pool `train-000.jsonl`. Windows that share a position with the eval games are excluded; game-over positions are dropped.
+- The held-out set is D1's 500 HCE rows (unchanged, so held-out CE is comparable). They are not trained on.
+- Everything else is as D1: `size s`, last-tick loss, batch 32, lr 1e-3, 3 seeds, K1 and K8.
+
+**Pilot (as D1):** K8 seed 0, steps chosen among {2k, 4k, 8k, 16k, 32k} by held-out CE alone.
+
+**Primary:** deep reward on R0b's 300 positions, **D2-K8 − D1-K8**, paired by position, mean over 3 seeds, s.e. over positions. Both are scored in one new `reward_check` run, with D1's moves re-audited.
+- **DATA HELPS:** ≥ +0.05 and > 2 × s.e.
+- **NO:** < +0.05.
+- **INCONCLUSIVE:** otherwise.
+
+**Reported:** K8 − K1 (D1's primary rule, as a second reading), held-out CE and agreement, and the train/held-out CE gap.
+
+**Predictions:**
+- Held-out top-1 agreement rises from 34% to about 45%, and the best step count moves from 2k to about 16k.
+- Deep reward from 0.53 to about 0.62 (+0.09) → **DATA HELPS**.
+- K8 − K1 stays under +0.05 (last-tick loss).
+
+**Compute:** BT4 at about 0.4 s per position on 4 local threads, so 40k positions take about 4.5 h. The local lc0 build needs glibc 2.43; bkk07's is 2.36, so the dump runs locally, niced, stopping if a game starts, and is resumable.
