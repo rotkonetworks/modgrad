@@ -1,0 +1,37 @@
+{
+  "domains": [
+    "INVENTORY",
+    "FILES",
+    "PEOPLE"
+  ],
+  "episodes": 3,
+  "events": [
+    40
+  ],
+  "model": "HuggingFaceTB/SmolLM2-360M",
+  "scored": 9,
+  "seed": 0,
+  "stopped": false,
+  "timing_s_per_episode": {
+    "read FULL": 32.072515968888894,
+    "read LAST-CHUNK": 22.92903901177778,
+    "read MEMORY NOTES": 21.599948140444443,
+    "read MEMORY NOTES-ORACLE": 21.44536164477778,
+    "read NONE": 20.413326749666666,
+    "read ORACLE-STATE": 21.250980257888887,
+    "read WRONG-EPISODE NOTES (per derangement)": 21.77444008694444,
+    "read WRONG-EPISODE NOTES-ORACLE (per derangement)": 21.47102372116666,
+    "write NOTES": 101.06752289544444,
+    "write NOTES-ORACLE": 0.00054892
+  },
+  "valid": {
+    "FILES": false,
+    "INVENTORY": false,
+    "PEOPLE": false
+  },
+  "verdicts_notes": {
+    "FILES": "NO",
+    "INVENTORY": "NO",
+    "PEOPLE": "NO"
+  }
+}
