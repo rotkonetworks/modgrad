@@ -85,3 +85,17 @@ On PEOPLE, recency *hurts* the oldest facts, and at λ = 4 their score falls to 
    - (b) the CTM, trained to update a state from events, with ORACLE-STATE as the target.
 
    (a) is cheap and measurable now on the 360M and 3B; (b) is the real goal. The next pre-registration is (a) as the baseline for (b).
+
+**Train miss diagnostic (registered in §2; K7-RECENCY-2, `train/rows.jsonl`):**
+
+| misses | pick names the subject, later event | pick names the subject, earlier event | other entity |
+|---|---|---|---|
+| PEOPLE (145) | 83 | 54 | 8 |
+| INVENTORY (98) | 10 | 84 | 4 |
+
+- With the token key, almost every miss is an event **about the asked entity** (E27's K5 misses were mostly about other entities).
+- **PEOPLE, later:** the subject in another role or attribute: "Ana's new manager is Ifeoma." for "Where is Ana now?"; "Ravi is now Ifeoma's manager." for "Who manages Ravi now?".
+- **PEOPLE, earlier:** an older change of the same person scored higher: "Ana was at home, and Sanna came along there." over "Sanna is at the gym now…".
+- **INVENTORY, earlier:** an older move of the same item outscored the latest: "…moves the pen from the cupboard to the red box." over "Ben throws the pen away."
+- **Caveat:** the subject test is a substring match, so "cup" also matches "cupboard"; a few INVENTORY "names subject" rows are really about the cupboard.
+- **The two remaining failures are role and recency within one entity's events,** which matches reading 2–3: knowing *which* events change the asked attribute is the missing piece.
