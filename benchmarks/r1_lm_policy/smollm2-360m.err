@@ -1,0 +1,8 @@
+300 balanced positions
+hf_llama: safetensors → bf16 (streamed) in 0.5s
+0/300: r1bq1rk1/5ppp/pbB2n2/3pp3/1P6/P6P/2PP1PPN/R1BQ1RK1 b - - 1 14 chose e4
+50/300: r1bq1rk1/1pp3bp/6p1/p2Pp3/2Pp4/P4N2/1P2BPPP/R2Q1RK1 w - - 0 17 chose b3
+100/300: R7/5pkp/B1p1b1p1/2r5/4p1P1/4P2P/5P2/6K1 b - - 3 32 chose Bc4
+150/300: 1rb2rk1/1p1nppb1/p2p1npp/q1pP4/2P1P2B/2N2N2/PP2BPPP/R2QR1K1 w - - 4 12 chose b4
+200/300: r2q1rk1/pbppnpp1/1p3p1p/8/1b2PP2/2NP2P1/PPP1N1BP/R2Q1RK1 w - - 1 11 chose b3
+250/300: rnb1k1nr/ppp2Npp/3p4/2b5/3Pq3/8/PPP2PPP/RNBQKB1R w KQkq - 0 6 chose Kd2

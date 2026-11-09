@@ -208,5 +208,23 @@ If that is the outcome, the next step is a trainable 1–4B model (rented), not 
 
 **Predictions:** 360M ≈ 0.25 (random level); 3B ≈ 0.30. Text-only small LMs cannot read a FEN well (Queen's "verbalization debt" in reverse). If so, the RL starting point is near random, and Queen's BT5 bridge (step 4) is the stronger policy to start from.
 
-**R1 RESULT:** (empty: not run)
+**R1 RESULT (2026-11-09, local CPU; `benchmarks/r1_lm_policy/`):** both frozen LMs play at or near random level.
+
+| policy, 300 balanced real positions | reward fast | reward deep | mean drop deep | choice entropy (1 = uniform) |
+|---|---|---|---|---|
+| RANDOM (R0b) | | 0.237 | | 1 |
+| SmolLM2-360M | 0.247 | **0.213** | 0.202 | 0.756 |
+| SmolLM3-3B | 0.317 | **0.283** | 0.180 | 0.597 |
+| GREEDY, material depth 2 (R0b) | | 0.503 | | |
+| BEST (R0b) | | 0.987 | | |
+
+- **Predictions:** 360M ≈ 0.25 (it is 0.213); 3B ≈ 0.30 (it is 0.283). Both close.
+- **The 3B's +0.046 over RANDOM is about 1.5 binomial s.e.** (s.e. ≈ 0.025 at n = 300). It is at most a weak signal.
+- **The 3B is more decided** (entropy 0.60 vs 0.76) without being much better. It prefers some moves for reasons unrelated to the position, e.g. common SAN strings.
+- **Consequence for the RL plan:**
+  - an RL run from a frozen small LM starts at about random. Its early reward would be noise around 0.24, and a policy-gradient signal at that level is mostly from luck;
+  - GREEDY's material search (0.503) is a stronger starting policy than either LM;
+  - so is Queen's BT5 bridge (step 4), which reads the board through Leela's encoder rather than through FEN text;
+  - the next policy test is therefore the BT5 bridge on the same 300 positions, with this table as its baseline, not RL on the LM.
+
 
