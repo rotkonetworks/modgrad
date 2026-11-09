@@ -6,6 +6,8 @@
 //!
 //!   e26_supersede [--episodes 60] [--out DIR] [--shard i/k]   # shard: units with index % k == i, rows_i.jsonl
 //!   e26_supersede --summarize [--out DIR]                       # the summary from every rows*.jsonl in DIR
+//!   e26_supersede --oracle-slot [--out DIR]   # e28-token-key.md check: NONE / ORACLE-SLOT (the
+//!                                             # last_event sentence alone) / ORACLE-STATE, age >= 1
 
 use std::path::PathBuf;
 
@@ -33,6 +35,7 @@ fn main() {
     let (shard, nshard) = val("--shard").map_or((0, 1), |s| { let (a, b) = s.split_once('/').unwrap(); (a.parse().unwrap(), b.parse().unwrap()) });
     if v.iter().any(|a| a == "--summarize") { summarize(&out, n); return; }
     let units = build(&[Domain::People, Domain::Inventory], n, &[40, 60, 80], 0);
+    if v.iter().any(|a| a == "--oracle-slot") { oracle_slot(&lm, &units, &out); return; }
     // rows: (domain, age>=1, kind, per-condition (raw correct, calibrated correct, stale pick), gold@5)
     let mut rows: Vec<(Domain, bool, &'static str, Vec<(bool, bool, bool)>, bool)> = Vec::new();
     let mut f = std::fs::File::create(out.join(if nshard == 1 { "rows.jsonl".to_string() } else { format!("rows_{shard}.jsonl") })).unwrap();
@@ -112,3 +115,45 @@ fn summarize(out: &std::path::Path, n: usize) {
     std::fs::write(out.join("summary.txt"), &s).unwrap();
 }
 
+
+/// ORACLE-SLOT check: can the reader answer from the single event that last
+/// changed the asked key? Questions with a `last_event`, age >= 1.
+fn oracle_slot(lm: &FrozenLm, units: &[modgrad_lm_memory_bench::state_track::Unit], out: &std::path::Path) {
+    let names = ["NONE", "ORACLE-SLOT", "ORACLE-STATE"];
+    // (domain, raw correct, calibrated correct) per context.
+    let mut rows: Vec<(&'static str, Vec<(bool, bool)>)> = Vec::new();
+    for (ui, u) in units.iter().enumerate() {
+        if carried::user_playing() { eprintln!("dota2 is running: stopping (rerun to redo)"); std::process::exit(3); }
+        let lines: Vec<&String> = u.ep.chunks[1..].iter().flatten().collect();
+        let qs: Vec<&modgrad_lm_memory_bench::state_track::Question> = u.ep.questions.iter()
+            .filter(|q| q.last_event.is_some() && matches!(q.age.bin(), "1" | "2" | "3+")).collect();
+        if qs.is_empty() { continue; }
+        let items: Vec<(String, Vec<String>)> = qs.iter().map(|q| (question_prompt(q), q.candidates.clone())).collect();
+        let none = carried::score_context(lm, &context(&u.ep, Condition::None, None), &items);
+        let state = carried::score_context(lm, &context(&u.ep, Condition::Oracle, None), &items);
+        for (qi, q) in qs.iter().enumerate() {
+            let ctx = format!("{}Events:\n{}\n", base_context(&u.ep), lines[q.last_event.unwrap()]);
+            let slot = carried::score_context(lm, &ctx, &[items[qi].clone()]).remove(0);
+            let per: Vec<(bool, bool)> = [&none[qi].sum, &slot.sum, &state[qi].sum].iter().map(|x| {
+                let cal = carried::calibrate(x, &none[qi].sum);
+                (argmax(x) == q.gold, argmax(&cal) == q.gold)
+            }).collect();
+            rows.push((u.domain.label(), per));
+        }
+        eprintln!("unit {ui}/{} done", units.len());
+    }
+    let pct = |c: usize, n: usize| 100.0 * c as f64 / n.max(1) as f64;
+    let mut lines = vec![format!("ORACLE-SLOT check | SmolLM2-360M | {} units | age >= 1, questions with a last_event | cells: raw / calibrated", units.len())];
+    for d in ["PEOPLE", "INVENTORY", "POOLED"] {
+        let rs: Vec<&(&str, Vec<(bool, bool)>)> = rows.iter().filter(|r| d == "POOLED" || r.0 == d).collect();
+        let cell = |k: usize| (pct(rs.iter().filter(|r| r.1[k].0).count(), rs.len()), pct(rs.iter().filter(|r| r.1[k].1).count(), rs.len()));
+        let c: Vec<(f64, f64)> = (0..3).map(cell).collect();
+        lines.push(format!("{d} (n={}): {} | ORACLE-SLOT − NONE (raw) {:+.1} → {}", rs.len(),
+            names.iter().zip(&c).map(|(n, (r, k))| format!("{n} {r:.1}/{k:.1}")).collect::<Vec<_>>().join(" | "),
+            c[1].0 - c[0].0, if c[1].0 - c[0].0 >= 20.0 { "VALID" } else { "INVALID" }));
+    }
+    let s = lines.join("\n") + "\n";
+    print!("{s}");
+    std::fs::create_dir_all(out).unwrap();
+    std::fs::write(out.join("oracle_slot.txt"), &s).unwrap();
+}
