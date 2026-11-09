@@ -5,6 +5,12 @@
 //!   teacher_dump --fens train.jsonl --exclude eval.jsonl --lc0 PATH --weights NET.pb.gz
 //!                [--threads 4] [--limit N] --out teacher.jsonl
 //!
+//! Input rows are either Queen's HCE objects {fen, history} or Queen's Lichess
+//! pool windows `[root_fen, [uci moves], final_fen]` (history = the root and
+//! every position before the final one). Final positions are deduplicated
+//! (first four FEN fields). The dump stops cleanly (output flushed, a note on
+//! stderr) if `dota2` starts: the user's machine comes first.
+//!
 //! - The history FENs are turned back into moves (the legal move from each FEN
 //!   to the next), so lc0 sees the game history its input planes use.
 //! - `PolicyTemperature 1`: the targets are the network's softmax (lc0's
@@ -107,16 +113,40 @@ fn main() {
     send("isready"); read_until("readyok");
 
     let mut f = std::fs::File::create(&out).expect("out");
-    let (mut kept, mut dropped_ex, mut dropped_hist) = (0usize, 0usize, 0usize);
+    let (mut kept, mut dropped_ex, mut dropped_hist, mut game_over) = (0usize, 0usize, 0usize, 0usize);
     let t0 = std::time::Instant::now();
-    for r in rows(&fens) {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut dup = 0usize;
+    for (ri, r) in rows(&fens).into_iter().enumerate() {
         if kept >= limit { break; }
-        let fen = r["fen"].as_str().unwrap().to_string();
-        let hist: Vec<String> = r["history"].as_array().into_iter().flatten().map(|h| h.as_str().unwrap().to_string()).collect();
+        if ri % 200 == 0 && Command::new("pgrep").args(["-x", "dota2"]).output().map(|o| o.status.success()).unwrap_or(false) {
+            eprintln!("dota2 is running: stopping after {kept} positions (rerun with a fresh --out)");
+            break;
+        }
+        let (fen, hist) = match r.as_array() {
+            Some(w) => {
+                let (root, final_fen) = (w[0].as_str().unwrap(), w[2].as_str().unwrap().to_string());
+                let Some(mut p) = parse(root) else { dropped_hist += 1; continue };
+                let mut h = vec![root.to_string()];
+                let moves: Vec<&str> = w[1].as_array().unwrap().iter().map(|m| m.as_str().unwrap()).collect();
+                let mut ok = true;
+                for (i, m) in moves.iter().enumerate() {
+                    let Some(mv) = modgrad_chess::parse_uci(&p, m) else { ok = false; break };
+                    p.play_unchecked(mv);
+                    if i + 1 < moves.len() { h.push(Fen::from_position(&p, EnPassantMode::Legal).to_string()); }
+                }
+                // Compare normalised (legal-only en passant) on both sides.
+                if !ok || parse(&final_fen).map(|q| board_key(&q)) != Some(board_key(&p)) { dropped_hist += 1; continue; }
+                (final_fen, h)
+            }
+            None => (r["fen"].as_str().unwrap().to_string(),
+                     r["history"].as_array().into_iter().flatten().map(|h| h.as_str().unwrap().to_string()).collect::<Vec<String>>()),
+        };
+        if !seen.insert(key(&fen)) { dup += 1; continue; }
         let keys: Vec<String> = std::iter::once(key(&fen)).chain(hist.iter().map(|h| key(h))).filter(|k| k != START).collect();
         if keys.iter().any(|k| excluded.contains(k)) { dropped_ex += 1; continue; }
         let Some(pos) = parse(&fen) else { dropped_hist += 1; continue };
-        if pos.is_game_over() { dropped_hist += 1; continue; }
+        if pos.is_game_over() { game_over += 1; continue; }
         let (root, moves) = if hist.is_empty() { (fen.clone(), Vec::new()) } else {
             match history_moves(&hist, &fen) { Some(x) => x, None => { dropped_hist += 1; continue } }
         };
@@ -147,5 +177,5 @@ fn main() {
     }
     send("quit");
     let _ = child.wait();
-    eprintln!("kept {kept} | dropped: shares a position with --exclude {dropped_ex}, history not reconstructible or game over {dropped_hist} | {:.1}s", t0.elapsed().as_secs_f32());
+    eprintln!("kept {kept} | dropped: duplicate final position {dup}, shares a position with --exclude {dropped_ex}, history not reconstructible {dropped_hist}, game over {game_over} | {:.1}s", t0.elapsed().as_secs_f32());
 }
