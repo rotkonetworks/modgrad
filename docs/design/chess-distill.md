@@ -150,3 +150,38 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 - The train CE still falls to 2.26 by 32k while held-out CE rises after 16k, so the student overfits again, later.
 - The held-out CE readings between checkpoints are noisy (±0.1 from one 2k checkpoint to the next).
 - 0.04 s per step.
+
+## D2 RESULT (2026-11-10, one `reward_check` run, R0b's 300 positions; `benchmarks/d1_distill/reward_d2.txt`, `per_position_d2.jsonl`, `scripts/primary_d2.py`): **DATA HELPS**
+
+**Primary:** D2-K8 − D1-K8 deep reward = **+0.098** (s.e. 0.020, paired by position, mean over 3 seeds; D1-K8 0.531, D2-K8 0.629). This is ≥ +0.05 and more than 2 s.e., so **DATA HELPS**.
+
+| policy (1 decision per position) | deep reward | held-out top-1 agreement | held-out CE (last tick) |
+|---|---|---|---|
+| RANDOM | 0.240 | | |
+| GREEDY (material, 2 ply) | 0.503 | | |
+| D1-K8, re-audited, seeds 0 / 1 / 2 | 0.520 / 0.507 / 0.567 | 34.6 / 33.2 / 36.0% | 2.51 / 2.49 / 2.46 |
+| **D2-K1** seeds 0 / 1 / 2 | 0.640 / 0.623 / 0.623 | 36.4 / 40.6 / 38.8% | 2.20 / 2.16 / 2.22 |
+| **D2-K8** seeds 0 / 1 / 2 | 0.627 / 0.620 / 0.640 | 38.2 / 39.4 / 40.2% | 2.20 / 2.16 / 2.22 |
+| MAIA-1100 | 0.727 | | |
+| LEELA-BT4 (the teacher) | 0.960 | | |
+
+- **Re-audit:** D1-K8's deep rewards in this run are identical to D1's own run (0.520 / 0.507 / 0.567), and so are the baselines. There is no audit drift at 1M nodes.
+- **Second reading:** D2-K8 − D2-K1 = **−0.000** (s.e. 0.013) → NO. Eight ticks still equal one tick, now at 7× the data.
+- **Overfitting:** at 16k steps, train CE is 2.40–2.45 and held-out CE 2.16–2.22. The gap is small, while D1 overfit after 2k steps.
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | best step count | about 16k | 16k | right |
+  | deep reward | about 0.62 (+0.09) → DATA HELPS | 0.629 (+0.098) | right |
+  | held-out agreement | about 45% | 36–41% | too high |
+
+  The held-out set is all HCE positions, while 86% of D2's training data is Lichess.
+
+**Reading.**
+1. **The student was data-limited.** Seven times more teacher positions takes it from GREEDY's level (0.53) to 0.63, more than a third of the way to Maia-1100 (0.73). The 143k-parameter CTM keeps improving with Leela's labels.
+2. **Thinking still does not help** (K8 = K1 twice, at 6.4k and at 46k positions). This is with the loss on the last tick only. Nothing in the objective rewards using extra ticks: one tick can already read all 64 BT5 square states through attention, and BT5 has already done the computation.
+3. **Next, one change at a time:**
+   - **D3, thinking test:** `--loss mean` (or CTM's certainty-selected tick) on the D2 data, K1 vs K8. This gives the intermediate ticks a reason to answer, so that "later is better" has to be learned.
+   - **More data:** the curve has not flattened. The next Lichess shard is about 4.5 h of teacher dump plus 1 h of cache per 40k positions.
+   - **RL with the Stockfish reward:** from a D2 student, on positions outside R0b. It comes after D3.
