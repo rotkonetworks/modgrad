@@ -244,3 +244,29 @@ If that is the outcome, the next step is a trainable 1–4B model (rented), not 
 - MAIA-1100 deep ≈ 0.55, near GREEDY.
 
 **Use.** LEELA-BT4's policy is the ceiling a distilled student (CTM, or the LM through the BT5 bridge) can reach at one node. The gap from R1's 0.28 to it is the room for training.
+
+**R1b RESULT (2026-11-09, local CPU, pool 8; `benchmarks/r1b_teachers/stdout.txt`):**
+
+| policy, 300 balanced real positions, 1 node | reward fast | reward deep | mean drop deep |
+|---|---|---|---|
+| RANDOM | 0.273 | 0.240 | 0.222 |
+| SmolLM2-360M (R1) | 0.247 | 0.213 | 0.202 |
+| SmolLM3-3B (R1) | 0.317 | 0.283 | 0.180 |
+| GREEDY | 0.500 | 0.503 | 0.110 |
+| **MAIA-1100** | 0.737 | **0.727** | 0.050 |
+| **LEELA-BT4** | 0.973 | **0.960** | 0.006 |
+| BEST (the verifier's own move) | 1.000 | 0.987 | 0.003 |
+
+- **Predictions:** LEELA-BT4 ≈ 0.85 (it is 0.960: better than predicted); MAIA-1100 ≈ 0.55 (it is 0.727). Both underestimated.
+- **Reproduction of R0b:** BEST and GREEDY are identical in every figure. RANDOM deep is 0.240 vs 0.237: one of 300 deep labels differs between this run (local, pool 8) and R0b (bkk07, pool 32). The fast audit's determinism check passes again. The deep (1M node) audit is not bit-identical across hosts. A one-label difference does not change any reading, but deep rewards should be compared within one run.
+- **Cost:** BT4's policy on the eigen CPU backend takes 0.38 s per position (4 threads); Maia takes 0.01 s.
+
+**Reading.**
+- With no search at all, Leela's network chooses a move that keeps the position 96% of the time, close to Stockfish's own move at 20k nodes (98.7% deep). Even a human-like 1100 net keeps it 73% of the time.
+- **The room for a student is 0.28 → 0.96 on this reward.** A frozen 3B reading FEN text sits at 0.28, near random.
+- That favours **distillation from Leela's policy** over RL from the LM:
+  - the targets are dense: a full move distribution per position, not one bit per move;
+  - they are cheap: 0.38 s per position on CPU, or about 10/s with a lighter net;
+  - they are nearly as good as the verifier itself.
+  - RL with the Stockfish reward is then the second stage, as in Queen's self-distillation, starting from a student that is no longer at random.
+- **Next (design, not run):** a distillation test with a held-out reward check. A student (the CTM on the BT5 encoder's states, or the LM through the bridge) is trained on Leela's policy over N positions and scored on these 300 positions with this reward. The registered question: how much of the 0.28 → 0.96 gap does K-tick thinking recover against 1 tick, at a fixed number of training positions? That is the K-tick vs 1-tick test from the Queen memory, with this reward as its yardstick.
