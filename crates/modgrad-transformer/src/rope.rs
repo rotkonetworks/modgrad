@@ -71,7 +71,7 @@ impl RotaryEmbedding {
     #[inline]
     pub fn apply(&self, head: &mut [f32], position: usize) {
         debug_assert_eq!(head.len(), self.half_dim * 2);
-        debug_assert!(position < self.max_seq_len, "position {position} >= max {}", self.max_seq_len);
+        assert!(position < self.max_seq_len, "RoPE position {position} >= max_seq_len {} (load the model with a longer max_seq_len)", self.max_seq_len);
 
         let base = position * self.half_dim;
         let (left, right) = head.split_at_mut(self.half_dim);
