@@ -49,7 +49,7 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 
 ## D1 pre-registration (2026-11-09, before any training on real data)
 
-**Built:** items 1–5 (95e7b31, the teacher dump c.f. `teacher_dump`, `bt5_cache`, `chess_student` 7276f2e, `d1_train` and `reward_check --policy-file` 1e404d7). Only a 96-position Maia smoke run has trained.
+**Built:** items 1–5 (95e7b31; `teacher_dump`, `bt5_cache`, `chess_student` 7276f2e, `d1_train` and `reward_check --policy-file` 1e404d7). Only a 96-position Maia smoke run has trained.
 
 **Data:**
 - Teacher: lc0 BT4-1740, one node, T = 1, on Queen's HCE train positions minus any sharing a position with the eval games: 6,939 positions.
