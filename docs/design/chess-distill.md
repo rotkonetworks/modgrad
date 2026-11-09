@@ -1,0 +1,43 @@
+# D1: distilling Leela's policy into a CTM student; K ticks vs 1 tick (design, not yet pre-registered)
+
+Written 2026-11-09. Follows R1/R1b ([chess-rl.md](chess-rl.md)): a frozen 3B reading FEN text plays at 0.28 on the R0b reward, near random (0.24); Leela BT4-1740's one-node policy plays at 0.96. The plan the user set (Queen memory, 2026-10-31): Leela as the encoder, our CTM in place of the LM, a curriculum and distillation, search in ticks instead of text.
+
+## What exists (checked 2026-11-09)
+
+| piece | state |
+|---|---|
+| Reward / yardstick | R0b: 300 balanced real positions, Stockfish drop < 0.05, fast and deep audits (`reward_check`; any UCI policy via `--uci-policy`) |
+| Teacher targets | lc0 + BT4-1740 with `VerboseMoveStats`: P(move) for every legal move at one node. Must set `PolicyTemperature 1` so the targets are the raw softmax |
+| Student encoder | Queen HCE-4's BT5 encoder (`queen-work/hf/queen_hce-4/lc0/model.safetensors`, 1024 × 15 layers), CPU f32 port `modgrad-chess::bt5`, parity-tested (`tests/bt5_parity.rs`). It is a *different* net from the teacher (BT5 vs BT4). That is fine for distillation, and stated |
+| CTM core | `modgrad-tasks::ctm_core`: batched typed forward/backward, gradchecked, **single-token**: the observation is one vector |
+| Student policy head, data dump, training loop | missing |
+
+## The design question the build must answer first
+
+K ticks can only beat 1 tick if each tick can read *different* parts of the board. The batched CTM path collapses attention to one token. A student fed a pooled [1024] board vector cannot look again at a square it ignored, so K ticks would be tested against a handicap of the architecture, not of thinking.
+
+**Build item 1, the precondition:** multi-token observation in the batched typed path. Per tick, attention over the 64 square states (keys and values from the frozen BT5 states, the query from the CTM's sync), with gradient through the query. It is gradchecked against the per-sample path before use, as `ctm_core`'s header requires.
+
+## Build items (in order)
+
+1. **Multi-token batched CTM attention** (above). Gradcheck plus a parity test.
+2. **Teacher dump:** N positions (Queen's stage data FENs, disjoint from R0b's 300 and their source games) → `{fen, legal moves, P_teacher}` jsonl, via lc0 BT4 at one node (≈0.4 s per position on 4 CPU threads; 10k positions ≈ 1 h, run on bkk07).
+3. **Encoder cache:** BT5 last-layer states [64 × 1024] per position (bf16, 128 KB). 10k positions ≈ 1.3 GB, computed once.
+4. **Student head:** a move logit from (from-square, to-square, promotion) features of the CTM output at each tick, masked to legal moves. Loss: KL(P_teacher ‖ P_student) at the certainty-selected tick (CTM's standard loss) or the last tick.
+5. **Eval:** the student as a policy in `reward_check` (a `Policy` impl, not UCI), on R0b's 300 positions, fast and deep, in the same run as RANDOM / GREEDY / LEELA-BT4.
+
+## The test this enables (to be pre-registered when 1–3 exist)
+
+- **Arms:** K = 1 vs K = 8 ticks; same CTM size, data, steps and seed set (3 seeds).
+- **Primary:** deep reward on R0b's 300 positions, K8 − K1.
+- **Reported:** KL to the teacher on held-out positions; the reward of a linear probe on the pooled BT5 state (the no-CTM baseline); the attention entropy per tick (do the ticks look at different squares?).
+- **What a result means:**
+  - K8 > K1 by a registered margin: the ticks are doing search-like work;
+  - K8 ≈ K1 with both near the probe: the encoder already holds the move and the CTM adds nothing;
+  - both far below the teacher: student capacity or data is the limit, not thinking.
+
+## Costs and constraints
+
+- **CPU only** (BT5 forward f32, about 0.2 s per position on 8 threads, needs measuring): encoder caching on bkk07 pct 977 under the watchdog. The student training is small (CTM d_model ≤ 512).
+- **No paid generation:** the teacher is local lc0 and the reward local Stockfish.
+- Nothing runs while dota2 runs (locally).
