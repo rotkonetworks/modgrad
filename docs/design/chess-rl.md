@@ -162,4 +162,11 @@ If that is the outcome, the next step is a trainable 1–4B model (rented), not 
 - Also consider grading the reward by drop (e.g. 1 − drop / 0.3) instead of a single threshold.
 - **Next chess step:** a balanced position source and its R0 rerun. Then the policy: Queen HCE-4 (GPU, step 4), or the 360M/3B reader proposing moves in text, which is the blindfold-chess format.
 
+## R0b: the reward on balanced real positions (pre-registered 2026-11-09, before the run)
+
+- R0 unchanged, except for the positions: FENs from Queen's HCE eval set of real games (`queen-work/data/hce/eval.jsonl`, 1,000 positions), kept if the fast verifier's best-move win probability is in [0.2, 0.8]. Up to 300 are used.
+- **Pass:** as R0.
+- **Predictions:** GREEDY falls to about 0.40 and RANDOM to about 0.15, so the gap BEST − GREEDY widens to about 0.55. Flips rise to about 10% (balanced positions are where shallow and deep searches disagree). Throughput falls (harder positions).
+
+**R0b RESULT:** (empty: not run)
 
