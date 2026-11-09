@@ -150,8 +150,9 @@ fn main() {
             .map(|(k, r)| format!("{} {:.1}/{:.1}", r.name(), pct(rs.iter().filter(|x| x.exact[k]).count(), rs.len()), pct(rs.iter().filter(|x| x.value[k]).count(), rs.len())))
             .collect::<Vec<_>>().join(" | ")));
         if !label.starts_with(' ') {
-            lines.push(format!("  recall@{{1,5,10,20}} of last_event: {} {} | {} {}", ka.name(),
-                (0..KS.len()).map(|k| format!("{:.1}", pct(rs.iter().filter(|x| x.sim_at[k]).count(), rs.len()))).collect::<Vec<_>>().join("/"), kb.name(),
+            let kl = |k: Key| if k == Key::K3 { "BM25" } else { k.name() };
+            lines.push(format!("  recall@{{1,5,10,20}} of last_event: {} {} | {} {}", kl(ka),
+                (0..KS.len()).map(|k| format!("{:.1}", pct(rs.iter().filter(|x| x.sim_at[k]).count(), rs.len()))).collect::<Vec<_>>().join("/"), kl(kb),
                 (0..KS.len()).map(|k| format!("{:.1}", pct(rs.iter().filter(|x| x.bm_at[k]).count(), rs.len()))).collect::<Vec<_>>().join("/")));
         }
     }
