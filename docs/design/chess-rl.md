@@ -102,3 +102,39 @@ If that is the outcome, the next step is a trainable 1–4B model (rented), not 
 3. **Download a strong lc0 network** (needs a go).
 4. **Register CR-1 and run it** on the local GPU when the machine is free.
 5. **Only on TRANSFERS:** scale to ~4B, trainable, on rented compute.
+
+## R0: the RL reward measured end to end (pre-registered 2026-11-09, before any run)
+
+**Why.** The reward ("a move within Δ = 0.05 win probability of the engine's best") is code (`Judge::audit`), and Stockfish 19 is on disk, but the two have never run together. Before any RL, the reward needs measuring on three things:
+- (a) **correctness:** it ranks good moves above bad ones;
+- (b) **noise:** how often the fast verifier's label differs from a deep one;
+- (c) **cost:** rewards per second on our CPUs.
+
+**Setup.**
+- **Positions:** 300 random-playout positions (seeded, plies 8–60, game-over skipped).
+- **Policies:** **BEST** (Stockfish's own top move at the same budget), **GREEDY** (2-ply material search, `MaterialSearch`) and **RANDOM** (uniform legal move).
+- **Verifier:** Stockfish 19, 1 thread, hash cleared per query.
+  - The **fast** verifier uses 20k nodes per search (the RL budget).
+  - The **deep** verifier uses 1M nodes (the reference).
+- **Reward:** 1 if drop < 0.05.
+
+**Measured:**
+- reward rate and mean drop per policy, fast and deep;
+- the label-flip rate between fast and deep;
+- determinism: the fast audit repeated on 50 positions must be identical;
+- audits per second for one engine and for 16 in parallel.
+
+**Pass (the reward is fit for RL):**
+- BEST reward ≥ 0.95 under the deep verifier;
+- the ordering BEST > GREEDY > RANDOM, by ≥ 0.15 between each pair;
+- label flips (fast vs deep) ≤ 15% on GREEDY and RANDOM moves;
+- determinism exact.
+
+**Predictions:**
+- BEST deep ≈ 0.90–0.97. The fast best move is not always the deep one: that gap is the fast verifier's own noise floor.
+- GREEDY ≈ 0.35, RANDOM ≈ 0.15.
+- Flips ≈ 10%.
+- One engine ≈ 15 audits/s at 20k nodes (an audit is two searches); 16 engines ≈ 200/s.
+
+**R0 RESULT:** (empty: not run)
+
