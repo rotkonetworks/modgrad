@@ -121,7 +121,7 @@ pub struct CtmModel {
 }
 
 /// (weight, grad) pairs of every core tensor the batched backward trains.
-fn core_pairs<'a>(w: &'a mut CtmWeightsTyped<Cpu>, g: &'a CtmGradientsTyped<Cpu>, ug: &'a UNetGradsTyped<Cpu>)
+pub(crate) fn core_pairs<'a>(w: &'a mut CtmWeightsTyped<Cpu>, g: &'a CtmGradientsTyped<Cpu>, ug: &'a UNetGradsTyped<Cpu>)
     -> Vec<(&'a mut Tensor<Cpu>, &'a Tensor<Cpu>)> {
     let mut v: Vec<(&mut Tensor<Cpu>, &Tensor<Cpu>)> = Vec::new();
     let s = &mut w.synapse;
