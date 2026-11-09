@@ -30,6 +30,6 @@ Written 2026-11-09, **before any code or run**. Follows [e27-latest.md](e27-late
 
 ## 3. Build and compute
 
-- `keys25`: `Key::K6`, `Key::K7` (`Key::ALL` grows; K0–K5 are unchanged, and E25's selection output gains two lines if rerun).
+- `keys25`: `Key::K6`, `Key::K7` in a separate `Key::TOKEN` list. `Key::ALL` stays E25's six candidates, so E25 reruns unchanged.
 - `bin/e27_latest --keys k6k7` runs E28's rule set, writing to its own directory. E27's default rule set is unchanged.
 - **Compute:** as E27, plus a 20×40-token max-cosine per question-event pair: seconds. Local CPU.
