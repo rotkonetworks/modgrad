@@ -57,6 +57,26 @@ Written 2026-11-09, **before any code or run**. Follows [e25-keys.md](e25-keys.m
   - the run is sharded 8 ways on bkk07.
 - **Seen before this amendment:** only that 2-episode check, plus one episode of the stopped first launch. Its numbers (n = 18 questions) changed nothing here.
 
-## RESULT
+## RESULT (2026-11-09, bkk07 CPU, 8 shards, 120 units × 20 questions; `benchmarks/e26_supersede/summary.txt`, `by_age.txt`): **INVALID READER, no claim**
 
-(empty: not run)
+At age ≥ 1, calibrated / raw:
+
+| | NONE | LAST-CHUNK | FULL | ORACLE-STATE | EP-TOP1 | EP-RECENT | EP-TOP5 | gold in top 5 |
+|---|---|---|---|---|---|---|---|---|
+| PEOPLE (n = 593) | 14.2 / 18.4 | 15.2 / 18.4 | 16.9 / 17.9 | 23.6 / 18.0 | 16.7 / 19.9 | 20.7 / 17.9 | 21.6 / 18.5 | 74.9% |
+| INVENTORY (n = 567) | 23.5 / 23.1 | 30.0 / 27.7 | 32.6 / 26.6 | 31.0 / 27.5 | 42.2 / 33.5 | 33.0 / 29.3 | 38.4 / 27.2 | 34.2% |
+| pooled (n = 1,160) | 18.7 / 20.7 | 22.4 / 22.9 | 24.6 / 22.2 | 27.2 / 22.7 | 29.1 / 26.6 | 26.7 / 23.4 | 29.8 / 22.8 | 55.0% |
+
+- **Validity (ORACLE-STATE − NONE, raw, needs ≥ 20):** PEOPLE −0.3, INVENTORY +4.4, pooled +2.0. **The reader fails on both domains.** With the true final state in its context, the 360M still answers no better than with nothing. By §2, an invalid reader makes no claim.
+- **The primary, computed but void:** EP-TOP5 − LAST-CHUNK = +7.6 (per-episode sd 13.5, s.e. 1.2, 120 episodes). By the number alone that is NO (< +10). It is not a verdict, because the reader cannot use even the oracle.
+- **Retrieval (independent of the reader):** with K5, the gold value is among the 5 recalled events for **74.9%** of PEOPLE questions and **34.2%** of INVENTORY questions. INVENTORY's events are near-identical counts of the same items, so similarity alone does not find the latest one. This part of the measurement holds whatever the reader.
+- **Not reported:** the stale-value rate. The run computed it but the rows did not save it (a build gap; `rows` keeps raw/cal and drops the stale flag). Getting it needs a rerun, which is pointless with this reader.
+- **By age** (`by_age.txt`): nothing distinguishable from noise at this reader's level.
+
+**Predictions:**
+- I predicted the 360M would be valid on PEOPLE. It was not (−0.3). Wrong.
+- The rest (EP-TOP5 +15, TOP1 most stale, FULL dilution) cannot be checked with an invalid reader.
+
+**Reading.**
+- This is state-tracking's reader problem again: the 360M cannot answer multiple-choice state questions even from the true state. The episodic tier's test of supersession needs a reader that passes validity first (the 3B, as state-tracking item 5 already says, at its cost).
+- **What E26 does say, about the key:** K5's top 5 holds the right value for 3 of 4 PEOPLE questions and 1 of 3 INVENTORY questions. On updates, similarity retrieval misses the latest value once the events become alike. The fix must use `when` (the event index the store already holds): e.g. retrieve by entity, then take the latest. That is a retrieval test that needs no reader, and it is next.
