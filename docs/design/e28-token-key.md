@@ -46,3 +46,42 @@ Written 2026-11-09, **before any code or run**. Follows [e27-latest.md](e27-late
 
 - The token keys alone (TOP1) are no better than K5 (27.8 vs 28.9 pooled). What changes is that **recency now helps a lot** (+17 for K7 against +3 for K5). The token key ranks the asked entity's events together, so a recency prior picks the newest among *them*, not among neighbours.
 - PEOPLE stays low (26.4): the role confusions, as predicted.
+
+## RESULT (2026-11-09, Test, seed 0, 120 units, 1,323 questions; `benchmarks/e28_token_key/test/summary.txt`): **NO** (+15.4 against a bar of +20)
+
+**Primary:** K7-RECENCY-2 − SIM-TOP1 = **+15.4** per episode (sd 20.5, s.e. 1.9). Pooled, it is 42.0 vs 25.3 (+16.7). Clearly positive (8 s.e.), but under the registered +20, so **NO**.
+
+| Test, exact | SIM-TOP1 (K5) | K7-TOP1 | **K7-RECENCY-2** | K7 recall@1/5/10/20 |
+|---|---|---|---|---|
+| PEOPLE (593) | 18.4 | 17.0 | **23.6** | 17.0 / 56.5 / 76.1 / 92.9 |
+| INVENTORY (730) | 31.0 | 41.0 | **56.8** | 41.0 / 78.4 / 90.4 / 96.6 |
+| pooled | 25.3 | 30.2 | **42.0** | 30.2 / 68.6 / 84.0 / 94.9 |
+
+**By age, K7-RECENCY-2 vs SIM-TOP1:**
+
+| age | PEOPLE | INVENTORY |
+|---|---|---|
+| 0 | 33.2 vs 14.2 | 45.4 vs 12.4 |
+| 3+ | **9.6 vs 22.3** | 65.9 vs 40.9 |
+
+On PEOPLE, recency *hurts* the oldest facts, and at λ = 4 their score falls to 2.1.
+
+**Predictions:**
+
+| | predicted | measured | |
+|---|---|---|---|
+| K7 with recency selected | K7, RECENCY-1 or 2 | K7-RECENCY-2 | right |
+| Test exact, PEOPLE | about 40 | 23.6 | wrong |
+| Test exact, INVENTORY | about 60 | 56.8 | about right |
+| pooled | about 50, YES | 42.0, NO | wrong |
+
+**Reading.**
+1. **The token key fixes INVENTORY's "different entity" problem.** INVENTORY exact goes 31 → 57, and at age 3+ 41 → 66. An event that does not name the asked item now ranks low.
+2. **PEOPLE barely moves (18 → 24).** Its events name several people in different roles: "Q joins P at T", "Ravi is now Sanna's manager". Matching tokens cannot tell the person whose state changes from a person merely mentioned.
+3. **A recency prior is a trade, not a fix.** It helps facts changed recently and hurts facts that last changed long ago, because there is almost always a newer event *mentioning* the entity. The same λ helps age 0 by +19 and costs age 3+ −13 on PEOPLE. A store read that ranks by similarity and time cannot know which events *change* the asked thing.
+4. **Over E26–E28,** retrieval from an append-only store (sentence keys, token keys, BM25, recency) reaches 42% exact on "what is true now". The latest event is in the top 20 95% of the time, but only knowledge of what each event *changes* picks it out. That is structure at write time, not a better read.
+5. **Next, as §2 said for NO:** a state written per entity, i.e. consolidation. The episodic tier keeps every event (cheap; good for "what happened"). A second store keeps, per entity and attribute, the latest value, and each new event *overwrites* its slot. The open question is who decides the slot. Candidates:
+   - (a) the frozen LM, prompted to name the subject and attribute of an event (a reader-free check against the simulator's log);
+   - (b) the CTM, trained to update a state from events, with ORACLE-STATE as the target.
+
+   (a) is cheap and measurable now on the 360M and 3B; (b) is the real goal. The next pre-registration is (a) as the baseline for (b).
