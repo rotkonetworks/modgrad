@@ -82,3 +82,5 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 - K8 − K1 about +0.03 → **NO**. With this little data, the limit is what the student learned, not how long it thinks.
 - K8's tick-8 moves beat its own tick-1 moves by more (about +0.08), because the network was trained to answer at tick 8.
 - **If the student stays near RANDOM,** the bottleneck is the head or the data, not the ticks. The next step is then more teacher positions (Lichess pools, 1.2 GB) before any thinking claim.
+
+**Pilot (2026-11-09, K8 seed 0, held-out teacher positions only; `benchmarks/d1_distill/pilot.err`):** held-out CE at the last tick: 1k 2.521, **2k 2.514**, 4k 3.219, 8k 3.754 (top-1 agreement 28.0 / 34.6 / 31.4 / 29.8%). **Steps fixed at 2,000** for every arm. The student overfits the 6.4k positions after 2k steps (train CE keeps falling to 1.52). 0.05 s per step.
