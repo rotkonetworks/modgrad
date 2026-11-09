@@ -66,7 +66,7 @@ Written 2026-11-09, **before any code or run**. Follows [e24-episodic.md](e24-ep
 - Control −6.7 / +0.0, within ±10. Interference 0.
 - With K5, the episodic tier now beats the fully rehearsed bank by +20.0 on the reworded question (E24's own verdict line: REFERENCE HOLDS), with no training.
 
-**Predictions:** I predicted BM25 or the hybrid would be selected; it was the two-layer key, and BM25 alone was the weakest dense-free option. I predicted PARA about 88; it was 86.7.
+**Predictions:** I predicted BM25 or the hybrid would be selected; it was the two-layer key; BM25 alone reached only 63.3 on held-out reworded questions. I predicted PARA about 88; it was 86.7.
 
 **Reading.**
 - With a key that reads both the middle-layer content (block-8 mean) and the late-layer summary of the whole text (block-28 last token), the episodic tier finds the fact for a reworded question 93% of the time. Recall then sits near the in-context ceiling: 86.7 against 93.3 with the statement in context.
