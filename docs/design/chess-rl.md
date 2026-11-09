@@ -192,4 +192,21 @@ If that is the outcome, the next step is a trainable 1–4B model (rented), not 
 - **The reward side of chess RL is ready.** The position source is Queen's HCE games, filtered to balanced evaluations.
 - **What is missing is the policy.** That is a model proposing moves in text: SmolLM-family readers, or Queen HCE-4 on the GPU (step 4).
 
+## R1: the language model as a chess policy, before any RL (pre-registered 2026-11-09, before the run)
+
+**Why.** R0b showed the reward is ready. RL needs a policy with a measurable starting reward that is not 0.
+
+**Policy:**
+- The frozen model reads "Chess position (FEN): {fen}\n{White|Black} to move. The best move is" and scores every legal move as " {SAN}" (summed log-prob). It plays the argmax.
+- **Readers:** SmolLM2-360M (base) and SmolLM3-3B (raw prompt, no chat template: scoring, not generation).
+- **Positions:** R0b's selection rule on the same FEN file (real positions, balanced, first 300).
+- **Reward:** R0's (fast and deep).
+
+**Reference:** RANDOM 0.237 and GREEDY 0.503 deep (R0b).
+
+**Readout:** reward and mean drop per reader, plus legal-move entropy (how peaked the choice is). Nothing decides. It is a baseline for CR-1 and the RL plan.
+
+**Predictions:** 360M ≈ 0.25 (random level); 3B ≈ 0.30. Text-only small LMs cannot read a FEN well (Queen's "verbalization debt" in reverse). If so, the RL starting point is near random, and Queen's BT5 bridge (step 4) is the stronger policy to start from.
+
+**R1 RESULT:** (empty: not run)
 
