@@ -46,3 +46,39 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 - **CPU only** (BT5 forward f32, about 0.2 s per position on 8 threads, needs measuring): encoder caching on bkk07 pct 977 under the watchdog. The student training is small (CTM d_model ≤ 512).
 - **No paid generation:** the teacher is local lc0 and the reward local Stockfish.
 - Nothing runs while dota2 runs (locally).
+
+## D1 pre-registration (2026-11-09, before any training on real data)
+
+**Built:** items 1–5 (95e7b31, the teacher dump c.f. `teacher_dump`, `bt5_cache`, `chess_student` 7276f2e, `d1_train` and `reward_check --policy-file` 1e404d7). Only a 96-position Maia smoke run has trained.
+
+**Data:**
+- Teacher: lc0 BT4-1740, one node, T = 1, on Queen's HCE train positions minus any sharing a position with the eval games: 6,939 positions.
+- The last 500 rows are held out (teacher CE and top-1 agreement); 6,439 train.
+- Encoder: Queen HCE-4's BT5, last layer, bf16.
+
+**Arms (3 seeds each, 0/1/2):**
+- **K1** and **K8**: `size s` CTM (d_model 128), loss at the last tick, batch 32, lr 1e-3;
+- the same number of steps for both arms.
+
+**Pilot (allowed, recorded):** one K8 run, seed 0. It sets the step count as the step with the lowest held-out CE among {1k, 2k, 4k, 8k}. It reads only the held-out teacher positions, never the reward.
+
+**Evaluation (one `reward_check` run, R0b's 300 positions, fast and deep):**
+- RANDOM, GREEDY, MAIA-1100, LEELA-BT4;
+- the 6 student runs' last-tick moves;
+- for K8, also its tick-1 moves (the same network stopped early).
+
+**Primary:** deep reward, K8 − K1, mean over seeds. Paired by position: per position, the mean over seeds of K8's reward minus K1's, with the s.e. over positions.
+- **THINKING HELPS:** ≥ +0.05 and > 2 × s.e.
+- **NO:** < +0.05.
+- **INCONCLUSIVE:** otherwise.
+
+**Reported:**
+- held-out CE and agreement per tick;
+- K8 at tick 1 vs tick 8 (does the same network improve as it thinks?);
+- each arm against RANDOM, GREEDY and the teacher.
+
+**Predictions (now):**
+- 6.4k positions is little data. The student agrees with the teacher's top move on about 35% of held-out positions and scores about 0.55 deep: above GREEDY (0.50), far below the teacher (0.96).
+- K8 − K1 about +0.03 → **NO**. With this little data, the limit is what the student learned, not how long it thinks.
+- K8's tick-8 moves beat its own tick-1 moves by more (about +0.08), because the network was trained to answer at tick 8.
+- **If the student stays near RANDOM,** the bottleneck is the head or the data, not the ticks. The next step is then more teacher positions (Lichess pools, 1.2 GB) before any thinking claim.
