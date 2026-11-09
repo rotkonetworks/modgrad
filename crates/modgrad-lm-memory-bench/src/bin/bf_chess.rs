@@ -212,7 +212,7 @@ fn main() {
             if user_playing() { stopped = true; break; }
             let t = Instant::now();
             let written = if sys == "NOTES" {
-                carry_notes(&lm, &eos, a.budget, &p.chunks, &|prev, chunk| notes_prompt(prev, chunk))
+                carry_notes(&lm, &eos, a.budget, &p.chunks, &|prev, chunk| carried::for_reader(&a.model, notes_prompt(prev, chunk)))
             } else { p.fens.iter().map(|f| (f.clone(), lm.encode(f).len())).collect() };
             for (k, (n, ntok)) in written.iter().enumerate() {
                 writeln!(nf, "{}", json!({"system": sys, "game": gi, "id": p.game.id, "chunk": k, "tokens": ntok, "note": n})).unwrap();
@@ -295,7 +295,7 @@ fn main() {
                 let mut ctxs: Vec<(String, String)> = vec![("FULL".into(), context(p, Condition::Full, None))];
                 for sys in &a.systems {
                     let note = if sys == "NOTES" {
-                        carry_notes(&lm, &eos, a.budget, &p.chunks, &|prev, chunk| notes_prompt(prev, chunk)).pop().map(|w| w.0).unwrap_or_default()
+                        carry_notes(&lm, &eos, a.budget, &p.chunks, &|prev, chunk| carried::for_reader(&a.model, notes_prompt(prev, chunk))).pop().map(|w| w.0).unwrap_or_default()
                     } else { p.fens.last().unwrap().clone() };
                     ctxs.push((format!("MEMORY {sys}"), context(p, Condition::Memory, Some(&note))));
                 }

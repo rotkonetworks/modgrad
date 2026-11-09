@@ -101,6 +101,13 @@ Item 1 was resolved earlier. Items 1–4 are closed; a registered run needs the 
 - It is a chat model, so the NOTES prompt has to go through its chat template (rendered byte-identically, as in queen-q0.md) before the 3B is a fair note-writer. That is a prompt change, so it must be re-registered before the run.
 - **Speed:** writing took 143 s for 4 chunks (about 36 s per 96-token note). The 600-episode registration (60 events on average) is about 36 h of writing alone. Either a faster greedy decode (KV-cached on the GPU) comes first, or the registration shrinks. To be decided with the user.
 
+**Item 5, prompt part resolved in code (2026-11-09, before any run of the 3B):**
+- For a chat reader (SmolLM3), the NOTES prompt is one user turn of its own chat template, via `carried::for_reader`, which uses `modgrad_chess::queen::render_chat_prompt` (byte-identical to HF's template, queen-q0.md). Thinking is off and the generation prompt is open.
+- The trailing base-model cue "Notes:" is dropped, because the assistant turn is the note. It ends at `<|im_end|>`, which is SmolLM3's EOS (id 128012).
+- SmolLM2 prompts are unchanged.
+- **Question scoring stays raw** (the options prompt, log-prob scoring), as registered, for both readers.
+- **Still open:** the note-writing speed (about 36 s per note). Decide before the registered 3B run.
+
 ## RESULT
 
 (empty: not run)

@@ -1,0 +1,7 @@
+K0 block-8 mean skip-1 centred (E24)        held-out ret@1 cue  95.0 para  78.3
+K1 IDF-weighted block-8 mean, centred       held-out ret@1 cue  98.3 para  75.0
+K2 block-8 max-pool, centred                held-out ret@1 cue  96.7 para  38.3
+K3 BM25 over token ids                      held-out ret@1 cue 100.0 para  63.3
+K4 z(K0) + z(BM25)                          held-out ret@1 cue 100.0 para  83.3
+K5 K0 + block-28 last-token cosine          held-out ret@1 cue  95.0 para  90.0
+SELECTED (rule §2): K5 K0 + block-28 last-token cosine (held-out para 90.0)
