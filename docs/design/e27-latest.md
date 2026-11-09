@@ -1,0 +1,59 @@
+# E27: retrieving the latest value (pre-registration, reader-free)
+
+Written 2026-11-09, **before any code or run**. Follows [e26-supersession.md](e26-supersession.md). E26 could not test recall, because the 360M fails reader validity. Its retrieval proxy (the gold value appearing among K5's top 5) was 74.9% on PEOPLE and 34.2% on INVENTORY. That is an overestimate: names recur in other entities' events.
+
+**Question.** When a fact changes again and again, does the episodic tier's read find the *latest* change? Which task-neutral selection rule does it best? No reader is involved, so the 360M's limit does not matter here.
+
+## 1. Ground truth (a simulator bookkeeping change; episodes stay byte-identical)
+
+- `state_track`'s change log also records the **flat event index** (0-based over chunks 1.., the store's `when`) of every change.
+- `Question` gains `last_event: Option<usize>`: the index of the latest event that changed the asked key. It is set only for questions that a single event answers:
+  - PEOPLE `where` and `manager`;
+  - INVENTORY `where` and `in`.
+- **Excluded:**
+  - `count` and FILES: the answer is not in any one event;
+  - `previous`: its answer is the value before the latest one;
+  - untouched entities: the answer is in the opening, which is always in context and never stored.
+- **Check:** episodes from the changed simulator equal the old ones, every line and question; a unit test.
+
+## 2. Store and rules (no reader)
+
+**Store:** E26's: every event line stored once, in order, with `when` = its flat index. The query is the question text.
+
+| rule | selection |
+|---|---|
+| **SIM-TOP1** | K5's most similar event (E26's EP-TOP1) |
+| **SIM-k→LATEST**, k ∈ {5, 10, 20} | of K5's k most similar, the latest `when` (E26's EP-RECENT at k = 5) |
+| **BM25-k→LATEST**, k ∈ {5, 10, 20} | of K3's (BM25's) k best, the latest |
+| **RECENCY-λ**, λ ∈ {0.25, 0.5, 1, 2, 4} | argmax of z(K5 score) + λ · when / (N − 1), with z over the episode's events |
+
+None of these uses entity names, templates or relations. K5 and BM25 are E25's implementations, unchanged.
+
+## 3. Metrics and verdict
+
+- **Exact retrieval@1:** the selected event is `last_event`.
+- **Value hit (reported):** the selected event's recorded value equals the current value. An older event that set the same value counts as a hit.
+- **Recall@k of `last_event` under K5 and BM25** (k = 1, 5, 10, 20): the ceiling of each k→LATEST rule.
+- All of these per domain and by age bin.
+
+**Selection (Train split, seed 1, 20 episodes per domain per length {40, 60, 80}):** the rule with the highest pooled exact retrieval@1, ties to the simpler rule in table order. No Test number is read before the choice.
+
+**Primary (Test split, seed 0, E26's 120 units):** the selected rule − SIM-TOP1, pooled exact retrieval@1. Paired by episode, s.e. over episodes.
+- **YES:** ≥ +20 and > 2 × s.e.
+- **NO:** < +20.
+- **INCONCLUSIVE:** otherwise.
+
+A YES means: put a `when`-aware read into the SDK (`EpisodeStore`, beside `nearest_dense`: cue, k, recency weight).
+
+**Predictions (now):**
+- **SIM-TOP1 exact:** PEOPLE about 30, INVENTORY about 15. Events about one entity look alike, and similarity does not prefer the newest.
+- **Recall@20 under K5:** PEOPLE about 85, INVENTORY about 50.
+- **The k→LATEST rules fail in a specific way:** a later event that only *mentions* the entity (PEOPLE: "Q joins P at T" names P but moves Q) is chosen over the real change. The best k is small.
+- **The selected rule is BM25-5→LATEST or RECENCY-1:** PEOPLE about 60, INVENTORY about 35, so pooled about +25 over SIM-TOP1 → **YES**.
+- **Value hit exceeds exact by about 10 points:** old events often set the same value.
+
+## 4. Build and compute
+
+- `state_track`: log index and `last_event` (bookkeeping only), with the equality test.
+- `bin/e27_latest`: E26's store and K5/BM25 via `keys25`, no scoring of answers.
+- **Compute:** about 240 episodes × ~60 events, encoded once by the 360M (two layers), plus the questions. CPU, minutes, run locally when no game is running.
