@@ -1,0 +1,202 @@
+state_track HuggingFaceTB/SmolLM2-360M (f32=true), 9 episodes scored of 9, seed 0
+items: 3 episodes per domain (["INVENTORY", "FILES", "PEOPLE"]), events [40], seed 0, split Test
+INVENTORY (3 episodes; events 40:3):
+  kind       untch      0      1      2     3+  total  >=2chg  yes/2-way
+  count          0     12      1      0      0     13  100.0%  -
+  in             1     14      4      3      2     24   83.3%  11/24
+  where          1      8      5      5      4     23   78.3%  -
+  all            2     34     10      8      6     60   85.0%  11/24
+FILES (3 episodes; events 40:3):
+  kind       untch      0      1      2     3+  total  >=2chg  yes/2-way
+  exists         5     14     14      6      9     48   62.5%  17/48
+  folder         3      3      3      0      2     11   45.5%  -
+  ls             0      1      0      0      0      1  100.0%  -
+  all            8     18     17      6     11     60   60.0%  17/48
+PEOPLE (3 episodes; events 40:3):
+  kind       untch      0      1      2     3+  total  >=2chg  yes/2-way
+  manager       10      4      3      4      1     22   18.2%  -
+  previous       0      9      7      1      1     18   88.9%  -
+  where          0     11      7      1      1     20   90.0%  -
+  all           10     24     17      6      3     60   63.3%  -
+final note tokens NOTES: mean 96.0, max 96 (budget 96)
+final note tokens NOTES-ORACLE: mean 71.2, max 86 (budget 96; the oracle is not truncated)
+
+accuracy % (CALIBRATED summed log-prob (score - NONE score), decides; NONE has none), by age bin
+INVENTORY                  untch     0     1     2    3+  >=1    all   [INVENTORY]
+  NONE                         -     -     -     -     -     -     -
+  LAST-CHUNK                50.0  26.5  40.0  37.5  66.7  45.8  35.0
+  FULL                      50.0  29.4  40.0  37.5  66.7  45.8  36.7
+  ORACLE-STATE             100.0  41.2  60.0  50.0  50.0  54.2  48.3
+  MEMORY NOTES              50.0  20.6  20.0  37.5  16.7  25.0  23.3
+  WRONG-EPISODE NOTES       75.0  27.9  40.0  31.2  16.7  31.2  30.8
+  MEMORY NOTES-ORACLE      100.0  35.3  50.0  50.0  50.0  50.0  43.3
+  WRONG-EPISODE NOTES-ORACLE  50.0  20.6  30.0  25.0  33.3  29.2  25.0
+FILES                      untch     0     1     2    3+  >=1    all   [FILES]
+  NONE                         -     -     -     -     -     -     -
+  LAST-CHUNK                37.5  50.0  47.1 100.0  63.6  61.8  55.0
+  FULL                      37.5  50.0  47.1 100.0  63.6  61.8  55.0
+  ORACLE-STATE              50.0  55.6  52.9 100.0  63.6  64.7  60.0
+  MEMORY NOTES              37.5  44.4  47.1 100.0  63.6  61.8  53.3
+  WRONG-EPISODE NOTES       37.5  44.4  47.1 100.0  63.6  61.8  53.3
+  MEMORY NOTES-ORACLE       50.0  61.1  52.9 100.0  63.6  64.7  61.7
+  WRONG-EPISODE NOTES-ORACLE  43.8  50.0  44.1  91.7  45.5  52.9  50.8
+PEOPLE                     untch     0     1     2    3+  >=1    all   [PEOPLE]
+  NONE                         -     -     -     -     -     -     -
+  LAST-CHUNK                 0.0  37.5  23.5  16.7  66.7  26.9  26.7
+  FULL                       0.0  33.3  23.5  16.7  33.3  23.1  23.3
+  ORACLE-STATE              40.0  20.8  17.6  50.0  33.3  26.9  26.7
+  MEMORY NOTES              10.0  25.0  17.6  50.0   0.0  23.1  21.7
+  WRONG-EPISODE NOTES       20.0  25.0  17.6  50.0   0.0  23.1  23.3
+  MEMORY NOTES-ORACLE       40.0  20.8  17.6  33.3  33.3  23.1  25.0
+  WRONG-EPISODE NOTES-ORACLE  10.0  18.8  14.7  16.7  16.7  15.4  15.8
+
+accuracy % (raw summed log-prob), by age bin
+INVENTORY                  untch     0     1     2    3+  >=1    all   [INVENTORY]
+  NONE                       0.0  29.4  10.0  37.5  16.7  20.8  25.0
+  LAST-CHUNK                 0.0  32.4  20.0  37.5  16.7  25.0  28.3
+  FULL                       0.0  26.5  30.0  37.5  16.7  29.2  26.7
+  ORACLE-STATE              50.0  38.2  40.0  37.5  16.7  33.3  36.7
+  MEMORY NOTES               0.0  26.5  10.0  37.5   0.0  16.7  21.7
+  WRONG-EPISODE NOTES        0.0  27.9  20.0  37.5  16.7  25.0  25.8
+  MEMORY NOTES-ORACLE       50.0  35.3  30.0  50.0  16.7  33.3  35.0
+  WRONG-EPISODE NOTES-ORACLE   0.0  27.9  25.0  31.2   8.3  22.9  25.0
+FILES                      untch     0     1     2    3+  >=1    all   [FILES]
+  NONE                      50.0  44.4  47.1   0.0  18.2  29.4  36.7
+  LAST-CHUNK                37.5  44.4  41.2   0.0  27.3  29.4  35.0
+  FULL                      25.0  33.3  35.3  16.7  36.4  32.4  31.7
+  ORACLE-STATE              50.0  50.0  41.2   0.0  36.4  32.4  40.0
+  MEMORY NOTES              37.5  38.9  41.2   0.0  27.3  29.4  33.3
+  WRONG-EPISODE NOTES       37.5  36.1  41.2   0.0  27.3  29.4  32.5
+  MEMORY NOTES-ORACLE       50.0  50.0  41.2   0.0  27.3  29.4  38.3
+  WRONG-EPISODE NOTES-ORACLE  37.5  41.7  41.2   0.0  18.2  26.5  32.5
+PEOPLE                     untch     0     1     2    3+  >=1    all   [PEOPLE]
+  NONE                      60.0  16.7   5.9  16.7  33.3  11.5  21.7
+  LAST-CHUNK                50.0  20.8   5.9  16.7  33.3  11.5  21.7
+  FULL                      10.0  16.7  17.6  16.7  33.3  19.2  16.7
+  ORACLE-STATE              80.0  20.8  11.8  33.3  33.3  19.2  30.0
+  MEMORY NOTES              50.0  12.5   5.9  16.7  33.3  11.5  18.3
+  WRONG-EPISODE NOTES       45.0  16.7  11.8  16.7  33.3  15.4  20.8
+  MEMORY NOTES-ORACLE       80.0  20.8  11.8  33.3  33.3  19.2  30.0
+  WRONG-EPISODE NOTES-ORACLE  55.0  12.5   8.8  16.7  33.3  13.5  20.0
+
+accuracy % (mean log-prob per token (E8's)), by age bin
+INVENTORY                  untch     0     1     2    3+  >=1    all   [INVENTORY]
+  NONE                       0.0  29.4  10.0  25.0   0.0  12.5  21.7
+  LAST-CHUNK                 0.0  32.4  10.0  25.0   0.0  12.5  23.3
+  FULL                       0.0  26.5  10.0  25.0   0.0  12.5  20.0
+  ORACLE-STATE              50.0  29.4  30.0  25.0   0.0  20.8  26.7
+  MEMORY NOTES               0.0  29.4  20.0  25.0   0.0  16.7  23.3
+  WRONG-EPISODE NOTES       25.0  27.9  15.0  25.0   0.0  14.6  22.5
+  MEMORY NOTES-ORACLE       50.0  29.4  20.0  37.5   0.0  20.8  26.7
+  WRONG-EPISODE NOTES-ORACLE  25.0  27.9  15.0  25.0   0.0  14.6  22.5
+FILES                      untch     0     1     2    3+  >=1    all   [FILES]
+  NONE                      37.5  44.4  47.1   0.0  18.2  29.4  35.0
+  LAST-CHUNK                25.0  44.4  35.3   0.0  27.3  26.5  31.7
+  FULL                      12.5  33.3  29.4  16.7  36.4  29.4  28.3
+  ORACLE-STATE              37.5  50.0  41.2   0.0  36.4  32.4  38.3
+  MEMORY NOTES              37.5  38.9  35.3   0.0  27.3  26.5  31.7
+  WRONG-EPISODE NOTES       37.5  33.3  41.2   0.0  27.3  29.4  31.7
+  MEMORY NOTES-ORACLE       37.5  50.0  41.2   0.0  36.4  32.4  38.3
+  WRONG-EPISODE NOTES-ORACLE  25.0  44.4  35.3   0.0  18.2  23.5  30.0
+PEOPLE                     untch     0     1     2    3+  >=1    all   [PEOPLE]
+  NONE                      30.0  25.0  17.6  16.7   0.0  15.4  21.7
+  LAST-CHUNK                20.0  50.0  29.4  33.3  33.3  30.8  36.7
+  FULL                      10.0  45.8  41.2  33.3  66.7  42.3  38.3
+  ORACLE-STATE              30.0  50.0  35.3  50.0  33.3  38.5  41.7
+  MEMORY NOTES              20.0  29.2  23.5  16.7  33.3  23.1  25.0
+  WRONG-EPISODE NOTES       20.0  31.2  23.5  16.7  33.3  23.1  25.8
+  MEMORY NOTES-ORACLE       30.0  50.0  41.2  33.3  33.3  38.5  41.7
+  WRONG-EPISODE NOTES-ORACLE  15.0  29.2  23.5   0.0  33.3  19.2  22.5
+
+accuracy % (calibrated) by question kind, all ages; chance in brackets
+INVENTORY                  count[17]   in[50]where[14]
+  NONE                             -        -        -
+  LAST-CHUNK                     7.7     58.3     26.1
+  FULL                          15.4     58.3     26.1
+  ORACLE-STATE                  15.4     54.2     60.9
+  MEMORY NOTES                   0.0     54.2      4.3
+  WRONG-EPISODE NOTES           11.5     58.3     13.0
+  MEMORY NOTES-ORACLE            0.0     54.2     56.5
+  WRONG-EPISODE NOTES-ORACLE       0.0     54.2      8.7
+FILES                      exists[50]folder[20]   ls[25]
+  NONE                             -        -        -
+  LAST-CHUNK                    64.6      9.1    100.0
+  FULL                          64.6      9.1    100.0
+  ORACLE-STATE                  70.8      9.1    100.0
+  MEMORY NOTES                  64.6      9.1      0.0
+  WRONG-EPISODE NOTES           62.5     13.6     50.0
+  MEMORY NOTES-ORACLE           72.9      9.1    100.0
+  WRONG-EPISODE NOTES-ORACLE      60.4      9.1     50.0
+PEOPLE                     manager[14]previous[17]where[17]
+  NONE                             -        -        -
+  LAST-CHUNK                    22.7     11.1     45.0
+  FULL                          22.7     22.2     25.0
+  ORACLE-STATE                  40.9     11.1     25.0
+  MEMORY NOTES                  31.8      5.6     25.0
+  WRONG-EPISODE NOTES           36.4      5.6     25.0
+  MEMORY NOTES-ORACLE           36.4     11.1     25.0
+  WRONG-EPISODE NOTES-ORACLE       6.8     11.1     30.0
+
+primary: age >= 1, calibrated summed log-prob (bootstrap: episodes as units)
+  INVENTORY: LAST-CHUNK 45.8 | FULL 45.8 | ORACLE-STATE 54.2 | MEMORY NOTES 25.0 | WRONG-EPISODE NOTES 31.2 | MEMORY NOTES-ORACLE 50.0 | WRONG-EPISODE NOTES-ORACLE 29.2
+    NOTES: d_mem = MEMORY - LAST-CHUNK -20.8 (boot std 8.6); specificity MEMORY - WRONG-EPISODE -6.2 (std 12.3); verdict NO
+    NOTES-ORACLE: d_mem = MEMORY - LAST-CHUNK +4.2 (boot std 3.4); specificity MEMORY - WRONG-EPISODE +20.8 (std 3.4)
+  FILES: LAST-CHUNK 61.8 | FULL 61.8 | ORACLE-STATE 64.7 | MEMORY NOTES 61.8 | WRONG-EPISODE NOTES 61.8 | MEMORY NOTES-ORACLE 64.7 | WRONG-EPISODE NOTES-ORACLE 52.9
+    NOTES: d_mem = MEMORY - LAST-CHUNK +0.0 (boot std 0.0); specificity MEMORY - WRONG-EPISODE +0.0 (std 0.0); verdict NO
+    NOTES-ORACLE: d_mem = MEMORY - LAST-CHUNK +2.9 (boot std 2.2); specificity MEMORY - WRONG-EPISODE +11.8 (std 1.9)
+  PEOPLE: LAST-CHUNK 26.9 | FULL 23.1 | ORACLE-STATE 26.9 | MEMORY NOTES 23.1 | WRONG-EPISODE NOTES 23.1 | MEMORY NOTES-ORACLE 23.1 | WRONG-EPISODE NOTES-ORACLE 15.4
+    NOTES: d_mem = MEMORY - LAST-CHUNK -3.8 (boot std 3.3); specificity MEMORY - WRONG-EPISODE +0.0 (std 2.7); verdict NO
+    NOTES-ORACLE: d_mem = MEMORY - LAST-CHUNK -3.8 (boot std 2.7); specificity MEMORY - WRONG-EPISODE +7.7 (std 6.0)
+
+stale-value rate: wrong answers on entities changed >= 2 times that name an earlier value (`stale`; for PEOPLE `previous`, the current one)
+                                   calibrated all       calibrated n-way            raw sum all
+  INVENTORY
+    NONE                                        -                      -          52.6% (20/38)
+    LAST-CHUNK                        8.6% (3/35)            0.0% (0/26)          47.2% (17/36)
+    FULL                             11.8% (4/34)            0.0% (0/25)          51.4% (19/37)
+    ORACLE-STATE                     10.7% (3/28)           16.7% (3/18)          43.8% (14/32)
+    MEMORY NOTES                    45.0% (18/40)          40.0% (12/30)          51.3% (20/39)
+    WRONG-EPISODE NOTES             35.7% (25/70)          31.5% (17/54)          52.0% (39/75)
+    MEMORY NOTES-ORACLE              12.9% (4/31)           14.3% (3/21)          48.5% (16/33)
+    WRONG-EPISODE NOTES-ORACLE          21.5% (17/79)          25.4% (15/59)          45.3% (34/75)
+  FILES
+    NONE                                        -                      -           38.1% (8/21)
+    LAST-CHUNK                        0.0% (0/17)             0.0% (0/4)           36.4% (8/22)
+    FULL                              0.0% (0/17)             0.0% (0/4)           33.3% (8/24)
+    ORACLE-STATE                      0.0% (0/15)             0.0% (0/4)           38.1% (8/21)
+    MEMORY NOTES                      5.6% (1/18)            20.0% (1/5)           34.8% (8/23)
+    WRONG-EPISODE NOTES               0.0% (0/36)             0.0% (0/8)          34.0% (16/47)
+    MEMORY NOTES-ORACLE               0.0% (0/14)             0.0% (0/4)           38.1% (8/21)
+    WRONG-EPISODE NOTES-ORACLE            0.0% (0/36)             0.0% (0/9)          35.6% (16/45)
+  PEOPLE
+    NONE                                        -                      -          50.0% (16/32)
+    LAST-CHUNK                       18.5% (5/27)           18.5% (5/27)          39.4% (13/33)
+    FULL                             31.0% (9/29)           31.0% (9/29)          42.4% (14/33)
+    ORACLE-STATE                     31.0% (9/29)           31.0% (9/29)          45.2% (14/31)
+    MEMORY NOTES                    82.8% (24/29)          82.8% (24/29)          54.5% (18/33)
+    WRONG-EPISODE NOTES             81.0% (47/58)          81.0% (47/58)          55.6% (35/63)
+    MEMORY NOTES-ORACLE              23.3% (7/30)           23.3% (7/30)          41.9% (13/31)
+    WRONG-EPISODE NOTES-ORACLE          24.2% (15/62)          24.2% (15/62)          38.8% (26/67)
+
+reader validity (age >= 1; NONE compared on the raw sum, since its calibrated scores are all zero; calibrated accuracy beside)
+  INVENTORY  all     NONE 20.8 | ORACLE-STATE - NONE +12.5 (needs >= 20; calibrated ORACLE-STATE 54.2) | MEMORY NOTES-ORACLE - NONE +12.5 (needs >= 15; calibrated MEMORY NOTES-ORACLE 50.0)  => INVALID
+  INVENTORY  yes/no  NONE 33.3 | ORACLE-STATE - NONE +0.0 (needs >= 20; calibrated ORACLE-STATE 66.7) | MEMORY NOTES-ORACLE - NONE +11.1 (needs >= 15; calibrated MEMORY NOTES-ORACLE 66.7)  => INVALID
+  INVENTORY  n-way   NONE 13.3 | ORACLE-STATE - NONE +20.0 (needs >= 20; calibrated ORACLE-STATE 46.7) | MEMORY NOTES-ORACLE - NONE +13.3 (needs >= 15; calibrated MEMORY NOTES-ORACLE 40.0)  => INVALID
+  FILES      all     NONE 29.4 | ORACLE-STATE - NONE +2.9 (needs >= 20; calibrated ORACLE-STATE 64.7) | MEMORY NOTES-ORACLE - NONE +0.0 (needs >= 15; calibrated MEMORY NOTES-ORACLE 64.7)  => INVALID
+  FILES      yes/no  NONE 27.6 | ORACLE-STATE - NONE +6.9 (needs >= 20; calibrated ORACLE-STATE 75.9) | MEMORY NOTES-ORACLE - NONE +3.4 (needs >= 15; calibrated MEMORY NOTES-ORACLE 75.9)  => INVALID
+  FILES      n-way   NONE 40.0 | ORACLE-STATE - NONE -20.0 (needs >= 20; calibrated ORACLE-STATE 0.0) | MEMORY NOTES-ORACLE - NONE -20.0 (needs >= 15; calibrated MEMORY NOTES-ORACLE 0.0)  => INVALID
+  PEOPLE     all     NONE 11.5 | ORACLE-STATE - NONE +7.7 (needs >= 20; calibrated ORACLE-STATE 26.9) | MEMORY NOTES-ORACLE - NONE +7.7 (needs >= 15; calibrated MEMORY NOTES-ORACLE 23.1)  => INVALID
+  PEOPLE     n-way   NONE 11.5 | ORACLE-STATE - NONE +7.7 (needs >= 20; calibrated ORACLE-STATE 26.9) | MEMORY NOTES-ORACLE - NONE +7.7 (needs >= 15; calibrated MEMORY NOTES-ORACLE 23.1)  => INVALID
+
+speed (seconds per episode, CPU unless --model is on GPU)
+  read FULL                                  32.07 s/episode (9 episodes)
+  read LAST-CHUNK                            22.93 s/episode (9 episodes)
+  read MEMORY NOTES                          21.60 s/episode (9 episodes)
+  read MEMORY NOTES-ORACLE                   21.45 s/episode (9 episodes)
+  read NONE                                  20.41 s/episode (9 episodes)
+  read ORACLE-STATE                          21.25 s/episode (9 episodes)
+  read WRONG-EPISODE NOTES (per derangement)   21.77 s/episode (18 episodes)
+  read WRONG-EPISODE NOTES-ORACLE (per derangement)   21.47 s/episode (18 episodes)
+  write NOTES                               101.07 s/episode (9 episodes)
+  write NOTES-ORACLE                          0.00 s/episode (9 episodes)
+  total 327.3 s/episode scored (writing + reading); this config x 9 episodes ≈ 0.8 h
