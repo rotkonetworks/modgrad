@@ -48,6 +48,16 @@ pub struct Question {
     pub stale: Vec<usize>,
     /// How many times the asked entity changed after the opening.
     pub changes: usize,
+    /// Flat event index (over chunks 1..) of the latest event that changed
+    /// the asked key, for questions one event answers; `None` otherwise.
+    pub last_event: Option<usize>,
+    /// Flat indices of every event that set the asked key to its current
+    /// value (`last_event` among them), for the same questions.
+    pub value_events: Vec<usize>,
+}
+
+impl Question {
+    fn answered_by(mut self, (last, same): (Option<usize>, Vec<usize>)) -> Self { self.last_event = last; self.value_events = same; self }
 }
 
 #[derive(Debug, Clone)]
@@ -86,20 +96,32 @@ fn active_until(rng: &mut SimpleRng, n: usize, n_chunks: usize, keep: usize) -> 
 
 /// Change log: per entity, the chunk of each change and the value it took.
 #[derive(Default, Clone)]
-struct Log { changes: std::collections::BTreeMap<String, Vec<(usize, String)>> }
+struct Log {
+    /// Per entity: (chunk, flat event index, value) of each change.
+    changes: std::collections::BTreeMap<String, Vec<(usize, usize, String)>>,
+    /// Event lines pushed so far (the next line's flat index).
+    lines: usize,
+}
 
 impl Log {
     fn record(&mut self, entity: &str, chunk: usize, value: &str) {
-        self.changes.entry(entity.to_string()).or_default().push((chunk, value.to_string()));
+        let line = self.lines.checked_sub(1).expect("a change is recorded after its event line");
+        self.changes.entry(entity.to_string()).or_default().push((chunk, line, value.to_string()));
     }
     fn age(&self, entity: &str, last_chunk: usize) -> Age {
-        match self.changes.get(entity).and_then(|v| v.last()) { Some((c, _)) => Age::Chunks(last_chunk - c), None => Age::Untouched }
+        match self.changes.get(entity).and_then(|v| v.last()) { Some((c, _, _)) => Age::Chunks(last_chunk - c), None => Age::Untouched }
+    }
+    /// Flat event index of the entity's latest change, and of every change
+    /// that set it to `value` (its current one).
+    fn last(&self, entity: &str, value: &str) -> (Option<usize>, Vec<usize>) {
+        let v = self.changes.get(entity);
+        (v.and_then(|v| v.last()).map(|(_, l, _)| *l), v.map_or(Vec::new(), |v| v.iter().filter(|(_, _, x)| x == value).map(|(_, l, _)| *l).collect()))
     }
     fn count(&self, entity: &str) -> usize { self.changes.get(entity).map_or(0, |v| v.len()) }
     /// Values the entity held before its current one (opening value included).
     fn earlier(&self, entity: &str, opening: &str) -> Vec<String> {
         let mut out = vec![opening.to_string()];
-        if let Some(v) = self.changes.get(entity) { for (_, x) in &v[..v.len().saturating_sub(1)] { out.push(x.clone()); } }
+        if let Some(v) = self.changes.get(entity) { for (_, _, x) in &v[..v.len().saturating_sub(1)] { out.push(x.clone()); } }
         out
     }
 }
@@ -111,13 +133,13 @@ fn mcq(kind: &'static str, text: String, mut options: Vec<String>, gold_value: &
     for i in (1..options.len()).rev() { let j = rng.below(i + 1); options.swap(i, j); }
     let gold = options.iter().position(|o| o == gold_value).expect("gold among options");
     let stale = options.iter().enumerate().filter(|(i, o)| *i != gold && earlier.contains(o)).map(|(i, _)| i).collect();
-    Question { kind, text, candidates: options, gold, age, stale, changes }
+    Question { kind, text, candidates: options, gold, age, stale, changes, last_event: None, value_events: Vec::new() }
 }
 
 fn yes_no(kind: &'static str, text: String, yes: bool, age: Age, changes: usize, stale_is_wrong_answer: bool) -> Question {
     let candidates = vec!["yes".to_string(), "no".to_string()];
     let gold = if yes { 0 } else { 1 };
-    Question { kind, text, candidates, gold, age, stale: if stale_is_wrong_answer { vec![1 - gold] } else { vec![] }, changes }
+    Question { kind, text, candidates, gold, age, stale: if stale_is_wrong_answer { vec![1 - gold] } else { vec![] }, changes, last_event: None, value_events: Vec::new() }
 }
 
 /// Keep [`QUESTIONS_PER_EPISODE`] questions, round-robin over age bins (so
@@ -170,12 +192,14 @@ fn inventory(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
         if present > 9 && rng.below(10) == 0 {
             loc[i] = None;
             chunks[chunk].push(fill(template(rng, split, &T_GONE), &[("{A}", a), ("{I}", ITEMS[i])]));
+            log.lines += 1;
             log.record(ITEMS[i], chunk, GONE);
             log.record(CONTAINERS[from], chunk, "");
         } else {
             let to = (from + 1 + rng.below(CONTAINERS.len() - 1)) % CONTAINERS.len();
             loc[i] = Some(to);
             chunks[chunk].push(fill(template(rng, split, &T_MOVE), &[("{A}", a), ("{I}", ITEMS[i]), ("{F}", CONTAINERS[from]), ("{T}", CONTAINERS[to])]));
+            log.lines += 1;
             log.record(ITEMS[i], chunk, CONTAINERS[to]);
             log.record(CONTAINERS[from], chunk, "");
             log.record(CONTAINERS[to], chunk, "");
@@ -188,7 +212,7 @@ fn inventory(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
         let gold = place(loc[i]);
         let earlier = log.earlier(item, &place(opening_loc[i]));
         let opts: Vec<String> = CONTAINERS.iter().map(|c| c.to_string()).chain([GONE.to_string()]).collect();
-        all.push(mcq("where", format!("Where is the {item}?"), opts, &gold, &earlier, log.age(item, last), log.count(item), rng));
+        all.push(mcq("where", format!("Where is the {item}?"), opts, &gold, &earlier, log.age(item, last), log.count(item), rng).answered_by(log.last(item, &place(loc[i]))));
         // Balanced yes/no, live items only (a gone item's answer is always no):
         // half ask the true container, half an earlier (or other) one.
         if loc[i].is_none() { continue; }
@@ -200,7 +224,7 @@ fn inventory(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
                 (c, false)
             }
         };
-        all.push(yes_no("in", format!("Is the {item} in {}?", CONTAINERS[c]), yes, log.age(item, last), log.count(item), !yes));
+        all.push(yes_no("in", format!("Is the {item} in {}?", CONTAINERS[c]), yes, log.age(item, last), log.count(item), !yes).answered_by(log.last(item, &place(loc[i]))));
     }
     for (c, name) in CONTAINERS.iter().enumerate() {
         let n = loc.iter().filter(|l| **l == Some(c)).count();
@@ -243,6 +267,7 @@ fn files(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
             next_sub += 1;
             dirs.push(t.to_string());
             chunks[chunk].push(fill(template(rng, split, &T_MKDIR), &[("{T}", t)]));
+            log.lines += 1;
             log.record(t, chunk, "");
             continue;
         }
@@ -254,6 +279,7 @@ fn files(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
         if (r <= 2 && fs.len() > 8) || others.is_empty() {
             fs.remove(k);
             chunks[chunk].push(fill(template(rng, split, &T_RM), &[("{D}", &d), ("{F}", &f)]));
+            log.lines += 1;
             log.record(&f, chunk, "");
             log.record(&d, chunk, "");
         } else {
@@ -263,6 +289,7 @@ fn files(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
             fs.push((t.clone(), f.clone()));
             let ts = if copy { &T_CP } else { &T_MV };
             chunks[chunk].push(fill(template(rng, split, ts), &[("{D}", &d), ("{F}", &f), ("{T}", &t)]));
+            log.lines += 1;
             log.record(&f, chunk, "");
             log.record(&d, chunk, "");
             log.record(&t, chunk, "");
@@ -359,6 +386,7 @@ fn people(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
                 if q == mgr[p] { continue; }
                 mgr[p] = q;
                 chunks[chunk].push(fill(template(rng, split, &T_MGR), &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q])]));
+                log.lines += 1;
                 log.record(&key_mgr, chunk, PEOPLE[q]);
             }
             2 | 3 => {
@@ -366,6 +394,7 @@ fn people(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
                 if at[q] == at[p] { continue; }
                 at[p] = at[q];
                 chunks[chunk].push(fill(template(rng, split, &T_JOIN), &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q]), ("{T}", PLACES[at[p]])]));
+                log.lines += 1;
                 log.record(&key_at, chunk, PLACES[at[p]]);
             }
             _ => {
@@ -373,6 +402,7 @@ fn people(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
                 let to = (from + 1 + rng.below(PLACES.len() - 1)) % PLACES.len();
                 at[p] = to;
                 chunks[chunk].push(fill(template(rng, split, &T_GO), &[("{P}", PEOPLE[p]), ("{F}", PLACES[from]), ("{T}", PLACES[to])]));
+                log.lines += 1;
                 log.record(&key_at, chunk, PLACES[to]);
             }
         }
@@ -383,10 +413,10 @@ fn people(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
     for i in 0..n {
         let (ka, km) = (format!("{}@", PEOPLE[i]), format!("{}^", PEOPLE[i]));
         let earlier_at = log.earlier(&ka, PLACES[open_at[i]]);
-        all.push(mcq("where", format!("Where is {} now?", PEOPLE[i]), places.clone(), PLACES[at[i]], &earlier_at, log.age(&ka, last), log.count(&ka), rng));
+        all.push(mcq("where", format!("Where is {} now?", PEOPLE[i]), places.clone(), PLACES[at[i]], &earlier_at, log.age(&ka, last), log.count(&ka), rng).answered_by(log.last(&ka, PLACES[at[i]])));
         let others: Vec<String> = (0..n).filter(|&j| j != i).map(|j| PEOPLE[j].to_string()).collect();
         let earlier_m = log.earlier(&km, PEOPLE[open_mgr[i]]);
-        all.push(mcq("manager", format!("Who manages {} now?", PEOPLE[i]), others, PEOPLE[mgr[i]], &earlier_m, log.age(&km, last), log.count(&km), rng));
+        all.push(mcq("manager", format!("Who manages {} now?", PEOPLE[i]), others, PEOPLE[mgr[i]], &earlier_m, log.age(&km, last), log.count(&km), rng).answered_by(log.last(&km, PEOPLE[mgr[i]])));
         // Previous place: the value before the current one (needs ≥ 1 change, and a different value).
         if let Some(prev) = earlier_at.last().filter(|p| log.count(&ka) >= 1 && p.as_str() != PLACES[at[i]]) {
             let prev = prev.clone();
@@ -454,11 +484,14 @@ impl Unit {
 
 /// `n` test-split episodes per domain; episode `i` has `events[i % len]`
 /// events and seed `Rng::keyed(seed, 100 + domain, i)`.
-pub fn build(domains: &[Domain], n: usize, events: &[usize], seed: u64) -> Vec<Unit> {
+pub fn build(domains: &[Domain], n: usize, events: &[usize], seed: u64) -> Vec<Unit> { build_split(domains, n, events, seed, Split::Test) }
+
+/// [`build`] for either split (selection runs on Train with another seed).
+pub fn build_split(domains: &[Domain], n: usize, events: &[usize], seed: u64, split: Split) -> Vec<Unit> {
     domains.iter().flat_map(|&d| (0..n).map(move |i| {
         let s = Rng::keyed(seed, 100 + d.index(), i as u64).next_u64();
         let ne = events[i % events.len()];
-        Unit { domain: d, index: i, n_events: ne, seed: s, ep: episode(d, s, ne, Split::Test) }
+        Unit { domain: d, index: i, n_events: ne, seed: s, ep: episode(d, s, ne, split) }
     })).collect()
 }
 
@@ -659,5 +692,44 @@ mod tests {
         assert!(a.iter().zip(&b).all(|(x, y)| x.ep.chunks == y.ep.chunks && x.ep.state == y.ep.state));
         for d in DOMAINS { for n in EVENT_COUNTS { assert_eq!(a.iter().filter(|u| u.domain == d && u.n_events == n).count(), 3); } }
         assert!(a.iter().all(|u| u.events().len() == u.n_events / EVENTS_PER_CHUNK));
+    }
+
+    /// Fingerprint of every episode's text, questions and bookkeeping across
+    /// both splits; pins the episodes against changes to the simulators
+    /// (DefaultHasher: recompute on a toolchain change, never on a code change).
+    fn fingerprint() -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for split in [Split::Train, Split::Test] { for d in DOMAINS { for n in EVENT_COUNTS { for seed in 0..20u64 {
+            let ep = episode(d, seed * 7919 + 1, n, split);
+            ep.chunks.hash(&mut h); ep.state.hash(&mut h);
+            for q in &ep.questions { (q.kind, &q.text, &q.candidates, q.gold, q.age.bin(), &q.stale, q.changes).hash(&mut h); }
+        } } } }
+        h.finish()
+    }
+
+    #[test]
+    fn episodes_are_pinned() { assert_eq!(fingerprint(), 0xef80195e03d46774, "fingerprint {:#x}", fingerprint()); }
+
+    #[test]
+    fn last_event_names_the_asked_entity() {
+        for split in [Split::Train, Split::Test] { for d in [Domain::People, Domain::Inventory] { for seed in 0..20u64 {
+            let ep = episode(d, seed, 60, split);
+            let events: Vec<&String> = ep.chunks[1..].iter().flatten().collect();
+            for q in &ep.questions {
+                let Some(e) = q.last_event else {
+                    assert!(matches!(q.age, Age::Untouched) || !matches!(q.kind, "where" | "manager" | "in"), "{q:?}");
+                    continue;
+                };
+                assert!(!matches!(q.age, Age::Untouched));
+                // The entity is the question's subject: a person's name, or "the {item}".
+                let subject = match d {
+                    Domain::People => PEOPLE.iter().find(|p| q.text.contains(*p)).unwrap().to_string(),
+                    _ => ITEMS.iter().filter_map(|i| q.text.find(&format!("the {i}")).map(|at| (at, i))).min().unwrap().1.to_string(),
+                };
+                assert!(events[e].contains(&subject), "event {e} {:?} does not name {subject} ({})", events[e], q.text);
+                assert!(q.value_events.contains(&e) && q.value_events.iter().all(|&v| v <= e), "{q:?}");
+            }
+        } } }
     }
 }
