@@ -1,0 +1,25 @@
+hf_llama: safetensors → bf16 (streamed) in 0.4s
+seed 0 test 1: A cue 40 para 40 | B cue 20 para 10 | C cue 30 para 40 | ret@1 cue 0 para 0 | control cue 20.0 para 26.7 (gated 20.0/26.7) | drift +0.0000 (gated +0.0000, gate rate 0%) | store 0
+seed 0 test 2: A cue 100 para 90 | B cue 20 para 10 | C cue 30 para 60 | ret@1 cue 30 para 33 | control cue 10.0 para 33.3 (gated 16.7/26.7) | drift -0.4067 (gated +0.0000, gate rate 27%) | store 40
+seed 0 test 3: A cue 100 para 90 | B cue 100 para 70 | C cue 30 para 50 | ret@1 cue 63 para 60 | control cue 13.3 para 33.3 (gated 20.0/26.7) | drift -0.4144 (gated +0.0000, gate rate 28%) | store 50
+seed 0 test 4: A cue 100 para 90 | B cue 100 para 70 | C cue 100 para 100 | ret@1 cue 97 para 93 | control cue 13.3 para 26.7 (gated 20.0/26.7) | drift -0.4707 (gated +0.0000, gate rate 28%) | store 60
+seed 0 test 5: A cue 100 para 90 | B cue 100 para 70 | C cue 100 para 100 | ret@1 cue 97 para 93 | control cue 13.3 para 26.7 (gated 20.0/26.7) | drift -0.4707 (gated +0.0000, gate rate 28%) | store 60
+seed 0 test 6: A cue 100 para 90 | B cue 100 para 70 | C cue 100 para 100 | ret@1 cue 97 para 93 | control cue 13.3 para 26.7 (gated 20.0/26.7) | drift -0.4707 (gated +0.0000, gate rate 28%) | store 60
+seed 0 test 7: A cue 100 para 90 | B cue 100 para 70 | C cue 100 para 100 | ret@1 cue 97 para 93 | control cue 13.3 para 26.7 (gated 20.0/26.7) | drift -0.4707 (gated +0.0000, gate rate 28%) | store 60
+seed 0 done in 956s
+seed 1 test 1: A cue 10 para 10 | B cue 30 para 30 | C cue 50 para 50 | ret@1 cue 0 para 0 | control cue 20.0 para 26.7 (gated 20.0/26.7) | drift +0.0000 (gated +0.0000, gate rate 0%) | store 0
+seed 1 test 2: A cue 100 para 80 | B cue 30 para 40 | C cue 60 para 60 | ret@1 cue 33 para 30 | control cue 20.0 para 33.3 (gated 20.0/26.7) | drift -0.3956 (gated +0.0000, gate rate 17%) | store 40
+seed 1 test 3: A cue 100 para 80 | B cue 100 para 80 | C cue 60 para 50 | ret@1 cue 67 para 60 | control cue 20.0 para 33.3 (gated 20.0/26.7) | drift -0.4921 (gated +0.0000, gate rate 32%) | store 50
+seed 1 test 4: A cue 100 para 80 | B cue 100 para 80 | C cue 100 para 100 | ret@1 cue 97 para 93 | control cue 13.3 para 26.7 (gated 20.0/26.7) | drift -0.4707 (gated +0.0000, gate rate 28%) | store 60
+seed 1 test 5: A cue 100 para 80 | B cue 100 para 80 | C cue 100 para 100 | ret@1 cue 97 para 93 | control cue 13.3 para 26.7 (gated 20.0/26.7) | drift -0.4707 (gated +0.0000, gate rate 28%) | store 60
+seed 1 test 6: A cue 100 para 80 | B cue 100 para 80 | C cue 100 para 100 | ret@1 cue 97 para 93 | control cue 13.3 para 26.7 (gated 20.0/26.7) | drift -0.4707 (gated +0.0000, gate rate 28%) | store 60
+seed 1 test 7: A cue 100 para 80 | B cue 100 para 80 | C cue 100 para 100 | ret@1 cue 97 para 93 | control cue 13.3 para 26.7 (gated 20.0/26.7) | drift -0.4707 (gated +0.0000, gate rate 28%) | store 60
+seed 1 done in 884s
+seed 2 test 1: A cue 30 para 30 | B cue 40 para 30 | C cue 20 para 30 | ret@1 cue 0 para 0 | control cue 20.0 para 26.7 (gated 20.0/26.7) | drift +0.0000 (gated +0.0000, gate rate 0%) | store 0
+seed 2 test 2: A cue 100 para 80 | B cue 40 para 30 | C cue 30 para 40 | ret@1 cue 33 para 30 | control cue 13.3 para 33.3 (gated 16.7/26.7) | drift -0.4438 (gated +0.0000, gate rate 28%) | store 40
+seed 2 test 3: A cue 100 para 80 | B cue 100 para 100 | C cue 30 para 20 | ret@1 cue 63 para 63 | control cue 13.3 para 30.0 (gated 20.0/26.7) | drift -0.4392 (gated +0.0000, gate rate 22%) | store 50
+seed 2 test 4: A cue 100 para 80 | B cue 100 para 100 | C cue 100 para 80 | ret@1 cue 97 para 93 | control cue 13.3 para 26.7 (gated 20.0/26.7) | drift -0.4707 (gated +0.0000, gate rate 28%) | store 60
+seed 2 test 5: A cue 100 para 80 | B cue 100 para 100 | C cue 100 para 80 | ret@1 cue 97 para 93 | control cue 13.3 para 26.7 (gated 20.0/26.7) | drift -0.4707 (gated +0.0000, gate rate 28%) | store 60
+seed 2 test 6: A cue 100 para 80 | B cue 100 para 100 | C cue 100 para 80 | ret@1 cue 97 para 93 | control cue 13.3 para 26.7 (gated 20.0/26.7) | drift -0.4707 (gated +0.0000, gate rate 28%) | store 60
+seed 2 test 7: A cue 100 para 80 | B cue 100 para 100 | C cue 100 para 80 | ret@1 cue 97 para 93 | control cue 13.3 para 26.7 (gated 20.0/26.7) | drift -0.4707 (gated +0.0000, gate rate 28%) | store 60
+seed 2 done in 857s

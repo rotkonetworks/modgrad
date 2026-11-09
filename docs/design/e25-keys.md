@@ -40,6 +40,39 @@ Written 2026-11-09, **before any code or run**. Follows [e24-episodic.md](e24-ep
 - `bin/e24_episodic` gains `--key K`; its default stays K0, so E24 reproduces.
 - **Compute:** CPU minutes.
 
-## RESULT
+## RESULT (2026-11-09): K5 selected; confirmed BETTER (+16.7 on the reworded question)
 
-(empty: not run)
+**Selection on held-out facts** (`benchmarks/e25_keys/selection.txt`, retrieval@1 of 60):
+
+| key | cue | reworded |
+|---|---|---|
+| K0 (E24) | 95.0 | 78.3 (reproduces E24 amendment 1) |
+| K1 IDF mean | 98.3 | 75.0 |
+| K2 max-pool | 96.7 | 38.3 |
+| K3 BM25 | 100.0 | 63.3 |
+| K4 hybrid | 100.0 | 83.3 |
+| **K5 K0 + block-28 last token** | 95.0 | **90.0** (selected) |
+
+**Confirmation on trained facts** (E24's harness, `--key K5`, `benchmarks/e25_keys/k5_stdout.txt`), test 7:
+
+| | E25 (K5) | E24 (K0) | STUDY-ALL bank | MASSED bank |
+|---|---|---|---|---|
+| reworded question | **86.7** | 70.0 | 66.7 | 54.4 |
+| cue | **100.0** | 96.7 | 95.6 | 57.8 |
+| retrieval@1, cue / reworded | 96.7 / 93.3 | 90.0 / 66.7 | — | — |
+
+- **Primary: Δ vs E24 = +16.7.** The per-seed values are identical (86.7 ×3 vs 70.0 ×3, pooled std 0), so **BETTER.**
+  - **Caveat:** at test 7 every fact is stored whatever the cohort order, and nothing is random, so the three seeds are not independent replicates. The verdict rests on one deterministic comparison of 30 facts.
+- Control −6.7 / +0.0, within ±10. Interference 0.
+- With K5, the episodic tier now beats the fully rehearsed bank by +20.0 on the reworded question (E24's own verdict line: REFERENCE HOLDS), with no training.
+
+**Predictions:** I predicted BM25 or the hybrid would be selected; it was the two-layer key, and BM25 alone was the weakest dense-free option. I predicted PARA about 88; it was 86.7.
+
+**Reading.**
+- With a key that reads both the middle-layer content (block-8 mean) and the late-layer summary of the whole text (block-28 last token), the episodic tier finds the fact for a reworded question 93% of the time. Recall then sits near the in-context ceiling: 86.7 against 93.3 with the statement in context.
+- The statement→question gap that resisted E20, E21, E22 and FC-1 is closed on this benchmark by retrieval, not by training.
+- **Limit (as §3 said):** unique names make this set easy. The next tests of the tier are:
+  - shared names and updated facts (state-tracking PEOPLE, E8's supersession);
+  - scale (thousands of episodes);
+  - LoCoMo.
+- The keys should then move into the SDK. `EpisodeStore` gains a two-layer dense `what` facet; one implementation per tier.
