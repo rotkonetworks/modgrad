@@ -84,3 +84,36 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 - **If the student stays near RANDOM,** the bottleneck is the head or the data, not the ticks. The next step is then more teacher positions (Lichess pools, 1.2 GB) before any thinking claim.
 
 **Pilot (2026-11-09, K8 seed 0, held-out teacher positions only; `benchmarks/d1_distill/pilot.err`):** held-out CE at the last tick: 1k 2.521, **2k 2.514**, 4k 3.219, 8k 3.754 (top-1 agreement 28.0 / 34.6 / 31.4 / 29.8%). **Steps fixed at 2,000** for every arm. The student overfits the 6.4k positions after 2k steps (train CE keeps falling to 1.52). 0.05 s per step.
+
+## D1 RESULT (2026-11-09, one `reward_check` run, R0b's 300 positions; `benchmarks/d1_distill/reward.txt`, `per_position.jsonl`, `scripts/primary.py`): **NO**
+
+**Primary:** K8 − K1 deep reward = **+0.002** (s.e. 0.014, paired by position, mean over 3 seeds; K1 0.529, K8 0.531). The bar is +0.05, so **NO**.
+
+| policy (1 decision per position) | deep reward | held-out top-1 agreement with the teacher |
+|---|---|---|
+| RANDOM | 0.240 | |
+| K8 stopped at tick 1 (mean of 3 seeds) | 0.202 | 6.6 / 14.0 / 14.6% |
+| GREEDY (material, 2 ply) | 0.503 | |
+| **K1** seeds 0 / 1 / 2 | 0.513 / 0.527 / 0.547 | 35.0 / 31.4 / 35.0% |
+| **K8** seeds 0 / 1 / 2 | 0.520 / 0.507 / 0.567 | 34.6 / 33.2 / 36.0% |
+| MAIA-1100 | 0.727 | |
+| LEELA-BT4 (the teacher) | 0.960 | |
+
+- **First scoring run:** the student rows were missing. My shell passed the nine `--policy-file` arguments as one word (zsh does not split an unquoted variable), so only the baselines were scored (`reward_no_students.txt`). The run was repeated with an argument array; its baseline rows are identical.
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | held-out agreement | about 35% | 31–36% | right |
+  | deep reward | about 0.55 | 0.53 | right |
+  | K8 − K1 | +0.03, NO | +0.002, NO | right |
+  | K8's tick 8 over its tick 1 | +0.08 | +0.33 | wrong in size |
+
+**Reading.**
+1. **Distillation works:** a 143k-parameter CTM reading BT5's square states, trained 2,000 steps on 6.4k positions of Leela's policy, goes from random (0.24) to GREEDY's level (0.53). It agrees with Leela's top move a third of the time on held-out positions.
+2. **Thinking does not help at this scale:** 8 ticks equal 1 tick (+0.002 ± 0.014). This is what §D1's predictions said for little data. The student overfits after 2k steps (pilot: held-out CE rises from 2.51 to 3.75 by 8k while training CE falls). The limit is data, not ticks.
+3. **The tick-1 vs tick-8 gap (+0.33) is not evidence of thinking.** With the loss on the last tick only, the intermediate ticks are never trained to answer. Tick 1 (0.20) is *below* random, and agreement rises tick by tick only because the readout was fitted to tick 8. A thinking claim needs a loss that rewards answering at every tick (`--loss mean`, or CTM's certainty-selected tick), so that "later is better" is learned, not imposed.
+4. **Next (one change at a time):**
+   - **more teacher data** (the Lichess pools, 1.2 GB; ≥ 100k positions at about 0.4 s each is about 11 h on 4 CPU threads, or faster on bkk07 with an lc0 build there) until held-out CE stops improving with data;
+   - then re-run K1 vs K8 with `--loss mean`, at the step count the larger data supports;
+   - RL with the Stockfish reward comes after, from a student no longer limited by 6k positions.
