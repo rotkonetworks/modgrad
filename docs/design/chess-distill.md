@@ -16,7 +16,7 @@ Written 2026-11-09. Follows R1/R1b ([chess-rl.md](chess-rl.md)): a frozen 3B rea
 
 K ticks can only beat 1 tick if each tick can read *different* parts of the board. The batched CTM path collapses attention to one token. A student fed a pooled [1024] board vector cannot look again at a square it ignored, so K ticks would be tested against a handicap of the architecture, not of thinking.
 
-**Build item 1, the precondition:** multi-token observation in the batched typed path. Per tick, attention over the 64 square states (keys and values from the frozen BT5 states, the query from the CTM's sync), with gradient through the query. It is gradchecked against the per-sample path before use, as `ctm_core`'s header requires.
+**Build item 1, the precondition:** multi-token observation in the batched typed path. Per tick, attention over the 64 square states (keys and values from the frozen BT5 states, the query from the CTM's sync), with gradient through the query. The per-sample typed path is single-token too, so the check is a finite-difference gradcheck (as `ctm_core`'s header requires a checked path).
 
 ## Build items (in order)
 
