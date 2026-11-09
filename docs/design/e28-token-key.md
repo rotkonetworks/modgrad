@@ -99,3 +99,14 @@ On PEOPLE, recency *hurts* the oldest facts, and at λ = 4 their score falls to 
 - **INVENTORY, earlier:** an older move of the same item outscored the latest: "…moves the pen from the cupboard to the red box." over "Ben throws the pen away."
 - **Caveat:** the subject test is a substring match, so "cup" also matches "cupboard"; a few INVENTORY "names subject" rows are really about the cupboard.
 - **The two remaining failures are role and recency within one entity's events,** which matches reading 2–3: knowing *which* events change the asked attribute is the missing piece.
+
+## Check before the next design: ORACLE-SLOT (registered 2026-11-09, before the run)
+
+- **Question:** can the 360M answer from the single right event? E26 found it cannot use the 10-entity ORACLE-STATE string, but E24/E25 show it reads one sentence near ceiling.
+- **Setup:** E27's Test questions that have a `last_event`, at age ≥ 1. E26's scoring (options prompt, log-prob, calibrated against NONE).
+- **Contexts:**
+  - NONE;
+  - **ORACLE-SLOT:** the opening plus "Events:\n{the last_event sentence}";
+  - ORACLE-STATE (E26's, for reference).
+- **Rule:** ORACLE-SLOT − NONE on the raw sum ≥ 20, pooled → the 360M is a valid reader *for one retrieved event*. The next test of this line (write-time slots) can then have a recall primary on the 360M. Otherwise any recall claim needs the 3B.
+- **Prediction:** valid on both domains, about +35 pooled raw.
