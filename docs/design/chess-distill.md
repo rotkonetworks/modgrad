@@ -141,3 +141,12 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 - K8 − K1 stays under +0.05 (last-tick loss).
 
 **Compute:** BT4 at about 0.4 s per position on 4 local threads, so 40k positions take about 4.5 h. The local lc0 build needs glibc 2.43; bkk07's is 2.36, so the dump runs locally, niced, stopping if a game starts, and is resumable.
+
+**D2 pilot (2026-11-10, K8 seed 0, held-out teacher positions only; `benchmarks/d1_distill/d2_pilot.err`).**
+- Held-out CE at the last tick, at the pre-registered checkpoints: 2k 2.516, 4k 2.298, 8k 2.254, **16k 2.199**, 32k 2.569.
+- Top-1 agreement at those checkpoints: 25.2 / 37.8 / 36.8 / 38.2 / 38.6%.
+- **Steps fixed at 16,000** for every D2 arm.
+- D1's best held-out CE was 2.514 at 2k. D2 reaches 2.199, and its best step moves from 2k to 16k, as predicted.
+- The train CE still falls to 2.26 by 32k while held-out CE rises after 16k, so the student overfits again, later.
+- The held-out CE readings between checkpoints are noisy (±0.1 from one 2k checkpoint to the next).
+- 0.04 s per step.
