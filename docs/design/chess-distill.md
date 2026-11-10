@@ -343,3 +343,25 @@ The CTM applies LayerNorm *after* its key/value projection, so overall scale is 
 **Reported:** L8-STD K1's held-out CE (does standardising also move layer 8?), held-out agreement, and both arms' R0b deep reward (descriptive only).
 
 **Prediction:** PARTIAL leaning ARTEFACT, with L15-STD at about 1.8. Most of the gap is conditioning. With 140 live channels, layer 15 still carries the policy-relevant information Leela's own head reads, but some is lost to bf16 in the near-dead channels. L8-STD ≈ L8 raw (±0.03).
+
+## D5a RESULT (2026-11-10; `benchmarks/d1_distill/d5a_*`): **CONTENT**
+
+**Primary:** L15-STD K1 held-out CE (mean of 3 seeds) = **2.200** (2.217 / 2.213 / 2.169). This is above 2.0, so **CONTENT**.
+- Standardising does not move layer 15 at all (raw D2-K1: 2.193). The layer-8 advantage is in what the layer holds, not in how it is scaled.
+
+| arm (K1, 16k steps) | held-out CE (seeds 0 / 1 / 2) | held-out top-1 agreement |
+|---|---|---|
+| L15 raw (D2-K1) | 2.20 / 2.16 / 2.22 | 36–41% |
+| L15-STD | 2.22 / 2.21 / 2.17 | 39–40% |
+| L8 raw (D4) | 1.41 / 1.39 / 1.38 | 67–69% |
+| L8-STD | 1.38 / 1.39 / 1.35 | 68–69% |
+
+- **bf16 is not the cause either.** Layer 15's near-dead channels are near zero (|mean| median 1.1e-5) with about 2,000 distinct values each. Their std is about 700 bf16 ulps, so the cache keeps what is there; there is just almost nothing there.
+- **Prediction:** PARTIAL leaning ARTEFACT, about 1.8. **Wrong:** 2.20, CONTENT. L8-STD ≈ L8 raw was right (−0.02).
+
+**Reading.** In Queen HCE-4's BT5, layer 15 has about 140 live channels and carries much less of Leela's policy than layer 8 does. That fits an encoder whose top was adapted to feed a language model: Queen's bridge reads the last layer, not Leela's policy head. It is not verified against the original BT5 weights, which are not on disk. For a CTM chess student, the input should be chosen by layer, and the last layer is not the default.
+
+**Next: D5, layer selection** (to be pre-registered with the confirmation-set mechanics).
+1. Sweep layers {4, 6, 8, 10, 12}, K1, 3 seeds, 16k steps. Select the layer with the lowest mean held-out CE alone.
+2. Confirm the chosen layer against layer 15 on **fresh** 300 positions from the eval games, with R0b's positions excluded, drawn before any student is scored on them.
+3. Then data-scale and RL at the chosen layer.
