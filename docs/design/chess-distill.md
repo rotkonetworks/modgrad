@@ -272,3 +272,50 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 - K1 reward falls with earlier input: layer 0 about 0.40, layer 8 about 0.60 (15: 0.629).
 - At layer 0, K8 − K1 about +0.04 → **NO** (just under the bar). Held-out CE falls tick by tick by ≥ 0.05 from tick 1 to tick 8: the ticks do some of the encoder's work, but a 143k-parameter CTM cannot redo 15 transformer layers in 8 ticks.
 - At layer 8, K8 − K1 about +0.01.
+
+## D4 RESULT (2026-11-10, one `reward_check` run; `benchmarks/d1_distill/reward_d4.txt`, `per_position_d4.jsonl`, `scripts/primary_d4.py`): **NO** (thinking), with a large unregistered finding about the input layer
+
+**Primary:** layer 0, K8 − K1 deep reward = **+0.016** (s.e. 0.014; K1 0.522, K8 0.538). This is below +0.05, so **NO**.
+- **Second reading, layer 8:** K8 − K1 = +0.022 (s.e. 0.013; K1 0.807, K8 0.829) → NO.
+- **K8 tick 8 − tick 1:** layer 0 +0.007 (s.e. 0.013); layer 8 +0.012 (s.e. 0.009).
+- **Per-tick held-out CE** (seeds 0 / 1 / 2): almost all of the change happens by tick 2, then it is flat.
+  - layer 0: 2.71 → 2.74, 2.65 → 2.60, 2.66 → 2.65;
+  - layer 8: 1.46 → 1.44, 1.36 → 1.30, 1.36 → 1.35.
+
+| policy (1 decision per position) | deep reward | held-out top-1 agreement | held-out CE |
+|---|---|---|---|
+| RANDOM / GREEDY | 0.240 / 0.503 | | |
+| K1, BT5 layer 0 (embedding) | 0.522 | 29–31% | 2.61–2.65 |
+| K8, layer 0 | 0.538 | 30–32% | 2.60–2.74 |
+| K1, layer 15 (last; = D2-K1, re-audited identical) | 0.629 | 36–41% | 2.16–2.22 |
+| MAIA-1100 | 0.727 | | |
+| **K1, layer 8** | **0.807** | **67–69%** | **1.38–1.41** |
+| **K8, layer 8** | **0.829** | **68–72%** | **1.30–1.44** |
+| LEELA-BT4 (the teacher) | 0.960 | | |
+
+**Paired by position, mean over 3 seeds:**
+- layer 8 K1 − layer 15 K1 = **+0.178** (s.e. 0.024);
+- layer 0 K1 − layer 15 K1 = −0.107 (s.e. 0.024);
+- layer 8 K8 − MAIA-1100 = **+0.102** (s.e. 0.026).
+
+**Predictions:**
+
+| | predicted | measured | |
+|---|---|---|---|
+| primary (layer 0 K8 − K1) | +0.04, NO | +0.016, NO | verdict right |
+| held-out CE falls ≥ 0.05 tick 1 → 8 at layer 0 | yes | 1 seed of 3 | wrong |
+| K1 at layer 0 | 0.40 | 0.52 | wrong |
+| K1 at layer 8 | 0.60, below layer 15 | 0.81, far above | **wrong in direction** |
+
+**Reading.**
+1. **Thinking:** four NOs (D1, D2, D3, D4). At every input layer, the CTM's ticks add at most +0.02. Whatever the student learns, it learns by tick 2. Ticks over a fixed 64-token input are not where this student's strength comes from. A real test of thinking needs a task where the answer requires iterated computation the input does not already contain (search, multi-move tactics, blindfold state). It does not need more ticks over the same board.
+2. **The input layer matters far more than anything tested so far.** BT5's layer 8 of 15 is a much better policy input for this student than its last layer: +0.18 deep reward, and held-out agreement 68% vs 38%.
+   - A likely reason: the encoder is **Queen HCE-4's**. Its last layer was tuned to feed a language model (Queen's verbal bridge), not Leela's policy head, so the move-relevant information is clearer mid-stack.
+   - **This was not pre-registered as a comparison.** It is a reported number on R0b's 300 positions.
+   - Held-out teacher CE and agreement (independent of R0b) agree strongly: 1.39 vs 2.20 CE.
+   - Before any claim that uses a chosen layer, the layer must be **selected on held-out teacher CE only** (a sweep, e.g. layers 4–12), then **confirmed on fresh positions** not in R0b, because R0b has now informed the layer choice.
+3. **Strength:** a 143k-parameter CTM head on layer 8 plays at 0.83, above Maia-1100 (0.73), with one forward pass and no search. Data still pays (D2), and the layer-8 student has not been data-scaled.
+
+**Next (in order):**
+- **D5, layer selection:** sweep layers {4, 6, 8, 10, 12} on held-out teacher CE alone, K1 (thinking adds nothing). Then confirm the chosen layer against layer 15 on a **fresh** 300-position set from the eval games, not R0b, pre-registered.
+- **Then:** more Lichess shards at the chosen layer; then Stockfish-reward RL from that student.
