@@ -1,0 +1,13 @@
+R0 | 300 positions | fast 20000 nodes, deep 1000000 nodes | reward = drop < 0.05 | pool 8
+BEST       reward fast 1.000 deep 0.960 | mean drop fast 0.000 deep 0.008 | label flips fast vs deep 4.0% | audits/s pooled fast 167.6 deep 3.62
+GREEDY     reward fast 0.513 deep 0.483 | mean drop fast 0.093 deep 0.104 | label flips fast vs deep 9.0% | audits/s pooled fast 60.2 deep 2.14
+RANDOM     reward fast 0.223 deep 0.173 | mean drop fast 0.235 deep 0.249 | label flips fast vs deep 8.3% | audits/s pooled fast 65.8 deep 1.88
+LEELA-BT4  reward fast 0.973 deep 0.943 | mean drop fast 0.005 deep 0.008 | label flips fast vs deep 4.3% | audits/s pooled fast 120.1 deep 3.65
+MAIA-1100  reward fast 0.680 deep 0.683 | mean drop fast 0.052 deep 0.062 | label flips fast vs deep 8.3% | audits/s pooled fast 71.7 deep 2.35
+D6K1-S0    reward fast 0.817 deep 0.797 | mean drop fast 0.038 deep 0.046 | label flips fast vs deep 6.0% | audits/s pooled fast 81.2 deep 2.81
+D5K1-S0    reward fast 0.800 deep 0.787 | mean drop fast 0.048 deep 0.055 | label flips fast vs deep 6.7% | audits/s pooled fast 96.2 deep 2.49
+D6K1-S1    reward fast 0.797 deep 0.780 | mean drop fast 0.042 deep 0.050 | label flips fast vs deep 5.7% | audits/s pooled fast 90.2 deep 2.78
+D5K1-S1    reward fast 0.767 deep 0.760 | mean drop fast 0.050 deep 0.059 | label flips fast vs deep 5.3% | audits/s pooled fast 92.8 deep 2.65
+D6K1-S2    reward fast 0.823 deep 0.797 | mean drop fast 0.048 deep 0.055 | label flips fast vs deep 6.7% | audits/s pooled fast 85.4 deep 2.80
+D5K1-S2    reward fast 0.787 deep 0.773 | mean drop fast 0.050 deep 0.057 | label flips fast vs deep 5.3% | audits/s pooled fast 94.6 deep 2.83
+determinism (50 repeated fast audits identical): true | single engine fast audits/s 9.8

@@ -1,0 +1,5 @@
+step 8000 train CE 2.137 | val CE last tick 1.295 top-1 agree 71.2% | 0.02 s/step
+step 16000 train CE 2.059 | val CE last tick 1.266 top-1 agree 73.4% | 0.02 s/step
+step 24000 train CE 2.020 | val CE last tick 1.234 top-1 agree 75.4% | 0.03 s/step
+step 32000 train CE 1.969 | val CE last tick 1.258 top-1 agree 71.8% | 0.03 s/step
+{"batch":32,"core_params":142544,"loss":"Mean","lr":0.0010000000474974513,"n_train":86414,"n_val":500,"seconds":836.5806274414062,"seed":0,"size":"s","standardize":false,"steps":32000,"ticks":1,"val_per_tick":[{"agree":0.718,"ce":1.25843669818276}]}
