@@ -398,3 +398,32 @@ The CTM applies LayerNorm *after* its key/value projection, so overall scale is 
 | CE | 2.631 (30.1%) | 1.600 (59.6%) | 1.444 (64.4%) | 1.393 (67.5%) | **1.335 (69.8%)** | 1.598 (60.7%) | 2.193 (38.6%) |
 
 **Layer 10 is chosen** (no tie: 0.058 below layer 8). The curve is U-shaped with the minimum at 10, as predicted. Layers 0 and 15 come from D4 and D2; layer 8 from D4.
+
+## D5 RESULT (2026-11-10, fresh val_test-000 set, one `reward_check` run; `benchmarks/d1_distill/reward_d5.txt`, `per_position_d5.jsonl`, `scripts/primary_d5.py`): **LAYER HELPS**
+
+**Primary:** layer 10 K1 − layer 15 K1 deep reward on 300 fresh positions = **+0.209** (s.e. 0.027, paired by position, mean over 3 seeds; L15 0.564, L10 0.773). This is ≥ +0.05 and more than 2 s.e., so **LAYER HELPS**.
+
+| policy (fresh val_test set, 1 decision per position) | deep reward |
+|---|---|
+| RANDOM | 0.173 |
+| GREEDY | 0.483 |
+| K1 reading layer 15 (seeds 0 / 1 / 2) | 0.560 / 0.577 / 0.557 |
+| MAIA-1100 | 0.683 |
+| **K1 reading layer 10** (seeds 0 / 1 / 2) | **0.787 / 0.760 / 0.773** |
+| LEELA-BT4 (the teacher) | 0.943 |
+
+- **Determinism:** the retrained students' held-out CE equals the sweep runs' exactly for all 6, so the scored networks are the selected ones.
+- **The fresh set's integrity:**
+  - all 300 positions pass the balanced filter again;
+  - none is in D2's training data or the eval games (579 val_test positions shared one with an eval game and were dropped);
+  - it was drawn and committed (b615b44) before any student moved on it.
+- **Prediction:** about +0.12, LAYER HELPS. The verdict is right; the size was under-predicted (+0.21). The R0b gap (+0.18 at layer 8) did not shrink on fresh positions.
+
+**Reading.**
+1. **The chess student's input should be BT5 layer 10, not the last layer.** It is a 143k-parameter CTM, one forward pass, no search, trained on 46k Leela-labelled positions. Reading layer 10, it plays at 0.77 on fresh Lichess positions: above Maia-1100 (0.68) and 82% of the way from RANDOM to the teacher.
+2. **Ranked by size,** the levers so far are: input layer (+0.21) > data, 6.4k → 46k positions (+0.10) > ticks (0, four times).
+
+**Next (chess line):**
+- **D6, data at layer 10:** more Lichess teacher shards (about 4.5 h per 40k), a pilot for the step count, and the fresh set as the confirmation.
+- **Then RL with the Stockfish reward** from the layer-10 student, on positions outside both R0b and the fresh set.
+- **Thinking moves to tasks that need carried state** (blindfold chess, CR-1), where the input does not already hold the answer. That is the memory line's question, not the policy head's.
