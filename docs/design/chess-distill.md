@@ -467,3 +467,25 @@ The CTM applies LayerNorm *after* its key/value projection, so overall scale is 
 **Reading.** At layer 10, 1.86× the data buys +0.02 in reward and −0.08 in held-out CE. The data curve is flattening for this student. The train CE (about 2.0) staying above held-out and barely falling from 32k to 64k steps points to **capacity**: `size s` is d_model 128, 143k parameters, reading 64 × 1024 inputs.
 
 **Next:** D7, capacity. `size m` (d_model 256) and `size l` (512) on the D6 data at layer 10, K1, with a pilot for steps, scored on the fresh set against D6. That is one change. RL with the Stockfish reward follows from the best supervised student.
+
+## D7: capacity (pre-registered 2026-11-10, before any D7 run)
+
+**Change from D6: the CTM size only.** `size m` (d_model 256, d_input 128) and `size l` (d_model 512, d_input 128) against D6's `size s`. Unchanged:
+- D6 data, BT5 layer 10, K1, `--loss mean`;
+- batch 32, lr 1e-3, seeds 0/1/2.
+
+**Pilots:** seed 0 for each of m and l, to 64k steps. Each size's step count is chosen among {16k, 32k, 64k} by its own held-out CE.
+
+**Size selection:** between m and l, the one with the lower mean held-out CE over 3 seeds at its chosen step count. Ties within 0.01 go to m. No reward is used.
+
+**Primary:** deep reward on the fresh set, **chosen size − D6 (size s)**, paired by position, mean over 3 seeds. Both are scored in one new `reward_check` run, with D6's moves re-audited.
+- **CAPACITY HELPS:** ≥ +0.05 and > 2 × s.e.
+- **NO:** < +0.05.
+- **INCONCLUSIVE:** otherwise.
+
+**Reported:** both sizes' held-out CE, train CE and parameter counts, and the unchosen size's reward (descriptive).
+
+**Prediction:**
+- l is chosen, with held-out CE about 1.17 and train CE about 1.80.
+- Deep reward about +0.04 → **INCONCLUSIVE** at about 2 s.e.
+- Leela's own policy head on these states is far larger. A small recurrent head may need more than 4× width to close much of the remaining 0.15 gap to the teacher.
