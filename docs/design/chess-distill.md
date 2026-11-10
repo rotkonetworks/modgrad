@@ -427,3 +427,24 @@ The CTM applies LayerNorm *after* its key/value projection, so overall scale is 
 - **D6, data at layer 10:** more Lichess teacher shards (about 4.5 h per 40k), a pilot for the step count, and the fresh set as the confirmation.
 - **Then RL with the Stockfish reward** from the layer-10 student, on positions outside both R0b and the fresh set.
 - **Thinking moves to tasks that need carried state** (blindfold chess, CR-1), where the input does not already hold the answer. That is the memory line's question, not the policy head's.
+
+## D6: data at layer 10 (pre-registered 2026-11-10, before any D6 cache or run)
+
+**Change from D5's layer-10 K1: data only.**
+- **Added:** BT4-1740 labels on the first 40,000 distinct final positions of Lichess `train-001`, with eval-game positions excluded (972). D2 duplicates are dropped (25); none is in the fresh set's 1,000-position source. That leaves 39,975 positions.
+- **D6 set:** the new rows followed by D2's set, so D1's 500 HCE rows stay last and held out. Training grows from 46,439 to 86,414 positions (1.86×).
+- **Unchanged:** layer-10 states, K1, `--loss mean`, `size s`, batch 32, lr 1e-3, seeds 0/1/2.
+
+**Pilot:** K1 seed 0. Steps are chosen among {16k, 32k, 64k} by held-out CE alone.
+
+**Primary:** deep reward on the **fresh** val_test set (D5's 300 positions), **D6 − D5 layer-10 K1**, paired by position, mean over 3 seeds. Both are scored in one new `reward_check` run, with D5's moves re-audited.
+- **DATA HELPS:** ≥ +0.05 and > 2 × s.e.
+- **NO:** < +0.05.
+- **INCONCLUSIVE:** otherwise.
+
+**Reported:** held-out CE and agreement, and the pilot's curve.
+
+**Prediction:**
+- Held-out CE improves a little (1.335 → about 1.29), and the best step count moves to 32k.
+- Deep reward is about +0.03 → **NO**. D2 gave +0.10 for 7× the data; 1.86× should give roughly a third of that.
+- If NO, the next data step should be ≥ 4×, i.e. several shards at about 4 h each, or a faster teacher run on more threads.
