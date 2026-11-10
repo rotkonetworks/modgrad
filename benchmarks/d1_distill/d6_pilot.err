@@ -1,0 +1,17 @@
+step 4000 train CE 2.249 | val CE last tick 1.445 top-1 agree 60.8% | 0.02 s/step
+step 8000 train CE 2.137 | val CE last tick 1.295 top-1 agree 71.2% | 0.02 s/step
+step 12000 train CE 2.080 | val CE last tick 1.224 top-1 agree 71.0% | 0.03 s/step
+step 16000 train CE 2.059 | val CE last tick 1.266 top-1 agree 73.4% | 0.03 s/step
+step 20000 train CE 1.993 | val CE last tick 1.246 top-1 agree 72.8% | 0.03 s/step
+step 24000 train CE 2.020 | val CE last tick 1.234 top-1 agree 75.4% | 0.03 s/step
+step 28000 train CE 1.970 | val CE last tick 1.233 top-1 agree 75.2% | 0.03 s/step
+step 32000 train CE 1.969 | val CE last tick 1.258 top-1 agree 71.8% | 0.03 s/step
+step 36000 train CE 1.942 | val CE last tick 1.231 top-1 agree 75.8% | 0.03 s/step
+step 40000 train CE 1.939 | val CE last tick 1.249 top-1 agree 74.4% | 0.03 s/step
+step 44000 train CE 1.944 | val CE last tick 1.273 top-1 agree 72.6% | 0.03 s/step
+step 48000 train CE 1.957 | val CE last tick 1.271 top-1 agree 72.6% | 0.03 s/step
+step 52000 train CE 1.900 | val CE last tick 1.264 top-1 agree 73.8% | 0.03 s/step
+step 56000 train CE 1.916 | val CE last tick 1.310 top-1 agree 73.4% | 0.03 s/step
+step 60000 train CE 1.867 | val CE last tick 1.291 top-1 agree 74.0% | 0.03 s/step
+step 64000 train CE 1.913 | val CE last tick 1.296 top-1 agree 72.0% | 0.03 s/step
+{"batch":32,"core_params":142544,"loss":"Mean","lr":0.0010000000474974513,"n_train":86414,"n_val":500,"seconds":1835.1038818359375,"seed":0,"size":"s","standardize":false,"steps":64000,"ticks":1,"val_per_tick":[{"agree":0.72,"ce":1.2961010053223174}]}

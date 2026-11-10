@@ -448,3 +448,22 @@ The CTM applies LayerNorm *after* its key/value projection, so overall scale is 
 - Held-out CE improves a little (1.335 → about 1.29), and the best step count moves to 32k.
 - Deep reward is about +0.03 → **NO**. D2 gave +0.10 for 7× the data; 1.86× should give roughly a third of that.
 - If NO, the next data step should be ≥ 4×, i.e. several shards at about 4 h each, or a faster teacher run on more threads.
+
+## D6 RESULT (2026-11-10, fresh val_test set; `benchmarks/d1_distill/reward_d6.txt`, `per_position_d6.jsonl`, `scripts/primary_d6.py`): **NO**
+
+**Primary:** D6 − D5 (layer-10 K1) deep reward on the fresh set = **+0.018** (s.e. 0.013; D5 0.773, D6 0.791; seeds 0.797 / 0.780 / 0.797). This is below +0.05, so **NO**. D5's moves re-audit identical (0.787 / 0.760 / 0.773).
+
+- **Pilot (K1 seed 0, held-out CE):** 16k 1.266, **32k 1.258**, 64k 1.296. Steps fixed at 32k.
+- **Arms at 32k:** held-out CE 1.258 / 1.263 / 1.238 (mean 1.253, against D5's 1.335); agreement 72–73% (against 68–72%).
+- **Train CE** is 1.94–2.01, *higher* than held-out CE. The training data is mostly Lichess, which is harder for the student than the HCE held-out rows. The student is not memorising; it is under-fitting the training distribution.
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | held-out CE | about 1.29 | 1.253 | better than predicted |
+  | step count | 32k | 32k | right |
+  | primary | +0.03, NO | +0.018, NO | right |
+
+**Reading.** At layer 10, 1.86× the data buys +0.02 in reward and −0.08 in held-out CE. The data curve is flattening for this student. The train CE (about 2.0) staying above held-out and barely falling from 32k to 64k steps points to **capacity**: `size s` is d_model 128, 143k parameters, reading 64 × 1024 inputs.
+
+**Next:** D7, capacity. `size m` (d_model 256) and `size l` (512) on the D6 data at layer 10, K1, with a pilot for steps, scored on the fresh set against D6. That is one change. RL with the Stockfish reward follows from the best supervised student.

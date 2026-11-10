@@ -1,0 +1,10 @@
+{
+  "dtype": "bf16-le",
+  "encoder": "/home/alice/rotko/queen-work/hf/queen_hce-4/lc0",
+  "hidden": 1024,
+  "layer": 10,
+  "n": 86914,
+  "source": "benchmarks/d1_distill/teacher_bt4_d6.jsonl",
+  "square_order": "planes POV: index 0 = side-to-move a1",
+  "squares": 64
+}
