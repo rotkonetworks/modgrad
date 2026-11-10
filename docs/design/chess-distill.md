@@ -319,3 +319,27 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 **Next (in order):**
 - **D5, layer selection:** sweep layers {4, 6, 8, 10, 12} on held-out teacher CE alone, K1 (thinking adds nothing). Then confirm the chosen layer against layer 15 on a **fresh** 300-position set from the eval games, not R0b, pre-registered.
 - **Then:** more Lichess shards at the chosen layer; then Stockfish-reward RL from that student.
+
+## D5a: is D4's layer gap a conditioning artefact? (pre-registered 2026-11-10, before any standardised run)
+
+**Found after D4, from 300 cached training positions:**
+- Layer 15's per-token RMS is 1.44, against 0.077 at layer 8.
+- **884 of its 1,024 channels are essentially dead** (std below 1e-3; median std 4.9e-5).
+- The live channels have std up to 9.7, and the top 16 channels hold 56% of the energy.
+- Layer 8 is isotropic: feature std 0.05–0.48, top 16 channels hold 20%.
+
+The CTM applies LayerNorm *after* its key/value projection, so overall scale is removed, but the projection itself is dominated by a few outlier channels. D4's "layer 8 beats layer 15" could therefore be conditioning, not content.
+
+**Change: input only.** `d1_train --standardize` z-scores each input feature with the mean and std of the first 2,000 training rows (std floored at 1e-3 × the largest std). The same statistics are applied to held-out and eval states. Everything else is as D4's K1:
+- D2 data, `--loss mean` (= last for K1), 16k steps, seeds 0/1/2.
+
+**Arms:** L15-STD K1 and L8-STD K1. They are compared to D2-K1 (raw L15, held-out CE 2.16–2.22, mean 2.193) and D4's L8 K1 (raw, held-out CE 1.38–1.41, mean 1.393).
+
+**Primary: held-out teacher CE**, not R0b reward, because R0b has already informed the layer question. The metric is the mean over seeds of L15-STD K1's last-tick held-out CE.
+- **ARTEFACT:** ≤ 1.79. Standardising closes at least half of the 0.80 gap to raw L8.
+- **CONTENT:** > 2.0. Layer 15 stays far worse; the gap is in what the layer holds.
+- **PARTIAL:** otherwise.
+
+**Reported:** L8-STD K1's held-out CE (does standardising also move layer 8?), held-out agreement, and both arms' R0b deep reward (descriptive only).
+
+**Prediction:** PARTIAL leaning ARTEFACT, with L15-STD at about 1.8. Most of the gap is conditioning. With 140 live channels, layer 15 still carries the policy-relevant information Leela's own head reads, but some is lost to bf16 in the near-dead channels. L8-STD ≈ L8 raw (±0.03).
