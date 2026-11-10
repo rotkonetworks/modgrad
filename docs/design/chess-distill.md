@@ -390,3 +390,11 @@ The CTM applies LayerNorm *after* its key/value projection, so overall scale is 
 **Predictions:**
 - Held-out CE is U-shaped, lowest at layer 8 or 10.
 - On fresh Lichess positions, chosen − 15 is about +0.12: smaller than R0b's +0.18, since the selection effect is gone and the distribution is the training data's majority. → **LAYER HELPS**.
+
+**D5 selection (2026-11-10; held-out teacher CE only, recorded before any fresh-set scoring).** Mean last-tick held-out CE over 3 seeds (top-1 agreement):
+
+| layer | 0 | 4 | 6 | 8 | **10** | 12 | 15 |
+|---|---|---|---|---|---|---|---|
+| CE | 2.631 (30.1%) | 1.600 (59.6%) | 1.444 (64.4%) | 1.393 (67.5%) | **1.335 (69.8%)** | 1.598 (60.7%) | 2.193 (38.6%) |
+
+**Layer 10 is chosen** (no tie: 0.058 below layer 8). The curve is U-shaped with the minimum at 10, as predicted. Layers 0 and 15 come from D4 and D2; layer 8 from D4.
