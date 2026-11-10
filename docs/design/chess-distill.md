@@ -365,3 +365,28 @@ The CTM applies LayerNorm *after* its key/value projection, so overall scale is 
 1. Sweep layers {4, 6, 8, 10, 12}, K1, 3 seeds, 16k steps. Select the layer with the lowest mean held-out CE alone.
 2. Confirm the chosen layer against layer 15 on **fresh** 300 positions from the eval games, with R0b's positions excluded, drawn before any student is scored on them.
 3. Then data-scale and RL at the chosen layer.
+
+## D5: which BT5 layer, confirmed on fresh positions (pre-registered 2026-11-10, before any sweep run or fresh position is drawn)
+
+**Selection (held-out teacher CE only):**
+- Arms: K1 students (`--loss mean`, 16k steps, D2 data, seeds 0/1/2) reading BT5 layers **{4, 6, 10, 12}**, plus D4's layer-8 K1 runs reused (same settings).
+- One `bt5_cache --layers 4,6,10,12` pass.
+- **Rule:** the chosen layer has the lowest mean (over seeds) last-tick held-out CE on D1's 500 HCE rows. Ties within 0.01 go to the earlier layer (cheaper encoder).
+- No reward is computed for the sweep.
+
+**Confirmation set (fresh; never seen by any arm or selection):**
+- Source: the first 1,000 distinct final positions of Queen's held-out Lichess shard `val_test-000.jsonl`, through `teacher_dump` (for the history), with the eval games excluded.
+- Then drop any position whose FEN is in D2's training data.
+- Then `reward_check --balanced --positions 300 --dump-positions`: the first 300 with fast-verifier best wp in [0.2, 0.8].
+- If fewer than 300 remain, use all and record the number.
+
+**Primary:** deep reward on the fresh set, **chosen-layer K1 − layer-15 K1** (D2-K1's settings, retrained deterministically with the fresh eval positions; training does not read eval positions, so the networks are the same as before), paired by position, mean over 3 seeds.
+- **LAYER HELPS:** ≥ +0.05 and > 2 × s.e.
+- **NO:** < +0.05.
+- **INCONCLUSIVE:** otherwise.
+
+**Reported:** the sweep's held-out CE and agreement per layer, and the fresh-set rewards of RANDOM, GREEDY, MAIA-1100 and LEELA-BT4.
+
+**Predictions:**
+- Held-out CE is U-shaped, lowest at layer 8 or 10.
+- On fresh Lichess positions, chosen − 15 is about +0.12: smaller than R0b's +0.18, since the selection effect is gone and the distribution is the training data's majority. → **LAYER HELPS**.
