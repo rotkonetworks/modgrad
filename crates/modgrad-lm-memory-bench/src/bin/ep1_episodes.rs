@@ -53,7 +53,7 @@ use modgrad_lm_memory_bench::bench::CALIBRATION;
 use modgrad_lm_memory_bench::carried;
 use modgrad_lm_memory_bench::keys25::{Key, KeyIndex};
 use modgrad_lm_memory_bench::slots::{attr_id, extract, find_word, train_policy, Mlp, UnitData, N_ATTR};
-use modgrad_lm_memory_bench::state_track::{build_split, slot_entities, Domain, Split, Unit};
+use modgrad_lm_memory_bench::state_track::{build_split, build_split_v, slot_entities, Domain, Split, Unit};
 
 type Slot = (usize, usize);
 type Chains = HashMap<Slot, Vec<usize>>;
@@ -187,7 +187,10 @@ fn main() {
     let din = 2 * dim + 1;
 
     let doms = [Domain::People, Domain::Inventory];
-    let train_u = build_split(&doms, n_train, &[40, 60, 80], 1, Split::Train);
+    // EP-1c: `--variety N` is the training-only wording level of the Train split (default 0 = EP-1).
+    let variety = num("--variety", 0);
+    eprintln!("train variety level {variety}");
+    let train_u = build_split_v(&doms, n_train, &[40, 60, 80], 1, Split::Train, variety);
     let test_u = build_split(&doms, n_test, &[40, 60, 80], 0, Split::Test);
     let t0 = std::time::Instant::now();
     let feats = |units: &[Unit], label: &str| -> Vec<UnitData> {

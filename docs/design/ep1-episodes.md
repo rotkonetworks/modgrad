@@ -105,3 +105,13 @@ If RW-3b's verdict is JUDGEMENT HELPS, its HYB-SUP policy is added as an arm and
 5. Errors compound less than I assumed: I predicted 60 from "two or three writes must be right" and measured 76.5.
 
 **Next:** chain entries get a strength (FEEL-1) and content; the write policy's phrasing gap is RW-3b's subject.
+
+## EP-1c: the chains with the write policy trained on varied wordings (pre-registered 2026-11-12, before the code change or any run)
+
+RW-3c lifted the write policy on PEOPLE from 70.1 to 83.8 by training on 12 wordings per event type. EP-1's chains are written by the same decisions, and its PEOPLE past-state score (57.4) was limited by them. EP-1c reruns EP-1 with one change: `--variety 1` on the Train split (`state_track::build_split_v`). Test units, questions, arms, settings and seeds are EP-1's.
+
+- **Validity:** ORACLE as in EP-1; RULE-FIRST and K7-TOP1 per-question rows identical to EP-1's.
+- **Primary:** SUP chains, exact on PEOPLE past questions, level 1 − level 0 (EP-1's rows), paired per PEOPLE unit, mean of three seeds. **VARIETY CARRIES THE CHAINS** if ≥ +8 points and > 2 s.e.; **NO** if < +3; else INCONCLUSIVE.
+- **Secondary:** RL; pooled; by question type (PREVIOUS / AT-SAME / AT-OTHER).
+- **Predictions:** SUP PEOPLE 57.4 → 72 (a past-state answer needs two consecutive chain entries right, so it gains less than the square root suggests it should lose: about +15); pooled 76.5 → 85; RL within 2 points of SUP. About 70% for the primary.
+- Scored by `benchmarks/ep1c/primary_ep1c.py` (EP-1's table script on the new rows, plus the paired difference against EP-1's rows).
