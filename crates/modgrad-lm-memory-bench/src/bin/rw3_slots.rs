@@ -8,7 +8,10 @@
 //! last event written to it; a question reads its (entity, attribute) slot.
 //!
 //!   MODGRAD_BACKEND=cpu rw3_slots --out DIR [--train-episodes 100] [--test-episodes 60] [--epochs 30]
-//!                                 [--e28-rows benchmarks/e28_token_key/test/rows.jsonl]
+//!                                 [--e28-rows benchmarks/e28_token_key/test/rows.jsonl] [--variety 0]
+//!
+//! `--variety N` (RW-3c, docs/design/rw3c-write-variety.md): the training-only wording level of the
+//! Train split (0 = RW-3; 1 = 4x the wordings per event type). Test is unchanged at any level.
 //!
 //! Policy input, per (event, named entity): the frozen SmolLM2-360M hidden
 //! state after block 22 at the entity's tokens (mean) and at the event's last
@@ -33,7 +36,7 @@ use modgrad_io::tokenizer::HfTokenizer;
 use modgrad_lm_memory::FrozenLm;
 use modgrad_lm_memory_bench::carried;
 use modgrad_lm_memory_bench::slots::{asked, attr_id, extract, slots, train_policy, Mlp, UnitData, N_ATTR};
-use modgrad_lm_memory_bench::state_track::{build_split, slot_entities, Domain, Split, Unit};
+use modgrad_lm_memory_bench::state_track::{build_split, build_split_v, slot_entities, Domain, Split, Unit};
 
 
 fn main() {
@@ -43,6 +46,7 @@ fn main() {
     let out = PathBuf::from(val("--out").expect("--out"));
     std::fs::create_dir_all(&out).unwrap();
     let (n_train, n_test, epochs) = (num("--train-episodes", 100), num("--test-episodes", 60), num("--epochs", 30));
+    let variety = num("--variety", 0);
 
     let name = "HuggingFaceTB/SmolLM2-360M";
     let snap = hf_cache_snapshot(name).expect("snapshot");
@@ -52,9 +56,10 @@ fn main() {
     let din = 2 * dim + 1;
 
     let doms = [Domain::People, Domain::Inventory];
-    let train_u = build_split(&doms, n_train, &[40, 60, 80], 1, Split::Train);
+    let train_u = build_split_v(&doms, n_train, &[40, 60, 80], 1, Split::Train, variety);
     let test_u = build_split(&doms, n_test, &[40, 60, 80], 0, Split::Test);
     let t0 = std::time::Instant::now();
+    eprintln!("train variety level {variety}");
     let feats = |units: &[Unit], label: &str| -> Vec<UnitData> {
         units.iter().enumerate().map(|(i, u)| {
             if carried::user_playing() { eprintln!("dota2 is running: stopping (rerun to redo)"); std::process::exit(3); }
@@ -118,13 +123,13 @@ fn main() {
             let slot = asked(d.domain, &q.text, q.kind);
             let got: Vec<Option<usize>> = tables.iter().map(|t| slot.and_then(|s| t.get(&s).copied())).collect();
             writeln!(f, "{}", serde_json::json!({"unit": ui, "domain": d.domain.label(), "kind": q.kind, "bin": q.age.bin(), "question": q.text, "last": last,
-                "arms": arms, "exact": got.iter().map(|g| *g == Some(last)).collect::<Vec<_>>(),
+                "variety": variety, "arms": arms, "exact": got.iter().map(|g| *g == Some(last)).collect::<Vec<_>>(),
                 "value": got.iter().map(|g| g.map_or(false, |e| q.value_events.contains(&e))).collect::<Vec<_>>()})).unwrap();
             n_rows += 1;
         }
     }
     let prf = |c: [usize; 3]| { let (p, r) = (c[0] as f64 / (c[0] + c[1]).max(1) as f64, c[0] as f64 / (c[0] + c[2]).max(1) as f64); format!("P {:.3} R {:.3} F1 {:.3}", p, r, 2.0 * p * r / (p + r).max(1e-9)) };
-    let mut s = format!("RW-3 | Test seed 0 | {} units | {n_rows} questions with a single answering event | train {} units, {epochs} epochs\n", test.len(), train.len());
+    let mut s = format!("RW-3 | Test seed 0 | {} units | {n_rows} questions with a single answering event | train {} units, {epochs} epochs | train variety {variety}\n", test.len(), train.len());
     for (mi, (n, _)) in models.iter().enumerate() { s += &format!("write decisions vs log, {n}: all events {} | held-out-template events {}\n", prf(conf[mi][0]), prf(conf[mi][1])); }
     std::fs::write(out.join("decisions.txt"), &s).unwrap();
     print!("{s}");
