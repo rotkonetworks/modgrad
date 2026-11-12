@@ -1,0 +1,13 @@
+level 0 (3 seeds): TEST 0.4967 (0.467 0.499 0.524) | A 0.9592 | B 0.5545 | C 0.9231 | active 0.074 | train CE 0.069
+   TEST per attribute: day 0.428 feeling 0.267 place 0.867 rel0 0.477 rel1 0.472 rel2 0.469
+   B per attribute: day 0.441 feeling 0.256 place 0.964 rel0 0.557 rel1 0.555 rel2 0.554
+level 1 (3 seeds): TEST 0.6203 (0.519 0.631 0.711) | A 0.9060 | B 0.6684 | C 0.8848 | active 0.092 | train CE 0.140
+   TEST per attribute: day 0.654 feeling 0.277 place 0.858 rel0 0.650 rel1 0.648 rel2 0.635
+   B per attribute: day 0.676 feeling 0.304 place 0.902 rel0 0.717 rel1 0.706 rel2 0.705
+level 2 (3 seeds): TEST 0.6740 (0.740 0.614 0.669) | A 0.9097 | B 0.7179 | C 0.8829 | active 0.182 | train CE 0.141
+   TEST per attribute: day 0.597 feeling 0.372 place 0.810 rel0 0.754 rel1 0.759 rel2 0.752
+   B per attribute: day 0.623 feeling 0.392 place 0.844 rel0 0.817 rel1 0.813 rel2 0.818
+PRIMARY level 2 TEST 0.6740 (level 0 0.4967, +17.7 points; bar 0.590, NO below 0.527) -> VARIETY CARRIES IT
+set A at level 2: 0.9097 (ok)
+
+[exited with code 0]

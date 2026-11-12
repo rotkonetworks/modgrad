@@ -56,3 +56,33 @@ HEBB-SPARSE exactly as HEBB-1 (same sizes, 20,000 steps, three seeds), trained a
 - **Carries it →** the same widening goes into state_track (RW-3's PEOPLE write policy) and the sparse pair-state write replaces the given entity list there.
 - **NO or PARTLY with a flat slope →** more wordings of the same kind will not do it; the writer's input changes from the LM's input embeddings to its contextual hidden states (block 22), which RW-3 showed carry what a sentence says.
 - **Feeling stays at chance while the rest moves →** the feeling needs the contextual input whatever the variety; recorded as such.
+
+## RESULT (2026-11-12): VARIETY CARRIES IT (level 2 TEST 0.674, +17.7 points over level 0; bar 0.590)
+
+Three seeds per level, 20,000 steps, `benchmarks/var1/primary_var1.py`. Harness check: at level 0 the first evaluation line of seed 0 equals HEBB-1's digit for digit.
+
+| | level 0 (HEBB-1) | level 1 | level 2 | predicted (1 / 2) |
+|---|---|---|---|---|
+| **TEST M1 raw** | 0.497 | 0.620 | **0.674** | 0.56 / 0.61 |
+| seeds | 0.467 / 0.499 / 0.524 | 0.519 / 0.631 / 0.711 | 0.740 / 0.614 / 0.669 | |
+| set B (seen names, new wording) | 0.555 | 0.668 | 0.718 | 0.63 / 0.69 |
+| set A (seen, seen, own level) | 0.959 | 0.906 | 0.910 | 0.94 / 0.92 |
+| set C (new names, level-0 wording) | 0.923 | 0.885 | 0.883 | |
+| TEST relations | 0.47 | 0.64 | 0.76 | 0.56 / 0.62 |
+| TEST day | 0.43 | 0.65 | 0.60 | 0.70 / 0.80 |
+| TEST place | 0.87 | 0.86 | 0.81 | |
+| TEST feeling | 0.27 | 0.28 | 0.37 | 0.30 / 0.34 |
+| active fraction of the key | 0.074 | 0.092 | 0.182 | |
+
+- **Primary:** 0.674 ≥ 0.590 → **VARIETY CARRIES IT**. This is the bar JG-0, RW-1 and HEBB-1 all missed (floor + 20 points; here floor + 28). Every level-2 seed clears it (lowest 0.614). Set A at level 2 is 0.910, above the 0.90 capacity guard.
+- **The slope has not flattened:** +12.4 from level 0 to 1, +5.4 from 1 to 2. The bound relations rise steadily (0.47 → 0.64 → 0.76).
+- **Not converged:** final train CE is 0.14 at levels 1 and 2 against 0.07 at level 0, and seed spread is wide (0.61–0.74). The same 20,000 steps now cover four times the wordings.
+- **Wrong predictions:** the day moved less than I said (0.60, predicted 0.80) and fell from level 1 to 2; varying the stamp order was not the whole of it. The place fell a little (0.87 → 0.81). The feeling moved slightly more than predicted (0.37) and remains the weakest attribute: unseen behaviour descriptions are still mostly unread from input embeddings.
+- **Caveat on the wordings:** the new training wordings pass the registered leak rules (no shared three-word run with a held-out wording), and some are still close paraphrases of held-out ones ("Their cat answers to the name {V}" against the held-out "The cat they look after answers to {V}"). That closeness is what more variety buys, and it also means the test measures coverage of a neighbourhood of phrasings, not arbitrary rewording.
+
+**What it settles.** The wall that RW-3, RW-3b and HEBB-1 ended at was the training generator, not the mechanism. The sparse pair-state writer binds person to fact and reads unseen wording once it has seen enough wordings.
+
+**What follows.**
+1. The same widening for state_track's PEOPLE events, and RW-3's write policy retrained on it (its held-out-wording decisions were F1 0.60–0.68).
+2. The pair-state write in place of the given entity list in that stream, with overwrite when a key gets a new value.
+3. For the feeling and the remaining gap: the writer's input from the LM's contextual hidden states (block 22) instead of its input embeddings. Longer training at level 2 is the cheap first check.
