@@ -599,3 +599,29 @@ So the additive head can express the teacher's policy on a position. The limit i
 **Next: D9, a reader baseline that is missing.** Every student so far pools the 64 square states into one vector `h` and reads all moves from it. Leela's own policy head reads a move from its from-square and to-square states directly. A per-square probe on the same layer-10 states, with no CTM, says whether 0.79 is what these features give or what the pooled reader loses:
 - if the probe is also about 0.79, the features and data are the limit, and the reader is fine;
 - if the probe is well above, the CTM student should read per-square states for its move logits, and that is the next change to the CTM.
+
+## D9: per-square probe, no CTM (pre-registered 2026-11-12, before any probe training run)
+
+**Question.** Is about 0.79 what the layer-10 states and 86k positions give, or what the pooled reader loses?
+
+**Probe** (`crates/modgrad-tasks/src/bin/d9_probe.rs`; gradients checked against finite differences, worst relative error 4e-4 on parameters that carry gradient). A move's logit is read from its own two squares:
+
+`logit(m) = (P x_from · Q x_to) / sqrt(r) + wf · x_from + wt · x_to + c[promo]`
+
+- **LIN:** r = 0, the two linear terms only (2,053 parameters).
+- **BIL:** r = 64 (133,125 parameters, close to size s's 143k).
+- Inputs are z-scored per feature (D5a showed this does not change the CTM student's result at these layers).
+- Everything else is D6's: `teacher_bt4_d6.jsonl`, layer 10, CE to the teacher, batch 32, lr 1e-3, the same 500 held-out rows, seeds 0/1/2.
+- **Pilot:** seed 0 of each arm to 64k steps; the step count is chosen among {16k, 32k, 64k} by held-out CE.
+
+**Primary:** deep reward on the fresh set, **BIL − D6**, paired by position, mean over 3 seeds, one new `reward_check` run with D6's moves re-audited (`scripts/primary_d9.py`).
+- **READER LIMITS:** ≥ +0.05 and > 2 × s.e. The pooled reader loses reward that per-square reading keeps; the CTM student should read per-square states for its logits.
+- **FEATURES LIMIT:** |BIL − D6| < 0.05. The reader is not the limit at this layer and data size.
+- **CTM BETTER:** ≤ −0.05 and beyond 2 × s.e.
+- **INCONCLUSIVE:** otherwise.
+
+**Reported:** LIN's reward (how much is linearly readable from two squares), both arms' held-out CE and agreement, and BIL's agreement with the teacher's top move on the fresh set.
+
+**Prediction:**
+- BIL held-out CE about 1.05 (D6: 1.25); reward about 0.84, so BIL − D6 about **+0.05, borderline READER LIMITS / INCONCLUSIVE**. Leela's own policy head is a from-square × to-square bilinear read of its last-layer states, so layer-10 states should already be organised for it.
+- LIN about 0.65: below D6, near Maia.
