@@ -683,3 +683,38 @@ So the additive head can express the teacher's policy on a position. The limit i
 **Prediction:**
 - SKIP-K1 held-out CE about 0.66 (LIN 0.72); reward about 0.865, so SKIP-K1 − LIN about **+0.01 → NO**. What two squares cannot give is global context; a 143k pooled CTM adds a little of it.
 - SKIP-K8 − SKIP-K1 about **0.00 → NO**. Four earlier tests found no gain from ticks on a fixed board.
+
+## D10 RESULT (2026-11-12, fresh val_test set; `benchmarks/d1_distill/reward_d10.txt`, `per_position_d10.jsonl`, `scripts/primary_d10.py`): **NO** and **NO**
+
+1. **SKIP-K1 − LIN = +0.010** (s.e. 0.010; LIN 0.853, SKIP-K1 0.863; seeds 0.863 / 0.867 / 0.860). **NO**: the CTM term adds no reliable reward over the linear per-square read.
+2. **SKIP-K8 − SKIP-K1 = −0.004** (s.e. 0.005; SKIP-K8 0.859; seeds 0.860 / 0.867 / 0.850). **NO**: thinking does not help. Within SKIP-K8, tick 8 − tick 1 = −0.003 (s.e. 0.003).
+
+- **Pilot (SKIP-K1 seed 0, held-out CE):** **16k 0.726**, 32k 0.728, 64k 0.756. Steps fixed at 16k. With more steps the CTM term over-fits (agreement falls from 90.4% to 86.4%).
+- **Held-out CE:** SKIP-K1 0.726 / 0.721 / 0.734; SKIP-K8 0.724 / 0.724 / 0.730 at every tick. LIN alone was 0.719. The CTM term does not lower held-out CE at all.
+- LIN's moves re-audit identical (0.853 / 0.857 / 0.850).
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | SKIP-K1 held-out CE | about 0.66 | 0.727 | wrong; no gain over LIN |
+  | SKIP-K1 − LIN | +0.01, NO | +0.010, NO | right |
+  | SKIP-K8 − SKIP-K1 | 0.00, NO | −0.004, NO | right |
+
+**Reading.** Once the policy is read linearly from each move's two squares, a 143k pooled CTM adds nothing measurable, and eight ticks add nothing to that. On a fully visible board with these encoder states, the per-move answer is already computed. The remaining 0.08 to the teacher is what the encoder's later computation adds, and no small reader on top of layer 10 recovers it with 86k positions.
+
+## Where the D series stands (2026-11-12)
+
+| lever | test | effect on deep reward |
+|---|---|---|
+| reader: per-square instead of pooled | D9 | **+0.06** (0.791 → 0.853) |
+| input layer: 10 instead of 15 | D5 | **+0.21** |
+| data: 6.4k → 46k | D2 | **+0.10** |
+| data: 46k → 86k | D6 | +0.02 |
+| width: 143k → 367k / 663k | D7 | +0.00 / +0.01 |
+| Stockfish reward-filtered targets | D8 | 0.00 |
+| CTM term on top of the per-square read | D10 | +0.01 |
+| ticks (K8 against K1), five tests | D1–D4, D10 | 0.00 |
+
+- Best student: SKIP-K1 or LIN at about **0.86**, against Maia-1100 at 0.68 and the teacher at 0.94.
+- **The fixed-board distillation line is closed for the CTM.** The board is fully given at every step, so there is nothing to carry and nothing to think about that the encoder has not done. This is the same conclusion R0–D4 pointed to, now with the reader confound removed.
+- The CTM's case has to be made where the state is **not** given: blindfold chess (moves in, no board) and the carried-state tasks. There the per-square lesson applies directly: the model's carried state should be per-square (64 slots), and moves should be read from the from-square and to-square slots. That is also E29's write-time per-entity slot, with squares as the entities.
