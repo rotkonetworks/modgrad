@@ -65,6 +65,10 @@ pub struct Student {
     pub from: Param,
     pub to: Param,
     pub promo: Param,
+    /// Optional per-square read (`wf`, `wt`, each `[hidden]`): adds
+    /// `wf · x_from + wt · x_to` to a move's logit at every tick, read from the
+    /// move's own two square states. Off by default.
+    pub skip: Option<(Param, Param)>,
     core_m: Vec<(Vec<f32>, Vec<f32>)>,
     hyper: AdamHyper,
     pub clip: f32,
@@ -89,10 +93,26 @@ impl Student {
         let g = CtmGradientsTyped::<Cpu>::zeros(&w).unwrap();
         let ug = UNetGradsTyped::<Cpu>::zeros(&w.synapse).unwrap();
         let core_m = core_pairs(&mut w, &g, &ug).iter().map(|(t, _)| (vec![0.0; t.len()], vec![0.0; t.len()])).collect();
-        Self { w, hidden, feat, from, to, promo, core_m, hyper: AdamHyper::new(1e-3), clip: 1.0 }
+        Self { w, hidden, feat, from, to, promo, skip: None, core_m, hyper: AdamHyper::new(1e-3), clip: 1.0 }
     }
 
     pub fn ticks(&self) -> usize { self.w.config.iterations }
+
+    /// Turn on the per-square read, zero-initialised (the student starts as without it).
+    pub fn enable_skip(&mut self) { self.skip = Some((Param::zeros(self.hidden), Param::zeros(self.hidden))); }
+
+    /// The per-square read's logit per move (zeros when off).
+    fn skip_logits(&self, pos: &Pos) -> Vec<f32> {
+        let Some((wf, wt)) = &self.skip else { return vec![0.0; pos.moves.len()] };
+        let hd = self.hidden;
+        let dot = |w: &[f32], sq: usize| -> f32 { w.iter().zip(&pos.states[sq * hd..(sq + 1) * hd]).map(|(a, b)| a * b).sum() };
+        let (mut lf, mut lt) = ([f32::NAN; SQUARES], [f32::NAN; SQUARES]);
+        pos.moves.iter().map(|&(a, b, _)| {
+            if lf[a].is_nan() { lf[a] = dot(&wf.w, a); }
+            if lt[b].is_nan() { lt[b] = dot(&wt.w, b); }
+            lf[a] + lt[b]
+        }).collect()
+    }
 
     fn obs(&self, batch: &[&Pos]) -> Vec<f32> {
         let mut o = Vec::with_capacity(batch.len() * SQUARES * self.hidden);
@@ -107,8 +127,9 @@ impl Student {
     /// Logits over `pos.moves` from features `h` (`[feat]`).
     pub fn logits(&self, h: &[f32], pos: &Pos) -> Vec<f32> {
         let f = self.feat;
-        pos.moves.iter().map(|&(a, b, c)| {
-            (0..f).map(|j| h[j] * (self.from.w[a * f + j] + self.to.w[b * f + j] + self.promo.w[c * f + j])).sum()
+        let sk = self.skip_logits(pos);
+        pos.moves.iter().zip(sk).map(|(&(a, b, c), s)| {
+            s + (0..f).map(|j| h[j] * (self.from.w[a * f + j] + self.to.w[b * f + j] + self.promo.w[c * f + j])).sum::<f32>()
         }).collect()
     }
 
@@ -125,12 +146,14 @@ impl Student {
         let mut sq = 0.0f64;
         for (_, gt) in &core_pairs(&mut self.w, &g, &ug) { sq += gt.buffer().as_slice().iter().map(|&x| (x as f64).powi(2)).sum::<f64>(); }
         for p in [&self.from, &self.to, &self.promo] { sq += p.grad_sq(); }
+        if let Some((wf, wt)) = &self.skip { sq += wf.grad_sq() + wt.grad_sq(); }
         let norm = sq.sqrt() as f32;
         let scale = if norm > self.clip { self.clip / norm } else { 1.0 };
         self.hyper.t += 1;
         self.hyper.lr = lr;
         let h = self.hyper;
         for p in [&mut self.from, &mut self.to, &mut self.promo] { p.adamw(&h, scale); }
+        if let Some((wf, wt)) = &mut self.skip { wf.adamw(&h, scale); wt.adamw(&h, scale); }
         for ((wt, gt), (m, v)) in core_pairs(&mut self.w, &g, &ug).into_iter().zip(self.core_m.iter_mut()) {
             nn::adamw_slice(wt.buffer_mut().as_mut_slice(), gt.buffer().as_slice(), m, v, &h, scale, false);
         }
@@ -156,6 +179,9 @@ impl Student {
     pub fn loss_grads(&mut self, batch: &[&Pos], ticks: LossTicks) -> (f32, CtmGradientsTyped<Cpu>, UNetGradsTyped<Cpu>) {
         let (bsz, f, k) = (batch.len(), self.feat, self.ticks());
         for p in [&mut self.from, &mut self.to, &mut self.promo] { p.zero_grad(); }
+        if let Some((wf, wt)) = &mut self.skip { wf.zero_grad(); wt.zero_grad(); }
+        // Per position and square: d loss / d (from-square read), d loss / d (to-square read), summed over ticks.
+        let mut d_sq: Vec<([f32; SQUARES], [f32; SQUARES])> = vec![([0.0; SQUARES], [0.0; SQUARES]); bsz];
         let (mut a, mut t) = self.start(bsz);
         let (preds, cache) = ctm_forward_typed_batched_with_cache_tokens(&self.w, &mut a, &mut t, &self.obs(batch), bsz, SQUARES).unwrap();
         let used: Vec<usize> = match ticks { LossTicks::Last => vec![k - 1], LossTicks::Mean => (0..k).collect() };
@@ -170,6 +196,8 @@ impl Student {
                     loss -= wt * pos.p[m] * q[m].max(1e-12).ln();
                     let dl = wt * (q[m] - pos.p[m]);
                     if dl == 0.0 { continue; }
+                    d_sq[b].0[fa] += dl;
+                    d_sq[b].1[tb] += dl;
                     let dh = &mut d_preds[tk][b * f..(b + 1) * f];
                     for j in 0..f {
                         let e = self.from.w[fa * f + j] + self.to.w[tb * f + j] + self.promo.w[pc * f + j];
@@ -179,6 +207,16 @@ impl Student {
                         self.to.g[tb * f + j] += gh;
                         self.promo.g[pc * f + j] += gh;
                     }
+                }
+            }
+        }
+        if let Some((wf, wt)) = &mut self.skip {
+            let hd = self.hidden;
+            for (pos, (df, dt)) in batch.iter().zip(&d_sq) {
+                for sq in 0..SQUARES {
+                    let x = &pos.states[sq * hd..(sq + 1) * hd];
+                    if df[sq] != 0.0 { for (g, xv) in wf.g.iter_mut().zip(x) { *g += df[sq] * xv; } }
+                    if dt[sq] != 0.0 { for (g, xv) in wt.g.iter_mut().zip(x) { *g += dt[sq] * xv; } }
                 }
             }
         }
@@ -258,6 +296,21 @@ mod tests {
             s.from.w[i] = o - eps; let lm = s.loss(&refs, LossTicks::Mean);
             s.from.w[i] = o;
             close(&format!("from[{i}]"), an, (lp - lm) / (2.0 * eps));
+        }
+        // The per-square read: non-zero weights, gradients for `wf` and `wt`.
+        s.enable_skip();
+        for (i, w) in s.skip.as_mut().unwrap().0.w.iter_mut().enumerate() { *w = 0.1 * (i as f32 - 2.0); }
+        for (i, w) in s.skip.as_mut().unwrap().1.w.iter_mut().enumerate() { *w = 0.07 * (3.0 - i as f32); }
+        let (_, g, _) = s.loss_grads(&refs, LossTicks::Mean);
+        for i in 0..hidden {
+            for which in 0..2 {
+                fn par(s: &mut Student, which: usize) -> &mut Param { let (a, b) = s.skip.as_mut().unwrap(); if which == 0 { a } else { b } }
+                let (an, o) = (par(&mut s, which).g[i], par(&mut s, which).w[i]);
+                par(&mut s, which).w[i] = o + eps; let lp = s.loss(&refs, LossTicks::Mean);
+                par(&mut s, which).w[i] = o - eps; let lm = s.loss(&refs, LossTicks::Mean);
+                par(&mut s, which).w[i] = o;
+                close(&format!("skip[{which}][{i}]"), an, (lp - lm) / (2.0 * eps));
+            }
         }
         let go = g.out_proj_w.to_vec().unwrap();
         for i in (0..go.len()).step_by(17) {
