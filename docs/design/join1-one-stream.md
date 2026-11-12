@@ -74,3 +74,32 @@ Not in JOIN-1: surprise and felt outcome as inputs to retention. The state-track
 ## Code
 
 - `crates/modgrad-lm-memory-bench/src/bin/join1.rs`, `benchmarks/join1/primary_join1.py`.
+
+## RESULT (2026-11-13, Test seed 0, 120 units; `benchmarks/join1/summary.txt`, `run/rows.jsonl`, `run/weights.json`): **REWARD-TRAINED RETENTION HOLDS ON THE JOINED STREAM**, and **BEATS** the hand rule
+
+**Validity:** ORACLE-WRITE at m = ∞ is 100 / 100. SUP at m = ∞ PAST pooled 86.5 / 85.9 / 84.4, mean 85.6 (EP-1c: 85.6).
+
+**Primary:** RL-DROP − FIFO, combined, SUP chains, m = 2: **+39.1 points** (s.e. 2.2, 120 units). **Second:** RL-DROP − SYM: **+12.0** (s.e. 0.65).
+
+Combined / NOW / PAST, SUP-written chains, mean per unit:
+
+| m | FIFO | RANDOM | SYM | **RL-DROP** | ORACLE-DROP | ∞ |
+|---|---|---|---|---|---|---|
+| 1.5 | 39.3 / 46.1 / 32.5 | 34.8 / 45.6 / 24.0 | 70.9 / 92.1 / 49.8 | **82.9 / 92.1 / 73.8** | 83.5 / 88.0 / 79.1 | 89.5 / 92.1 / 87.0 |
+| 2 | 48.1 / 54.2 / 42.0 | 44.2 / 54.0 / 34.3 | 75.2 / 92.1 / 58.3 | **87.2 / 92.1 / 82.3** | 89.6 / 92.3 / 86.9 | |
+| 3 | 63.8 / 68.9 / 58.6 | 64.9 / 72.7 / 57.2 | 80.9 / 92.1 / 69.8 | **89.2 / 92.1 / 86.4** | 89.6 / 92.1 / 87.0 | |
+
+- **Share of the unlimited score kept by RL-DROP:** 92.6% at m = 1.5, 97.4% at m = 2, 99.6% at m = 3. A memory of twice the slot count (about half of what was written) loses 2.3 points.
+- **NOW is never lost** by RL-DROP or SYM (92.1 at every m, the m = ∞ value): both learned or were told to keep heads. FIFO loses about 40 points of NOW at m = 2.
+- **The gain over SYM is all PAST** (58.3 → 82.3 at m = 2). The learned weights, all 12 policies: head 1.1 to 2.1, below-head 0.9 to 1.5, context 0.9 to 1.9, depth 0.2 to 0.8, chain length 0.1 to 0.2, recency about 0, write confidence unstable in sign (−1.9 to +1.5, so not used). The policy keeps what was true of a slot when another slot last changed, which the hand rule does not know about.
+- **With perfect writes** (ORACLE-WRITE) RL-DROP reaches 92.3 / 97.4 / 99.7 combined. The remaining loss on SUP chains is the write policy's (PEOPLE m = ∞ is 79.1), not retention's.
+- **By domain (SUP, m = 2):** PEOPLE 77.2 against 79.6 unlimited; INVENTORY 97.2 against 100.
+
+**Predictions, recorded honestly:** primary predicted +18, got +39; second predicted +2, got +12. I put FIFO at 60 (got 48.1) and RL-DROP at 78 (got 87.2); SYM was right (76 against 75.2). The weights prediction held (head and context large, recency small).
+
+**Caveats**
+- SYM is the hand rule I wrote before the run, and it ignores AT-TIME context. A hand rule given feature 6 would likely close most of the +12; the claim is that reward found that rule on its own, not that no hand rule can.
+- ORACLE-DROP is not a true upper bound at tight budgets: when every entry is needed it drops the oldest, heads included, so RL-DROP passes it on NOW at m = 1.5.
+- Train reward (0.963) is above Test because Train chains come from a write policy fitted on those units.
+- The seven features were designed for these question types, and the questions are reader-free (structured fields, not text).
+- No surprise or felt outcome here: JOIN-2.

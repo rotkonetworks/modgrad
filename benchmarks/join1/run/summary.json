@@ -1,0 +1,39 @@
+{
+  "args": [
+    "--out",
+    "benchmarks/join1/run"
+  ],
+  "cem_secs_per_generation": 0.7231363715625,
+  "cem_secs_total": 347.10545835,
+  "elite": 12,
+  "epochs": 30,
+  "feature_extraction_secs_per_unit": 2.63733586080625,
+  "gens": 40,
+  "n_test_units": 120,
+  "n_train_units": 200,
+  "pop": 64,
+  "train_entries_written_per_unit": {
+    "ORACLE-WRITE": {
+      "INVENTORY": 59.8,
+      "PEOPLE": 55.19
+    },
+    "SUP-S0": {
+      "INVENTORY": 59.8,
+      "PEOPLE": 55.19
+    },
+    "SUP-S1": {
+      "INVENTORY": 59.8,
+      "PEOPLE": 55.19
+    },
+    "SUP-S2": {
+      "INVENTORY": 59.8,
+      "PEOPLE": 55.19
+    }
+  },
+  "units_without_past_questions": {
+    "test": 0,
+    "train": 0
+  },
+  "variety": 1,
+  "wall_secs": 1730.240080318
+}
