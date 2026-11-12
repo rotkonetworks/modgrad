@@ -1,0 +1,45 @@
+FEEL-1 | 60 units | 1800 PAST questions | 710 FELT questions
+
+PAST-STATE accuracy
+  SCHEMA-ONLY      0.817
+  ALL              1.000
+  arm                  K=4     K=8    K=12
+  RECENT             0.837   0.862   0.884
+  RANDOM             0.846   0.864   0.881
+  LM-SURP            0.836   0.859   0.876
+  LAT-RAW+OUT        0.850   0.885   0.908
+  LAT-GV+OUT         0.863   0.914   0.955
+  SYM                0.889   0.936   0.964
+  ORACLE             0.894   0.938   0.969
+
+FELT accuracy
+  SCHEMA-ONLY      0.000
+  ALL              1.000
+  arm                  K=4     K=8    K=12
+  RECENT             0.423   0.655   0.800
+  RANDOM             0.100   0.213   0.323
+  LM-SURP            0.008   0.055   0.090
+  LAT-RAW+OUT        0.208   0.238   0.244
+  LAT-GV+OUT         0.193   0.214   0.227
+  SYM                0.637   0.927   0.992
+  ORACLE             0.654   0.930   0.993
+
+PAST-STATE accuracy at K = 8 by asked event
+  arm               deviation  outcome, routine
+  (n)                     327               364
+  SCHEMA-ONLY           0.000             0.997
+  RECENT@K8             0.242             0.997
+  RANDOM@K8             0.257             1.000
+  LM-SURP@K8            0.229             1.000
+  LAT-RAW+OUT@K8        0.373             1.000
+  LAT-GV+OUT@K8         0.532             1.000
+  SYM@K8                0.648             1.000
+  ORACLE@K8             0.670             0.997
+
+validity: ALL on PAST-STATE = 100.0% (need 100) | ORACLE@K12 on PAST-STATE = 96.9% (need >= 95) -> VALID
+
+PRIMARY: PAST-STATE at K=8, LAT-GV+OUT - RECENT = +5.22 points (s.e. 0.77, 60 units) -> FEELING-GATED RETENTION HELPS
+secondary (PAST-STATE, K=8, paired per unit):
+  LAT-GV+OUT - LAT-RAW+OUT: +2.89 points (s.e. 0.53, 60 units)
+  LAT-GV+OUT - LM-SURP: +5.50 points (s.e. 0.72, 60 units)
+  SYM - RECENT: +7.44 points (s.e. 0.71, 60 units)
