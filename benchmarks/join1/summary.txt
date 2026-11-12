@@ -1,0 +1,59 @@
+== (a) VALIDITY ==
+ORACLE-WRITE m=inf pooled exact: NOW 100.0  PAST 100.0  (must be 100)
+SUP-S0 m=inf PAST pooled exact 86.5
+SUP-S1 m=inf PAST pooled exact 85.9
+SUP-S2 m=inf PAST pooled exact 84.4
+SUP m=inf PAST pooled exact, mean over seeds 85.6  (EP-1c: 85.6 within 0.2)
+
+== (b) TABLES ==
+
+-- SUP-written (mean over write seeds; RL-DROP over 9 policies) --  (combined / NOW / PAST, percent, mean per unit)
+m=inf (no drop)   89.5 /  92.1 /  87.0
+m=1.5          FIFO:  39.3/ 46.1/ 32.5 | RANDOM:  34.8/ 45.6/ 24.0 | SYM:  70.9/ 92.1/ 49.8 | RL-DROP:  82.9/ 92.1/ 73.8 | ORACLE-DROP:  83.5/ 88.0/ 79.1 |
+m=2.0          FIFO:  48.1/ 54.2/ 42.0 | RANDOM:  44.2/ 54.0/ 34.3 | SYM:  75.2/ 92.1/ 58.3 | RL-DROP:  87.2/ 92.1/ 82.3 | ORACLE-DROP:  89.6/ 92.3/ 86.9 |
+m=3.0          FIFO:  63.8/ 68.9/ 58.6 | RANDOM:  64.9/ 72.7/ 57.2 | SYM:  80.9/ 92.1/ 69.8 | RL-DROP:  89.2/ 92.1/ 86.4 | ORACLE-DROP:  89.6/ 92.1/ 87.0 |
+
+-- ORACLE-WRITE (RL-DROP over 3 CEM seeds) --  (combined / NOW / PAST, percent, mean per unit)
+m=inf (no drop)  100.0 / 100.0 / 100.0
+m=1.5          FIFO:  42.7/ 49.2/ 36.2 | RANDOM:  37.7/ 48.6/ 26.8 | SYM:  78.2/100.0/ 56.3 | RL-DROP:  92.3/100.0/ 84.6 | ORACLE-DROP:  90.9/ 93.0/ 88.8 |
+m=2.0          FIFO:  53.0/ 58.4/ 47.5 | RANDOM:  49.0/ 58.5/ 39.5 | SYM:  83.1/100.0/ 66.2 | RL-DROP:  97.4/100.0/ 94.8 | ORACLE-DROP:  99.8/ 99.8/ 99.8 |
+m=3.0          FIFO:  70.8/ 74.1/ 67.5 | RANDOM:  71.7/ 78.4/ 65.0 | SYM:  90.0/100.0/ 79.9 | RL-DROP:  99.7/100.0/ 99.5 | ORACLE-DROP: 100.0/100.0/100.0 |
+
+-- SUP-written, PEOPLE --  (combined / NOW / PAST, percent, mean per unit)
+m=inf (no drop)   79.1 /  84.1 /  74.1
+m=1.5          FIFO:  46.3/ 55.4/ 37.2 | RANDOM:  40.0/ 52.7/ 27.3 | SYM:  64.3/ 84.1/ 44.4 | RL-DROP:  74.0/ 84.1/ 63.9 | ORACLE-DROP:  78.2/ 84.7/ 71.6 |
+m=2.0          FIFO:  56.7/ 64.2/ 49.1 | RANDOM:  50.9/ 61.6/ 40.1 | SYM:  69.9/ 84.1/ 55.7 | RL-DROP:  77.2/ 84.1/ 70.3 | ORACLE-DROP:  79.6/ 85.0/ 74.2 |
+m=3.0          FIFO:  70.5/ 76.8/ 64.1 | RANDOM:  68.0/ 75.7/ 60.3 | SYM:  75.5/ 84.1/ 66.9 | RL-DROP:  78.9/ 84.1/ 73.7 | ORACLE-DROP:  79.1/ 84.2/ 74.1 |
+
+-- ORACLE-WRITE, PEOPLE --  (combined / NOW / PAST, percent, mean per unit)
+m=inf (no drop)  100.0 / 100.0 / 100.0
+m=1.5          FIFO:  53.2/ 61.7/ 44.7 | RANDOM:  45.8/ 58.6/ 32.9 | SYM:  78.7/100.0/ 57.5 | RL-DROP:  92.8/100.0/ 85.6 | ORACLE-DROP:  92.9/ 94.9/ 91.0 |
+m=2.0          FIFO:  66.5/ 72.7/ 60.3 | RANDOM:  60.5/ 70.5/ 50.4 | SYM:  85.8/100.0/ 71.5 | RL-DROP:  97.7/100.0/ 95.3 | ORACLE-DROP:  99.9/100.0/ 99.9 |
+m=3.0          FIFO:  84.5/ 87.1/ 81.9 | RANDOM:  81.4/ 87.0/ 75.9 | SYM:  93.6/100.0/ 87.2 | RL-DROP:  99.9/100.0/ 99.9 | ORACLE-DROP: 100.0/100.0/100.0 |
+
+-- SUP-written, INVENTORY --  (combined / NOW / PAST, percent, mean per unit)
+m=inf (no drop)  100.0 / 100.0 / 100.0
+m=1.5          FIFO:  32.3/ 36.8/ 27.8 | RANDOM:  29.7/ 38.6/ 20.7 | SYM:  77.6/100.0/ 55.2 | RL-DROP:  91.8/100.0/ 83.6 | ORACLE-DROP:  88.9/ 91.2/ 86.6 |
+m=2.0          FIFO:  39.5/ 44.2/ 34.8 | RANDOM:  37.5/ 46.4/ 28.5 | SYM:  80.5/100.0/ 60.9 | RL-DROP:  97.2/100.0/ 94.4 | ORACLE-DROP:  99.6/ 99.5/ 99.7 |
+m=3.0          FIFO:  57.1/ 61.0/ 53.1 | RANDOM:  61.9/ 69.7/ 54.1 | SYM:  86.3/100.0/ 72.7 | RL-DROP:  99.5/100.0/ 99.1 | ORACLE-DROP: 100.0/100.0/100.0 |
+
+-- ORACLE-WRITE, INVENTORY --  (combined / NOW / PAST, percent, mean per unit)
+m=inf (no drop)  100.0 / 100.0 / 100.0
+m=1.5          FIFO:  32.3/ 36.8/ 27.8 | RANDOM:  29.7/ 38.6/ 20.7 | SYM:  77.6/100.0/ 55.2 | RL-DROP:  91.8/100.0/ 83.7 | ORACLE-DROP:  88.9/ 91.2/ 86.6 |
+m=2.0          FIFO:  39.5/ 44.2/ 34.8 | RANDOM:  37.5/ 46.4/ 28.5 | SYM:  80.5/100.0/ 60.9 | RL-DROP:  97.1/100.0/ 94.2 | ORACLE-DROP:  99.6/ 99.5/ 99.7 |
+m=3.0          FIFO:  57.1/ 61.0/ 53.1 | RANDOM:  61.9/ 69.7/ 54.1 | SYM:  86.3/100.0/ 72.7 | RL-DROP:  99.5/100.0/ 99.1 | ORACLE-DROP: 100.0/100.0/100.0 |
+
+== (c) PRIMARY: RL-DROP - FIFO, combined, SUP chains, m=2, paired by unit ==
+diff +39.12 points, s.e. 2.23, n=120 units, d/s.e. = 17.5
+VERDICT: REWARD-TRAINED RETENTION HOLDS ON THE JOINED STREAM
+
+== (d) SECOND: RL-DROP - SYM, same measure ==
+diff +12.02 points, s.e. 0.65, n=120 units, d/s.e. = 18.5
+VERDICT: BEATS IT
+
+== (e) share of the m=inf combined score kept (SUP-written; ORACLE-WRITE in brackets) ==
+m=1.5: FIFO 43.9% [42.7%] | RANDOM 38.9% [37.7%] | SYM 79.2% [78.2%] | RL-DROP 92.6% [92.3%] | ORACLE-DROP 93.3% [90.9%]
+m=2.0: FIFO 53.7% [53.0%] | RANDOM 49.3% [49.0%] | SYM 84.0% [83.1%] | RL-DROP 97.4% [97.4%] | ORACLE-DROP 100.1% [99.8%]
+m=3.0: FIFO 71.2% [70.8%] | RANDOM 72.5% [71.7%] | SYM 90.4% [90.0%] | RL-DROP 99.6% [99.7%] | ORACLE-DROP 100.0% [100.0%]
+
+Test units with no PAST questions (scored on NOW alone): 0
