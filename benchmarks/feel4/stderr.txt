@@ -1,0 +1,173 @@
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+example event: "Log entry: Kalin, the office (day 1, morning)." | VAL-J 0.606 LM-SURP 4.994
+example event: "On day 5 in the morning, Kalin was at the office." | VAL-J 1.055 LM-SURP 3.653
+example event: "Joon spent the morning of day 9 at the gym." | VAL-J 0.989 LM-SURP 3.960
+base_train_v1: unit 1/40 | 0.337 s/event
+base_train_v1: unit 2/40 | 0.352 s/event
+base_train_v1: unit 3/40 | 0.343 s/event
+base_train_v1: unit 4/40 | 0.334 s/event
+base_train_v1: unit 5/40 | 0.323 s/event
+base_train_v1: unit 6/40 | 0.317 s/event
+base_train_v1: unit 7/40 | 0.312 s/event
+base_train_v1: unit 8/40 | 0.307 s/event
+base_train_v1: unit 9/40 | 0.303 s/event
+base_train_v1: unit 10/40 | 0.312 s/event
+base_train_v1: unit 11/40 | 0.316 s/event
+base_train_v1: unit 12/40 | 0.313 s/event
+base_train_v1: unit 13/40 | 0.311 s/event
+base_train_v1: unit 14/40 | 0.312 s/event
+base_train_v1: unit 15/40 | 0.310 s/event
+base_train_v1: unit 16/40 | 0.308 s/event
+base_train_v1: unit 17/40 | 0.308 s/event
+base_train_v1: unit 18/40 | 0.309 s/event
+base_train_v1: unit 19/40 | 0.309 s/event
+base_train_v1: unit 20/40 | 0.307 s/event
+base_train_v1: unit 21/40 | 0.306 s/event
+base_train_v1: unit 22/40 | 0.306 s/event
+base_train_v1: unit 23/40 | 0.307 s/event
+base_train_v1: unit 24/40 | 0.305 s/event
+base_train_v1: unit 25/40 | 0.304 s/event
+base_train_v1: unit 26/40 | 0.303 s/event
+base_train_v1: unit 27/40 | 0.303 s/event
+base_train_v1: unit 28/40 | 0.302 s/event
+base_train_v1: unit 29/40 | 0.302 s/event
+base_train_v1: unit 30/40 | 0.302 s/event
+base_train_v1: unit 31/40 | 0.302 s/event
+base_train_v1: unit 32/40 | 0.302 s/event
+base_train_v1: unit 33/40 | 0.302 s/event
+base_train_v1: unit 34/40 | 0.302 s/event
+base_train_v1: unit 35/40 | 0.302 s/event
+base_train_v1: unit 36/40 | 0.302 s/event
+base_train_v1: unit 37/40 | 0.301 s/event
+base_train_v1: unit 38/40 | 0.301 s/event
+base_train_v1: unit 39/40 | 0.300 s/event
+base_train_v1: unit 40/40 | 0.300 s/event
+full_train_v1: unit 1/40 | 0.033 s/event
+full_train_v1: unit 2/40 | 0.034 s/event
+full_train_v1: unit 3/40 | 0.032 s/event
+full_train_v1: unit 4/40 | 0.032 s/event
+full_train_v1: unit 5/40 | 0.031 s/event
+full_train_v1: unit 6/40 | 0.031 s/event
+full_train_v1: unit 7/40 | 0.031 s/event
+full_train_v1: unit 8/40 | 0.031 s/event
+full_train_v1: unit 9/40 | 0.030 s/event
+full_train_v1: unit 10/40 | 0.030 s/event
+full_train_v1: unit 11/40 | 0.030 s/event
+full_train_v1: unit 12/40 | 0.030 s/event
+full_train_v1: unit 13/40 | 0.030 s/event
+full_train_v1: unit 14/40 | 0.030 s/event
+full_train_v1: unit 15/40 | 0.030 s/event
+full_train_v1: unit 16/40 | 0.030 s/event
+full_train_v1: unit 17/40 | 0.030 s/event
+full_train_v1: unit 18/40 | 0.030 s/event
+full_train_v1: unit 19/40 | 0.030 s/event
+full_train_v1: unit 20/40 | 0.030 s/event
+full_train_v1: unit 21/40 | 0.030 s/event
+full_train_v1: unit 22/40 | 0.030 s/event
+full_train_v1: unit 23/40 | 0.030 s/event
+full_train_v1: unit 24/40 | 0.030 s/event
+full_train_v1: unit 25/40 | 0.030 s/event
+full_train_v1: unit 26/40 | 0.030 s/event
+full_train_v1: unit 27/40 | 0.030 s/event
+full_train_v1: unit 28/40 | 0.030 s/event
+full_train_v1: unit 29/40 | 0.030 s/event
+full_train_v1: unit 30/40 | 0.030 s/event
+full_train_v1: unit 31/40 | 0.030 s/event
+full_train_v1: unit 32/40 | 0.030 s/event
+full_train_v1: unit 33/40 | 0.030 s/event
+full_train_v1: unit 34/40 | 0.029 s/event
+full_train_v1: unit 35/40 | 0.029 s/event
+full_train_v1: unit 36/40 | 0.029 s/event
+full_train_v1: unit 37/40 | 0.029 s/event
+full_train_v1: unit 38/40 | 0.029 s/event
+full_train_v1: unit 39/40 | 0.029 s/event
+full_train_v1: unit 40/40 | 0.029 s/event
+full_test: read from benchmarks/feel2 (no LM pass)
+variety 1 | Train base-pass events computed this run: 8640 | s/event: latent 0.0312 | VAL-J 0.1508 | LM-SURP 0.1176 | base total 0.2996
+Train whole-text pass events computed this run: 8640 | s/event 0.0291
+VAL-ABS on 10 selection episodes: AUROC 0.831; gate OUT > 0.4043 (balanced accuracy 0.780)
+good-view: 940 rows (917 with two templates)
+good-view step 1: inv 0.01635 sigreg 23.39533 eff_rank 31.60 | 0.085 s/step
+good-view step 500: inv 0.01053 sigreg 2.99485 eff_rank 18.09 | 0.106 s/step
+good-view step 1000: inv 0.00633 sigreg 2.90223 eff_rank 17.37 | 0.106 s/step
+good-view step 1500: inv 0.00651 sigreg 2.37871 eff_rank 17.39 | 0.107 s/step
+good-view step 2000: inv 0.00540 sigreg 2.97789 eff_rank 17.24 | 0.107 s/step
+good-view step 2500: inv 0.00372 sigreg 3.08254 eff_rank 16.73 | 0.107 s/step
+good-view step 3000: inv 0.00403 sigreg 2.51726 eff_rank 16.67 | 0.107 s/step
+Train signal stats (mean, std): LAT-GV (0.15334862, 0.2623485) VAL-ABS (0.30121884, 0.27216467)
+OUT-PROBE: 4000 steps, loss 0.00103, |grad| 2.18e-4 (27.5s)
+HAND-PROBE Train reward (K=8): 0.7324
+CEM seed 0 gen 1: best 0.8313 mean 0.6897 w [0.639, 1.883, 0.024, -0.152, 0.831]
+CEM seed 0 gen 5: best 0.8355 mean 0.8221 w [1.01, 1.238, 0.18, 0.306, 2.577]
+CEM seed 0 gen 10: best 0.8374 mean 0.8329 w [1.097, 1.068, -0.004, 0.354, 2.616]
+CEM seed 0 gen 15: best 0.8381 mean 0.8343 w [1.116, 1.027, 0.039, 0.319, 2.624]
+CEM seed 0 gen 20: best 0.8385 mean 0.8370 w [1.112, 1.017, 0.043, 0.336, 2.61]
+CEM seed 0 gen 25: best 0.8385 mean 0.8383 w [1.109, 1.009, 0.048, 0.341, 2.615]
+CEM seed 0 gen 30: best 0.8385 mean 0.8385 w [1.108, 1.006, 0.051, 0.346, 2.624]
+CEM seed 0 gen 35: best 0.8385 mean 0.8385 w [1.108, 1.005, 0.052, 0.349, 2.623]
+CEM seed 0 gen 40: best 0.8385 mean 0.8385 w [1.108, 1.004, 0.053, 0.348, 2.621]
+CEM seed 0: final weights [1.1084362082555272, 1.0036058807148338, 0.05264011342849246, 0.34773960921303876, 2.6212904820303375] Train reward 0.8385
+CEM seed 1 gen 1: best 0.8131 mean 0.6955 w [0.541, 1.704, 0.236, 0.378, 0.606]
+CEM seed 1 gen 5: best 0.8292 mean 0.8105 w [0.613, 1.259, 0.616, 0.247, 1.623]
+CEM seed 1 gen 10: best 0.8374 mean 0.8316 w [0.678, 0.626, 0.177, 0.377, 2.067]
+CEM seed 1 gen 15: best 0.8387 mean 0.8352 w [0.705, 0.528, 0.168, 0.376, 1.974]
+CEM seed 1 gen 20: best 0.8393 mean 0.8376 w [0.713, 0.505, 0.174, 0.369, 2.001]
+CEM seed 1 gen 25: best 0.8393 mean 0.8390 w [0.715, 0.501, 0.176, 0.365, 2.029]
+CEM seed 1 gen 30: best 0.8393 mean 0.8392 w [0.715, 0.5, 0.178, 0.367, 2.027]
+CEM seed 1 gen 35: best 0.8393 mean 0.8393 w [0.716, 0.501, 0.178, 0.366, 2.024]
+CEM seed 1 gen 40: best 0.8393 mean 0.8393 w [0.716, 0.501, 0.18, 0.366, 2.025]
+CEM seed 1: final weights [0.7155811718126914, 0.5009425420824583, 0.18009399261603176, 0.3664003208584984, 2.024978233302498] Train reward 0.8393
+CEM seed 2 gen 1: best 0.8192 mean 0.6685 w [0.543, 1.561, 0.2, 0.275, 0.726]
+CEM seed 2 gen 5: best 0.8356 mean 0.8250 w [0.699, 0.777, 0.309, 0.544, 2.245]
+CEM seed 2 gen 10: best 0.8379 mean 0.8341 w [0.756, 0.571, 0.429, 0.666, 2.676]
+CEM seed 2 gen 15: best 0.8400 mean 0.8381 w [0.734, 0.523, 0.434, 0.64, 2.993]
+CEM seed 2 gen 20: best 0.8404 mean 0.8396 w [0.712, 0.519, 0.436, 0.642, 3.034]
+CEM seed 2 gen 25: best 0.8408 mean 0.8402 w [0.722, 0.52, 0.44, 0.639, 3.031]
+CEM seed 2 gen 30: best 0.8408 mean 0.8407 w [0.722, 0.52, 0.44, 0.635, 3.036]
+CEM seed 2 gen 35: best 0.8408 mean 0.8408 w [0.723, 0.52, 0.44, 0.634, 3.036]
+CEM seed 2 gen 40: best 0.8408 mean 0.8408 w [0.723, 0.52, 0.44, 0.633, 3.036]
+CEM seed 2: final weights [0.7231596077751988, 0.5204566137038174, 0.4404689256186676, 0.6326180801882078, 3.0358081855621917] Train reward 0.8408
+SELF-CHECK online simulation: K>=36 keeps all (360 cases) | w=(0,0,0,0,-1,0,0),u=0 equals RECENT's kept set (900 cases) | failures 0 -> PASS
+RL-ONLINE init-mean Train reward: 0.7727
+ONLINE CEM seed 0 gen 1: best 0.8225 mean 0.6749 theta 0.251 | 0.06 s/gen
+ONLINE CEM seed 0 gen 5: best 0.8526 mean 0.8299 theta 0.537 | 0.07 s/gen
+ONLINE CEM seed 0 gen 10: best 0.8558 mean 0.8535 theta 1.753 | 0.07 s/gen
+ONLINE CEM seed 0 gen 15: best 0.8565 mean 0.8553 theta 0.266 | 0.07 s/gen
+ONLINE CEM seed 0 gen 20: best 0.8565 mean 0.8560 theta 1.093 | 0.07 s/gen
+ONLINE CEM seed 0 gen 25: best 0.8565 mean 0.8562 theta 0.890 | 0.07 s/gen
+ONLINE CEM seed 0 gen 30: best 0.8568 mean 0.8563 theta -0.287 | 0.07 s/gen
+ONLINE CEM seed 0 gen 35: best 0.8568 mean 0.8566 theta -1.450 | 0.07 s/gen
+ONLINE CEM seed 0 gen 40: best 0.8568 mean 0.8550 theta -1.292 | 0.07 s/gen
+ONLINE CEM seed 0 gen 45: best 0.8568 mean 0.8568 theta -1.309 | 0.07 s/gen
+ONLINE CEM seed 0 gen 50: best 0.8568 mean 0.8568 theta -1.150 | 0.07 s/gen
+ONLINE CEM seed 0 gen 55: best 0.8568 mean 0.8568 theta -0.891 | 0.07 s/gen
+ONLINE CEM seed 0 gen 60: best 0.8568 mean 0.8568 theta -0.238 | 0.07 s/gen
+ONLINE CEM seed 0: final [1.3428230432238861, 0.9927164363338417, -1.2071286918438293, -0.9240281444367814, -2.008653902668971, 2.2686564783538667, 2.5435828528886426, 0.9884264177448038, 0.10527516934020213, -0.21843058440600163, -0.6760463590996073, 1.5477626120736996, -0.7786253069646002, -0.5083391110282424, -0.23756907922110151] Train reward 0.8568
+ONLINE CEM seed 1 gen 1: best 0.8240 mean 0.6871 theta -0.224 | 0.06 s/gen
+ONLINE CEM seed 1 gen 5: best 0.8492 mean 0.8322 theta 2.035 | 0.07 s/gen
+ONLINE CEM seed 1 gen 10: best 0.8551 mean 0.8526 theta 1.393 | 0.07 s/gen
+ONLINE CEM seed 1 gen 15: best 0.8563 mean 0.8552 theta 2.350 | 0.07 s/gen
+ONLINE CEM seed 1 gen 20: best 0.8567 mean 0.8561 theta 2.954 | 0.07 s/gen
+ONLINE CEM seed 1 gen 25: best 0.8569 mean 0.8566 theta 2.389 | 0.07 s/gen
+ONLINE CEM seed 1 gen 30: best 0.8569 mean 0.8567 theta 2.098 | 0.07 s/gen
+ONLINE CEM seed 1 gen 35: best 0.8569 mean 0.8568 theta 1.696 | 0.07 s/gen
+ONLINE CEM seed 1 gen 40: best 0.8569 mean 0.8569 theta 1.754 | 0.07 s/gen
+ONLINE CEM seed 1 gen 45: best 0.8569 mean 0.8569 theta 1.550 | 0.07 s/gen
+ONLINE CEM seed 1 gen 50: best 0.8569 mean 0.8569 theta 1.499 | 0.07 s/gen
+ONLINE CEM seed 1 gen 55: best 0.8569 mean 0.8569 theta 1.712 | 0.07 s/gen
+ONLINE CEM seed 1 gen 60: best 0.8569 mean 0.8569 theta 1.760 | 0.07 s/gen
+ONLINE CEM seed 1: final [1.4379453361588987, 0.9009970226621117, -0.7393234792108738, -0.4283712190045179, -1.6390454279675557, 2.50539726854831, 2.552429996918168, 1.005148197051885, -0.2987635135661821, 0.6670175669540304, 0.6154833425557246, 2.5306577854091823, -0.90976702466544, -0.9922560850442546, 1.7602122575120749] Train reward 0.8569
+ONLINE CEM seed 2 gen 1: best 0.8369 mean 0.6804 theta 0.139 | 0.06 s/gen
+ONLINE CEM seed 2 gen 5: best 0.8448 mean 0.8314 theta 1.529 | 0.06 s/gen
+ONLINE CEM seed 2 gen 10: best 0.8530 mean 0.8498 theta 1.400 | 0.07 s/gen
+ONLINE CEM seed 2 gen 15: best 0.8558 mean 0.8541 theta 1.506 | 0.07 s/gen
+ONLINE CEM seed 2 gen 20: best 0.8564 mean 0.8554 theta 1.125 | 0.07 s/gen
+ONLINE CEM seed 2 gen 25: best 0.8565 mean 0.8562 theta 1.389 | 0.07 s/gen
+ONLINE CEM seed 2 gen 30: best 0.8565 mean 0.8565 theta 1.250 | 0.07 s/gen
+ONLINE CEM seed 2 gen 35: best 0.8565 mean 0.8565 theta 1.298 | 0.07 s/gen
+ONLINE CEM seed 2 gen 40: best 0.8565 mean 0.8565 theta 1.379 | 0.07 s/gen
+ONLINE CEM seed 2 gen 45: best 0.8565 mean 0.8565 theta 1.414 | 0.07 s/gen
+ONLINE CEM seed 2 gen 50: best 0.8565 mean 0.8565 theta 1.425 | 0.08 s/gen
+ONLINE CEM seed 2 gen 55: best 0.8565 mean 0.8565 theta 1.423 | 0.07 s/gen
+ONLINE CEM seed 2 gen 60: best 0.8565 mean 0.8565 theta 1.449 | 0.07 s/gen
+ONLINE CEM seed 2: final [1.3343257204181664, 0.6882807626510448, 0.08436048114826132, -0.2180191926828007, -2.0620378687359313, 1.6189539073892647, 2.416600299052662, 1.1384739704850235, 0.30594166816903917, 0.2996031788147191, -0.6350498373845633, 0.9536765764104028, -1.2813024503161918, -1.256438444383239, 1.4494252924362971] Train reward 0.8565
