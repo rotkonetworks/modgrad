@@ -68,6 +68,11 @@ pub struct Episode {
     /// The true final state, compactly (the ORACLE-STATE condition and NOTES-ORACLE).
     pub state: String,
     pub questions: Vec<Question>,
+    /// The simulator's change log, flat: (event index over chunks 1.., key) for
+    /// every key an event changed, in event order. Keys are the ones questions
+    /// ask about: an item or container (INVENTORY), `"{person}@"` (place) and
+    /// `"{person}^"` (manager) for PEOPLE, a file or folder (FILES).
+    pub changes: Vec<(usize, String)>,
 }
 
 fn pick<'a, T>(rng: &mut SimpleRng, v: &'a [T]) -> &'a T { &v[rng.below(v.len())] }
@@ -116,6 +121,12 @@ impl Log {
     fn last(&self, entity: &str, value: &str) -> (Option<usize>, Vec<usize>) {
         let v = self.changes.get(entity);
         (v.and_then(|v| v.last()).map(|(_, l, _)| *l), v.map_or(Vec::new(), |v| v.iter().filter(|(_, _, x)| x == value).map(|(_, l, _)| *l).collect()))
+    }
+    /// Every recorded change as (flat event index, key), in event order.
+    fn flat(&self) -> Vec<(usize, String)> {
+        let mut v: Vec<(usize, String)> = self.changes.iter().flat_map(|(k, c)| c.iter().map(move |(_, l, _)| (*l, k.clone()))).collect();
+        v.sort();
+        v
     }
     fn count(&self, entity: &str) -> usize { self.changes.get(entity).map_or(0, |v| v.len()) }
     /// Values the entity held before its current one (opening value included).
@@ -233,7 +244,7 @@ fn inventory(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
         all.push(mcq("count", format!("How many items are in {name}?"), opts, &gold, &[], log.age(name, last), log.count(name), rng));
     }
     let state = ITEMS.iter().zip(&loc).map(|(i, l)| format!("{i}: {}", l.map_or("gone", |c| CONTAINERS[c]))).collect::<Vec<_>>().join("; ");
-    Episode { domain: Domain::Inventory, chunks, state, questions: stratify(all, rng) }
+    Episode { domain: Domain::Inventory, chunks, state, questions: stratify(all, rng), changes: log.flat() }
 }
 
 // ─── FILES ──────────────────────────────────────────────────
@@ -348,7 +359,7 @@ fn files(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
         all.push(mcq("ls", format!("What does `ls {d}` show?"), opts.iter().map(show).collect(), &gold, &earlier, log.age(d, last), log.count(d), rng));
     }
     let state = dirs.iter().map(|d| format!("{d}: {}", listing(&fs, d).join(" "))).collect::<Vec<_>>().join("; ");
-    Episode { domain: Domain::Files, chunks, state, questions: stratify(all, rng) }
+    Episode { domain: Domain::Files, chunks, state, questions: stratify(all, rng), changes: log.flat() }
 }
 
 // ─── PEOPLE ─────────────────────────────────────────────────
@@ -427,7 +438,14 @@ fn people(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
         }
     }
     let state = (0..n).map(|i| format!("{}: at {}, manager {}", PEOPLE[i], PLACES[at[i]], PEOPLE[mgr[i]])).collect::<Vec<_>>().join("; ");
-    Episode { domain: Domain::People, chunks, state, questions: stratify(all, rng) }
+    Episode { domain: Domain::People, chunks, state, questions: stratify(all, rng), changes: log.flat() }
+}
+
+/// The entities whose state a question can ask for, and the key suffix of each
+/// of their attributes (see [`Episode::changes`]): INVENTORY items (one
+/// attribute, the location), PEOPLE (place `@`, manager `^`).
+pub fn slot_entities(domain: Domain) -> (&'static [&'static str], &'static [&'static str]) {
+    match domain { Domain::Inventory => (&ITEMS, &[""]), Domain::People => (&PEOPLE, &["@", "^"]), Domain::Files => (&FILES, &[""]) }
 }
 
 /// One episode of `domain` with `n_events` events (40, 60 or 80 in the
