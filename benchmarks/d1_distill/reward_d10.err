@@ -1,0 +1,21 @@
+balanced filter: 300 of 300 positions have best wp in [0.2, 0.8]
+moves chosen in 1.6s
+LEELA-BT4: 300 moves in 69.0s
+MAIA-1100: 300 moves in 3.1s
+BEST       reward fast 1.000 deep 0.960 | mean drop fast 0.000 deep 0.008 | label flips fast vs deep 4.0% | audits/s pooled fast 207.0 deep 5.37
+GREEDY     reward fast 0.513 deep 0.483 | mean drop fast 0.093 deep 0.104 | label flips fast vs deep 9.0% | audits/s pooled fast 100.8 deep 3.21
+RANDOM     reward fast 0.223 deep 0.173 | mean drop fast 0.235 deep 0.249 | label flips fast vs deep 8.3% | audits/s pooled fast 91.6 deep 2.77
+LEELA-BT4  reward fast 0.973 deep 0.943 | mean drop fast 0.005 deep 0.008 | label flips fast vs deep 4.3% | audits/s pooled fast 155.3 deep 5.36
+MAIA-1100  reward fast 0.680 deep 0.683 | mean drop fast 0.052 deep 0.062 | label flips fast vs deep 8.3% | audits/s pooled fast 111.0 deep 3.74
+LIN-S0     reward fast 0.877 deep 0.853 | mean drop fast 0.017 deep 0.024 | label flips fast vs deep 5.7% | audits/s pooled fast 129.2 deep 4.31
+SK1-S0     reward fast 0.880 deep 0.863 | mean drop fast 0.018 deep 0.024 | label flips fast vs deep 5.7% | audits/s pooled fast 131.3 deep 4.39
+SK8-S0     reward fast 0.877 deep 0.860 | mean drop fast 0.018 deep 0.024 | label flips fast vs deep 5.7% | audits/s pooled fast 132.2 deep 4.32
+SK8T1-S0   reward fast 0.880 deep 0.870 | mean drop fast 0.017 deep 0.023 | label flips fast vs deep 5.0% | audits/s pooled fast 135.0 deep 4.28
+LIN-S1     reward fast 0.873 deep 0.857 | mean drop fast 0.018 deep 0.024 | label flips fast vs deep 6.3% | audits/s pooled fast 131.3 deep 4.25
+SK1-S1     reward fast 0.883 deep 0.867 | mean drop fast 0.017 deep 0.024 | label flips fast vs deep 6.3% | audits/s pooled fast 136.3 deep 4.36
+SK8-S1     reward fast 0.883 deep 0.867 | mean drop fast 0.016 deep 0.023 | label flips fast vs deep 5.7% | audits/s pooled fast 136.8 deep 4.44
+SK8T1-S1   reward fast 0.887 deep 0.870 | mean drop fast 0.016 deep 0.023 | label flips fast vs deep 5.7% | audits/s pooled fast 136.4 deep 4.52
+LIN-S2     reward fast 0.880 deep 0.850 | mean drop fast 0.019 deep 0.026 | label flips fast vs deep 6.3% | audits/s pooled fast 133.5 deep 4.27
+SK1-S2     reward fast 0.880 deep 0.860 | mean drop fast 0.019 deep 0.025 | label flips fast vs deep 5.3% | audits/s pooled fast 134.0 deep 4.39
+SK8-S2     reward fast 0.863 deep 0.850 | mean drop fast 0.022 deep 0.028 | label flips fast vs deep 5.3% | audits/s pooled fast 135.3 deep 4.35
+SK8T1-S2   reward fast 0.863 deep 0.847 | mean drop fast 0.020 deep 0.026 | label flips fast vs deep 5.0% | audits/s pooled fast 134.2 deep 4.31
