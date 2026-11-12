@@ -5,7 +5,7 @@
 //!
 //!   MODGRAD_BACKEND=cpu rw1_rows --arm rows|pooled|bag|hebb-sparse|hebb-dense --out DIR
 //!                                [--steps N] [--batch 16] [--seed 0] [--lr 1e-3]
-//!                                [--every 1000] [--test-n 1000] [--gradcheck]
+//!                                [--every 1000] [--test-n 1000] [--variety 0] [--gradcheck]
 //!
 //! Input per step: the frozen SmolLM2-360M input-embedding row of each token
 //! (a lookup; the LM never runs), as in JG-0.
@@ -57,6 +57,10 @@
 //! (TEST_BASE is 0x7E57_0000_0000, JG-0's DEV_BASE 0xDE70_0000_0000.) They are
 //! scored once at the end (`m1_raw_a/b/c` with `attrs_a/b/c`); the periodic
 //! log evaluates TEST(200) only.
+//! `--variety N` (VAR-1, docs/design/var1-phrasing-variety.md; default 0 = HEBB-1): the
+//! variety level of the extra training-only wordings (`jg0::render_v`). It applies to the
+//! training worlds and questions, to the vocabulary, and to diagnostic set A only; sets B, C
+//! and TEST are identical at every level. Written to summary.json as `variety`.
 //! `--gradcheck` (hebb arms): finite-difference check of the read path on 2
 //! training worlds (3 entries each of Wk, Wv, wg, Wq, plus one directional check per tensor; eps 1e-2); then exits.
 
@@ -65,7 +69,7 @@ use std::io::Write;
 
 use modgrad_autograd::{Tape, Tensor, Var};
 use modgrad_compute::neuron::{mix_seed, SimpleRng};
-use modgrad_lm_memory_bench::jg0::{all_pieces, kind_classes, render, Question, Rendering, SentKind, Split, World, N_ATTRS, N_CLASSES};
+use modgrad_lm_memory_bench::jg0::{all_pieces_v, kind_classes, render, render_v, Question, Rendering, SentKind, Split, World, N_ATTRS, N_CLASSES};
 
 const TEST_BASE: u64 = 0x7E57_0000_0000; // JG-0's test worlds
 const A_BASE: u64 = 0xA11A_0000_0000; // HEBB-1 diagnostic set A: train names, train templates
@@ -76,13 +80,14 @@ struct Env { de: usize, emb: Vec<f32>, tok: HashMap<String, Vec<u32>> }
 
 impl Env {
     /// SmolLM2-360M tokenizer and input-embedding table from the local HF cache (as JG-0).
-    fn from_hf() -> Env {
+    /// `variety` (VAR-1): the vocabulary also covers the extra training wordings of that level.
+    fn from_hf(variety: usize) -> Env {
         use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family};
         use modgrad_io::tokenizer::HfTokenizer;
         let name = "HuggingFaceTB/SmolLM2-360M";
         let snap = hf_cache_snapshot(name).unwrap_or_else(|| { eprintln!("{name} is not in the local HF cache"); std::process::exit(2) });
         let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
-        let raw: Vec<(String, Vec<u32>)> = all_pieces().into_iter().map(|k| { let ids = tok.encode(&k).unwrap(); (k, ids) }).collect();
+        let raw: Vec<(String, Vec<u32>)> = all_pieces_v(variety).into_iter().map(|k| { let ids = tok.encode(&k).unwrap(); (k, ids) }).collect();
         let ids: BTreeSet<u32> = raw.iter().flat_map(|(_, v)| v.iter().copied()).collect();
         let vocab: Vec<u32> = ids.into_iter().collect();
         let dense: HashMap<u32, u32> = vocab.iter().enumerate().map(|(i, &t)| (t, i as u32)).collect();
@@ -370,12 +375,13 @@ fn evaluate(m: &Model, env: &Env, test: &[Item], batch: usize) -> (Vec<[f32; N_A
 }
 
 /// A diagnostic set (HEBB-1): world `base + i` with `names`' pool, rendered and questioned with `tmpl`'s templates.
-fn set_items(env: &Env, base: u64, names: Split, tmpl: Split, n: usize) -> Vec<Item> {
+/// `level` is the variety level of the templates (only `Split::Train` has extras; B and C pass 0).
+fn set_items(env: &Env, base: u64, names: Split, tmpl: Split, level: usize, n: usize) -> Vec<Item> {
     (0..n as u64).map(|i| {
         let id = base + i;
         let w = World::from_id(id, names);
-        let r = render(&w, tmpl, &mut SimpleRng::new(mix_seed(id, 0x5E7_0000)));
-        let qs = w.questions(&mut SimpleRng::new(mix_seed(id, 0x0E57)), tmpl);
+        let r = render_v(&w, tmpl, level, &mut SimpleRng::new(mix_seed(id, 0x5E7_0000)));
+        let qs = w.questions_v(&mut SimpleRng::new(mix_seed(id, 0x0E57)), tmpl, level);
         item(env, &r, &qs)
     }).collect()
 }
@@ -419,12 +425,12 @@ fn hebb_loss(m: &Model, env: &Env, items: &[Item]) -> (f32, Tape, Var, Vec<Var>)
 
 /// Finite-difference check of the read path: 3 entries each of Wk, Wv, wg, Wq (the 3 of largest
 /// analytic gradient, so none is ~0), central difference with eps 1e-2.
-fn gradcheck(m: &mut Model, env: &Env, seed: u64) {
+fn gradcheck(m: &mut Model, env: &Env, seed: u64, variety: usize) {
     let mut rng = SimpleRng::new(mix_seed(seed, 0x6C4E));
     let items: Vec<Item> = (0..2).map(|_| {
         let w = World::sample(&mut rng, Split::Train);
-        let r = render(&w, Split::Train, &mut rng);
-        let qs = w.questions(&mut rng, Split::Train);
+        let r = render_v(&w, Split::Train, variety, &mut rng);
+        let qs = w.questions_v(&mut rng, Split::Train, variety);
         item(env, &r, &qs)
     }).collect();
     // At init the gate gradient is ~1e-5, below the f32 loss resolution; scale (x20) the value
@@ -492,14 +498,16 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap();
     let (steps, bsz, seed, every, test_n) = (num("--steps", 1000), num("--batch", 16), num("--seed", 0) as u64, num("--every", 1000), num("--test-n", 1000));
     let lr: f32 = val("--lr").map_or(1e-3, |x| x.parse().unwrap());
-    let env = Env::from_hf();
+    let variety = num("--variety", 0);
+    assert!(variety <= modgrad_lm_memory_bench::jg0::MAX_VARIETY, "--variety 0|1|2");
+    let env = Env::from_hf(variety);
     let test = test_items(&env, test_n);
     let mut m = Model::new(arm, env.de, seed);
     if hebb { eprintln!("{arm_name}: {} parameters, pair-state key {} × value {} | {} test worlds", m.n_params(), m.kw, m.d, test.len()); }
     else { eprintln!("{arm_name}: {} parameters, memory {} rows × {} | {} test worlds", m.n_params(), m.rows, m.d, test.len()); }
     if v.iter().any(|a| a == "--gradcheck") {
         assert!(hebb, "--gradcheck is for the hebb arms");
-        gradcheck(&mut m, &env, seed);
+        gradcheck(&mut m, &env, seed, variety);
         return;
     }
 
@@ -520,8 +528,8 @@ fn main() {
     for step in 1..=steps {
         let items: Vec<Item> = (0..bsz).map(|_| {
             let w = World::sample(&mut rng, Split::Train);
-            let r = render(&w, Split::Train, &mut rng);
-            let qs = w.questions(&mut rng, Split::Train);
+            let r = render_v(&w, Split::Train, variety, &mut rng);
+            let qs = w.questions_v(&mut rng, Split::Train, variety);
             item(&env, &r, &qs)
         }).collect();
         let refs: Vec<&Item> = items.iter().collect();
@@ -559,14 +567,14 @@ fn main() {
     if hebb {
         let (per, st) = evaluate_hebb(&m, &env, &test, bsz);
         let (a, mean, se) = summarize(&per);
-        let mut summary = serde_json::json!({"arm": arm_name, "steps": steps, "batch": bsz, "seed": seed, "lr": lr, "params": m.n_params(), "rows": 0, "row_dim": m.d, "key_width": m.kw,
+        let mut summary = serde_json::json!({"arm": arm_name, "steps": steps, "batch": bsz, "seed": seed, "lr": lr, "variety": variety, "params": m.n_params(), "rows": 0, "row_dim": m.d, "key_width": m.kw,
             "test_n": test.len(), "m1_raw": mean, "m1_se": se, "attrs": {"rel0": a[0], "rel1": a[1], "rel2": a[2], "day": a[3], "place": a[4], "feeling": a[5]},
             "separated": serde_json::Value::Null, "active_frac": if arm == Arm::HebbSparse { serde_json::json!(st.active_frac()) } else { serde_json::Value::Null }, "mean_gate": st.mean_gate(),
             "final_train_ce": run,
             "per_world": per.iter().map(|p| p.iter().map(|&x| x as f64).sum::<f64>() / N_ATTRS as f64).collect::<Vec<_>>()});
         let mut line = format!("{arm_name} s{seed}: M1 raw {:.4} (s.e. {:.4}) | rel {:.3} {:.3} {:.3} day {:.3} place {:.3} feeling {:.3}", mean, se, a[0], a[1], a[2], a[3], a[4], a[5]);
-        for (tag, base, names, tmpl) in [("a", A_BASE, Split::Train, Split::Train), ("b", B_BASE, Split::Train, Split::HeldOut), ("c", C_BASE, Split::HeldOut, Split::Train)] {
-            let set = set_items(&env, base, names, tmpl, 1000);
+        for (tag, base, names, tmpl, lvl) in [("a", A_BASE, Split::Train, Split::Train, variety), ("b", B_BASE, Split::Train, Split::HeldOut, 0), ("c", C_BASE, Split::HeldOut, Split::Train, 0)] {
+            let set = set_items(&env, base, names, tmpl, lvl, 1000);
             let (pe, _) = evaluate_hebb(&m, &env, &set, bsz);
             let (sa, sm, sse) = summarize(&pe);
             summary[format!("m1_raw_{tag}")] = serde_json::json!(sm);
@@ -582,7 +590,7 @@ fn main() {
     }
     let (per, sep) = evaluate(&m, &env, &test, bsz);
     let (a, mean, se) = summarize(&per);
-    let summary = serde_json::json!({"arm": arm_name, "steps": steps, "batch": bsz, "seed": seed, "lr": lr, "params": m.n_params(), "rows": m.rows, "row_dim": m.d,
+    let summary = serde_json::json!({"arm": arm_name, "steps": steps, "batch": bsz, "seed": seed, "lr": lr, "variety": variety, "params": m.n_params(), "rows": m.rows, "row_dim": m.d,
         "test_n": test.len(), "m1_raw": mean, "m1_se": se, "attrs": {"rel0": a[0], "rel1": a[1], "rel2": a[2], "day": a[3], "place": a[4], "feeling": a[5]},
         "separated": sep, "final_train_ce": run, "seconds": t0.elapsed().as_secs_f32(),
         "per_world": per.iter().map(|p| p.iter().map(|&x| x as f64).sum::<f64>() / N_ATTRS as f64).collect::<Vec<_>>()});

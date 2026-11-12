@@ -107,6 +107,144 @@ pub const FEELING_QUESTIONS: [&str; 4] = ["How did {N} feel when you met?", "Wha
 pub const DAY_QUESTIONS: [&str; 4] = ["On which day did I meet {N}?", "What day did I meet {N}?", "When did I meet {N}?", "Which day of the week did I see {N}?"];
 pub const PLACE_QUESTIONS: [&str; 4] = ["Where did I meet {N}?", "In which place did I meet {N}?", "Where did I run into {N}?", "At which location did I see {N}?"];
 
+// ---- VAR-1 (docs/design/var1-phrasing-variety.md): extra training-only wordings ----
+//
+// The arrays above are never changed. Extras live in their own arrays and are
+// used only when a variety level asks for them, and only by `Split::Train`
+// renderings and questions. An extra is addressed by an index past the end of
+// the existing array (`existing_len + k`), so `Sentence::template`/`desc` and
+// `Question::template` of an extra never collide with an existing index.
+// `Split::HeldOut` and level 0 are exactly the code that came before.
+
+/// Highest variety level.
+pub const MAX_VARIETY: usize = 2;
+
+/// Extras in use at level 1 and level 2, per piece.
+pub const X_FACT: [usize; 2] = [6, 12];
+pub const X_STAMP: [usize; 2] = [4, 9];
+pub const X_DESC: [usize; 2] = [5, 10];
+pub const X_QUESTION: [usize; 2] = [2, 4];
+pub const X_FRAME: [usize; 2] = [2, 3];
+
+/// Extra fact templates per relation (`{V}` = value; "They/Their", no name).
+pub const FACTS_EXTRA: [[&str; 12]; 5] = [
+    // cat
+    ["A cat called {V} lives with them.", "They share their home with a cat named {V}.", "{V} is their cat.",
+     "They keep a cat, and its name is {V}.", "Their cat answers to the name {V}.", "They adopted a cat and named it {V}.",
+     "The name of their cat is {V}.", "They are the owner of a cat called {V}.", "Their cat is a pet named {V}.",
+     "They have a cat, and it is called {V}.", "Everyone calls their cat {V}.", "They keep a cat whose name is {V}."],
+    // job
+    ["They make their living as a {V}.", "Their line of work is that of a {V}.", "They are a {V} by profession.",
+     "These days they work as a {V}.", "They have been a {V} for years.", "If you ask what they do, they are a {V}.",
+     "Their career is as a {V}.", "They spend their days working as a {V}.", "A {V} is what they are.",
+     "They do the work of a {V}.", "They are, by occupation, a {V}.", "People know them as a {V}."],
+    // city
+    ["They call {V} home.", "Home for them is {V}.", "They have settled in {V}.",
+     "They are residents of {V}.", "{V} is where they make their home.", "They currently stay in {V}.",
+     "They moved to {V} a while ago.", "If you visit them, you go to {V}.", "Their home is in the city of {V}.",
+     "They have lived in {V} for years.", "They make their home in {V}.", "{V} is their current home."],
+    // car
+    ["They own a {V}.", "They are the owner of a {V}.", "They commute in a {V}.",
+     "They have a {V} parked outside their home.", "Their ride is a {V}.", "They travel around in a {V}.",
+     "On the road, they are in a {V}.", "They go everywhere in a {V}.", "A {V} sits in their driveway.",
+     "They are the proud owner of a {V}.", "They have a {V} for getting around.", "They use a {V} to get to work."],
+    // instrument
+    ["They take lessons on the {V}.", "Music for them means the {V}.", "They are good at the {V}.",
+     "The {V} is what they like to play.", "Most evenings they pick up the {V}.", "They have played the {V} since they were young.",
+     "Their favourite instrument is the {V}.", "On most days they play the {V}.", "They can play the {V} well.",
+     "They spend free time on the {V}.", "They are fond of the {V}, which they play.", "They play the {V} each day."],
+];
+
+/// Extra stamp templates (`{N}`, `{D}`, `{L}` each once, ending in a period),
+/// in varied orders of name, day and place (the training stamps and the one
+/// held-out stamp put the day first or the name first).
+pub const STAMPS_EXTRA: [&str; 9] = [
+    "On {D}, {L}, I bumped into {N}.",
+    "{N} dropped by on {D} while I was {L}.",
+    "I was {L} on {D} when {N} turned up.",
+    "{D} was the day I sat down with {N} {L}.",
+    "{N} and I caught up {L} on {D}.",
+    "While I was {L}, {N} stopped in on {D}.",
+    "I got together with {N} on {D}, {L}.",
+    "On {D} I sat down {L} with {N}.",
+    "I spent a while {L} with {N} on {D}.",
+];
+
+/// Extra narrator frames (no slots, never empty).
+pub const FRAMES_EXTRA: [&str; 3] = ["Something I want to remember:", "A quick note for myself.", "This is how I recall it."];
+
+/// Extra label-free feeling descriptions (behaviour predicates of "they …").
+pub const FEELING_DESCS_EXTRA: [[&str; 10]; 4] = [
+    ["laughed out loud at every little thing", "thanked me warmly for coming", "bounced along the pavement with a wide grin",
+     "kept telling jokes and clapping their hands", "waved goodbye and said it was the best day in weeks",
+     "hugged me and could hardly wait to meet again", "gave a big laugh and ordered a round for the table",
+     "danced a little on the spot", "chatted nonstop and offered to pay for everything", "cheered when I arrived and held the door open"],
+    ["bit their lip and kept looking at their phone", "paced up and down the room", "kept asking me if anything could go wrong",
+     "gripped the edge of the seat", "jumped at every sound from the street", "left half the food on the plate and watched the clock",
+     "rubbed their hands together and shifted in the chair", "stayed up all night going over the details",
+     "twisted a ring around their finger", "talked fast and kept losing the thread"],
+    ["folded their arms and stared at the ceiling", "found fault in the food", "let out a groan and pushed the plate away",
+     "shook their head and refused to join in", "slammed the menu down on the table", "kept interrupting and shouted over the others",
+     "huffed and said it was a waste of time", "stomped off early, shutting the door hard",
+     "dismissed each suggestion in a sharp tone", "kicked at the chair and stayed silent"],
+    ["laughed shakily and sat back in the chair", "thanked me for listening and sat back", "stretched out and rolled their shoulders",
+     "ordered a drink and finally ate a proper meal", "said it was all sorted out at last", "wiped their forehead and gave a tired smile",
+     "let their hands rest on the table", "slowed down and started chatting again",
+     "sank into the sofa and closed their eyes for a moment", "told me everything had worked out in the end"],
+];
+
+/// Extra question wordings per attribute kind (`{N}` once): the 5 relations
+/// in `RELS` order, then day, place, feeling (kind indices 0..8).
+pub const QUESTIONS_EXTRA: [[&str; 4]; 8] = [
+    ["How is {N}'s cat named?", "{N} owns a cat, so what is its name?", "What name does the cat belonging to {N} go by?", "Can you tell me the name of the cat {N} owns?"],
+    ["What line of work is {N} in?", "What occupation does {N} have?", "What kind of work does {N} do?", "How does {N} make a living?"],
+    ["Which city is home to {N}?", "Where is {N} living these days?", "What city can I find {N} in?", "Where would I go to visit {N}?"],
+    ["What does {N} drive to get around?", "Which vehicle does {N} have?", "What type of car is {N} driving?", "What kind of car does {N} use?"],
+    ["What instrument does {N} practise?", "Which instrument is {N} known for playing?", "What does {N} make music on?", "What instrument can {N} play?"],
+    ["Which weekday was it when I met {N}?", "On what day was my meeting with {N}?", "I met {N} on which day?", "Can you tell me which day I met {N}?"],
+    ["Where was I when I met {N}?", "At what spot did I meet {N}?", "Which place did I meet {N} in?", "Can you say where I met {N}?"],
+    ["What was {N}'s mood like when we met?", "How did {N} seem when we met?", "How would you describe {N}'s mood at the time?", "What was {N} like emotionally when I saw them?"],
+];
+
+/// Number of extras a level uses, given the (level 1, level 2) counts.
+fn n_extra(level: usize, counts: [usize; 2]) -> usize {
+    assert!(level <= MAX_VARIETY, "variety level {level} > {MAX_VARIETY}");
+    match level { 0 => 0, 1 => counts[0], _ => counts[1] }
+}
+
+/// Template index for one draw: `Train` draws uniformly from the `n_train`
+/// existing training templates plus `extras` extras (an extra `k` is index
+/// `n_all + k`); `HeldOut` draws from the held-out part of the existing
+/// `n_all`. With `extras == 0` this is the original single `rng.below` draw.
+fn draw_template(rng: &mut SimpleRng, split: Split, n_train: usize, n_all: usize, extras: usize) -> usize {
+    match split {
+        Split::HeldOut => n_train + rng.below(n_all - n_train),
+        Split::Train => { let u = rng.below(n_train + extras); if u < n_train { u } else { n_all + (u - n_train) } }
+    }
+}
+
+/// Fact template `t` of relation `rel` (existing index, or `6 + k` for extra `k`).
+pub fn fact_template(rel: usize, t: usize) -> &'static str {
+    if t < 6 { RELS[rel].facts[t] } else { FACTS_EXTRA[rel][t - 6] }
+}
+/// Stamp template `t` (existing index, or `4 + k`).
+pub fn stamp_template(t: usize) -> &'static str {
+    if t < STAMPS.len() { STAMPS[t] } else { STAMPS_EXTRA[t - STAMPS.len()] }
+}
+/// Narrator frame `f` (existing index, or `4 + k`).
+pub fn frame_text(f: usize) -> &'static str {
+    if f < FRAMES.len() { FRAMES[f] } else { FRAMES_EXTRA[f - FRAMES.len()] }
+}
+/// Feeling description `d` of feeling `feel` (existing index, or `8 + k`).
+pub fn desc_text(feel: usize, d: usize) -> &'static str {
+    if d < 8 { FEELING_DESCS[feel][d] } else { FEELING_DESCS_EXTRA[feel][d - 8] }
+}
+/// Question template `t` of attribute kind `kind` (existing index, or `4 + k`).
+pub fn question_template(kind: usize, t: usize) -> &'static str {
+    if t >= 4 { return QUESTIONS_EXTRA[kind][t - 4]; }
+    match kind { k if k < 5 => RELS[k].questions[t], DAY_KIND => DAY_QUESTIONS[t], PLACE_KIND => PLACE_QUESTIONS[t], _ => FEELING_QUESTIONS[t] }
+}
+
 /// Answer classes, one shared space: relation `k` at `10k..10k+10`, days at
 /// 50..56, places at 56..60, feelings at 60..64.
 pub const N_CLASSES: usize = 64;
@@ -297,19 +435,24 @@ impl World {
 
     /// All 12 questions (2 people × 6 attributes: 3 relation slots, day,
     /// place, feeling), each with a random template from `split`'s part.
-    pub fn questions(&self, rng: &mut SimpleRng, split: Split) -> Vec<Question> {
+    pub fn questions(&self, rng: &mut SimpleRng, split: Split) -> Vec<Question> { self.questions_v(rng, split, 0) }
+
+    /// [`World::questions`] with variety `level`: `Train` also draws from the
+    /// extra wordings (see [`QUESTIONS_EXTRA`]); level 0 and `HeldOut` are unchanged.
+    pub fn questions_v(&self, rng: &mut SimpleRng, split: Split, level: usize) -> Vec<Question> {
+        let nx = n_extra(level, X_QUESTION);
         let mut q = Vec::with_capacity(2 * N_ATTRS);
         for p in 0..2 {
             let name = &self.people[p].name;
             for attr in 0..N_ATTRS {
-                let r = part(split, Q_TRAIN, 4);
-                let t = r.start + rng.below(r.len());
-                let (tpl, kind, ans) = match attr {
-                    a if a < 3 => (RELS[self.rels[a]].questions[t], self.rels[a], self.people[p].vals[a]),
-                    3 => (DAY_QUESTIONS[t], DAY_KIND, self.people[p].day),
-                    4 => (PLACE_QUESTIONS[t], PLACE_KIND, self.people[p].place),
-                    _ => (FEELING_QUESTIONS[t], FEEL_KIND, self.people[p].feel),
+                let t = draw_template(rng, split, Q_TRAIN, 4, nx);
+                let (kind, ans) = match attr {
+                    a if a < 3 => (self.rels[a], self.people[p].vals[a]),
+                    3 => (DAY_KIND, self.people[p].day),
+                    4 => (PLACE_KIND, self.people[p].place),
+                    _ => (FEEL_KIND, self.people[p].feel),
                 };
+                let tpl = question_template(kind, t);
                 q.push(Question { text: tpl.replace("{N}", name), person: p, attr, kind, answer: ans, template: t });
             }
         }
@@ -374,11 +517,11 @@ pub fn join<'a>(s: impl Iterator<Item = &'a Sentence>) -> String {
 
 /// The stamp without its final period.
 pub fn stamp_core(t: usize, name: &str, day: usize, place: usize) -> String {
-    STAMPS[t].trim_end_matches('.').replace("{N}", name).replace("{D}", DAYS[day]).replace("{L}", PLACES[place])
+    stamp_template(t).trim_end_matches('.').replace("{N}", name).replace("{D}", DAYS[day]).replace("{L}", PLACES[place])
 }
 
 /// The feeling clause appended to a stamp (its own tokenization piece).
-pub fn feeling_clause(feel: usize, desc: usize) -> String { format!(" and they {}.", FEELING_DESCS[feel][desc]) }
+pub fn feeling_clause(feel: usize, desc: usize) -> String { format!(" and they {}.", desc_text(feel, desc)) }
 
 /// Stamp sentence with the feeling description: `(text, pieces)`.
 pub fn stamp_sentence(t: usize, name: &str, day: usize, place: usize, feel: usize, desc: usize) -> (String, Vec<String>) {
@@ -387,17 +530,22 @@ pub fn stamp_sentence(t: usize, name: &str, day: usize, place: usize, feel: usiz
     (format!("{core}{cl}")[1..].to_string(), vec![core, cl])
 }
 
-pub fn fact_text(rel: usize, t: usize, val: usize) -> String { RELS[rel].facts[t].replace("{V}", RELS[rel].values[val]) }
+pub fn fact_text(rel: usize, t: usize, val: usize) -> String { fact_template(rel, t).replace("{V}", RELS[rel].values[val]) }
 
 /// g(z, ν): one rendering of `w` with templates from `split`'s part; the
 /// nuisance ν (frame, person order, fact order, templates, 0–2 fillers at
 /// person-block boundaries) is drawn from `rng`, independently of `w`.
-pub fn render(w: &World, split: Split, rng: &mut SimpleRng) -> Rendering {
+pub fn render(w: &World, split: Split, rng: &mut SimpleRng) -> Rendering { render_v(w, split, 0, rng) }
+
+/// [`render`] with variety `level` (0..=[`MAX_VARIETY`]): `Train` renderings
+/// also draw frames, stamps, facts and feeling descriptions from the extra
+/// wordings. Level 0 and every `HeldOut` rendering are `render` exactly
+/// (same output, same draws from `rng`).
+pub fn render_v(w: &World, split: Split, level: usize, rng: &mut SimpleRng) -> Rendering {
     let fill = filler();
     let mut sents = Vec::new();
-    let fr = part(split, FRAME_TRAIN, FRAMES.len());
-    let f = fr.start + rng.below(fr.len());
-    if !FRAMES[f].is_empty() { sents.push(Sentence::plain(FRAMES[f].to_string(), SentKind::Frame, f)); }
+    let f = draw_template(rng, split, FRAME_TRAIN, FRAMES.len(), n_extra(level, X_FRAME));
+    if !frame_text(f).is_empty() { sents.push(Sentence::plain(frame_text(f).to_string(), SentKind::Frame, f)); }
     let mut order = [0usize, 1];
     shuffle(&mut order, rng);
     let n_fill = rng.below(3);
@@ -405,8 +553,7 @@ pub fn render(w: &World, split: Split, rng: &mut SimpleRng) -> Rendering {
     shuffle(&mut pool, rng);
     // Boundary slots: 0 before the first person, 1 between, 2 after.
     let slots: Vec<usize> = (0..n_fill).map(|_| rng.below(3)).collect();
-    let sr = part(split, STAMP_TRAIN, STAMPS.len());
-    let fr = part(split, FACT_TRAIN, 6);
+    let (nx_stamp, nx_desc, nx_fact) = (n_extra(level, X_STAMP), n_extra(level, X_DESC), n_extra(level, X_FACT));
     for b in 0..3 {
         for (i, &s) in slots.iter().enumerate() {
             if s == b { sents.push(Sentence::plain(fill[pool[i]].to_string(), SentKind::Filler, pool[i])); }
@@ -414,15 +561,14 @@ pub fn render(w: &World, split: Split, rng: &mut SimpleRng) -> Rendering {
         if b == 2 { break; }
         let p = order[b];
         let pe = &w.people[p];
-        let st = sr.start + rng.below(sr.len());
-        let dr = part(split, FEEL_TRAIN, 8);
-        let de = dr.start + rng.below(dr.len());
+        let st = draw_template(rng, split, STAMP_TRAIN, STAMPS.len(), nx_stamp);
+        let de = draw_template(rng, split, FEEL_TRAIN, 8, nx_desc);
         let (text, pieces) = stamp_sentence(st, &pe.name, pe.day, pe.place, pe.feel, de);
         sents.push(Sentence { text, kind: SentKind::Stamp(p), template: st, desc: de, pieces });
         let mut slots3 = [0usize, 1, 2];
         shuffle(&mut slots3, rng);
         for s in slots3 {
-            let t = fr.start + rng.below(fr.len());
+            let t = draw_template(rng, split, FACT_TRAIN, 6, nx_fact);
             sents.push(Sentence::plain(fact_text(w.rels[s], t, pe.vals[s]), SentKind::Fact(p, s), t));
         }
     }
@@ -500,10 +646,15 @@ impl Views for ExcerptViews<'_> {
 /// Every tokenization piece the generator can emit (all names, both
 /// pools), plus `" " + question` for every question: the closed vocabulary
 /// is the union of their tokens. Keys are verbatim (leading space included).
-pub fn all_pieces() -> Vec<String> {
+pub fn all_pieces() -> Vec<String> { all_pieces_v(0) }
+
+/// [`all_pieces`] plus every piece the extra wordings of variety `level` can emit.
+pub fn all_pieces_v(level: usize) -> Vec<String> {
     let names = all_names();
     let mut v = Vec::new();
-    for t in 0..STAMPS.len() { for n in &names { for d in 0..DAYS.len() { for p in 0..PLACES.len() { v.push(format!(" {},", stamp_core(t, n, d, p))); } } } }
+    let (nx_stamp, nx_desc, nx_fact, nx_q, nx_frame) =
+        (n_extra(level, X_STAMP), n_extra(level, X_DESC), n_extra(level, X_FACT), n_extra(level, X_QUESTION), n_extra(level, X_FRAME));
+    for t in 0..STAMPS.len() + nx_stamp { for n in &names { for d in 0..DAYS.len() { for p in 0..PLACES.len() { v.push(format!(" {},", stamp_core(t, n, d, p))); } } } }
     for f in 0..FEELINGS.len() { for k in 0..8 { v.push(feeling_clause(f, k)); } }
     for (r, rel) in RELS.iter().enumerate() {
         for t in 0..6 { for x in 0..10 { v.push(format!(" {}", fact_text(r, t, x))); } }
@@ -511,6 +662,11 @@ pub fn all_pieces() -> Vec<String> {
     }
     for q in DAY_QUESTIONS.iter().chain(&PLACE_QUESTIONS).chain(&FEELING_QUESTIONS) { for n in &names { v.push(format!(" {}", q.replace("{N}", n))); } }
     v.extend(FRAMES.iter().filter(|f| !f.is_empty()).map(|f| format!(" {f}")));
+    // Extras of this level, after everything the level-0 vocabulary holds.
+    for f in 0..FEELINGS.len() { for k in 8..8 + nx_desc { v.push(feeling_clause(f, k)); } }
+    for r in 0..RELS.len() { for t in 6..6 + nx_fact { for x in 0..10 { v.push(format!(" {}", fact_text(r, t, x))); } } }
+    for kind in 0..N_KINDS { for t in 4..4 + nx_q { for n in &names { v.push(format!(" {}", question_template(kind, t).replace("{N}", n))); } } }
+    v.extend(FRAMES_EXTRA[..nx_frame].iter().map(|f| format!(" {f}")));
     v.extend(filler().iter().map(|f| format!(" {f}")));
     v
 }
@@ -791,6 +947,251 @@ mod tests {
                 assert_ne!(s.people[0].day, s.people[1].day);
                 assert_ne!(s.people[0].place, s.people[1].place);
                 for sl in 0..3 { assert_ne!(s.people[0].vals[sl], s.people[1].vals[sl]); }
+            }
+        }
+    }
+
+    // ---- VAR-1 extra wordings (docs/design/var1-phrasing-variety.md) ----
+
+    use std::collections::BTreeSet;
+
+    /// Held-out wordings of each piece, with the extras they are checked against:
+    /// `(label, held-out wordings, extra wordings)`.
+    fn var1_pieces() -> Vec<(String, Vec<&'static str>, Vec<&'static str>)> {
+        let mut v = Vec::new();
+        for (r, rel) in RELS.iter().enumerate() {
+            v.push((format!("fact {}", rel.name), rel.facts[FACT_TRAIN..].to_vec(), FACTS_EXTRA[r].to_vec()));
+        }
+        v.push(("stamp".into(), STAMPS[STAMP_TRAIN..].to_vec(), STAMPS_EXTRA.to_vec()));
+        v.push(("frame".into(), FRAMES[FRAME_TRAIN..].iter().copied().filter(|f| !f.is_empty()).collect(), FRAMES_EXTRA.to_vec()));
+        for f in 0..FEELINGS.len() {
+            v.push((format!("desc {}", FEELINGS[f]), FEELING_DESCS[f][FEEL_TRAIN..].to_vec(), FEELING_DESCS_EXTRA[f].to_vec()));
+        }
+        for kind in 0..N_KINDS {
+            let ex: Vec<&'static str> = (0..4).map(|k| QUESTIONS_EXTRA[kind][k]).collect();
+            let held: Vec<&'static str> = (Q_TRAIN..4).map(|t| question_template(kind, t)).collect();
+            v.push((format!("question {}", kind_name(kind)), held, ex));
+        }
+        v
+    }
+
+    /// Case-folded runs of 3 consecutive words; runs never span a `{slot}`.
+    fn trigrams(t: &str) -> BTreeSet<Vec<String>> {
+        let mut out = BTreeSet::new();
+        for (i, seg) in t.split(['{', '}']).enumerate() {
+            if i % 2 == 1 { continue; }
+            let w: Vec<String> = seg.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|x| !x.is_empty()).map(String::from).collect();
+            for g in w.windows(3) { out.insert(g.to_vec()); }
+        }
+        out
+    }
+
+    #[test]
+    fn var1_counts_and_prefixes() {
+        assert_eq!((X_FACT, X_STAMP, X_DESC, X_QUESTION, X_FRAME), ([6, 12], [4, 9], [5, 10], [2, 4], [2, 3]));
+        assert_eq!((FACTS_EXTRA[0].len(), STAMPS_EXTRA.len(), FEELING_DESCS_EXTRA[0].len(), QUESTIONS_EXTRA[0].len(), FRAMES_EXTRA.len()), (12, 9, 10, 4, 3));
+        assert_eq!((FACTS_EXTRA.len(), FEELING_DESCS_EXTRA.len(), QUESTIONS_EXTRA.len()), (5, 4, N_KINDS));
+        // Level 1's list is the first X[0] entries of level 2's (extras are addressed by prefix).
+        assert_eq!(n_extra(0, X_FACT), 0);
+        for x in [X_FACT, X_STAMP, X_DESC, X_QUESTION, X_FRAME] { assert!(x[0] < x[1]); assert_eq!((n_extra(1, x), n_extra(2, x)), (x[0], x[1])); }
+        // Every index a level-1 draw can give, a level-2 draw can give; extras start past the existing arrays.
+        for level in [1usize, 2] {
+            let mut rng = SimpleRng::new(70 + level as u64);
+            let mut seen = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+            for _ in 0..4000 {
+                seen.0.insert(draw_template(&mut rng, Split::Train, FACT_TRAIN, 6, n_extra(level, X_FACT)));
+                seen.1.insert(draw_template(&mut rng, Split::Train, STAMP_TRAIN, 4, n_extra(level, X_STAMP)));
+                seen.2.insert(draw_template(&mut rng, Split::Train, FEEL_TRAIN, 8, n_extra(level, X_DESC)));
+                seen.3.insert(draw_template(&mut rng, Split::Train, Q_TRAIN, 4, n_extra(level, X_QUESTION)));
+            }
+            assert_eq!(seen.0, (0..4).chain(6..6 + X_FACT[level - 1]).collect());
+            assert_eq!(seen.1, (0..3).chain(4..4 + X_STAMP[level - 1]).collect());
+            assert_eq!(seen.2, (0..6).chain(8..8 + X_DESC[level - 1]).collect());
+            assert_eq!(seen.3, (0..2).chain(4..4 + X_QUESTION[level - 1]).collect());
+        }
+    }
+
+    #[test]
+    fn var1_every_slot_exactly_once() {
+        for (label, _, ex) in var1_pieces() {
+            for t in ex {
+                let want: &[&str] = if label.starts_with("fact") { &["{V}"] } else if label == "stamp" { &["{N}", "{D}", "{L}"] }
+                    else if label.starts_with("question") { &["{N}"] } else { &[] };
+                for slot in want { assert_eq!(t.matches(slot).count(), 1, "{label}: {t:?} slot {slot}"); }
+                // No other slot, and nothing but the pieces' own.
+                let mut rest = t.to_string();
+                for slot in want { rest = rest.replace(slot, ""); }
+                assert!(!rest.contains('{') && !rest.contains('}'), "{label}: {t:?} has a stray slot");
+                if label.starts_with("fact") { assert!(t.starts_with("They ") || t.starts_with("Their ") || t.contains("they") || t.contains("their") || t.contains("them"), "{label}: {t:?}"); }
+                if label.starts_with("fact") { assert!(!t.contains("{N}") && !t.contains("{D}")); }
+                if label == "stamp" { assert!(t.ends_with('.')); }
+                assert!(!t.trim().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn var1_no_feeling_label_or_stem() {
+        let named = |t: &str| { let l = t.to_lowercase(); FEELINGS.iter().chain(&FEELING_STEMS).any(|x| l.contains(x)) };
+        for (label, _, ex) in var1_pieces() { for t in ex { assert!(!named(t), "{label}: {t:?}"); } }
+        for t in all_pieces_v(2) { assert!(!named(&t), "label in piece {t:?}"); }
+    }
+
+    #[test]
+    fn var1_not_heldout_and_no_shared_trigram() {
+        for (label, held, ex) in var1_pieces() {
+            let ht: Vec<BTreeSet<Vec<String>>> = held.iter().map(|h| trigrams(h)).collect();
+            for t in &ex {
+                for (h, hg) in held.iter().zip(&ht) {
+                    assert_ne!(t.to_lowercase(), h.to_lowercase(), "{label}: {t:?} equals held-out");
+                    let shared: Vec<_> = trigrams(t).intersection(hg).cloned().collect();
+                    assert!(shared.is_empty(), "{label}: {t:?} shares {shared:?} with held-out {h:?}");
+                }
+            }
+        }
+        // No duplicates among extras, and none equals an existing training wording.
+        for (label, held, ex) in var1_pieces() {
+            let set: BTreeSet<&str> = ex.iter().copied().collect();
+            assert_eq!(set.len(), ex.len(), "{label}: duplicate extra");
+            for t in &ex { assert!(!held.contains(t)); }
+        }
+        for (r, rel) in RELS.iter().enumerate() { for t in FACTS_EXTRA[r] { assert!(!rel.facts.contains(&t)); } }
+        for t in STAMPS_EXTRA { assert!(!STAMPS.contains(&t)); }
+        for t in FRAMES_EXTRA { assert!(!FRAMES.contains(&t)); }
+        for f in 0..FEELINGS.len() { for t in FEELING_DESCS_EXTRA[f] { assert!(!FEELING_DESCS[f].contains(&t)); } }
+        for kind in 0..N_KINDS { for k in 0..4 { assert!(![0, 1, 2, 3].iter().any(|&t| question_template(kind, t) == QUESTIONS_EXTRA[kind][k])); } }
+    }
+
+    #[test]
+    fn var1_stamps_vary_the_order() {
+        let order = |t: &str| { let mut v = vec![(t.find("{N}").unwrap(), 'N'), (t.find("{D}").unwrap(), 'D'), (t.find("{L}").unwrap(), 'L')]; v.sort(); v.iter().map(|x| x.1).collect::<String>() };
+        let all: BTreeSet<String> = STAMPS_EXTRA.iter().map(|t| order(t)).collect();
+        let l1: BTreeSet<String> = STAMPS_EXTRA[..X_STAMP[0]].iter().map(|t| order(t)).collect();
+        assert!(all.len() >= 5, "extra stamp orders {all:?}");
+        assert!(l1.len() >= 3, "level-1 stamp orders {l1:?}");
+        // The held-out stamp puts the day first; extras include other first slots and day-not-first orders.
+        assert!(order(STAMPS[3]).starts_with('D'));
+        assert!(STAMPS_EXTRA.iter().any(|t| !order(t).starts_with('D')));
+        assert!(STAMPS_EXTRA[..X_STAMP[0]].iter().any(|t| !order(t).starts_with('D')));
+    }
+
+    /// A new description reuses no content word (len >= 4, case-folded) that occurs only in
+    /// the held-out descriptions of its feeling (not in any existing training description of it).
+    #[test]
+    fn var1_descriptions_avoid_heldout_only_words() {
+        let words = |s: &str| -> BTreeSet<String> { s.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 4).map(|w| w.to_lowercase()).collect() };
+        for f in 0..FEELINGS.len() {
+            let train: BTreeSet<String> = FEELING_DESCS[f][..FEEL_TRAIN].iter().flat_map(|d| words(d)).collect();
+            let held_only: BTreeSet<String> = FEELING_DESCS[f][FEEL_TRAIN..].iter().flat_map(|d| words(d)).filter(|w| !train.contains(w)).collect();
+            assert!(!held_only.is_empty());
+            for d in FEELING_DESCS_EXTRA[f] { for w in words(d) { assert!(!held_only.contains(&w), "feeling {}: {d:?} reuses held-out-only word {w:?}", FEELINGS[f]); } }
+        }
+    }
+
+    /// Each of the 72 descriptions (existing + extra) belongs to one feeling and none contains another.
+    #[test]
+    fn var1_descriptions_are_unambiguous() {
+        let all: Vec<&str> = FEELING_DESCS.iter().flatten().chain(FEELING_DESCS_EXTRA.iter().flatten()).copied().collect();
+        assert_eq!(all.len(), 72);
+        for (i, a) in all.iter().enumerate() { for b in &all[i + 1..] { assert_ne!(a, b); assert!(!a.contains(b) && !b.contains(a), "{a:?} / {b:?}"); } }
+    }
+
+    /// Extras contain no field value (names, days, places, relation values) as a whole word.
+    #[test]
+    fn var1_extras_contain_no_field_value() {
+        let uni = value_universe();
+        let strip = |t: &str| t.replace("{V}", "").replace("{N}", "").replace("{D}", "").replace("{L}", "");
+        for (label, _, ex) in var1_pieces() { for t in ex { for u in &uni { assert_eq!(count_phrase(&strip(t), u), 0, "{label}: {t:?} contains {u:?}"); } } }
+        for (r, rel) in RELS.iter().enumerate() { for t in 6..18 { for v in 0..10 {
+            let s = fact_text(r, t, v);
+            for u in &uni { assert_eq!(count_phrase(&s, u), (u == rel.values[v]) as usize, "{s:?} vs {u:?}"); }
+        } } }
+    }
+
+    /// Level 0 and held-out renderings/questions are `render`/`questions` exactly, at every
+    /// level, including the rng state afterwards.
+    #[test]
+    fn var1_level0_and_heldout_are_unchanged() {
+        for split in [Split::Train, Split::HeldOut] {
+            for level in 0..=MAX_VARIETY {
+                if split == Split::Train && level > 0 { continue; }
+                let (mut a, mut b) = (SimpleRng::new(80), SimpleRng::new(80));
+                for w in worlds(200, split, 81) {
+                    assert_eq!(render(&w, split, &mut a), render_v(&w, split, level, &mut b));
+                    assert_eq!(w.questions(&mut a, split), w.questions_v(&mut b, split, level));
+                    assert_eq!(a.below(1_000_000), b.below(1_000_000), "rng state diverged");
+                }
+            }
+        }
+        assert_eq!(all_pieces(), all_pieces_v(0));
+    }
+
+    /// At levels 1 and 2 a training rendering stays correct: every field once, no stray value, no
+    /// label, each description is of its feeling, pieces concatenate to the text, indices valid;
+    /// extras are used; questions never contain the answer.
+    #[test]
+    fn var1_training_renderings_at_levels() {
+        let uni = value_universe();
+        for level in [1usize, 2] {
+            let mut rng = SimpleRng::new(90 + level as u64);
+            let (mut sx, mut dx, mut fx, mut qx, mut frx) = (0, 0, 0, 0, 0);
+            let all_descs: Vec<(usize, &str)> = (0..4).flat_map(|f| (0..8 + X_DESC[1]).map(move |k| (f, desc_text(f, k)))).collect();
+            for w in worlds(400, Split::Train, 91) {
+                let r = render_v(&w, Split::Train, level, &mut rng);
+                let text = r.text();
+                for (f, s) in &w.fields() { assert_eq!(count_phrase(&text, s), 1, "{f:?} {s:?} in {text:?}"); }
+                for u in &uni { if w.fields().iter().all(|(_, s)| s != u) { assert_eq!(count_phrase(&text, u), 0, "stray {u:?} in {text:?}"); } }
+                for f in 0..4 {
+                    let n: usize = all_descs.iter().filter(|(g, _)| *g == f).map(|(_, d)| text.matches(d).count()).sum();
+                    assert_eq!(n, w.people.iter().filter(|p| p.feel == f).count(), "feeling {f} in {text:?}");
+                }
+                let named = |t: &str| { let l = t.to_lowercase(); FEELINGS.iter().chain(&FEELING_STEMS).any(|x| l.contains(x)) };
+                assert!(!named(&text));
+                for s in &r.sents {
+                    assert_eq!(s.pieces.concat(), format!(" {}", s.text));
+                    match s.kind {
+                        SentKind::Frame => { assert!(s.template < 3 || (4..4 + X_FRAME[level - 1]).contains(&s.template)); frx += (s.template >= 4) as usize; }
+                        SentKind::Stamp(p) => {
+                            assert!(s.template < 3 || (4..4 + X_STAMP[level - 1]).contains(&s.template));
+                            assert!(s.desc < 6 || (8..8 + X_DESC[level - 1]).contains(&s.desc));
+                            let pe = &w.people[p];
+                            assert!(s.text.starts_with(&stamp_core(s.template, &pe.name, pe.day, pe.place)));
+                            assert!(s.text.ends_with(&feeling_clause(pe.feel, s.desc)[1..]));
+                            sx += (s.template >= 4) as usize; dx += (s.desc >= 8) as usize;
+                        }
+                        SentKind::Fact(p, sl) => {
+                            assert!(s.template < 4 || (6..6 + X_FACT[level - 1]).contains(&s.template));
+                            assert_eq!(s.text, fact_text(w.rels[sl], s.template, w.people[p].vals[sl]));
+                            fx += (s.template >= 6) as usize;
+                        }
+                        SentKind::Filler => {}
+                    }
+                }
+                for q in w.questions_v(&mut rng, Split::Train, level) {
+                    assert!(q.template < 2 || (4..4 + X_QUESTION[level - 1]).contains(&q.template));
+                    assert_eq!(q.text, question_template(q.kind, q.template).replace("{N}", &w.people[q.person].name));
+                    assert_eq!(count_phrase(&q.text, q.answer_str()), 0, "{q:?}");
+                    for u in &uni { assert_eq!(count_phrase(&q.text, u), (u == &w.people[q.person].name) as usize, "{q:?} {u}"); }
+                    qx += (q.template >= 4) as usize;
+                }
+            }
+            assert!(sx > 0 && dx > 0 && fx > 0 && qx > 0 && frx > 0, "extras unused at level {level}");
+        }
+    }
+
+    /// Every piece a level-2 training rendering or question can emit is in `all_pieces_v(2)`
+    /// (so it is tokenized and in the vocabulary); level 0's vocabulary is a strict subset.
+    #[test]
+    fn var1_pieces_are_in_the_vocabulary() {
+        let v1: BTreeSet<String> = all_pieces_v(1).into_iter().collect();
+        let v2: BTreeSet<String> = all_pieces_v(2).into_iter().collect();
+        let v0: BTreeSet<String> = all_pieces().into_iter().collect();
+        assert!(v0.is_subset(&v1) && v1.is_subset(&v2) && v0.len() < v1.len() && v1.len() < v2.len());
+        for (level, set) in [(1usize, &v1), (2, &v2)] {
+            let mut rng = SimpleRng::new(95);
+            for w in worlds(300, Split::Train, 96) {
+                for s in render_v(&w, Split::Train, level, &mut rng).sents { for p in &s.pieces { assert!(set.contains(p), "piece {p:?} missing at level {level}"); } }
+                for q in w.questions_v(&mut rng, Split::Train, level) { assert!(set.contains(&format!(" {}", q.text)), "question {:?} missing", q.text); }
             }
         }
     }
