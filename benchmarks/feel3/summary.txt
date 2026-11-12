@@ -1,0 +1,53 @@
+FEEL-3 | 60 units | 1800 PAST questions | 710 FELT questions
+
+PAST-STATE accuracy
+  SCHEMA-ONLY      0.817
+  ALL              1.000
+  arm                  K=4     K=8    K=12    mean
+  RECENT             0.837   0.862   0.884   0.861
+  LAT-GV+OUT         0.863   0.914   0.955   0.911
+  HAND-PROBE         0.876   0.916   0.953   0.915
+  RL-PROBE           0.858   0.894   0.928   0.893
+  RL-ONLINE          0.869   0.929   0.972   0.923
+  SYM                0.889   0.936   0.964   0.930
+  ORACLE             0.894   0.938   0.969   0.934
+
+FELT accuracy
+  SCHEMA-ONLY      0.000
+  ALL              1.000
+  arm                  K=4     K=8    K=12    mean
+  RECENT             0.423   0.655   0.800   0.626
+  LAT-GV+OUT         0.193   0.214   0.227   0.211
+  HAND-PROBE         0.308   0.499   0.675   0.494
+  RL-PROBE           0.648   0.770   0.734   0.717
+  RL-ONLINE          0.717   0.711   0.710   0.713
+  SYM                0.637   0.927   0.992   0.852
+  ORACLE             0.654   0.930   0.993   0.859
+
+combined (mean of PAST-STATE and FELT accuracy, mean over units)
+  arm                  K=4     K=8    K=12    mean
+  RECENT             0.630   0.758   0.842   0.743
+  LAT-GV+OUT         0.528   0.564   0.591   0.561
+  HAND-PROBE         0.592   0.708   0.814   0.704
+  RL-PROBE           0.753   0.832   0.831   0.805
+  RL-ONLINE          0.793   0.820   0.841   0.818
+  SYM                0.763   0.931   0.978   0.891
+  ORACLE             0.774   0.934   0.981   0.896
+
+validity: ALL on PAST-STATE = 100.0% (need 100) | ORACLE@K12 on PAST-STATE = 96.9% (need >= 95) -> VALID
+validity (human check): LAT-GV AUROC vs deviation in signals.txt must be within 0.02 of 0.862; otherwise the run is VOID
+validity (human check): RECENT, HAND-PROBE and RL-PROBE rows above must equal FEEL-2's table (benchmarks/feel2/summary.txt); otherwise the run is VOID
+
+PRIMARY: combined averaged over K in {4, 8, 12}, RL-ONLINE - RL-PROBE = +1.27 points (s.e. 0.43, 60 units) -> INCONCLUSIVE
+
+secondary (paired per unit, points; s.e. over units):
+  K=12 comb  RL-ONLINE - RECENT: -0.11 (s.e. 0.94, 60 units)  (budget fault: must be > 0)
+  K=8  comb  RL-ONLINE - SYM: -11.12 (s.e. 0.91, 60 units)  (remaining gap; FEEL-2's RL-PROBE - SYM was -9.9)
+  K=4  past  RL-ONLINE - RL-PROBE: +1.17 (s.e. 0.31, 60 units)
+  K=4  felt  RL-ONLINE - RL-PROBE: +6.92 (s.e. 1.77, 60 units)
+  K=8  past  RL-ONLINE - RL-PROBE: +3.50 (s.e. 0.53, 60 units)
+  K=8  felt  RL-ONLINE - RL-PROBE: -5.91 (s.e. 1.04, 60 units)
+  K=12 past  RL-ONLINE - RL-PROBE: +4.39 (s.e. 0.55, 60 units)
+  K=12 felt  RL-ONLINE - RL-PROBE: -2.42 (s.e. 0.76, 60 units)
+
+Learned weights and theta, false-tag / miss rates, OUT-PROBE AUROC, LAT-GV AUROC: see signals.txt

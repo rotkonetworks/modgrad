@@ -1,0 +1,23 @@
+FEEL-3 signals | Test seed 0 | 60 units, 12960 events | train 40 units, 3000 good-view steps
+VALIDITY LAT-GV vs deviation: all events 0.862 (n 12960) | held-out-template events 0.713 (n 3208)  [FEEL-1: 0.862 / 0.713; need within 0.02 of 0.862]
+AUROC SYM mismatch vs deviation: all events 0.932 (n 12960)
+AUROC VAL-ABS (FEEL-1's OUT, median over 10 selection episodes 0.9728) vs has-outcome: Test all 0.762 (n 12960); selection-episode Train 0.790; gate > 0.4444
+AUROC VAL-J vs valence (outcome events): all 0.999 (n 3211) | held-out-clause events 1.000 (n 808); Train median VAL-J 0.9757
+AUROC OUT-PROBE vs has-outcome: Train 1.000 (n 8640, in-sample) | Test all events 1.000 (n 12960) | Test no-outcome + held-out-clause events 1.000 (n 10557)
+OUT-PROBE Test accuracy at p > 0.5: has-outcome events 1.000 (n 3211), no-outcome events 0.858 (n 9749); fit: 4000 steps, loss 0.00062, |grad| 1.28e-4
+features: [z(LAT-GV), z(OUT-PROBE logit), p*1[neg], p*1[pos], step/36]; Train stats LAT-GV (0.19930425, 0.3377587) logit (-0.22291565, 14.972965)
+Train reward (mean of PAST-STATE and FELT accuracy, K=8, 40 Train episodes): HAND-PROBE [1.0, 1.0, 0.0, 0.0, 0.0] = 0.7142
+CEM seed 0: weights [1.0568, 1.6124, -0.1769, 0.4439, 2.8327] Train reward 0.8837  <- RL-PROBE
+CEM seed 1: weights [1.0615, 1.3305, 0.1362, 0.51, 1.7241] Train reward 0.8826
+CEM seed 2: weights [0.5975, 0.7709, 0.4562, 0.6389, 2.1183] Train reward 0.8824
+CEM: population 64, elite 16, 40 generations
+RL-PROBE above = FEEL-2's procedure (K = 8, 5 weights; must reproduce FEEL-2's Test table)
+RL-ONLINE features: [z(LAT-GV), z(logit), tagged neg, tagged pos, age/36, latest neg-tagged in chain, latest pos-tagged in chain]; score = w.f + ((K-8)/8) u.f; drop lowest, ties drop older
+RL-ONLINE Train reward (mean over K in {4,8,12} of combined) of the init mean w=(1,1,0,0,-1,0,0) u=0 theta=0: 0.8111
+RL-ONLINE CEM seed 0: w [1.1738, 0.8161, -0.4508, -0.4877, -2.0613, 2.682, 2.4789] u [0.8027, 0.0995, 0.3733, -0.9622, 1.0659, -1.4795, 1.2706] theta -3.3701 Train reward 0.9033
+RL-ONLINE CEM seed 1: w [1.4683, 0.9825, -0.5348, -0.533, -0.764, 2.805, 2.8354] u [0.6997, -0.1434, 1.1302, 1.295, -0.0965, -0.9197, -0.8547] theta 0.1444 Train reward 0.9034  <- RL-ONLINE
+RL-ONLINE CEM seed 2: w [1.1702, 0.6656, 0.2288, 0.1265, -0.6169, 1.6266, 1.9118] u [0.6902, 0.1684, 0.1706, -0.0687, 0.4767, -0.7758, -1.1716] theta 2.4734 Train reward 0.9033
+RL-ONLINE CEM: population 128, elite 24, 60 generations, 3 seeds, 21.9s total (0.12 s/generation); RL-PROBE CEM: population 64, elite 16, 40 generations
+RL-ONLINE tags at learned theta (0.1444): false-tag rate on Test no-outcome events 0.119 (n 9749) | miss rate on Test outcome events 0.000 (n 3211)
+RL-ONLINE tags at theta = 0 (0.0000): false-tag rate on Test no-outcome events 0.142 (n 9749) | miss rate on Test outcome events 0.000 (n 3211)
+SELF-CHECK online simulation: K>=36 keeps all (360 cases) | w=(0,0,0,0,-1,0,0),u=0 equals RECENT's kept set (900 cases) | failures 0 -> PASS

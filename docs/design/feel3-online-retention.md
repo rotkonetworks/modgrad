@@ -46,3 +46,32 @@ RECENT · HAND-PROBE · RL-PROBE (FEEL-2's fixed-at-arrival policy, retrained by
 - The "latest tagged" features should carry most of it: FELT at K = 8 about 0.87 (from 0.770), with PAST-STATE back to about 0.90.
 - θ moves up from 0 and the false-tag rate falls below 5%, unless the Train episodes (which have no held-out template) give no reason to move it; that is the likeliest way this prediction fails.
 - The largest gain should be at K = 12 (about +10), where FEEL-2's policy was mis-scaled.
+
+## RESULT (2026-11-12): INCONCLUSIVE (+1.3 ± 0.4 over the fixed-at-arrival policy; past state up, felt events down)
+
+Registered run; `benchmarks/feel3/{summary.txt, signals.txt, rows.jsonl, rl_online_log.jsonl}`. The online simulation's self-check passed (K ≥ 36 keeps all; recency-only weights equal RECENT's kept set).
+
+**Validity:** ALL 100%, ORACLE at K = 12 96.9%, LAT-GV AUROC 0.862; RECENT, HAND-PROBE and RL-PROBE equal FEEL-2's table → valid.
+
+| combined | K = 4 | K = 8 | K = 12 | mean | predicted mean |
+|---|---|---|---|---|---|
+| RECENT | 0.630 | 0.758 | 0.842 | 0.743 | |
+| RL-PROBE (FEEL-2) | 0.753 | 0.832 | 0.831 | 0.805 | |
+| **RL-ONLINE** | 0.793 | 0.820 | 0.841 | **0.818** | 0.86 |
+| SYM | 0.763 | 0.931 | 0.978 | 0.891 | |
+
+- **Primary:** RL-ONLINE − RL-PROBE, combined, mean over K = **+1.27 points** (s.e. 0.43). Bar +3; NO below +1 → **INCONCLUSIVE**. Predicted +5.5.
+- **The two halves moved in opposite directions.** PAST-STATE: 0.869 / 0.929 / 0.972, up 1.2 / 3.5 / 4.4 over RL-PROBE and level with SYM (at K = 12 above it). FELT: 0.717 / 0.711 / 0.710, flat in K; +6.9 at K = 4, **−5.9 at K = 8**, −2.4 at K = 12. I predicted FELT 0.87 at K = 8.
+- **Budget fault:** at K = 12 RL-ONLINE − RECENT is −0.1 (s.e. 0.9): no longer below, not above. The gap to SYM at K = 8 is −11.1 (FEEL-2: −9.9).
+
+**Why FELT did not move: the tag, not the policy.**
+- Train reward rose from 0.811 (initial weights) to 0.903 in all three seeds; Test is 0.818. FEEL-2's Train-to-Test loss was 5 points; here it is 8.5.
+- The policy learned what was intended: weights of +2.7 and +2.8 on "the latest negative / positive tagged entry in the chain", so that entry is never dropped. That makes it depend on the tag being right.
+- θ was not learned: the three seeds ended at −3.4, 0.14 and 2.5 with the same Train reward. On Train every wording has been seen and the probe separates perfectly, so reward is flat in θ. On Test the false-tag rate at the reported θ is 11.9% of no-outcome events (14.2% at θ = 0), all from the held-out event template. A falsely tagged later event becomes "the latest felt event", is protected, and is returned as the answer. FELT flat in K at 0.71 is that error rate, not a budget effect.
+- This was the failure I named as likeliest for the θ prediction; I did not see that it would cap the whole FELT gain.
+
+**What it shows.** Deciding at overflow with chain-aware features fixes the past-state side and the budget scaling. The felt side is now limited by one thing: a threshold fitted where every wording is familiar does not hold on a new one. Phrasing again, the fourth test in which it is the binding limit.
+
+**What follows.**
+1. ROUTINE gets the VAR-1 treatment: many event templates in Train, so the probe's threshold is fitted across wordings (and LAT-GV's held-out AUROC, 0.713, should rise with it). Then FEEL-3's policy is re-scored unchanged. This is the cheap, direct test of the diagnosis.
+2. Only after that: the retroactive window.
