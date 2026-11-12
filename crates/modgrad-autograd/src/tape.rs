@@ -78,6 +78,8 @@ pub enum Node {
     Linear { x: usize, w: usize, b: Option<usize>, n: usize, k: usize, m: usize },
     /// Row-wise softmax; backward reads its own output.
     SoftmaxRows(usize),
+    /// Row-wise log-softmax; backward reads its own output.
+    LogSoftmaxRows(usize),
     /// Batched matmul over `e` blocks `[n,k]·[k,m]` (`tb`: b blocks are `[m,k]`).
     Bmm { a: usize, b: usize, e: usize, n: usize, k: usize, m: usize, tb: bool },
     /// 4-D axis permutation of a row-major view `dims`.
@@ -459,6 +461,15 @@ impl Tape {
                         let (yr, gr) = (&y[r * c..(r + 1) * c], &gi[r * c..(r + 1) * c]);
                         let dot: f32 = yr.iter().zip(gr).map(|(a, b)| a * b).sum();
                         for j in 0..c { lo[a].data[r * c + j] += yr[j] * (gr[j] - dot); }
+                    }
+                }
+                Node::LogSoftmaxRows(a) => {
+                    let y = &self.vals[i].data;
+                    let c = self.vals[i].cols;
+                    for r in 0..y.len() / c.max(1) {
+                        let (yr, gr) = (&y[r * c..(r + 1) * c], &gi[r * c..(r + 1) * c]);
+                        let gs: f32 = gr.iter().sum();
+                        for j in 0..c { lo[a].data[r * c + j] += gr[j] - yr[j].exp() * gs; }
                     }
                 }
                 Node::Bmm { a, b, e, n, k, m, tb } => {

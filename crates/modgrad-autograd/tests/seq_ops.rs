@@ -64,6 +64,7 @@ fn seq_ops_eager_equals_tape_and_gradcheck() {
     op_check!("linear+bias", vec![(3, 4), (5, 4), (1, 5)], |o, x| o.linear(&x[0], &x[1], Some(&x[2])));
     op_check!("linear", vec![(3, 4), (5, 4)], |o, x| o.linear(&x[0], &x[1], None));
     op_check!("softmax_rows", vec![(3, 5)], |o, x| o.softmax_rows(&x[0]));
+    op_check!("log_softmax_rows", vec![(3, 5)], |o, x| o.log_softmax_rows(&x[0]));
     op_check!("bmm", vec![(2 * 3, 4), (2 * 4, 5)], |o, x| o.bmm(&x[0], &x[1], 2, 3, 4, 5, false));
     op_check!("bmm_tb", vec![(2 * 3, 4), (2 * 5, 4)], |o, x| o.bmm(&x[0], &x[1], 2, 3, 4, 5, true));
     op_check!("permute4", vec![(2 * 3 * 4, 5)], |o, x| o.permute4(&x[0], [2, 3, 4, 5], [1, 3, 0, 2]));
