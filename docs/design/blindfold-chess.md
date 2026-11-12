@@ -316,3 +316,13 @@ The **reader**: two self-attention layers over the 64 square states (4 heads, pr
 
 - **Plays →** the carried state is good enough to act from; the next lever is the reader's quality (BT5-state distillation into the slots as an auxiliary target, about 2.3 h of encoder time), and RL by self-play outcome rather than audited teacher moves.
 - **NO →** look at where: if whole-board accuracy is high and play is not, the slot state holds the pieces in a form the reader cannot use, and the readout loss is the wrong auxiliary.
+
+### BP-1 amendments after the build (2026-11-12, before any training on real teacher data; smokes used a synthetic teacher, and no test-side number has been read)
+
+1. **Reader details taken by the build, accepted:** a final LayerNorm before the move head; the head zero-initialised as in D9; side to move as a learned two-row embedding added to every square; the slot cell at BT-1's hidden width (128).
+2. **BLIND-GRU's board readout** (the auxiliary loss) is applied to its 64 × d mapped square states, the same readout as the slot arm, not to the pooled state as in BT-1.
+3. **Loss weighting:** mean over a game's positions with a teacher row, then over games. Labelled positions where no audited move earns the reward are treated as unlabelled (CE only).
+4. **Evaluation set:** 300 positions sampled without replacement from the test index, seed 0xB91; 2 of them also occur in train games and results are reported with and without them.
+5. **Compute:** measured 1.1–2.0 s/step, single core per run, so 30,000 steps is 11–16 hours per run; the 15 runs go in parallel as separate processes. The budget is unchanged.
+6. **Gradient check:** full loss of each arm at registered width, worst relative error 0.9–1.9% on entries with |grad| ≥ 2e-3 (f32 finite differences); a new autograd op `log_softmax_rows` is unit-tested against finite differences.
+7. Reward is scored at 20,000 nodes as registered (`drop_fast`); the 1M-node figure is reported beside it.

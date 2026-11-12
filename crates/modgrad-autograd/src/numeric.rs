@@ -37,6 +37,7 @@ pub trait Ops {
     /// `x · wᵀ (+ b)`, `w` in `[out × in]` storage.
     fn linear(&mut self, x: &Self::Val, w: &Self::Val, b: Option<&Self::Val>) -> Self::Val;
     fn softmax_rows(&mut self, x: &Self::Val) -> Self::Val;
+    fn log_softmax_rows(&mut self, x: &Self::Val) -> Self::Val;
     #[allow(clippy::too_many_arguments)]
     fn bmm(&mut self, a: &Self::Val, b: &Self::Val, e: usize, n: usize, k: usize, m: usize, trans_b: bool) -> Self::Val;
     fn permute4(&mut self, x: &Self::Val, dims: [usize; 4], perm: [usize; 4]) -> Self::Val;
@@ -120,6 +121,7 @@ impl Ops for Eager {
     fn shape(&self, a: &Tensor) -> (usize, usize) { (a.rows, a.cols) }
     fn linear(&mut self, x: &Tensor, w: &Tensor, b: Option<&Tensor>) -> Tensor { k::linear(x, w, b) }
     fn softmax_rows(&mut self, x: &Tensor) -> Tensor { k::softmax_rows(x) }
+    fn log_softmax_rows(&mut self, x: &Tensor) -> Tensor { k::log_softmax_rows(x) }
     fn bmm(&mut self, a: &Tensor, b: &Tensor, e: usize, n: usize, kk: usize, m: usize, tb: bool) -> Tensor {
         k::bmm(a, b, e, n, kk, m, tb)
     }
@@ -214,6 +216,7 @@ impl Ops for Tape {
     fn shape(&self, a: &Var) -> (usize, usize) { (self.vals[a.0].rows, self.vals[a.0].cols) }
     fn linear(&mut self, x: &Var, w: &Var, b: Option<&Var>) -> Var { Tape::linear(self, *x, *w, b.copied()) }
     fn softmax_rows(&mut self, x: &Var) -> Var { Tape::softmax_rows(self, *x) }
+    fn log_softmax_rows(&mut self, x: &Var) -> Var { Tape::log_softmax_rows(self, *x) }
     fn bmm(&mut self, a: &Var, b: &Var, e: usize, n: usize, kk: usize, m: usize, tb: bool) -> Var {
         Tape::bmm(self, *a, *b, e, n, kk, m, tb)
     }

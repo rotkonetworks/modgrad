@@ -20,6 +20,12 @@ impl Tape {
         self.push(v, Node::SoftmaxRows(x.0))
     }
 
+    /// Row-wise log-softmax (soft-target cross-entropy, log-probability of a subset).
+    pub fn log_softmax_rows(&mut self, x: Var) -> Var {
+        let v = k::log_softmax_rows(&self.vals[x.0]);
+        self.push(v, Node::LogSoftmaxRows(x.0))
+    }
+
     /// Batched matmul over `e` blocks (see `kernels::bmm`).
     pub fn bmm(&mut self, a: Var, b: Var, e: usize, n: usize, kk: usize, m: usize, trans_b: bool) -> Var {
         let v = k::bmm(&self.vals[a.0], &self.vals[b.0], e, n, kk, m, trans_b);

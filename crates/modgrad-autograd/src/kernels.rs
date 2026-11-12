@@ -41,6 +41,19 @@ pub fn softmax_rows(x: &Tensor) -> Tensor {
     owned(out, r, c)
 }
 
+/// Numerically stable log-softmax over each row: `x − logsumexp(x)`.
+pub fn log_softmax_rows(x: &Tensor) -> Tensor {
+    let (r, c) = (x.rows, x.cols);
+    let mut out = vec![0.0f32; r * c];
+    for i in 0..r {
+        let row = &x.data[i * c..(i + 1) * c];
+        let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let lse = m + row.iter().map(|v| (v - m).exp()).sum::<f32>().ln();
+        for j in 0..c { out[i * c + j] = row[j] - lse; }
+    }
+    owned(out, r, c)
+}
+
 /// Batched matmul. `a` holds `e` blocks `[n,k]`; `b` holds `e` blocks `[k,m]`
 /// (or `[m,k]` when `trans_b`). Output: `e` blocks `[n,m]` as `[e·n, m]`.
 pub fn bmm(a: &Tensor, b: &Tensor, e: usize, n: usize, k: usize, m: usize, trans_b: bool) -> Tensor {
