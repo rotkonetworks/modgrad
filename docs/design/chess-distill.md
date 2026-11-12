@@ -559,3 +559,43 @@ The labeller was smoke-tested on 40 fresh positions for plumbing only; that outp
 - RF − D6 about **+0.03 → NO**. The filter can fix at most the blunders that sit in the target (about 25 of 300, +0.08), and the student must generalise the filter to unseen positions; the p < 0.01 blunders are untouched.
 - TOPK − D6 about +0.01; RF − TOPK about +0.02.
 - If RF helps at all, the on-policy step follows: audit the student's own top moves on positions it was not trained on, and penalise the bad ones.
+
+## D8 RESULT (2026-11-12, fresh val_test set; `benchmarks/d1_distill/reward_d8.txt`, `per_position_d8.jsonl`, `scripts/primary_d8.py`): **NO**
+
+**Primary:** RF − D6 deep reward on the fresh set = **−0.000** (s.e. 0.012; D6 0.791, RF 0.791; RF seeds 0.800 / 0.780 / 0.793). **NO.** D6's moves re-audit identical.
+
+- **Secondary:** RF − TOPK +0.011 (s.e. 0.011; TOPK 0.780, seeds 0.797 / 0.770 / 0.773). TOPK − D6 −0.011 (s.e. 0.010).
+- **Labels** (`labels_d8.jsonl.gz`, 473,301 fast audits on 86,414 rows, 101 audits/s):
+  - mean RF support 4.86 moves, out of 5.46 audited per row;
+  - only 34.1% of rows lose any teacher move with p ≥ 0.02;
+  - the teacher's top move fails the fast audit on 2.7% of rows;
+  - the fallback to Stockfish's best move is used on 0.03%.
+- **Held-out CE** against the unchanged teacher rows rises as expected (RF 1.56–1.65, TOPK 1.51–1.55, against D6's 1.25); agreement is 71–74%, as in D6.
+- **On the fresh set:** agreement with the teacher's top move is D6 0.626, RF 0.608, TOPK 0.613; mean deep drop is 0.050 / 0.053 / 0.050. The filter changed the student's behaviour very little.
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | RF support | about 2.5 | 4.86 | wrong; most plausible teacher moves pass |
+  | teacher top move fails | about 5% | 2.7% | lower |
+  | fallback | under 1% | 0.03% | right |
+  | RF − D6 | +0.03, NO | −0.000, NO | right verdict, smaller |
+  | TOPK − D6 | +0.01 | −0.011 | wrong sign, within noise |
+  | RF − TOPK | +0.02 | +0.011 | about right, within noise |
+
+**Reading.** The teacher's plausible moves are mostly acceptable by Stockfish: only about 11% of audited moves fail. The training set is not balanced like the fresh set, so many positions have several passing moves. Cleaning the target therefore changes little, and the student's blunders are not caused by the target. They are errors of the student's own function on unseen positions.
+
+**Head form ruled out (post-hoc, `scripts/additive_bound.py`).** The head is additive, `a(from) + b(to) + c(promo)`. Fitted separately on each position (the best any additive head could do), it reproduces the teacher almost exactly:
+
+| set | additive-oracle KL | top-1 agreement with the teacher |
+|---|---|---|
+| held-out 500 | 0.007 | 99.8% |
+| fresh 300 | 0.017 | 99.0% |
+
+So the additive head can express the teacher's policy on a position. The limit is in computing the right `h` from the 64 square states.
+
+**Where this leaves the supervised student.** Five changes have now left it at about 0.79 on the fresh set: ticks (D1–D4), 1.86× data (D6), 4.6× width (D7), reward-filtered targets (D8), and the head's form (ruled out above). Only the input layer moved it (D5, +0.21).
+
+**Next: D9, a reader baseline that is missing.** Every student so far pools the 64 square states into one vector `h` and reads all moves from it. Leela's own policy head reads a move from its from-square and to-square states directly. A per-square probe on the same layer-10 states, with no CTM, says whether 0.79 is what these features give or what the pooled reader loses:
+- if the probe is also about 0.79, the features and data are the limit, and the reader is fine;
+- if the probe is well above, the CTM student should read per-square states for its move logits, and that is the next change to the CTM.
