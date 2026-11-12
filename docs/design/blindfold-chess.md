@@ -158,3 +158,66 @@ If these hold, the benchmark's first finding is that frozen LMs cannot carry a c
 ## RESULT
 
 (empty: not run)
+
+## BT-1: trained carriers on the move stream (pre-registered 2026-11-12, before any training run beyond 20-step timing smokes)
+
+This is the "later registration" of §3: trained carriers, read by a probe onto the 64 × 13 board. The frozen-LM runs above (NOTES, the six conditions) are still not run; they need the GPU. BT-1 is CPU-only and does not depend on them.
+
+**Why now.** Two results point at the same design:
+- E27/E28 (language memory): no read-time rule finds the latest change (best 42%); the E29 draft moves the choice to write time, one slot per entity.
+- D9 (chess distillation): a pooled reader loses what is linearly readable per square; a per-square read wins with 2,053 parameters.
+
+Chess gives the exact version of the E29 question: squares are the entities, a move names the entities it changes, and the truth is known for every square at every ply.
+
+**Task** (`crates/modgrad-tasks/src/bin/bf_track.rs`).
+- Games are uniformly random legal games from the start position (no habit to lean on), rejected if they end early.
+- Each ply the carrier receives one move as (from-square, to-square, promotion), absolute squares. It never sees a board.
+- After every ply, a 13-way readout per square is trained against the true board (cross-entropy over all 64 squares, mean over plies).
+- **Training:** 40 plies per game, fresh random games every step, batch 16, 6,000 steps, AdamW lr 1e-3, gradient clip 1, full backpropagation through the 40 plies (`modgrad-autograd` tape).
+- **Test:** 200 fixed games of 80 plies from a seed disjoint from every training seed, scored at plies 10, 20, …, 80.
+
+**Carriers.**
+
+| arm | carried state | update |
+|---|---|---|
+| **SLOT** | 64 slots × 32 = 2,048 floats | one cell shared by all squares; each slot sees its own state, its square embedding, two flags (it is the move's from-square / to-square), the states of the move's from- and to-slots, and the move's embeddings; gated update; 33,685 parameters |
+| **SLOT-NOROUTE** (`slot-noaddr`) | the same | the same cell without the flags and without the from-/to-slot states: a slot sees only itself and the move's embeddings |
+| **GRU-1024** | one vector, 1,024 floats | a GRU over move embeddings; board read by one linear map to 64 × 13 |
+| GRU-2048 (seed 0 only) | 2,048 floats | state-size parity check |
+| RULE (no learning) | the board | copy from → to, clear from, set the promotion piece; ignores the castling rook and en passant |
+
+Seeds 0/1/2 for SLOT, SLOT-NOROUTE and GRU-1024.
+
+**Measures** (per test game, then mean and s.e. over games):
+- **Changed-square accuracy:** squares that have changed at least once since the start. Untouched squares are answerable from the start position and are reported separately.
+- **In length:** plies 10–40. **Beyond:** plies 50–80, twice the trained length.
+- By age (plies since the square last changed): 0–9, 10–19, 20–29, 30+.
+- Exact-board rate (all 64 squares right).
+
+**Floors and reference, measured before any training:**
+- An untrained readout that answers "empty" everywhere scores **0.546** in length and 0.637 beyond on changed squares, because most changed squares are vacated squares.
+- RULE: changed-square accuracy **0.998** in length and beyond; exact board 0.959 in length, 0.919 beyond. Castling and en passant are rare in random games, so the simple rule is nearly a ceiling.
+
+**Primary:** in-length changed-square accuracy, **SLOT − GRU-1024**, mean over 3 seeds, paired by test game (`benchmarks/bf_track/primary_bt1.py`).
+- **SLOTS CARRY:** ≥ +10 points and > 2 × s.e.
+- **NO:** < +5 points.
+- **INCONCLUSIVE:** otherwise.
+
+**Secondary (descriptive):** SLOT − SLOT-NOROUTE (is it the routing or the slots?), every arm beyond length, by age, exact-board rate, and GRU-2048.
+
+**Predictions:**
+
+| | in length | beyond | exact board, in length |
+|---|---|---|---|
+| SLOT | 0.99 | 0.97 | 0.70 |
+| SLOT-NOROUTE | 0.70 | 0.70 | 0.00 |
+| GRU-1024 | 0.75 | 0.62 | 0.00 |
+| GRU-2048 | 0.78 | 0.63 | 0.00 |
+
+- Primary about +24 points → **SLOTS CARRY**.
+- SLOT-NOROUTE can learn which squares a move vacates but not which piece arrives, since it never sees the from-slot's content.
+- The GRU's accuracy falls with age and collapses toward the floor beyond the trained length.
+
+**What it would mean.**
+- If SLOTS CARRY with routing and not without, the write-time, per-entity state of E29 is confirmed in an exact domain, and the next step is the CTM as the cell (deciding what to write), then the same carrier scored on the §1 items.
+- If the GRU matches SLOT, pooled recurrent state is enough at this scale and E29's premise needs another look.
