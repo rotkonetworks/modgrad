@@ -5,7 +5,10 @@
 //!
 //!   d1_train --teacher T.jsonl --states DIR --eval-pos E.jsonl --eval-states DIR
 //!            --out DIR [--ticks 8] [--size s] [--steps 3000] [--batch 32] [--lr 1e-3]
-//!            [--seed 0] [--loss last|mean] [--val 500] [--every 250] [--standardize]
+//!            [--seed 0] [--loss last|mean] [--val 500] [--every 250] [--standardize] [--skip]
+//!
+//! - `--skip`: add the per-square read `wf · x_from + wt · x_to` to every
+//!   move's logit (zero-initialised; `Student::enable_skip`).
 //!
 //! - `--standardize`: per-feature z-score of the input states, with mean and
 //!   std from the first 2,000 training rows (all 64 squares), std floored at
@@ -109,6 +112,8 @@ fn main() {
     let val_refs: Vec<&Pos> = val_set.iter().collect();
 
     let mut s = Student::new(CtmSize::preset(&size_name), cache.hidden, ticks, seed);
+    let skip = v.iter().any(|a| a == "--skip");
+    if skip { s.enable_skip(); }
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
     let mut order: Vec<usize> = (0..n_train).collect();
     let mut log = std::fs::File::create(out.join("log.jsonl")).unwrap();
@@ -147,7 +152,7 @@ fn main() {
         }
     }
     let summary = serde_json::json!({"ticks": ticks, "size": size_name, "steps": steps, "batch": bsz, "lr": lr, "seed": seed,
-        "loss": format!("{loss_ticks:?}"), "standardize": stats.is_some(), "n_train": n_train, "n_val": n_val, "core_params": s.w.n_params(),
+        "loss": format!("{loss_ticks:?}"), "standardize": stats.is_some(), "skip": skip, "n_train": n_train, "n_val": n_val, "core_params": s.w.n_params(),
         "val_per_tick": per_tick.iter().map(|(c, a)| serde_json::json!({"ce": c, "agree": a})).collect::<Vec<_>>(),
         "seconds": t0.elapsed().as_secs_f32()});
     std::fs::write(out.join("summary.json"), serde_json::to_string_pretty(&summary).unwrap()).unwrap();

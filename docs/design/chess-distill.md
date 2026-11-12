@@ -660,3 +660,26 @@ So the additive head can express the teacher's policy on a position. The limit i
 **Next: D10, the CTM on top of the per-square read.** The student's logit becomes `wf · x_from + wt · x_to + h · (FROM + TO + PROMO)`: the linear per-square read plus the CTM's pooled term. The questions, in order:
 1. Does the CTM term add reward over LIN alone (K1)?
 2. With the easy part read linearly, do ticks help now (K8 against K1)?
+
+## D10: the CTM on top of the per-square read (pre-registered 2026-11-12, before any D10 run)
+
+**Change.** `Student::enable_skip` (`d1_train --skip`): a move's logit is `wf · x_from + wt · x_to + h · (FROM + TO + PROMO)`. The first two terms are D9's LIN read, zero-initialised and trained jointly; the last is the CTM's pooled term, as before. Gradients for `wf` and `wt` are checked against finite differences in `student_gradients_match_finite_differences`.
+
+**Arms.** Size s, layer 10, D6 data, `--standardize --skip --loss mean`, batch 32, lr 1e-3, seeds 0/1/2:
+- **SKIP-K1:** 1 tick.
+- **SKIP-K8:** 8 ticks, scored at tick 8.
+- **Baseline:** D9's LIN, re-audited in the same `reward_check` run.
+
+**Pilot:** SKIP-K1 seed 0 to 64k steps; the step count is chosen among {16k, 32k, 64k} by held-out CE and used for both arms.
+
+**Primaries** (deep reward on the fresh set, paired by position, mean over 3 seeds; `scripts/primary_d10.py`):
+1. **SKIP-K1 − LIN.** **CTM ADDS** if ≥ +0.05 and > 2 × s.e.; **NO** if < +0.05; otherwise INCONCLUSIVE.
+2. **SKIP-K8 − SKIP-K1.** **THINKING HELPS** if ≥ +0.05 and > 2 × s.e.; **NO** if < +0.05; otherwise INCONCLUSIVE.
+
+**Reported:** held-out CE and agreement for each arm; SKIP-K8's reward at tick 1 and tick 8.
+
+**Caveat.** The fresh set has now given the verdict for D5 to D9. Its positions were never trained on, but five experiments have been chosen in the light of its scores. A positive D10 result should be re-checked on a second fresh set before it is relied on.
+
+**Prediction:**
+- SKIP-K1 held-out CE about 0.66 (LIN 0.72); reward about 0.865, so SKIP-K1 − LIN about **+0.01 → NO**. What two squares cannot give is global context; a 143k pooled CTM adds a little of it.
+- SKIP-K8 − SKIP-K1 about **0.00 → NO**. Four earlier tests found no gain from ticks on a fixed board.
