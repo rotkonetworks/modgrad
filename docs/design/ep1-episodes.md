@@ -115,3 +115,23 @@ RW-3c lifted the write policy on PEOPLE from 70.1 to 83.8 by training on 12 word
 - **Secondary:** RL; pooled; by question type (PREVIOUS / AT-SAME / AT-OTHER).
 - **Predictions:** SUP PEOPLE 57.4 → 72 (a past-state answer needs two consecutive chain entries right, so it gains less than the square root suggests it should lose: about +15); pooled 76.5 → 85; RL within 2 points of SUP. About 70% for the primary.
 - Scored by `benchmarks/ep1c/primary_ep1c.py` (EP-1's table script on the new rows, plus the paired difference against EP-1's rows).
+
+### EP-1c RESULT (2026-11-13): VARIETY CARRIES THE CHAINS (PEOPLE past questions 57.4 → 73.9, +16.8 ± 1.4)
+
+Validity: ORACLE, RULE-FIRST and K7-TOP1 identical to EP-1 on all 2,376 questions. `benchmarks/ep1c/{summary.txt, rows.jsonl}`.
+
+| exact, past questions | level 0 (EP-1) | **level 1** | predicted |
+|---|---|---|---|
+| SUP chains, PEOPLE | 57.4 | **73.9** | 72 |
+| RL chains, PEOPLE | 54.9 | **74.3** | within 2 of SUP |
+| SUP, pooled | 76.5 | 85.6 | 85 |
+| RL, pooled | 75.1 | 85.8 | |
+| RULE-FIRST, PEOPLE | 53.3 | 53.3 | |
+| K7-TOP1 (similarity read), pooled | 4.2 | 4.2 | |
+
+- **Primary:** +16.8 points (s.e. 1.4, 60 units) → **VARIETY CARRIES THE CHAINS**. RL: +19.6; it is now level with SUP (74.3 against 73.9).
+- By question type on PEOPLE: PREVIOUS 55.1 → 79.2, AT-SAME 59.0 → 69.8, AT-OTHER 58.8 → 70.8. The question that needs the entry just before the current one gains most.
+- The learned chains are now 20 points above the first-named-entity rule on PEOPLE (they were 4 above), so the write decisions were the limit, as assumed.
+- INVENTORY stays at 100.
+
+State of the stream (state_track, Test seed 0, both domains pooled): "what is true now" 92.7 (RW-3c), "what was true then" 85.6 (this), both from a policy that can be trained on answers alone. The best similarity read scores 42.0 and 4.2.

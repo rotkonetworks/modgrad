@@ -1,0 +1,12 @@
+validity: per-question rows identical to EP-1 -> {'ORACLE': '2376/2376', 'RULE-FIRST': '2376/2376', 'K7-TOP1': '2376/2376'} VALID
+  level 0 PEOPLE    n=1313 | SUP  57.4 | RL  54.9 | RULE-FIRST  53.3
+  level 0 INVENTORY n=1063 | SUP 100.0 | RL 100.0 | RULE-FIRST 100.0
+  level 0 pooled    n=2376 | SUP  76.5 | RL  75.1 | RULE-FIRST  74.2
+  level 1 PEOPLE    n=1313 | SUP  73.9 | RL  74.3 | RULE-FIRST  53.3
+  level 1 INVENTORY n=1063 | SUP 100.0 | RL 100.0 | RULE-FIRST 100.0
+  level 1 pooled    n=2376 | SUP  85.6 | RL  85.8 | RULE-FIRST  74.2
+  PEOPLE AT-OTHER  n= 592 | SUP level 0  58.8 -> level 1  70.8
+  PEOPLE AT-SAME   n= 212 | SUP level 0  59.0 -> level 1  69.8
+  PEOPLE PREVIOUS  n= 509 | SUP level 0  55.1 -> level 1  79.2
+PRIMARY SUP chains, PEOPLE past questions, level 1 - level 0: +16.8 points (s.e. 1.4, 60 units) -> VARIETY CARRIES THE CHAINS
+SECONDARY RL: +19.6 points (s.e. 1.4, 60 units)
