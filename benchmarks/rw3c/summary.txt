@@ -1,0 +1,50 @@
+variety in RW3C rows: [1] | RW3 rows: [0]
+VALIDITY ORACLE exact 100.00% (0 misses); RULE-ALL / RULE-FIRST per-question rows identical to RW-3's: True (differing rows: 0 / 0)
+  -> valid
+
+RW-3 tables at level 1 (exact; level-0 SUP / RL, RW-3's rows, at the right)
+pooled                 n=1323 | ORACLE 100.0 | RULE-ALL 73.5 | RULE-FIRST 79.9 | SUP 92.7 | RL 92.5 || level 0: SUP 86.6 RL 86.0
+PEOPLE                 n= 593 | ORACLE 100.0 | RULE-ALL 40.8 | RULE-FIRST 55.1 | SUP 83.8 | RL 83.3 || level 0: SUP 70.1 RL 68.8
+  PEOPLE age 0         n= 211 | ORACLE 100.0 | RULE-ALL 79.1 | RULE-FIRST 80.6 | SUP 87.4 | RL 86.6 || level 0: SUP 73.1 RL 71.6
+  PEOPLE age 1         n=  98 | ORACLE 100.0 | RULE-ALL 44.9 | RULE-FIRST 63.3 | SUP 83.3 | RL 84.4 || level 0: SUP 68.4 RL 67.7
+  PEOPLE age 2         n=  96 | ORACLE 100.0 | RULE-ALL 21.9 | RULE-FIRST 45.8 | SUP 81.9 | RL 83.0 || level 0: SUP 72.2 RL 70.5
+  PEOPLE age 3+        n= 188 | ORACLE 100.0 | RULE-ALL 5.3 | RULE-FIRST 27.1 | SUP 81.0 | RL 79.3 || level 0: SUP 66.5 RL 65.4
+INVENTORY              n= 730 | ORACLE 100.0 | RULE-ALL 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 || level 0: SUP 100.0 RL 100.0
+  INVENTORY age 0      n= 185 | ORACLE 100.0 | RULE-ALL 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 || level 0: SUP 100.0 RL 100.0
+  INVENTORY age 1      n=  99 | ORACLE 100.0 | RULE-ALL 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 || level 0: SUP 100.0 RL 100.0
+  INVENTORY age 2      n= 118 | ORACLE 100.0 | RULE-ALL 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 || level 0: SUP 100.0 RL 100.0
+  INVENTORY age 3+     n= 328 | ORACLE 100.0 | RULE-ALL 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 || level 0: SUP 100.0 RL 100.0
+SUP level 1 per seed, pooled exact: 93.1 / 93.0 / 92.1 | PEOPLE: 84.7 / 84.5 / 82.3
+RL level 1 per seed, pooled exact: 92.5 / 92.9 / 92.1 | PEOPLE: 83.3 / 84.1 / 82.5
+SUP level 0 per seed, pooled exact: 88.2 / 86.2 / 85.3 | PEOPLE: 73.7 / 69.3 / 67.3
+RL level 0 per seed, pooled exact: 86.6 / 85.6 / 85.9 | PEOPLE: 70.2 / 67.8 / 68.5
+
+PRIMARY SUP, PEOPLE exact, level 1 - level 0 (mean of 3 seeds per question, paired per PEOPLE unit): +13.9 points (s.e. 1.5, 60 units) -> VARIETY CARRIES THE WRITE POLICY
+SECONDARY RL, PEOPLE exact, level 1 - level 0: +14.7 points (s.e. 1.5, 60 units) -> VARIETY CARRIES THE WRITE POLICY (same bars)
+PEOPLE by age bin, level 1 - level 0 (per-question, pooled within bin):
+  age 0  n=211 | SUP +14.2 | RL +15.0
+  age 1  n= 98 | SUP +15.0 | RL +16.7
+  age 2  n= 96 | SUP +9.7 | RL +12.5
+  age 3+ n=188 | SUP +14.5 | RL +13.8
+INVENTORY exact at level 1: SUP 100.0 | RL 100.0 -> stays 100
+RL - SUP at level 1, PEOPLE: -0.5 points (s.e. 0.5, 60 units)
+RL - SUP at level 1, INVENTORY: +0.0 points (s.e. 0.0, 60 units)
+pooled exact SUP: level 1 92.7 vs level 0 86.6; RL: level 1 92.5 vs level 0 86.0
+
+Write decisions vs the log (decisions.txt), level 0 then level 1:
+  L0 header: RW-3 | Test seed 0 | 120 units | 1323 questions with a single answering event | train 200 units, 30 epochs
+  L1 header: RW-3 | Test seed 0 | 120 units | 1323 questions with a single answering event | train 200 units, 30 epochs | train variety 1
+  L0 SUP-S0: all events P 0.961 R 0.894 F1 0.926 | held-out-template events P 0.804 R 0.586 F1 0.678
+  L1 SUP-S0: all events P 0.984 R 0.955 F1 0.970 | held-out-template events P 0.933 R 0.826 F1 0.876
+  L0 SUP-S1: all events P 0.946 R 0.888 F1 0.916 | held-out-template events P 0.740 R 0.562 F1 0.639
+  L1 SUP-S1: all events P 0.988 R 0.951 F1 0.969 | held-out-template events P 0.946 R 0.809 F1 0.872
+  L0 SUP-S2: all events P 0.930 R 0.881 F1 0.905 | held-out-template events P 0.675 R 0.536 F1 0.597
+  L1 SUP-S2: all events P 0.988 R 0.943 F1 0.965 | held-out-template events P 0.947 R 0.778 F1 0.854
+  L0 RL-S0: all events P 0.960 R 0.880 F1 0.918 | held-out-template events P 0.787 R 0.531 F1 0.635
+  L1 RL-S0: all events P 0.980 R 0.948 F1 0.964 | held-out-template events P 0.915 R 0.799 F1 0.853
+  L0 RL-S1: all events P 0.944 R 0.878 F1 0.910 | held-out-template events P 0.721 R 0.524 F1 0.607
+  L1 RL-S1: all events P 0.983 R 0.952 F1 0.967 | held-out-template events P 0.927 R 0.814 F1 0.867
+  L0 RL-S2: all events P 0.952 R 0.878 F1 0.914 | held-out-template events P 0.754 R 0.524 F1 0.618
+  L1 RL-S2: all events P 0.976 R 0.952 F1 0.963 | held-out-template events P 0.898 R 0.811 F1 0.852
+  SUP mean over seeds, F1 held-out-template events: level 0 0.638 -> level 1 0.867 (P 0.740 -> 0.942, R 0.561 -> 0.804); F1 all events: 0.916 -> 0.968
+  RL mean over seeds, F1 held-out-template events: level 0 0.620 -> level 1 0.857 (P 0.754 -> 0.913, R 0.526 -> 0.808); F1 all events: 0.914 -> 0.965
