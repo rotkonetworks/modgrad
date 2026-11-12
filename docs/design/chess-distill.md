@@ -489,3 +489,41 @@ The CTM applies LayerNorm *after* its key/value projection, so overall scale is 
 - l is chosen, with held-out CE about 1.17 and train CE about 1.80.
 - Deep reward about +0.04 → **INCONCLUSIVE** at about 2 s.e.
 - Leela's own policy head on these states is far larger. A small recurrent head may need more than 4× width to close much of the remaining 0.15 gap to the teacher.
+
+## D7 RESULT (2026-11-12, fresh val_test set; `benchmarks/d1_distill/reward_d7.txt`, `per_position_d7.jsonl`, `scripts/primary_d7.py`): **NO**
+
+**Primary:** size m − size s (D6) deep reward on the fresh set = **+0.004** (s.e. 0.012; s 0.791, m 0.796; m seeds 0.783 / 0.797 / 0.807). Below +0.05, so **NO**. D6's moves re-audit identical (0.797 / 0.780 / 0.797).
+
+- **Run note.** The run was interrupted once (session end) during the large pilot and resumed on 2026-11-12; the large pilot was rerun from scratch, and the finished medium runs were kept.
+- **Pilots (seed 0, held-out CE at 16k / 32k / 64k):** m 1.256 / **1.226** / 1.227; l 1.263 / **1.226** / 1.283. Both fixed at 32k.
+- **Arms at 32k:**
+
+  | size | d_model | core params | held-out CE (seeds) | mean | train CE | agreement | deep reward (seeds) | mean |
+  |---|---|---|---|---|---|---|---|---|
+  | s (D6) | 128 | 143k | 1.258 / 1.263 / 1.238 | 1.253 | 1.94–2.01 | 72–73% | 0.797 / 0.780 / 0.797 | 0.791 |
+  | m | 256 | 367k | 1.226 / 1.207 / 1.213 | 1.215 | 1.90–1.97 | 74–76% | 0.783 / 0.797 / 0.807 | 0.796 |
+  | l | 512 | 663k | 1.226 / 1.206 / 1.238 | 1.223 | 1.85–1.94 | 73–74% | 0.797 / 0.820 / 0.800 | 0.806 |
+
+- **Size selection:** m 1.215 against l 1.223 is within 0.01, so the tie rule picks **m**.
+- **Unchosen size (descriptive):** l − s = +0.014 (s.e. 0.013). Also below the bar.
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | chosen size | l | m (tie rule) | wrong |
+  | held-out CE | about 1.17 | 1.215 | wrong, smaller gain |
+  | train CE | about 1.80 | 1.90–1.97 | wrong |
+  | primary | +0.04, INCONCLUSIVE | +0.004, NO | wrong, smaller |
+
+**Correction to the D6 reading.** D6 read "train CE about 2.0, above held-out CE" as under-fitting and so as a capacity limit. That was wrong. The targets are soft (teacher policy at T=1), so CE is bounded below by the teacher's entropy, and that differs by source (measured after D7 on `teacher_bt4_d6.jsonl`):
+- train rows: mean teacher entropy **1.449** (Lichess part 1.480);
+- held-out rows (HCE): **0.488**.
+
+So the excess over the teacher (roughly the KL) is about 0.5 on train (1.94 − 1.45, size m) and about **0.73 on held-out** (1.215 − 0.488). That is an ordinary generalisation gap, not under-fitting. The held-out rows are also from a different source (HCE) than 99% of the training data.
+
+**Reading.** 4.6× the parameters moves held-out CE by −0.03 to −0.04 and reward by +0.00 to +0.01. Width is not the limit at this data size. With D6 (data, +0.018) and D1–D4 (ticks, 0), the supervised student at layer 10 sits at about **0.79–0.81**, against the teacher's 0.943. Large also over-fits past 32k steps (1.283 at 64k).
+
+**Next.**
+- Future runs log teacher entropy and report KL (CE − entropy) beside CE, on a held-out set drawn from the same source as training.
+- Supervised levers left are a ≥ 4× data step or sharper targets. Neither is cheap, and D6 says data is flattening.
+- The goal's next step is **RL with the Stockfish reward**, starting from a D6/D7 student, on positions outside R0b and the fresh set. It trains on the measure that is scored, where the teacher's policy is only a proxy. To be pre-registered as D8.

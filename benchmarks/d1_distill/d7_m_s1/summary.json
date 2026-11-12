@@ -1,0 +1,20 @@
+{
+  "batch": 32,
+  "core_params": 366800,
+  "loss": "Mean",
+  "lr": 0.0010000000474974513,
+  "n_train": 86414,
+  "n_val": 500,
+  "seconds": 1338.8770751953125,
+  "seed": 1,
+  "size": "m",
+  "standardize": false,
+  "steps": 32000,
+  "ticks": 1,
+  "val_per_tick": [
+    {
+      "agree": 0.738,
+      "ce": 1.2071890311434235
+    }
+  ]
+}
