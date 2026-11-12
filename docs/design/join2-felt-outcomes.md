@@ -60,6 +60,12 @@ CEM as JOIN-1 (population 64, elite 12, 40 generations, CEM seeds 0/1/2 per writ
 - Cost: PAST about 4 points under JOIN-1's at m = 2, more at m = 1.5 where INVENTORY has 18 entries for 12 heads and up to 24 felt targets.
 - Weights on 9 and 10 large and positive; 8 near zero.
 
+## Amendments before the run (2026-11-13)
+
+- **Train uses ten clause wordings per valence, not nine** (base 0 to 2 and extras 4 to 10); my count was off by one.
+- The tag probe has a bias per class. SYM-FELT's fallback when every non-head is a latest-tagged entry is SYM's choice (as written above), so it can then drop a latest-tagged entry.
+- RANDOM is not run.
+
 ## Code
 
 - `crates/modgrad-lm-memory-bench/src/bin/join2.rs`, `benchmarks/join2/primary_join2.py`.
