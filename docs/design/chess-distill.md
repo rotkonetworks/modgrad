@@ -527,3 +527,35 @@ So the excess over the teacher (roughly the KL) is about 0.5 on train (1.94 − 
 - Future runs log teacher entropy and report KL (CE − entropy) beside CE, on a held-out set drawn from the same source as training.
 - Supervised levers left are a ≥ 4× data step or sharper targets. Neither is cheap, and D6 says data is flattening.
 - The goal's next step is **RL with the Stockfish reward**, starting from a D6/D7 student, on positions outside R0b and the fresh set. It trains on the measure that is scored, where the teacher's policy is only a proxy. To be pre-registered as D8.
+
+## D8: Stockfish reward in the targets (pre-registered 2026-11-12, before any label on a training row or any D8 run)
+
+**Why.** D5–D7 leave the layer-10 student at about 0.79–0.81. A post-hoc look at D7's scored moves on the fresh set (descriptive; teacher policy dumped on the 300 fresh positions afterwards) says where the loss is:
+- The student and the teacher's top move agree on 61–64% of positions. Reward is 0.94 when they agree and **0.53–0.56 when they disagree**. All of the gap to the teacher is in the disagreements.
+- Of the student's 61–66 blunders per seed: about 10 are the teacher's own top move; about 15 more have teacher p ≥ 0.10 (plausible alternatives the soft target rewards); and **19–31 have teacher p < 0.01** (the target already says no; these are fitting errors).
+
+So a share of the blunders is *in the target*. The teacher's policy is a proxy for the reward. D8 puts the reward itself into the target.
+
+This look used the fresh set, so the fresh set has now informed a design choice (which moves to label). The choice is coarse, and D8's verdict still comes from a pre-registered comparison on it.
+
+**Method (one-step RL as reward-filtered distillation).** The task is a one-move decision, so the reward of each candidate move can be measured outright with no sampling:
+- `reward_label` (new, `crates/modgrad-chess/src/bin/reward_label.rs`) audits, on every training row of `teacher_bt4_d6.jsonl` (86,414 rows; the 500 held-out rows are untouched), each move with teacher p ≥ 0.02 and always the teacher's top move. It uses the same `Judge::audit` as the scored reward at the **fast** budget (20k nodes). The deep budget is used only for scoring.
+- `scripts/build_d8_targets.py` rewrites the training targets:
+  - **RF:** p′ ∝ p · 1[audited and drop < 0.05]. If no audited move passes, all mass goes to Stockfish's best move.
+  - **TOPK (control):** p′ ∝ p on the teacher's top-k moves, where k is the size of RF's support on that row. Same sharpening, no Stockfish information except the count.
+- The trainer is unchanged. Size s, layer 10, K1, `--loss mean`, batch 32, lr 1e-3, **32k steps** (D6's; no pilot and no selection), seeds 0/1/2.
+
+The labeller was smoke-tested on 40 fresh positions for plumbing only; that output was deleted and is not used.
+
+**Primary:** deep reward on the fresh set, **RF − D6**, paired by position, mean over 3 seeds, one new `reward_check` run with D6's moves re-audited (`scripts/primary_d8.py`).
+- **REWARD HELPS:** ≥ +0.05 and > 2 × s.e.
+- **NO:** < +0.05.
+- **INCONCLUSIVE:** otherwise.
+
+**Secondary (descriptive):** RF − TOPK (is it the Stockfish label or the sharpening?) and TOPK − D6. Also reported: label statistics (mean support, how often the teacher's top move fails the fast audit, how often the fallback is used), and held-out CE against the unchanged teacher rows (expected to rise for both arms, since the targets differ).
+
+**Prediction:**
+- Labels: mean RF support about 2.5 moves; teacher's top move fails the fast audit on about 5% of rows; fallback under 1%.
+- RF − D6 about **+0.03 → NO**. The filter can fix at most the blunders that sit in the target (about 25 of 300, +0.08), and the student must generalise the filter to unseen positions; the p < 0.01 blunders are untouched.
+- TOPK − D6 about +0.01; RF − TOPK about +0.02.
+- If RF helps at all, the on-policy step follows: audit the student's own top moves on positions it was not trained on, and penalise the bad ones.
