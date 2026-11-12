@@ -1,0 +1,19 @@
+{
+  "batch": 32,
+  "lr": 0.0010000000474974513,
+  "n_train": 86414,
+  "n_val": 500,
+  "params": 2053,
+  "probe": "per-square",
+  "rank": 0,
+  "seconds": 37.108360290527344,
+  "seed": 1,
+  "standardize": true,
+  "steps": 64000,
+  "val_per_tick": [
+    {
+      "agree": 0.898,
+      "ce": 0.7163331677838795
+    }
+  ]
+}
