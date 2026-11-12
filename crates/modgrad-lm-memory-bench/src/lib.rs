@@ -20,3 +20,4 @@ pub mod bf_chess;
 pub mod wsp;
 pub mod fc1;
 pub mod e21;
+pub mod slots;
