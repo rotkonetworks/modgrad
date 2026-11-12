@@ -1,0 +1,21 @@
+RW-3b | Test seed 0 | 120 units | 1323 questions with a single answering event | train 200 units, 30 epochs
+write decisions vs log, J-ZERO: all events P 0.580 R 0.627 F1 0.603 | held-out-template events P 0.551 R 0.388 F1 0.456
+write decisions vs log, J-CAL: all events P 0.787 R 0.889 F1 0.835 | held-out-template events P 0.760 R 0.807 F1 0.783
+write decisions vs log, SUP-S0: all events P 0.961 R 0.894 F1 0.926 | held-out-template events P 0.804 R 0.586 F1 0.678
+write decisions vs log, SUP-S1: all events P 0.946 R 0.888 F1 0.916 | held-out-template events P 0.740 R 0.562 F1 0.639
+write decisions vs log, SUP-S2: all events P 0.930 R 0.881 F1 0.905 | held-out-template events P 0.675 R 0.536 F1 0.597
+write decisions vs log, HYB-SUP-S0: all events P 0.962 R 0.893 F1 0.927 | held-out-template events P 0.812 R 0.585 F1 0.680
+write decisions vs log, HYB-SUP-S1: all events P 0.937 R 0.888 F1 0.912 | held-out-template events P 0.708 R 0.565 F1 0.628
+write decisions vs log, HYB-SUP-S2: all events P 0.947 R 0.886 F1 0.915 | held-out-template events P 0.743 R 0.555 F1 0.635
+write decisions vs log, HYB-RL-S0: all events P 0.963 R 0.880 F1 0.920 | held-out-template events P 0.802 R 0.534 F1 0.641
+write decisions vs log, HYB-RL-S1: all events P 0.934 R 0.880 F1 0.906 | held-out-template events P 0.686 R 0.533 F1 0.600
+write decisions vs log, HYB-RL-S2: all events P 0.956 R 0.877 F1 0.915 | held-out-template events P 0.767 R 0.522 F1 0.621
+AUROC of j vs log label, Train, PEOPLE place: 0.554 (n 7442, positives 4520)
+AUROC of j vs log label, Train, PEOPLE manager: 0.564 (n 7442, positives 999)
+AUROC of j vs log label, Train, INVENTORY location: NaN (n 5980, positives 5980)
+AUROC of j vs log label, Test, PEOPLE place: 0.451 (n 4483, positives 2767)
+AUROC of j vs log label, Test, PEOPLE manager: 0.563 (n 4483, positives 572)
+AUROC of j vs log label, Test, INVENTORY location: NaN (n 3600, positives 3600)
+J-CAL PEOPLE place: j mean 0.105 sd 0.224 w 0.203 b 0.441
+J-CAL PEOPLE manager: j mean 0.073 sd 0.247 w 0.260 b -1.888
+J-CAL INVENTORY location: j mean 0.095 sd 0.209 w 0.000 b 7.589
