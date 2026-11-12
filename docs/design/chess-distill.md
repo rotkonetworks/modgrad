@@ -718,3 +718,34 @@ So the additive head can express the teacher's policy on a position. The limit i
 - Best student: SKIP-K1 or LIN at about **0.86**, against Maia-1100 at 0.68 and the teacher at 0.94.
 - **The fixed-board distillation line is closed for the CTM.** The board is fully given at every step, so there is nothing to carry and nothing to think about that the encoder has not done. This is the same conclusion R0–D4 pointed to, now with the reader confound removed.
 - The CTM's case has to be made where the state is **not** given: blindfold chess (moves in, no board) and the carried-state tasks. There the per-square lesson applies directly: the model's carried state should be per-square (64 slots), and moves should be read from the from-square and to-square slots. That is also E29's write-time per-entity slot, with squares as the entities.
+
+## D11: RL with the Stockfish reward as the objective (pre-registered 2026-11-12, before any D11 run)
+
+**Why.** D8 put the reward into the *targets* and still asked the student to match the teacher's distribution over the passing moves. The scored measure does not ask for that. It asks only that the chosen move passes. When the students disagree with the teacher's top move they are still right about half the time (D8's look), so matching the teacher is a stricter job than the reward needs.
+
+**Objective.** A position is a one-step decision and D8's labels give the reward of every plausible move, so the expected reward of the policy is known exactly. No sampling is needed:
+
+`loss = (1 − λ) · CE(teacher) − λ · log Σ_m π(m) r(m)`
+
+- r(m) = 1 if the move passed the fast Stockfish audit (drop < 0.05) in `labels_d8.jsonl`, else 0. Unaudited moves (teacher p < 0.02) count as 0. If no audited move passes, Stockfish's best move gets 1.
+- The second term is the log-probability that a move sampled from the policy earns the reward. Its gradient on the logits is `π − π·r / Σπr`: the policy-gradient direction with an exact baseline.
+- `d9_probe --labels … --rl-weight λ`; gradients checked against finite differences at λ = 0.7.
+
+**Arms.** The best reader so far, LIN (per-square linear, D9), on the D6 data at layer 10, 64k steps (D9's count; no pilot, no selection), seeds 0/1/2:
+- **LIN-RL:** λ = 1, the reward alone, from scratch.
+- **LIN-MIX:** λ = 0.5.
+- **Baseline:** D9's LIN (λ = 0), re-audited in the same `reward_check` run.
+
+**Primary:** deep reward on the fresh set, **LIN-RL − LIN**, paired by position, mean over 3 seeds (`scripts/primary_d11.py`).
+- **RL HELPS:** ≥ +0.05 and > 2 × s.e.
+- **NO:** < +0.05.
+- **INCONCLUSIVE:** otherwise.
+
+**Secondary:** LIN-MIX − LIN; each arm's agreement with the teacher's top move on the fresh set.
+
+**Caveats.** Training labels are fast audits (20k nodes); scoring is deep. The fresh set has judged D5–D10.
+
+**Prediction:**
+- LIN-RL: agreement with the teacher's top move falls (0.70 → about 0.62); reward 0.853 → about 0.87, so **+0.02 → NO**.
+- LIN-MIX about +0.02 as well.
+- A linear read of two squares has little room to use the freedom the objective gives it.
