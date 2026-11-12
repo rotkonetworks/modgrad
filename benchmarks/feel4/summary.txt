@@ -1,0 +1,52 @@
+FEEL-4 | level 1 | 60 units | 1800 PAST questions | 710 FELT questions
+
+PAST-STATE accuracy (level 1)
+  SCHEMA-ONLY      0.817
+  ALL              1.000
+  arm                  K=4     K=8    K=12    mean
+  RECENT             0.837   0.862   0.884   0.861
+  LAT-GV+OUT         0.881   0.940   0.973   0.931
+  HAND-PROBE         0.890   0.916   0.949   0.919
+  RL-PROBE           0.876   0.922   0.948   0.916
+  RL-ONLINE          0.875   0.948   0.978   0.934
+  SYM                0.889   0.936   0.964   0.930
+  ORACLE             0.894   0.938   0.969   0.934
+
+FELT accuracy (level 1)
+  SCHEMA-ONLY      0.000
+  ALL              1.000
+  arm                  K=4     K=8    K=12    mean
+  RECENT             0.423   0.655   0.800   0.626
+  LAT-GV+OUT         0.176   0.241   0.269   0.229
+  HAND-PROBE         0.310   0.649   0.872   0.610
+  RL-PROBE           0.687   0.911   0.944   0.847
+  RL-ONLINE          0.959   0.962   0.955   0.959
+  SYM                0.637   0.927   0.992   0.852
+  ORACLE             0.654   0.930   0.993   0.859
+
+combined (mean of PAST-STATE and FELT accuracy, mean over units; level 1)
+  arm                  K=4     K=8    K=12    mean
+  RECENT             0.630   0.758   0.842   0.743
+  LAT-GV+OUT         0.528   0.591   0.621   0.580
+  HAND-PROBE         0.600   0.783   0.911   0.765
+  RL-PROBE           0.782   0.917   0.946   0.882
+  RL-ONLINE          0.917   0.955   0.967   0.946
+  SYM                0.763   0.931   0.978   0.891
+  ORACLE             0.774   0.934   0.981   0.896
+
+validity: ALL on PAST-STATE = 100.0% (need 100) | ORACLE@K12 on PAST-STATE = 96.9% (need >= 95) -> VALID
+validity: RECENT, SYM, ORACLE (and ALL, SCHEMA-ONLY) per-question correctness identical to FEEL-3's rows: 27610/27610 equal -> IDENTICAL
+validity (human check): LAT-GV AUROC is Train-trained and not constrained here; no AUROC validity line in FEEL-4
+
+PRIMARY: combined averaged over K in {4, 8, 12}, RL-ONLINE level 1 - RL-ONLINE level 0 (FEEL-3) = +12.83 points (s.e. 0.83, 60 units) -> VARIETY FIXES THE TAG
+
+secondary (paired per unit, points; s.e. over units):
+  K=4  FELT   RL-ONLINE level 1 96.0 | level 0 71.7 | diff +24.23 (s.e. 1.65, 60 units)
+  K=8  FELT   RL-ONLINE level 1 96.2 | level 0 71.2 | diff +25.08 (s.e. 1.67, 60 units)
+  K=12 FELT   RL-ONLINE level 1 95.5 | level 0 71.0 | diff +24.52 (s.e. 1.68, 60 units)
+  mean over K  FELT   RL-ONLINE level 1 - level 0: +24.61 (s.e. 1.65, 60 units)
+  mean over K  PAST   RL-ONLINE level 1 - level 0: +1.06 (s.e. 0.30, 60 units)
+  K=8  comb   RL-ONLINE - SYM, level 1: +2.39 (s.e. 0.54, 60 units)
+  K=8  comb   RL-ONLINE - SYM, level 0: -11.12 (s.e. 0.91, 60 units)  (FEEL-3 recorded: -11.1)
+
+False-tag rate (overall and held-out template, learned theta and theta = 0), LAT-GV AUROC (overall, held-out template), theta per seed: see signals.txt
