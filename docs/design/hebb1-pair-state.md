@@ -63,3 +63,30 @@ My forecasts for new mechanisms were poor all day (RW-1 rows 0.75 predicted, 0.3
 - **BINDS →** the pair-state write replaces the given entity list in RW-3's stream (with an overwrite when a key gets a new value), and becomes the row store of [memory-review.md](memory-review.md) §4.1.
 - **Binds in A, fails on held-out names →** the key must be built from the name's own tokens on both sides (write and read), not carried through the controller; that is one change, tested next.
 - **Fails in A →** the binder is not the problem this writer has; the controller is, and the next candidate writer is the BDH-GPU core itself (its listing is public).
+
+## RESULT (2026-11-12): INCONCLUSIVE on the registered test; the sparse pair-state write binds, and new phrasing is what it cannot read
+
+Three seeds per arm, 20,000 steps, scored by `benchmarks/hebb1/primary_hebb1.py`. Reference arms are RW-1's, not rerun.
+
+| M1 raw | TEST (new names, new templates) | A (seen, seen) | C (new names, seen templates) | B (seen names, new templates) |
+|---|---|---|---|---|
+| **HEBB-SPARSE** | **0.497** (0.467 / 0.499 / 0.524) | 0.959 | 0.923 | 0.555 |
+| HEBB-DENSE | 0.426 (0.425 / 0.468 / 0.384) | 0.739 | 0.721 | 0.451 |
+| BAG (floor) | 0.390 | | | |
+| ROWS / POOLED (RW-1) | 0.321 / 0.295 | | | |
+
+- **Primary:** HEBB-SPARSE 0.497, floor + 10.7 points. Bar 0.590, NO below 0.490 → **INCONCLUSIVE** by rule, 0.7 points above the NO line.
+- **Secondary:** SPARSE − DENSE +7.1 ± 0.3 points on TEST, below the +10 bar. In distribution the gap is 22 points (A) and 20 (C).
+- **Sparsity arose unprompted:** active fraction of the key 0.034 / 0.090 / 0.098 (mean 7.4%), with no penalty. Predicted 30%.
+
+**What the diagnostic sets say.**
+
+1. **The sparse key binds; the dense key does not.** The relation questions need the fact attached to the right person. On set A: sparse 0.94–0.95, dense 0.50 on all three relations and all three seeds, which is the score of knowing the answer set and not whose it is. Dense's 0.74 on A is day, feeling and place (0.98 each) plus unbound relations. This is the first writer of ours that binds person to fact in language (JG-0 and RW-1 did not).
+2. **New names cost almost nothing:** A → C 0.959 → 0.923. I predicted the opposite (C 0.55), and named held-out names as the obstacle.
+3. **New templates cost almost everything:** A → B 0.959 → 0.555. By attribute on B: place 0.96, relations 0.56, day 0.44, feeling 0.26 (chance 0.25). The writer does not read the held-out wordings of day, feeling and relation; where it reads the wording (place), it stores and returns it.
+
+**Predictions against outcome.** TEST 0.47 predicted, 0.497 measured (close). A 0.80 → 0.96; C 0.55 → 0.92; B 0.65 → 0.56; the direction of the names-versus-templates split was wrong. Feeling near chance on TEST: right (0.27), though not for the reason given: it is 0.975 on A and C, so the feeling is bound and recalled when its description has been seen.
+
+**Caveats.** The sparse arm has 1.36 M parameters against the dense arm's 0.32 M (the wide key), so sparse versus dense is also wide versus narrow; a dense key of the same width was not run. The generator has three or four training templates per fact, so "new template" here means a wording unlike anything in training.
+
+**What follows.** Neither registered branch applies cleanly ("binds in A, fails on held-out names" did not happen: names are fine). The failure is the one RW-3 (held-out-template write decisions F1 0.60–0.68) and RW-3b ended on: too few surface forms in training. Next: a generator with many phrasings per fact type, held-out phrasings for test, and the HEBB-SPARSE writer and RW-3's write policy both retrained on it. The pair-state write with sparse wide keys is kept as the binder.
