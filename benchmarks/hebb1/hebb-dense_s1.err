@@ -1,0 +1,14 @@
+LlmWeights (safetensors): loaded 290 tensors, 1308 MB host RAM
+hf_llama: safetensors → f32 in 0.6s
+hebb-dense: 316545 parameters, pair-state key 64 × value 64 | 1000 test worlds
+step 2000 train CE 0.7081 | test(200) M1 0.416 [rel 0.44 0.48 0.44 day 0.36 place 0.49 feel 0.29] active - gate 0.405 | 0.114 s/step
+step 4000 train CE 0.6992 | test(200) M1 0.420 [rel 0.44 0.45 0.46 day 0.39 place 0.50 feel 0.28] active - gate 0.335 | 0.104 s/step
+step 6000 train CE 0.4779 | test(200) M1 0.447 [rel 0.45 0.44 0.42 day 0.41 place 0.70 feel 0.27] active - gate 0.292 | 0.102 s/step
+step 8000 train CE 0.3940 | test(200) M1 0.507 [rel 0.43 0.41 0.41 day 0.61 place 0.90 feel 0.29] active - gate 0.305 | 0.097 s/step
+step 10000 train CE 0.3817 | test(200) M1 0.487 [rel 0.45 0.41 0.40 day 0.59 place 0.85 feel 0.23] active - gate 0.260 | 0.094 s/step
+step 12000 train CE 0.3756 | test(200) M1 0.550 [rel 0.45 0.41 0.43 day 0.83 place 0.96 feel 0.24] active - gate 0.239 | 0.092 s/step
+step 14000 train CE 0.3665 | test(200) M1 0.505 [rel 0.43 0.40 0.40 day 0.67 place 0.89 feel 0.23] active - gate 0.243 | 0.091 s/step
+step 16000 train CE 0.3634 | test(200) M1 0.488 [rel 0.37 0.37 0.39 day 0.67 place 0.91 feel 0.21] active - gate 0.226 | 0.089 s/step
+step 18000 train CE 0.3607 | test(200) M1 0.478 [rel 0.39 0.36 0.38 day 0.61 place 0.92 feel 0.22] active - gate 0.220 | 0.088 s/step
+step 20000 train CE 0.3606 | test(200) M1 0.472 [rel 0.36 0.36 0.34 day 0.60 place 0.93 feel 0.25] active - gate 0.223 | 0.089 s/step
+peak RSS 2094 MB

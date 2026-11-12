@@ -1,0 +1,28 @@
+hebb-dense s0: M1 raw 0.4253 (s.e. 0.0039) | rel 0.364 0.346 0.372 day 0.433 place 0.836 feeling 0.202 | A 0.7358 | B 0.4588 | C 0.7133 | active - gate 0.183
+hebb-dense s1: M1 raw 0.4683 (s.e. 0.0038) | rel 0.369 0.355 0.345 day 0.580 place 0.911 feeling 0.249 | A 0.7418 | B 0.4914 | C 0.7264 | active - gate 0.223
+hebb-dense s2: M1 raw 0.3842 (s.e. 0.0040) | rel 0.330 0.337 0.323 day 0.506 place 0.557 feeling 0.254 | A 0.7396 | B 0.4027 | C 0.7240 | active - gate 0.199
+hebb-sparse s0: M1 raw 0.4670 (s.e. 0.0044) | rel 0.406 0.402 0.402 day 0.435 place 0.887 feeling 0.271 | A 0.9792 | B 0.5293 | C 0.9317 | active 0.034 gate 0.790
+hebb-sparse s1: M1 raw 0.4990 (s.e. 0.0047) | rel 0.467 0.460 0.445 day 0.500 place 0.849 feeling 0.275 | A 0.9142 | B 0.5406 | C 0.9062 | active 0.090 gate 0.432
+hebb-sparse s2: M1 raw 0.5242 (s.e. 0.0048) | rel 0.560 0.555 0.561 day 0.349 place 0.864 feeling 0.256 | A 0.9844 | B 0.5936 | C 0.9316 | active 0.098 gate 0.621
+hebb-sparse: params 1356801
+  M1 raw TEST per seed: 0.4670 0.4990 0.5242 | mean 0.4967
+  TEST per-attribute means: day 0.428 feeling 0.267 place 0.867 rel0 0.477 rel1 0.472 rel2 0.469
+  set A: M1 raw 0.9592 (seeds 0.979 0.914 0.984) | day 0.971 feeling 0.975 place 0.977 rel0 0.947 rel1 0.946 rel2 0.939
+  set B: M1 raw 0.5545 (seeds 0.529 0.541 0.594) | day 0.441 feeling 0.256 place 0.964 rel0 0.557 rel1 0.555 rel2 0.554
+  set C: M1 raw 0.9231 (seeds 0.932 0.906 0.932) | day 0.929 feeling 0.939 place 0.942 rel0 0.907 rel1 0.907 rel2 0.914
+  active fraction of the key: 0.074 | mean write gate 0.614
+hebb-dense: params 316545
+  M1 raw TEST per seed: 0.4253 0.4683 0.3842 | mean 0.4259
+  TEST per-attribute means: day 0.506 feeling 0.235 place 0.768 rel0 0.354 rel1 0.346 rel2 0.347
+  set A: M1 raw 0.7391 (seeds 0.736 0.742 0.740) | day 0.980 feeling 0.982 place 0.978 rel0 0.497 rel1 0.499 rel2 0.499
+  set B: M1 raw 0.4509 (seeds 0.459 0.491 0.403) | day 0.616 feeling 0.237 place 0.798 rel0 0.358 rel1 0.347 rel2 0.350
+  set C: M1 raw 0.7212 (seeds 0.713 0.726 0.724) | day 0.942 feeling 0.942 place 0.944 rel0 0.501 rel1 0.501 rel2 0.497
+  active fraction of the key: n/a (dense) | mean write gate 0.202
+reference arms (RW-1, not rerun):
+  rows    M1 raw mean 0.3213 (seeds 0.425 0.230 0.309)
+  pooled  M1 raw mean 0.2949 (seeds 0.290 0.322 0.273)
+  bag     M1 raw mean 0.3897 (seeds 0.389 0.395 0.385)
+PRIMARY HEBB-SPARSE M1 raw 0.4967 vs BAG 0.3897: +10.7 points (bar 0.590, NO below 0.490) -> INCONCLUSIVE
+SECONDARY HEBB-SPARSE - HEBB-DENSE, M1 raw on TEST, paired by world: +7.1 points (s.e. 0.3) -> below +10 points: the outer-product write is what matters, or neither
+
+[exited with code 0]
