@@ -1,0 +1,18 @@
+balanced filter: 300 of 300 positions have best wp in [0.2, 0.8]
+moves chosen in 2.3s
+LEELA-BT4: 300 moves in 73.4s
+MAIA-1100: 300 moves in 3.1s
+BEST       reward fast 1.000 deep 0.960 | mean drop fast 0.000 deep 0.008 | label flips fast vs deep 4.0% | audits/s pooled fast 206.7 deep 5.67
+GREEDY     reward fast 0.513 deep 0.483 | mean drop fast 0.093 deep 0.104 | label flips fast vs deep 9.0% | audits/s pooled fast 99.6 deep 2.91
+RANDOM     reward fast 0.223 deep 0.173 | mean drop fast 0.235 deep 0.249 | label flips fast vs deep 8.3% | audits/s pooled fast 88.2 deep 2.40
+LEELA-BT4  reward fast 0.973 deep 0.943 | mean drop fast 0.005 deep 0.008 | label flips fast vs deep 4.3% | audits/s pooled fast 141.8 deep 4.80
+MAIA-1100  reward fast 0.680 deep 0.683 | mean drop fast 0.052 deep 0.062 | label flips fast vs deep 8.3% | audits/s pooled fast 106.0 deep 3.58
+D6K1-S0    reward fast 0.817 deep 0.797 | mean drop fast 0.038 deep 0.046 | label flips fast vs deep 6.0% | audits/s pooled fast 120.0 deep 3.60
+BIL-S0     reward fast 0.860 deep 0.827 | mean drop fast 0.022 deep 0.028 | label flips fast vs deep 6.7% | audits/s pooled fast 124.1 deep 3.55
+LIN-S0     reward fast 0.877 deep 0.853 | mean drop fast 0.017 deep 0.024 | label flips fast vs deep 5.7% | audits/s pooled fast 122.9 deep 3.82
+D6K1-S1    reward fast 0.797 deep 0.780 | mean drop fast 0.042 deep 0.050 | label flips fast vs deep 5.7% | audits/s pooled fast 121.6 deep 3.77
+BIL-S1     reward fast 0.877 deep 0.847 | mean drop fast 0.018 deep 0.025 | label flips fast vs deep 5.0% | audits/s pooled fast 117.5 deep 4.21
+LIN-S1     reward fast 0.873 deep 0.857 | mean drop fast 0.018 deep 0.024 | label flips fast vs deep 6.3% | audits/s pooled fast 111.5 deep 3.87
+D6K1-S2    reward fast 0.823 deep 0.797 | mean drop fast 0.048 deep 0.055 | label flips fast vs deep 6.7% | audits/s pooled fast 85.4 deep 3.61
+BIL-S2     reward fast 0.887 deep 0.857 | mean drop fast 0.016 deep 0.023 | label flips fast vs deep 8.3% | audits/s pooled fast 123.2 deep 3.65
+LIN-S2     reward fast 0.880 deep 0.850 | mean drop fast 0.019 deep 0.026 | label flips fast vs deep 6.3% | audits/s pooled fast 112.0 deep 3.29

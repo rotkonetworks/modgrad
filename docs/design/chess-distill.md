@@ -625,3 +625,38 @@ So the additive head can express the teacher's policy on a position. The limit i
 **Prediction:**
 - BIL held-out CE about 1.05 (D6: 1.25); reward about 0.84, so BIL − D6 about **+0.05, borderline READER LIMITS / INCONCLUSIVE**. Leela's own policy head is a from-square × to-square bilinear read of its last-layer states, so layer-10 states should already be organised for it.
 - LIN about 0.65: below D6, near Maia.
+
+## D9 RESULT (2026-11-12, fresh val_test set; `benchmarks/d1_distill/reward_d9.txt`, `per_position_d9.jsonl`, `scripts/primary_d9.py`): **READER LIMITS**
+
+**Primary:** BIL − D6 deep reward on the fresh set = **+0.052** (s.e. 0.017; D6 0.791, BIL 0.843; BIL seeds 0.827 / 0.847 / 0.857). That is ≥ +0.05 and 3 s.e., so **READER LIMITS**, just over the bar. D6's moves re-audit identical.
+
+**The linear probe is the larger finding.** LIN − D6 = **+0.062** (s.e. 0.017; LIN 0.853, seeds 0.853 / 0.857 / 0.850).
+
+| reader | parameters | training time | held-out CE | held-out agreement | fresh agreement with teacher top move | deep reward |
+|---|---|---|---|---|---|---|
+| CTM size s, pooled (D6) | 143k | about 7 min | 1.253 | 72–73% | 0.626 | 0.791 |
+| CTM size l, pooled (D7) | 663k | about 13 min | 1.223 | 73–74% | — | 0.806 |
+| **LIN**, per-square | **2,053** | **37 s** | **0.719** | 90–91% | 0.701 | **0.853** |
+| BIL, per-square, r = 64 | 133k | about 9 min | 0.743 | 88–90% | 0.647 | 0.843 |
+| teacher (Leela BT4) | | | | | 1 | 0.943 |
+
+- **Pilots (held-out CE at 16k / 32k / 64k):** LIN 0.723 / 0.721 / **0.715**; BIL 0.756 / 0.757 / **0.722**. Both chose 64k, the edge of the grid. BIL is still improving there, so it is not converged; LIN is flat from 16k.
+- **Excess over the teacher's entropy (0.488) on held-out:** LIN 0.23, against 0.77 for D6.
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | BIL held-out CE | about 1.05 | 0.743 | wrong, much better |
+  | BIL − D6 | +0.05, borderline | +0.052, READER LIMITS | right |
+  | LIN reward | about 0.65 | 0.853 | wrong by 0.20; LIN is the best reader so far |
+
+**Reading.**
+- Two linear maps of 1,024 weights each, applied to a move's from-square and to-square states, beat every CTM student so far, with 70× to 320× fewer parameters. The layer-10 states carry the policy in a form that is **linearly readable per square**.
+- The pooled CTM reader discards that. It attends over the 64 squares into one vector and has to rebuild, for every move, what was already sitting at two squares. This is why data (D6), width (D7) and targets (D8) did not move it: none of them changes the reader.
+- This also re-frames D1–D4. "Ticks do not help" was measured on a reader that loses the per-square signal. It is not yet a statement about thinking on top of a good reader.
+- The bilinear term adds nothing over the linear terms at this budget (BIL ≤ LIN). BIL contains LIN, so this is optimisation, not capacity.
+- LIN's remaining gap to the teacher is 0.09. Its fresh-set agreement with the teacher's top move is 0.70.
+
+**Next: D10, the CTM on top of the per-square read.** The student's logit becomes `wf · x_from + wt · x_to + h · (FROM + TO + PROMO)`: the linear per-square read plus the CTM's pooled term. The questions, in order:
+1. Does the CTM term add reward over LIN alone (K1)?
+2. With the easy part read linearly, do ticks help now (K8 against K1)?
