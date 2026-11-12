@@ -256,3 +256,63 @@ Seeds 0/1/2 for SLOT, SLOT-NOROUTE and GRU-1024.
 5. Learned slots match the hand-written rule in length and fall behind it beyond (0.72 against 0.92 whole-board): the learned cell has not fully generalised the copy.
 
 **For the memory design** ([memory-review.md](memory-review.md)): this agrees with RW-3 on the language side. With routing by what an event names, per-entity state is exact and extrapolates; without it, a small model does not find the routing (RW-1) and a pooled state is approximately right but not exactly.
+
+## BP-1: blindfold play (pre-registered 2026-11-12, before any code, data or run)
+
+BT-1 showed routed per-square slots can carry the board from the move stream. The D-series showed a move can be read from its own two squares when the per-square states are good (0.853–0.877), and that an RL term on audited moves adds a little. BP-1 joins them: **the model never sees a board. It reads the moves of a real game, carries a per-square state, and chooses a move.** Trained by distillation from the Leela teacher, with and without the D11 reward term.
+
+### Data (step 0, produced before any training; a new teacher dump is needed, nothing per-ply on full games exists)
+
+- **Games:** the M3 store `data/lichess/recall_store_100000_0.jsonl` (real Lichess games from the start position, UCI). Train: the first 2,000 `game` lines with at least 40 plies. Test: the first 200 `heldout` lines with at least 40 plies. Any game sharing a position (first four FEN fields, start position aside) with `benchmarks/d1_distill/fresh_positions.jsonl` is dropped.
+- **Positions:** after each of plies 8 … 39 (the model moves at plies 9 … 40; the first 8 plies are warm-up and carry no loss). About 64,000 train positions before deduplication.
+- **Teacher:** lc0 BT4-1740, 1 node, policy temperature 1, with the true game history (as `teacher_dump`), for every train position and every test position.
+- **Reward labels:** `reward_label` (Stockfish 20,000 nodes, drop < 0.05) on teacher moves with p ≥ 0.02, train positions only.
+- Estimated cost on CPU: teacher about 7.5 h, labels about 1 h. Both stop if `dota2` starts and resume.
+
+### Arms (same reader and head in all; d = 64)
+
+The **reader**: two self-attention layers over the 64 square states (4 heads, pre-norm, with a learned square embedding added), then the D9 head: logit(m) = wf · x_from + wt · x_to + c[promo], softmax over the legal moves. Legal moves are given to every arm (as in the D-series).
+
+| arm | where the 64 square states come from |
+|---|---|
+| **BLIND-SLOT** | BT-1's routed slot cell run over the move stream from the start position |
+| BLIND-GRU | a pooled GRU (1024) over the move stream; its state is mapped to 64 × d by one linear layer |
+| SEEN | an embedding of the true piece on each square, plus side to move (no carrying: the ceiling for this reader) |
+| BLIND-SLOT-RL | BLIND-SLOT with the D11 term: loss = 0.5 · CE(teacher) − 0.5 · log Σ π(m) r(m) |
+| SEEN-RL | SEEN with the same term |
+
+- Loss, non-RL arms: CE to the teacher policy at plies 9 … 40. The blind arms also get BT-1's per-square board readout as an auxiliary loss (weight 0.5) from ply 1; an ablation without it is secondary.
+- Same optimiser and budget for every arm: 30,000 steps, batch 16 games, three seeds.
+- Squares are absolute in every arm; the side to move is an input to the reader.
+
+### Measure
+
+- **Reward rate:** on 300 test positions (drawn uniformly over the test games and plies 9 … 40, fixed seed), the share where the arm's top move loses less than 0.05 win probability by Stockfish at 20,000 nodes (`reward_check --policy-file`), as in the D-series. Also reported: teacher's own reward rate on these positions, top-1 agreement with the teacher, KL, the blind arms' whole-board accuracy at the asked ply, and the reward rate by ply (9–20, 21–30, 31–40).
+
+### Rules
+
+- **Validity:** the teacher's reward rate on the 300 positions ≥ 0.90; SEEN ≥ a uniformly random legal move + 0.15.
+- **Primary (does carried state suffice to act?):** BLIND-SLOT − SEEN, paired per position, mean of three seeds. **CARRIED STATE PLAYS** if ≥ −0.03 (within three points of the seen board); **NO** if ≤ −0.08; else INCONCLUSIVE.
+- **Second (routing):** BLIND-SLOT − BLIND-GRU ≥ +0.05 and > 2 s.e. → ROUTING MATTERS FOR PLAY.
+- **Third (RL):** BLIND-SLOT-RL − BLIND-SLOT and SEEN-RL − SEEN, each ≥ +0.05 and > 2 s.e. → RL HELPS (D11's bar; D11 measured +0.023).
+
+### Predictions
+
+| | reward rate |
+|---|---|
+| random legal move | 0.20 |
+| teacher | 0.94 |
+| SEEN | 0.50 |
+| BLIND-SLOT | 0.46 |
+| BLIND-GRU | 0.33 |
+| BLIND-SLOT-RL | 0.49 |
+
+- The reader is small and trained on 64,000 positions from raw pieces; D2's pooled student reached 0.63 with 46,000 positions and a far larger model, so SEEN near 0.50 is a guess with wide error.
+- Primary −0.04 → **INCONCLUSIVE**, leaning to plays: the slot board is near exact inside 40 plies (BT-1: 0.965 whole-board on random games; real games have castling and en passant, which BT-1's rule baseline does not handle and the learned cell must).
+- GRU well behind: by ply 30 its whole-board accuracy was 0.39 in BT-1.
+- RL about +0.03, short of the bar again, since the labels cover only teacher-plausible moves.
+
+### What follows
+
+- **Plays →** the carried state is good enough to act from; the next lever is the reader's quality (BT5-state distillation into the slots as an auxiliary target, about 2.3 h of encoder time), and RL by self-play outcome rather than audited teacher moves.
+- **NO →** look at where: if whole-board accuracy is high and play is not, the slot state holds the pieces in a form the reader cannot use, and the readout loss is the wrong auxiliary.
