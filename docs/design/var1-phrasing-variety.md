@@ -86,3 +86,12 @@ Three seeds per level, 20,000 steps, `benchmarks/var1/primary_var1.py`. Harness 
 1. The same widening for state_track's PEOPLE events, and RW-3's write policy retrained on it (its held-out-wording decisions were F1 0.60–0.68).
 2. The pair-state write in place of the given entity list in that stream, with overwrite when a key gets a new value.
 3. For the feeling and the remaining gap: the writer's input from the LM's contextual hidden states (block 22) instead of its input embeddings. Longer training at level 2 is the cheap first check.
+
+## VAR-1b: longer training at level 2 (pre-registered 2026-11-13, before the run)
+
+VAR-1 ended unconverged (train CE 0.14 at 20,000 steps, seed spread 0.61–0.74). One change: **60,000 steps** at level 2, same three seeds, everything else identical.
+
+- **Primary:** TEST M1 raw, mean of three seeds, 60,000 steps − 20,000 steps (0.674), paired by test world (`per_world` in `summary.json`, seeds averaged per world). **LONGER HELPS** if ≥ +3 points and > 2 s.e.; **NO** if < +1; else INCONCLUSIVE.
+- **Secondary:** per attribute (feeling 0.37, day 0.60), set A / B / C, seed spread, final train CE.
+- **Predictions:** TEST 0.72; relations 0.82; day 0.65; feeling 0.40 (it needs meaning, not more steps); seed spread narrows to under 0.06. About 65% for the primary.
+- Scored with `benchmarks/var1/primary_var1b.py`.
