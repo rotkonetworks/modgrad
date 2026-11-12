@@ -1,0 +1,140 @@
+hf_llama: safetensors → bf16 (streamed) in 0.4s
+example event: "Kalin spent the morning of day 1 at the office." | VAL-J 1.139 LM-SURP 4.408
+example event: "Day 5, morning: Kalin went to the office." | VAL-J 0.797 LM-SURP 4.297
+example event: "On day 9 in the morning, Joon was at the gym." | VAL-J 0.997 LM-SURP 3.599
+base_train: unit 1/40 | 0.411 s/event
+base_train: unit 2/40 | 0.409 s/event
+base_train: unit 3/40 | 0.407 s/event
+base_train: unit 4/40 | 0.401 s/event
+base_train: unit 5/40 | 0.401 s/event
+base_train: unit 6/40 | 0.406 s/event
+base_train: unit 7/40 | 0.393 s/event
+base_train: unit 8/40 | 0.385 s/event
+base_train: unit 9/40 | 0.378 s/event
+base_train: unit 10/40 | 0.372 s/event
+base_train: unit 11/40 | 0.365 s/event
+base_train: unit 12/40 | 0.359 s/event
+base_train: unit 13/40 | 0.355 s/event
+base_train: unit 14/40 | 0.351 s/event
+base_train: unit 15/40 | 0.350 s/event
+base_train: unit 16/40 | 0.348 s/event
+base_train: unit 17/40 | 0.346 s/event
+base_train: unit 18/40 | 0.345 s/event
+base_train: unit 19/40 | 0.346 s/event
+base_train: unit 20/40 | 0.345 s/event
+base_train: unit 21/40 | 0.344 s/event
+base_train: unit 22/40 | 0.343 s/event
+base_train: unit 23/40 | 0.342 s/event
+base_train: unit 24/40 | 0.341 s/event
+base_train: unit 25/40 | 0.341 s/event
+base_train: unit 26/40 | 0.340 s/event
+base_train: unit 27/40 | 0.339 s/event
+base_train: unit 28/40 | 0.338 s/event
+base_train: unit 29/40 | 0.338 s/event
+base_train: unit 30/40 | 0.337 s/event
+base_train: unit 31/40 | 0.336 s/event
+base_train: unit 32/40 | 0.335 s/event
+base_train: unit 33/40 | 0.334 s/event
+base_train: unit 34/40 | 0.333 s/event
+base_train: unit 35/40 | 0.332 s/event
+base_train: unit 36/40 | 0.332 s/event
+base_train: unit 37/40 | 0.331 s/event
+base_train: unit 38/40 | 0.330 s/event
+base_train: unit 39/40 | 0.329 s/event
+base_train: unit 40/40 | 0.328 s/event
+example event: "Kalin spent the morning of day 1 at the café. It went really well." | VAL-J 1.587 LM-SURP 4.309
+example event: "On day 5 in the morning, Joon was at the café." | VAL-J 1.241 LM-SURP 3.740
+example event: "On day 9 in the morning, Tomas was at the office." | VAL-J 1.393 LM-SURP 3.434
+base_test: unit 1/60 | 0.326 s/event
+base_test: unit 2/60 | 0.319 s/event
+base_test: unit 3/60 | 0.318 s/event
+base_test: unit 4/60 | 0.317 s/event
+base_test: unit 5/60 | 0.319 s/event
+base_test: unit 6/60 | 0.319 s/event
+base_test: unit 7/60 | 0.317 s/event
+base_test: unit 8/60 | 0.315 s/event
+base_test: unit 9/60 | 0.315 s/event
+base_test: unit 10/60 | 0.313 s/event
+base_test: unit 11/60 | 0.314 s/event
+base_test: unit 12/60 | 0.316 s/event
+base_test: unit 13/60 | 0.316 s/event
+base_test: unit 14/60 | 0.316 s/event
+base_test: unit 15/60 | 0.316 s/event
+base_test: unit 16/60 | 0.317 s/event
+base_test: unit 17/60 | 0.316 s/event
+base_test: unit 18/60 | 0.316 s/event
+base_test: unit 19/60 | 0.316 s/event
+base_test: unit 20/60 | 0.316 s/event
+base_test: unit 21/60 | 0.317 s/event
+base_test: unit 22/60 | 0.317 s/event
+base_test: unit 23/60 | 0.317 s/event
+base_test: unit 24/60 | 0.316 s/event
+base_test: unit 25/60 | 0.315 s/event
+base_test: unit 26/60 | 0.315 s/event
+base_test: unit 27/60 | 0.314 s/event
+base_test: unit 28/60 | 0.314 s/event
+base_test: unit 29/60 | 0.314 s/event
+base_test: unit 30/60 | 0.314 s/event
+base_test: unit 31/60 | 0.314 s/event
+base_test: unit 32/60 | 0.314 s/event
+base_test: unit 33/60 | 0.313 s/event
+base_test: unit 34/60 | 0.313 s/event
+base_test: unit 35/60 | 0.313 s/event
+base_test: unit 36/60 | 0.312 s/event
+base_test: unit 37/60 | 0.313 s/event
+base_test: unit 38/60 | 0.313 s/event
+base_test: unit 39/60 | 0.313 s/event
+base_test: unit 40/60 | 0.313 s/event
+base_test: unit 41/60 | 0.313 s/event
+base_test: unit 42/60 | 0.313 s/event
+base_test: unit 43/60 | 0.314 s/event
+base_test: unit 44/60 | 0.314 s/event
+base_test: unit 45/60 | 0.314 s/event
+base_test: unit 46/60 | 0.314 s/event
+base_test: unit 47/60 | 0.314 s/event
+base_test: unit 48/60 | 0.314 s/event
+base_test: unit 49/60 | 0.314 s/event
+base_test: unit 50/60 | 0.313 s/event
+base_test: unit 51/60 | 0.313 s/event
+base_test: unit 52/60 | 0.313 s/event
+base_test: unit 53/60 | 0.312 s/event
+base_test: unit 54/60 | 0.312 s/event
+base_test: unit 55/60 | 0.311 s/event
+base_test: unit 56/60 | 0.310 s/event
+base_test: unit 57/60 | 0.309 s/event
+base_test: unit 58/60 | 0.308 s/event
+base_test: unit 59/60 | 0.308 s/event
+base_test: unit 60/60 | 0.307 s/event
+outa_sel: unit 1/10 | 0.144 s/event
+outa_sel: unit 2/10 | 0.149 s/event
+outa_sel: unit 3/10 | 0.150 s/event
+outa_sel: unit 4/10 | 0.147 s/event
+outa_sel: unit 5/10 | 0.147 s/event
+outa_sel: unit 6/10 | 0.149 s/event
+outa_sel: unit 7/10 | 0.150 s/event
+outa_sel: unit 8/10 | 0.151 s/event
+outa_sel: unit 9/10 | 0.152 s/event
+outa_sel: unit 10/10 | 0.151 s/event
+outb_sel: unit 1/10 | 0.149 s/event
+outb_sel: unit 2/10 | 0.149 s/event
+outb_sel: unit 3/10 | 0.149 s/event
+outb_sel: unit 4/10 | 0.149 s/event
+outb_sel: unit 5/10 | 0.149 s/event
+outb_sel: unit 6/10 | 0.149 s/event
+outb_sel: unit 7/10 | 0.149 s/event
+outb_sel: unit 8/10 | 0.149 s/event
+outb_sel: unit 9/10 | 0.149 s/event
+outb_sel: unit 10/10 | 0.149 s/event
+outcome-presence selection on 10 Train episodes: AUROC a 0.387 b 0.439 c 0.790 -> c: VAL-ABS
+tag gate: OUT > 0.4444 (balanced accuracy 0.727 on the selection events)
+base events computed this run: 21600 | outcome prompts computed this run: a 2160, b 2160
+s/event: latent 0.0316 | VAL-J 0.1596 | LM-SURP 0.1239 | OUT-J (a) 0.1510 | OUT-J2 (b) 0.1487
+good-view: 940 rows (868 with two templates)
+good-view step 1: inv 0.01717 sigreg 23.29953 eff_rank 25.88 | 0.085 s/step
+good-view step 500: inv 0.00511 sigreg 2.47478 eff_rank 25.09 | 0.107 s/step
+good-view step 1000: inv 0.00352 sigreg 2.35609 eff_rank 27.44 | 0.114 s/step
+good-view step 1500: inv 0.00350 sigreg 1.71308 eff_rank 28.59 | 0.120 s/step
+good-view step 2000: inv 0.00353 sigreg 2.24481 eff_rank 29.26 | 0.124 s/step
+good-view step 2500: inv 0.00276 sigreg 2.35515 eff_rank 29.54 | 0.127 s/step
+good-view step 3000: inv 0.00296 sigreg 2.21283 eff_rank 29.89 | 0.128 s/step
+Train signal stats (mean, std): LAT-RAW (0.5976535, 0.38896194) LAT-GV (0.19930425, 0.3377587) OUT (0.28234208, 0.24737193) LM-SURP (4.133128, 0.3994813)

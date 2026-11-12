@@ -102,3 +102,53 @@ Each keeps the K entries of highest arousal, ties to the more recent. Arousal is
 3. **Readings taken by the build, accepted:** LM-SURP scores every token after the first with no BOS; effective rank is the exponential of the entropy of the normalised singular values; SIGReg is the mean of the two views' terms, with no gradient clipping; in FELT, SCHEMA-ONLY always misses and ALL uses the true valence.
 
 The primary, its bar and every other rule are unchanged.
+
+## RESULT (2026-11-12): FEELING-GATED RETENTION HELPS for the past state (+5.2 ± 0.8 at K = 8); the learned arm fails the FELT questions
+
+Registered run with the amendments above: 40 Train and 60 Test episodes (12,960 Test events), 3,000 good-view steps. Files: `benchmarks/feel1/{summary.txt, signals.txt, rows.jsonl, gv_log.jsonl}`.
+
+**Validity:** ALL 100.0%, ORACLE at K = 12 96.9% → valid.
+
+| PAST-STATE | K = 4 | **K = 8** | K = 12 | predicted (K = 8) |
+|---|---|---|---|---|
+| SCHEMA-ONLY | | 0.817 | | 0.78 |
+| RECENT | 0.837 | 0.862 | 0.884 | 0.83 |
+| RANDOM | 0.846 | 0.864 | 0.881 | 0.83 |
+| LM-SURP | 0.836 | 0.859 | 0.876 | 0.83 |
+| LAT-RAW + OUT | 0.850 | 0.885 | 0.908 | 0.86 |
+| **LAT-GV + OUT** | 0.863 | **0.914** | 0.955 | 0.90 |
+| SYM | 0.889 | 0.936 | 0.964 | 0.93 |
+| ORACLE | 0.894 | 0.938 | 0.969 | 0.95 |
+
+- **Primary:** LAT-GV + OUT − RECENT = **+5.22 points, s.e. 0.77** (60 units, paired). Bar +5 and > 2 s.e. → **FEELING-GATED RETENTION HELPS**, by 0.2 points over the bar. Predicted +7.
+- The gain is entirely on the events that departed from the routine: asked about a deviation, RECENT is right 24% of the time, the learned arm 53%, SYM 65%, ORACLE 67%. On routine events every arm is at 100% through the schema, so the outcome term cost nothing measurable here.
+- At K = 12 the learned arm is +7.1 over RECENT and within 1.4 of ORACLE.
+
+**Signals (AUROC against the simulator's deviation flag; all events / held-out-template events).**
+
+| signal | all | held-out template | predicted |
+|---|---|---|---|
+| SYM | 0.932 | 0.926 | 0.97 |
+| **LAT-GV** | **0.862** | 0.713 | 0.85 / 0.75 |
+| LAT-RAW | 0.670 | 0.640 | 0.70 / 0.60 |
+| LM-SURP | 0.495 | 0.478 | 0.55 |
+
+- **The per-row good-view space works and did not collapse:** effective rank 29.9 of 64 (JG-0's collapsed to 2.8 of 96), and it lifts surprise detection from 0.670 to 0.862. In retention it is worth +2.9 ± 0.5 points over the raw latent.
+- **Per-token LM surprise is at chance** (0.495) and its retention arm is no better than RANDOM: the second test of ours to find this.
+- The same wall as HEBB-1 and RW-3 shows here in smaller form: on the held-out template LAT-GV falls to 0.713.
+
+**Outcome signal (amendment 1).** Train-only selection AUROCs: (a) OUT-J 0.387, (b) OUT-J2 0.439, (c) VAL-ABS 0.790 → **VAL-ABS selected**. On Test it scores 0.762 against "has an outcome". Both direct questions to the 360M ("does it say how it went?") are *below* chance; its valence reading is near perfect (VAL-J 0.999, held-out clauses 1.000). Predicted OUT-J 0.90: wrong. The model knows whether it went well and cannot say whether the sentence said so.
+
+**FELT (the last time it went badly / well for P), K = 8.**
+
+| RECENT | RANDOM | LAT-RAW + OUT | LAT-GV + OUT | SYM | ORACLE |
+|---|---|---|---|---|---|
+| 0.655 | 0.213 | 0.238 | **0.214** | 0.927 | 0.930 |
+
+- **The learned arm fails this, and is far below RECENT** (predicted 0.70). With exact outcome detection (SYM) the same retention rule reaches 0.93, so the rule is sound and the learned outcome-presence signal is the fault: at AUROC 0.76 it does not rank the felt events into the kept set, and surprise takes the budget. The tag gate's balanced accuracy on Train was 0.727.
+- So what FEEL-1 shows is retention by **surprise** (latent prediction error in a good-view row space). The **outcome** half of arousal is not yet working from the LM's reading.
+
+**What follows.**
+1. Outcome presence needs a signal that is not the 360M's verbal judgement: a small probe on the hidden state trained on Train events (the valence is linearly there at 0.999), or the outcome delivered as a reward to the agent and not as text. One of these, then FELT is re-scored.
+2. RL on retention (the keep / drop decision trained on the answers' reward) against these hand-set gains; the ceiling it can reach is SYM's (+7.4 over RECENT on the past state, 0.93 on FELT).
+3. The retroactive window, in a world where the lead-up explains the exception.

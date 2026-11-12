@@ -1,0 +1,2 @@
+base events computed this run: 21600 | outcome prompts computed this run: a 2160, b 2160
+s/event: latent 0.0316 | VAL-J 0.1596 | LM-SURP 0.1239 | OUT-J (a) 0.1510 | OUT-J2 (b) 0.1487

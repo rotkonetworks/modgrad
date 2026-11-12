@@ -1,0 +1,10 @@
+FEEL-1 signals | Test seed 0 | 60 units, 12960 events | train 40 units, 3000 good-view steps
+outcome-presence selection on 10 Train episodes (2160 events), AUROC vs has-outcome: a OUT-J 0.387 | b OUT-J2 0.439 | c VAL-ABS 0.790 (median VAL-J 0.9728) -> selected c: VAL-ABS
+tag gate: OUT > 0.4444, balanced accuracy 0.727 on the selection events
+AUROC LAT-RAW vs deviation: all events 0.670 (n 12960) | held-out-template events 0.640 (n 3208)
+AUROC LAT-GV vs deviation: all events 0.862 (n 12960) | held-out-template events 0.713 (n 3208)
+AUROC LM-SURP vs deviation: all events 0.495 (n 12960) | held-out-template events 0.478 (n 3208)
+AUROC SYM mismatch vs deviation: all events 0.932 (n 12960) | held-out-template events 0.926 (n 3208)
+AUROC OUT (c: VAL-ABS) vs has-outcome: all events 0.762 (n 12960) | no-outcome + held-out-clause events 0.813 (n 10557)
+AUROC VAL-J vs valence (outcome events): all 0.999 (n 3211) | held-out-clause events 1.000 (n 808)
+encoder output effective rank (512 Train events, final): 29.88 of 64
