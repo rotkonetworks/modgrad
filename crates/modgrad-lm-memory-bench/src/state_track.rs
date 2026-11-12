@@ -73,6 +73,10 @@ pub struct Episode {
     /// ask about: an item or container (INVENTORY), `"{person}@"` (place) and
     /// `"{person}^"` (manager) for PEOPLE, a file or folder (FILES).
     pub changes: Vec<(usize, String)>,
+    /// The value each change set, aligned index-for-index with `changes`
+    /// (INVENTORY item: the container or "nowhere (thrown away)"; PEOPLE: the
+    /// place or the manager's name; container/folder keys: "").
+    pub change_values: Vec<String>,
 }
 
 fn pick<'a, T>(rng: &mut SimpleRng, v: &'a [T]) -> &'a T { &v[rng.below(v.len())] }
@@ -122,12 +126,16 @@ impl Log {
         let v = self.changes.get(entity);
         (v.and_then(|v| v.last()).map(|(_, l, _)| *l), v.map_or(Vec::new(), |v| v.iter().filter(|(_, _, x)| x == value).map(|(_, l, _)| *l).collect()))
     }
-    /// Every recorded change as (flat event index, key), in event order.
-    fn flat(&self) -> Vec<(usize, String)> {
-        let mut v: Vec<(usize, String)> = self.changes.iter().flat_map(|(k, c)| c.iter().map(move |(_, l, _)| (*l, k.clone()))).collect();
+    /// Every recorded change as (flat event index, key, value), in event order.
+    fn flat3(&self) -> Vec<(usize, String, String)> {
+        let mut v: Vec<(usize, String, String)> = self.changes.iter().flat_map(|(k, c)| c.iter().map(move |(_, l, x)| (*l, k.clone(), x.clone()))).collect();
         v.sort();
         v
     }
+    /// Every recorded change as (flat event index, key), in event order.
+    fn flat(&self) -> Vec<(usize, String)> { self.flat3().into_iter().map(|(l, k, _)| (l, k)).collect() }
+    /// The values of [`Log::flat`], aligned with it.
+    fn flat_values(&self) -> Vec<String> { self.flat3().into_iter().map(|(_, _, x)| x).collect() }
     fn count(&self, entity: &str) -> usize { self.changes.get(entity).map_or(0, |v| v.len()) }
     /// Values the entity held before its current one (opening value included).
     fn earlier(&self, entity: &str, opening: &str) -> Vec<String> {
@@ -244,7 +252,7 @@ fn inventory(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
         all.push(mcq("count", format!("How many items are in {name}?"), opts, &gold, &[], log.age(name, last), log.count(name), rng));
     }
     let state = ITEMS.iter().zip(&loc).map(|(i, l)| format!("{i}: {}", l.map_or("gone", |c| CONTAINERS[c]))).collect::<Vec<_>>().join("; ");
-    Episode { domain: Domain::Inventory, chunks, state, questions: stratify(all, rng), changes: log.flat() }
+    Episode { domain: Domain::Inventory, chunks, state, questions: stratify(all, rng), changes: log.flat(), change_values: log.flat_values() }
 }
 
 // ─── FILES ──────────────────────────────────────────────────
@@ -359,7 +367,7 @@ fn files(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
         all.push(mcq("ls", format!("What does `ls {d}` show?"), opts.iter().map(show).collect(), &gold, &earlier, log.age(d, last), log.count(d), rng));
     }
     let state = dirs.iter().map(|d| format!("{d}: {}", listing(&fs, d).join(" "))).collect::<Vec<_>>().join("; ");
-    Episode { domain: Domain::Files, chunks, state, questions: stratify(all, rng), changes: log.flat() }
+    Episode { domain: Domain::Files, chunks, state, questions: stratify(all, rng), changes: log.flat(), change_values: log.flat_values() }
 }
 
 // ─── PEOPLE ─────────────────────────────────────────────────
@@ -438,7 +446,7 @@ fn people(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
         }
     }
     let state = (0..n).map(|i| format!("{}: at {}, manager {}", PEOPLE[i], PLACES[at[i]], PEOPLE[mgr[i]])).collect::<Vec<_>>().join("; ");
-    Episode { domain: Domain::People, chunks, state, questions: stratify(all, rng), changes: log.flat() }
+    Episode { domain: Domain::People, chunks, state, questions: stratify(all, rng), changes: log.flat(), change_values: log.flat_values() }
 }
 
 /// The entities whose state a question can ask for, and the key suffix of each
