@@ -1,0 +1,7 @@
+gru: 4127593 parameters, carried state 1024 floats
+step 1000 train CE 0.8840 | test(40 games) changed acc in-length 0.3816696127303848 beyond 0.5824923460048078 | 0.26 s/step
+step 2000 train CE 0.4645 | test(40 games) changed acc in-length 0.6752208807632334 beyond 0.6270929671471872 | 0.26 s/step
+step 3000 train CE 0.2283 | test(40 games) changed acc in-length 0.8374384651223927 beyond 0.7224801630865965 | 0.27 s/step
+step 4000 train CE 0.1282 | test(40 games) changed acc in-length 0.907452542853705 beyond 0.7891903975058935 | 0.27 s/step
+step 5000 train CE 0.0780 | test(40 games) changed acc in-length 0.93501902491083 beyond 0.8424002261516674 | 0.27 s/step
+step 6000 train CE 0.0545 | test(40 games) changed acc in-length 0.9582301847794167 beyond 0.8669278975880961 | 0.27 s/step

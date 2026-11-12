@@ -221,3 +221,38 @@ Seeds 0/1/2 for SLOT, SLOT-NOROUTE and GRU-1024.
 **What it would mean.**
 - If SLOTS CARRY with routing and not without, the write-time, per-entity state of E29 is confirmed in an exact domain, and the next step is the CTM as the cell (deciding what to write), then the same carrier scored on the §1 items.
 - If the GRU matches SLOT, pooled recurrent state is enough at this scale and E29's premise needs another look.
+
+## BT-1 RESULT (2026-11-12, 200 test games, `benchmarks/bf_track/`; `primary_bt1.py`): **INCONCLUSIVE** on the registered measure; the difference is in whole-board accuracy and beyond the trained length
+
+**Primary:** SLOT − GRU-1024, changed-square accuracy in length = **+5.2 points** (s.e. 0.2). Above the NO line (+5) and below the bar (+10): **INCONCLUSIVE**.
+
+| carrier | seeds | changed squares, in length | changed, beyond | whole board, in length | whole board, beyond |
+|---|---|---|---|---|---|
+| **SLOT** (routing) | 3 | **0.999** | **0.993** | **0.965** | **0.722** |
+| SLOT-NOROUTE | 3 | 0.956 | 0.901 | 0.344 | 0.001 |
+| GRU-1024 | 3 | 0.946 | 0.852 | 0.387 | 0.000 |
+| GRU-2048 | 1 | 0.969 | 0.902 | 0.499 | 0.010 |
+| RULE (no learning) | — | 0.998 | 0.998 | 0.959 | 0.919 |
+
+- **Secondary:** SLOT − SLOT-NOROUTE in length +4.3 (s.e. 0.1); SLOT − GRU-1024 beyond length +14.1 (s.e. 0.2).
+- **By age, in length** (changed-square accuracy): SLOT 0.998 / 0.999 / 1.000 / 1.000 for ages 0–9 / 10–19 / 20–29 / 30+; GRU-1024 0.935 / 0.950 / 0.968 / 0.983; SLOT-NOROUTE 0.934 / 0.973 / 0.990 / 0.997.
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | SLOT in length / beyond | 0.99 / 0.97 | 0.999 / 0.993 | right |
+  | SLOT whole board in length | 0.70 | 0.965 | better |
+  | SLOT-NOROUTE in length | 0.70 | 0.956 | wrong by 26 points |
+  | GRU-1024 in length / beyond | 0.75 / 0.62 | 0.946 / 0.852 | wrong by 20 points |
+  | GRU-2048 in length | 0.78 | 0.969 | wrong |
+  | primary | +24, SLOTS CARRY | +5.2, INCONCLUSIVE | wrong |
+  | pooled accuracy falls with age | yes | no: it is lowest on the *newest* changes | wrong direction |
+
+**Reading.**
+1. **A pooled recurrent state carries a chess position far better than I assumed:** 95–97% of changed squares in length. "Pooled state cannot carry" is false. The bar was set against a baseline I had mis-predicted by 20 points.
+2. **What routing buys is exactness and extrapolation.** The whole board is right 97% of the time with routing and 34–50% without, and at twice the trained length 72% against 0–1%. Per-square accuracy hides this, because most squares are easy.
+3. **It is the routing, not the slots.** Slots without routing behave like the pooled GRU.
+4. **Pooled carriers miss the newest changes, not the oldest.** Their accuracy rises with age. The hard step is applying a move (which piece arrives), not holding it.
+5. Learned slots match the hand-written rule in length and fall behind it beyond (0.72 against 0.92 whole-board): the learned cell has not fully generalised the copy.
+
+**For the memory design** ([memory-review.md](memory-review.md)): this agrees with RW-3 on the language side. With routing by what an event names, per-entity state is exact and extrapolates; without it, a small model does not find the routing (RW-1) and a pooled state is approximately right but not exactly.

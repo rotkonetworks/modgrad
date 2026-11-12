@@ -1,0 +1,7 @@
+slot: 33685 parameters, carried state 2048 floats
+step 1000 train CE 0.0958 | test(40 games) changed acc in-length 0.9548440490987599 beyond 0.8986328353330778 | 0.24 s/step
+step 2000 train CE 0.0069 | test(40 games) changed acc in-length 0.9951765883416446 beyond 0.9818778090917128 | 0.21 s/step
+step 3000 train CE 0.0039 | test(40 games) changed acc in-length 0.9980136793732679 beyond 0.9947381039367722 | 0.21 s/step
+step 4000 train CE 0.0024 | test(40 games) changed acc in-length 0.9986326371817767 beyond 0.9933937643541754 | 0.21 s/step
+step 5000 train CE 0.0014 | test(40 games) changed acc in-length 1.0 beyond 0.9929642880265023 | 0.21 s/step
+step 6000 train CE 0.0010 | test(40 games) changed acc in-length 1.0 beyond 0.9984882491285247 | 0.21 s/step
