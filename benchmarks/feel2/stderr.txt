@@ -1,0 +1,144 @@
+hf_llama: safetensors → bf16 (streamed) in 0.4s
+full_train: unit 1/40 | 0.036 s/event
+full_train: unit 2/40 | 0.037 s/event
+full_train: unit 3/40 | 0.037 s/event
+full_train: unit 4/40 | 0.037 s/event
+full_train: unit 5/40 | 0.036 s/event
+full_train: unit 6/40 | 0.036 s/event
+full_train: unit 7/40 | 0.036 s/event
+full_train: unit 8/40 | 0.036 s/event
+full_train: unit 9/40 | 0.036 s/event
+full_train: unit 10/40 | 0.037 s/event
+full_train: unit 11/40 | 0.036 s/event
+full_train: unit 12/40 | 0.036 s/event
+full_train: unit 13/40 | 0.036 s/event
+full_train: unit 14/40 | 0.036 s/event
+full_train: unit 15/40 | 0.036 s/event
+full_train: unit 16/40 | 0.036 s/event
+full_train: unit 17/40 | 0.036 s/event
+full_train: unit 18/40 | 0.036 s/event
+full_train: unit 19/40 | 0.036 s/event
+full_train: unit 20/40 | 0.036 s/event
+full_train: unit 21/40 | 0.036 s/event
+full_train: unit 22/40 | 0.036 s/event
+full_train: unit 23/40 | 0.036 s/event
+full_train: unit 24/40 | 0.036 s/event
+full_train: unit 25/40 | 0.036 s/event
+full_train: unit 26/40 | 0.036 s/event
+full_train: unit 27/40 | 0.036 s/event
+full_train: unit 28/40 | 0.036 s/event
+full_train: unit 29/40 | 0.036 s/event
+full_train: unit 30/40 | 0.036 s/event
+full_train: unit 31/40 | 0.036 s/event
+full_train: unit 32/40 | 0.036 s/event
+full_train: unit 33/40 | 0.036 s/event
+full_train: unit 34/40 | 0.036 s/event
+full_train: unit 35/40 | 0.036 s/event
+full_train: unit 36/40 | 0.036 s/event
+full_train: unit 37/40 | 0.036 s/event
+full_train: unit 38/40 | 0.036 s/event
+full_train: unit 39/40 | 0.036 s/event
+full_train: unit 40/40 | 0.036 s/event
+full_test: unit 1/60 | 0.036 s/event
+full_test: unit 2/60 | 0.034 s/event
+full_test: unit 3/60 | 0.033 s/event
+full_test: unit 4/60 | 0.034 s/event
+full_test: unit 5/60 | 0.034 s/event
+full_test: unit 6/60 | 0.035 s/event
+full_test: unit 7/60 | 0.035 s/event
+full_test: unit 8/60 | 0.035 s/event
+full_test: unit 9/60 | 0.035 s/event
+full_test: unit 10/60 | 0.036 s/event
+full_test: unit 11/60 | 0.036 s/event
+full_test: unit 12/60 | 0.036 s/event
+full_test: unit 13/60 | 0.036 s/event
+full_test: unit 14/60 | 0.036 s/event
+full_test: unit 15/60 | 0.036 s/event
+full_test: unit 16/60 | 0.036 s/event
+full_test: unit 17/60 | 0.036 s/event
+full_test: unit 18/60 | 0.036 s/event
+full_test: unit 19/60 | 0.036 s/event
+full_test: unit 20/60 | 0.036 s/event
+full_test: unit 21/60 | 0.036 s/event
+full_test: unit 22/60 | 0.036 s/event
+full_test: unit 23/60 | 0.036 s/event
+full_test: unit 24/60 | 0.036 s/event
+full_test: unit 25/60 | 0.036 s/event
+full_test: unit 26/60 | 0.036 s/event
+full_test: unit 27/60 | 0.036 s/event
+full_test: unit 28/60 | 0.036 s/event
+full_test: unit 29/60 | 0.036 s/event
+full_test: unit 30/60 | 0.036 s/event
+full_test: unit 31/60 | 0.036 s/event
+full_test: unit 32/60 | 0.036 s/event
+full_test: unit 33/60 | 0.035 s/event
+full_test: unit 34/60 | 0.035 s/event
+full_test: unit 35/60 | 0.035 s/event
+full_test: unit 36/60 | 0.035 s/event
+full_test: unit 37/60 | 0.035 s/event
+full_test: unit 38/60 | 0.035 s/event
+full_test: unit 39/60 | 0.035 s/event
+full_test: unit 40/60 | 0.035 s/event
+full_test: unit 41/60 | 0.035 s/event
+full_test: unit 42/60 | 0.035 s/event
+full_test: unit 43/60 | 0.035 s/event
+full_test: unit 44/60 | 0.035 s/event
+full_test: unit 45/60 | 0.035 s/event
+full_test: unit 46/60 | 0.035 s/event
+full_test: unit 47/60 | 0.035 s/event
+full_test: unit 48/60 | 0.035 s/event
+full_test: unit 49/60 | 0.035 s/event
+full_test: unit 50/60 | 0.035 s/event
+full_test: unit 51/60 | 0.035 s/event
+full_test: unit 52/60 | 0.035 s/event
+full_test: unit 53/60 | 0.035 s/event
+full_test: unit 54/60 | 0.035 s/event
+full_test: unit 55/60 | 0.035 s/event
+full_test: unit 56/60 | 0.035 s/event
+full_test: unit 57/60 | 0.035 s/event
+full_test: unit 58/60 | 0.035 s/event
+full_test: unit 59/60 | 0.034 s/event
+full_test: unit 60/60 | 0.034 s/event
+full-text pass events computed this run: 21600 | s/event 0.0348
+VAL-ABS on 10 selection episodes: AUROC 0.790; gate OUT > 0.4444 (balanced accuracy 0.727)
+good-view: 940 rows (868 with two templates)
+good-view step 1: inv 0.01717 sigreg 23.29953 eff_rank 25.88 | 0.105 s/step
+good-view step 500: inv 0.00511 sigreg 2.47478 eff_rank 25.09 | 0.098 s/step
+good-view step 1000: inv 0.00352 sigreg 2.35609 eff_rank 27.44 | 0.098 s/step
+good-view step 1500: inv 0.00350 sigreg 1.71308 eff_rank 28.59 | 0.098 s/step
+good-view step 2000: inv 0.00353 sigreg 2.24481 eff_rank 29.26 | 0.099 s/step
+good-view step 2500: inv 0.00276 sigreg 2.35515 eff_rank 29.54 | 0.099 s/step
+good-view step 3000: inv 0.00296 sigreg 2.21283 eff_rank 29.89 | 0.098 s/step
+Train signal stats (mean, std): LAT-GV (0.19930425, 0.3377587) VAL-ABS (0.28234208, 0.24737193)
+OUT-PROBE: 4000 steps, loss 0.00062, |grad| 1.28e-4 (33.7s)
+HAND-PROBE Train reward (K=8): 0.7142
+CEM seed 0 gen 1: best 0.8801 mean 0.7078 w [0.705, 2.003, -0.087, -0.033, 0.784]
+CEM seed 0 gen 5: best 0.8822 mean 0.8659 w [1.121, 1.626, -0.013, 0.204, 2.494]
+CEM seed 0 gen 10: best 0.8832 mean 0.8798 w [1.063, 1.597, -0.203, 0.254, 2.725]
+CEM seed 0 gen 15: best 0.8828 mean 0.8815 w [1.064, 1.584, -0.173, 0.426, 2.769]
+CEM seed 0 gen 20: best 0.8832 mean 0.8827 w [1.064, 1.593, -0.19, 0.43, 2.81]
+CEM seed 0 gen 25: best 0.8837 mean 0.8832 w [1.057, 1.619, -0.184, 0.438, 2.833]
+CEM seed 0 gen 30: best 0.8837 mean 0.8837 w [1.057, 1.614, -0.178, 0.443, 2.833]
+CEM seed 0 gen 35: best 0.8837 mean 0.8837 w [1.057, 1.613, -0.178, 0.445, 2.833]
+CEM seed 0 gen 40: best 0.8837 mean 0.8837 w [1.057, 1.612, -0.177, 0.444, 2.833]
+CEM seed 0: final weights [1.0568148579366174, 1.6123537979795788, -0.1769419839327672, 0.44390070429207334, 2.8326505833650506] Train reward 0.8837
+CEM seed 1 gen 1: best 0.8608 mean 0.7131 w [0.51, 1.727, 0.233, 0.488, 0.53]
+CEM seed 1 gen 5: best 0.8788 mean 0.8653 w [0.957, 1.732, 0.246, 0.339, 1.609]
+CEM seed 1 gen 10: best 0.8814 mean 0.8784 w [1.046, 1.347, 0.187, 0.4, 1.736]
+CEM seed 1 gen 15: best 0.8826 mean 0.8807 w [1.059, 1.341, 0.127, 0.519, 1.701]
+CEM seed 1 gen 20: best 0.8826 mean 0.8820 w [1.057, 1.338, 0.136, 0.516, 1.71]
+CEM seed 1 gen 25: best 0.8826 mean 0.8825 w [1.062, 1.329, 0.135, 0.511, 1.729]
+CEM seed 1 gen 30: best 0.8826 mean 0.8826 w [1.061, 1.328, 0.136, 0.511, 1.729]
+CEM seed 1 gen 35: best 0.8826 mean 0.8826 w [1.061, 1.33, 0.136, 0.51, 1.723]
+CEM seed 1 gen 40: best 0.8826 mean 0.8826 w [1.061, 1.331, 0.136, 0.51, 1.724]
+CEM seed 1: final weights [1.0614592124941078, 1.3305349472963672, 0.13619095816753066, 0.5099833931403696, 1.7241295391578837] Train reward 0.8826
+CEM seed 2 gen 1: best 0.8638 mean 0.6849 w [0.541, 1.428, 0.175, 0.42, 0.743]
+CEM seed 2 gen 5: best 0.8830 mean 0.8695 w [0.684, 0.823, 0.508, 0.659, 1.884]
+CEM seed 2 gen 10: best 0.8822 mean 0.8803 w [0.618, 0.74, 0.468, 0.647, 2.116]
+CEM seed 2 gen 15: best 0.8828 mean 0.8812 w [0.605, 0.749, 0.424, 0.663, 2.111]
+CEM seed 2 gen 20: best 0.8820 mean 0.8816 w [0.597, 0.761, 0.416, 0.663, 2.13]
+CEM seed 2 gen 25: best 0.8820 mean 0.8819 w [0.598, 0.764, 0.422, 0.662, 2.129]
+CEM seed 2 gen 30: best 0.8824 mean 0.8820 w [0.596, 0.765, 0.43, 0.661, 2.119]
+CEM seed 2 gen 35: best 0.8820 mean 0.8820 w [0.598, 0.765, 0.437, 0.655, 2.118]
+CEM seed 2 gen 40: best 0.8824 mean 0.8821 w [0.598, 0.771, 0.456, 0.639, 2.118]
+CEM seed 2: final weights [0.5975180023815312, 0.7708578572205427, 0.45619970593442655, 0.638890855657232, 2.118250090354531] Train reward 0.8824

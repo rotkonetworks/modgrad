@@ -1,0 +1,1 @@
+full-text pass events computed this run: 21600 | s/event 0.0348
