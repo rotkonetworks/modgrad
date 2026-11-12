@@ -11,10 +11,10 @@
 //! changed ([`Age`]); entities never changed after the opening are
 //! [`Age::Untouched`]. Every question carries the indices of candidates that
 //! were *earlier* values of the asked thing (`stale`), for the stale-value
-//! rate. Templates: 4 per event type; [`Split::Train`] renders with the first
+//! rate. Templates: 4 per event type (RW-3c: plus training-only extras at a variety level); [`Split::Train`] renders with the first
 //! 3, [`Split::Test`] with all 4 (the 4th only ever in test).
 
-use modgrad_compute::neuron::SimpleRng;
+use modgrad_compute::neuron::{mix_seed, SimpleRng};
 
 pub const EVENTS_PER_CHUNK: usize = 10;
 pub const QUESTIONS_PER_EPISODE: usize = 20;
@@ -83,6 +83,105 @@ fn pick<'a, T>(rng: &mut SimpleRng, v: &'a [T]) -> &'a T { &v[rng.below(v.len())
 
 fn template(rng: &mut SimpleRng, split: Split, ts: &[&'static str; 4]) -> &'static str {
     ts[rng.below(match split { Split::Train => 3, Split::Test => 4 })]
+}
+
+// ---- RW-3c (docs/design/rw3c-write-variety.md): training-only extra wordings ----
+//
+// The `T_*` arrays are never changed. At variety level 1, `Split::Train` renders each PEOPLE and
+// INVENTORY event from the 3 training templates plus 9 extras (uniform over the 12; 4x the level-0
+// wordings); `Split::Test` ignores the level and the held-out template (index 3) is never drawn.
+// The world RNG draws exactly as at level 0 (the level-0 template draw is still made and
+// discarded); the level-1 indices come from a separate stream seeded from the unit seed.
+
+/// Highest variety level.
+pub const MAX_VARIETY: usize = 1;
+/// Training wordings per event type at level 1: 3 existing + 9 extras.
+pub const N_TEMPLATES_L1: usize = 12;
+
+/// INVENTORY move (slots `{A} {I} {F} {T}`), extras for level 1. Only the item is a named entity.
+pub const X_MOVE: [&str; 9] = [
+    "{T} now holds the {I}, which {A} carried over from {F}.",
+    "From {F} to {T} went the {I}, carried by {A}.",
+    "{A} shifted the {I} out of {F} and into {T}.",
+    "The {I} was taken from {F} by {A} and left in {T}.",
+    "Taking the {I} from {F}, {A} set it down in {T}.",
+    "{A} transferred the {I}, so {F} lost it and {T} gained it.",
+    "In {T} you will now find the {I}; {A} brought it there from {F}.",
+    "{A} carried the {I} across from {F} to {T}.",
+    "The {I} left {F} for {T}, moved by {A}.",
+];
+/// INVENTORY discard (`{A} {I}`).
+pub const X_GONE: [&str; 9] = [
+    "{A} binned the {I}; it is gone.",
+    "The {I} ended up in the trash, thanks to {A}.",
+    "Out went the {I}, tossed by {A}.",
+    "{A} disposed of the {I} for good.",
+    "{A} chucked the {I} in the garbage.",
+    "The {I} is out of sight for good, since {A} threw it out.",
+    "The {I} has been trashed by {A}.",
+    "{A} decided the {I} had to go, and dumped it.",
+    "Gone for good: the {I}, which {A} tossed out.",
+];
+/// PEOPLE move (`{P} {F} {T}`).
+pub const X_GO: [&str; 9] = [
+    "{T} is where {P} went after leaving {F}.",
+    "{P} walked out of {F} and arrived at {T}.",
+    "Leaving {F} behind, {P} made their way to {T}.",
+    "{P} has moved from {F} to {T}.",
+    "{P} set off from {F} and ended up at {T}.",
+    "{P} swapped {F} for {T}.",
+    "{T} now has {P}, who came over from {F}.",
+    "Out of {F} and over to {T} went {P}.",
+    "{P} travelled from {F} to {T} and stayed there.",
+];
+/// PEOPLE join (`{P} {Q} {T}`): P's place changes, Q's does not. Q is named first in `X_JOIN_Q_FIRST`.
+pub const X_JOIN: [&str; 9] = [
+    "{Q} was waiting at {T} when {P} turned up.",
+    "{P} caught up with {Q} at {T}.",
+    "At {T}, {P} met {Q}.",
+    "{Q} stayed at {T} while {P} came over to join them.",
+    "{P} made a trip to {T} to be with {Q}.",
+    "With {Q} at {T}, {P} came by to see them.",
+    "Over at {T}, {Q} had company: {P} arrived to sit with them.",
+    "{P} dropped in on {Q} at {T}.",
+    "{P} headed to {T}, where {Q} was.",
+];
+/// PEOPLE manager change (`{P} {Q}`): P's manager becomes Q.
+pub const X_MGR: [&str; 9] = [
+    "{Q} has taken over managing {P}.",
+    "{P} now answers to {Q}.",
+    "From now on {Q} will be the one {P} reports to.",
+    "{P} has a new boss: {Q}.",
+    "{Q} will supervise {P} from this point on.",
+    "{P} was reassigned to {Q}'s team.",
+    "Management of {P} passed to {Q}.",
+    "As of now, {Q} is the person {P} reports to.",
+    "{P} has switched bosses and now works under {Q}.",
+];
+
+/// Every PEOPLE / INVENTORY event type: (name, the 4 existing templates, extras, slots it fills).
+pub fn event_types() -> [(&'static str, &'static [&'static str; 4], &'static [&'static str; 9], &'static [&'static str]); 5] {
+    [("INVENTORY move", &T_MOVE, &X_MOVE, &["{A}", "{I}", "{F}", "{T}"]),
+     ("INVENTORY discard", &T_GONE, &X_GONE, &["{A}", "{I}"]),
+     ("PEOPLE move", &T_GO, &X_GO, &["{P}", "{F}", "{T}"]),
+     ("PEOPLE join", &T_JOIN, &X_JOIN, &["{P}", "{Q}", "{T}"]),
+     ("PEOPLE manager", &T_MGR, &X_MGR, &["{P}", "{Q}"])]
+}
+
+/// The template of one event: the world draw is always made (as [`template`]); at level 1 on Train
+/// it is replaced by a draw from `vrng` over the 3 training templates and the 9 extras.
+fn template_v(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, split: Split, ts: &[&'static str; 4], xs: &[&'static str; 9]) -> &'static str {
+    let t = template(rng, split, ts);
+    match vrng {
+        Some(v) if split == Split::Train => { let j = v.below(N_TEMPLATES_L1); if j < 3 { ts[j] } else { xs[j - 3] } }
+        _ => t,
+    }
+}
+
+/// The level-1 stream, or `None` (level 0, or Test).
+fn variety_rng(seed: u64, split: Split, level: usize) -> Option<SimpleRng> {
+    assert!(level <= MAX_VARIETY, "variety level {level} > {MAX_VARIETY}");
+    (level >= 1 && split == Split::Train).then(|| SimpleRng::new(mix_seed(seed, 0x2C3C_0001)))
 }
 
 fn fill(t: &str, kv: &[(&str, &str)]) -> String {
@@ -192,7 +291,7 @@ const T_MOVE: [&str; 4] = ["{A} moves the {I} from {F} to {T}.", "{A} takes the 
                            "The {I} goes from {F} to {T}; {A} did it.", "Log: {I} relocated, {F} -> {T} (by {A})."];
 const T_GONE: [&str; 4] = ["{A} throws the {I} away.", "The {I} is thrown out by {A}.", "{A} gets rid of the {I} for good.", "Log: {I} discarded (by {A})."];
 
-fn inventory(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
+fn inventory(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, split: Split) -> Episode {
     let mut loc: Vec<Option<usize>> = (0..ITEMS.len()).map(|_| Some(rng.below(CONTAINERS.len()))).collect();
     let opening_loc = loc.clone();
     let opening: Vec<String> = ITEMS.iter().zip(&loc).map(|(i, c)| format!("The {i} is in {}.", CONTAINERS[c.unwrap()])).collect();
@@ -210,14 +309,14 @@ fn inventory(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
         let from = loc[i].unwrap();
         if present > 9 && rng.below(10) == 0 {
             loc[i] = None;
-            chunks[chunk].push(fill(template(rng, split, &T_GONE), &[("{A}", a), ("{I}", ITEMS[i])]));
+            chunks[chunk].push(fill(template_v(rng, vrng, split, &T_GONE, &X_GONE), &[("{A}", a), ("{I}", ITEMS[i])]));
             log.lines += 1;
             log.record(ITEMS[i], chunk, GONE);
             log.record(CONTAINERS[from], chunk, "");
         } else {
             let to = (from + 1 + rng.below(CONTAINERS.len() - 1)) % CONTAINERS.len();
             loc[i] = Some(to);
-            chunks[chunk].push(fill(template(rng, split, &T_MOVE), &[("{A}", a), ("{I}", ITEMS[i]), ("{F}", CONTAINERS[from]), ("{T}", CONTAINERS[to])]));
+            chunks[chunk].push(fill(template_v(rng, vrng, split, &T_MOVE, &X_MOVE), &[("{A}", a), ("{I}", ITEMS[i]), ("{F}", CONTAINERS[from]), ("{T}", CONTAINERS[to])]));
             log.lines += 1;
             log.record(ITEMS[i], chunk, CONTAINERS[to]);
             log.record(CONTAINERS[from], chunk, "");
@@ -378,7 +477,7 @@ const T_GO: [&str; 4] = ["{P} left {F} and went to {T}.", "{P} is at {T} now, ha
 const T_JOIN: [&str; 4] = ["{P} joined {Q} at {T}.", "{P} went to meet {Q} at {T}.", "{Q} was at {T}, and {P} came along there.", "{P} -> {T} (with {Q})."];
 const T_MGR: [&str; 4] = ["{Q} is now {P}'s manager.", "{P} reports to {Q} from today.", "{P}'s new manager is {Q}.", "Org change: {P} -> manager {Q}."];
 
-fn people(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
+fn people(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, split: Split) -> Episode {
     let n = PEOPLE.len();
     let mut at: Vec<usize> = (0..n).map(|_| rng.below(PLACES.len())).collect();
     let mut mgr: Vec<usize> = (0..n).map(|i| (i + 1 + rng.below(n - 1)) % n).collect();
@@ -404,7 +503,7 @@ fn people(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
                 let q = (p + 1 + rng.below(n - 1)) % n;
                 if q == mgr[p] { continue; }
                 mgr[p] = q;
-                chunks[chunk].push(fill(template(rng, split, &T_MGR), &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q])]));
+                chunks[chunk].push(fill(template_v(rng, vrng, split, &T_MGR, &X_MGR), &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q])]));
                 log.lines += 1;
                 log.record(&key_mgr, chunk, PEOPLE[q]);
             }
@@ -412,7 +511,7 @@ fn people(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
                 let q = (p + 1 + rng.below(n - 1)) % n;
                 if at[q] == at[p] { continue; }
                 at[p] = at[q];
-                chunks[chunk].push(fill(template(rng, split, &T_JOIN), &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q]), ("{T}", PLACES[at[p]])]));
+                chunks[chunk].push(fill(template_v(rng, vrng, split, &T_JOIN, &X_JOIN), &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q]), ("{T}", PLACES[at[p]])]));
                 log.lines += 1;
                 log.record(&key_at, chunk, PLACES[at[p]]);
             }
@@ -420,7 +519,7 @@ fn people(rng: &mut SimpleRng, n_events: usize, split: Split) -> Episode {
                 let from = at[p];
                 let to = (from + 1 + rng.below(PLACES.len() - 1)) % PLACES.len();
                 at[p] = to;
-                chunks[chunk].push(fill(template(rng, split, &T_GO), &[("{P}", PEOPLE[p]), ("{F}", PLACES[from]), ("{T}", PLACES[to])]));
+                chunks[chunk].push(fill(template_v(rng, vrng, split, &T_GO, &X_GO), &[("{P}", PEOPLE[p]), ("{F}", PLACES[from]), ("{T}", PLACES[to])]));
                 log.lines += 1;
                 log.record(&key_at, chunk, PLACES[to]);
             }
@@ -458,12 +557,17 @@ pub fn slot_entities(domain: Domain) -> (&'static [&'static str], &'static [&'st
 
 /// One episode of `domain` with `n_events` events (40, 60 or 80 in the
 /// registration), rendered for `split`.
-pub fn episode(domain: Domain, seed: u64, n_events: usize, split: Split) -> Episode {
+pub fn episode(domain: Domain, seed: u64, n_events: usize, split: Split) -> Episode { episode_v(domain, seed, n_events, split, 0) }
+
+/// [`episode`] at a variety level (0 or 1; `Split::Test` and FILES ignore it). Level 1 changes only
+/// which template renders each PEOPLE / INVENTORY event; every world draw is the level-0 draw.
+pub fn episode_v(domain: Domain, seed: u64, n_events: usize, split: Split, level: usize) -> Episode {
     let mut rng = SimpleRng::new(seed);
+    let mut vrng = variety_rng(seed, split, level);
     match domain {
-        Domain::Inventory => inventory(&mut rng, n_events, split),
+        Domain::Inventory => inventory(&mut rng, &mut vrng, n_events, split),
         Domain::Files => files(&mut rng, n_events, split),
-        Domain::People => people(&mut rng, n_events, split),
+        Domain::People => people(&mut rng, &mut vrng, n_events, split),
     }
 }
 
@@ -513,11 +617,14 @@ impl Unit {
 pub fn build(domains: &[Domain], n: usize, events: &[usize], seed: u64) -> Vec<Unit> { build_split(domains, n, events, seed, Split::Test) }
 
 /// [`build`] for either split (selection runs on Train with another seed).
-pub fn build_split(domains: &[Domain], n: usize, events: &[usize], seed: u64, split: Split) -> Vec<Unit> {
+pub fn build_split(domains: &[Domain], n: usize, events: &[usize], seed: u64, split: Split) -> Vec<Unit> { build_split_v(domains, n, events, seed, split, 0) }
+
+/// [`build_split`] at a variety level (see [`episode_v`]).
+pub fn build_split_v(domains: &[Domain], n: usize, events: &[usize], seed: u64, split: Split, level: usize) -> Vec<Unit> {
     domains.iter().flat_map(|&d| (0..n).map(move |i| {
         let s = Rng::keyed(seed, 100 + d.index(), i as u64).next_u64();
         let ne = events[i % events.len()];
-        Unit { domain: d, index: i, n_events: ne, seed: s, ep: episode(d, s, ne, split) }
+        Unit { domain: d, index: i, n_events: ne, seed: s, ep: episode_v(d, s, ne, split, level) }
     })).collect()
 }
 
@@ -736,6 +843,215 @@ mod tests {
 
     #[test]
     fn episodes_are_pinned() { assert_eq!(fingerprint(), 0xef80195e03d46774, "fingerprint {:#x}", fingerprint()); }
+
+    /// FNV-1a of every unit's full `Debug` (chunks, state, questions with `last_event` / `value_events`,
+    /// change log and values), PEOPLE and INVENTORY.
+    fn unit_hash(units: &[Unit]) -> u64 {
+        let mut x: u64 = 0xcbf29ce484222325;
+        for u in units { for b in format!("{:?}|{}|{}|{}", u.ep, u.index, u.n_events, u.seed).bytes() { x = (x ^ b as u64).wrapping_mul(0x100000001b3); } }
+        x
+    }
+
+    #[test]
+    fn variety_level0_is_unchanged() {
+        let doms = [Domain::People, Domain::Inventory];
+        assert_eq!(unit_hash(&build_split(&doms, 8, &[40, 60, 80], 1, Split::Train)), 0x495c533f1a05c408, "train");
+        assert_eq!(unit_hash(&build_split(&doms, 8, &[40, 60, 80], 0, Split::Test)), 0x5136d7955b814cb2, "test");
+    }
+
+    #[test]
+    fn variety_test_ignores_level() {
+        let doms = [Domain::People, Domain::Inventory];
+        assert_eq!(unit_hash(&build_split_v(&doms, 8, &[40, 60, 80], 0, Split::Test, 1)), 0x5136d7955b814cb2);
+        assert_eq!(unit_hash(&build_split_v(&doms, 8, &[40, 60, 80], 1, Split::Train, 0)), 0x495c533f1a05c408);
+        // FILES has no extras: any level is the level-0 episode.
+        for seed in 0..10u64 { assert_eq!(format!("{:?}", episode_v(Domain::Files, seed, 60, Split::Train, 1)), format!("{:?}", episode(Domain::Files, seed, 60, Split::Train))); }
+    }
+
+    // ── RW-3c variety (level 1)
+
+    use crate::slots::find_word;
+
+    fn names_in(d: Domain) -> Vec<&'static str> {
+        match d {
+            Domain::People => PEOPLE.iter().chain(PLACES.iter()).copied().collect(),
+            _ => ITEMS.iter().chain(ACTORS.iter()).chain(CONTAINERS.iter()).copied().collect(),
+        }
+    }
+    fn mentions(d: Domain, line: &str) -> Vec<&'static str> {
+        let mut v: Vec<&'static str> = names_in(d).into_iter().filter(|n| find_word(line, n).is_some()).collect();
+        v.sort();
+        v
+    }
+    fn train_pair(seed: u64, n: usize) -> Vec<(Unit, Unit)> {
+        let doms = [Domain::People, Domain::Inventory];
+        build_split(&doms, n, &[40, 60, 80], seed, Split::Train).into_iter().zip(build_split_v(&doms, n, &[40, 60, 80], seed, Split::Train, 1)).collect()
+    }
+
+    #[test]
+    fn variety_train_is_the_same_worlds() {
+        let (mut differing, mut events) = (0usize, 0usize);
+        for (a, b) in train_pair(1, 30) {
+            let (x, y) = (&a.ep, &b.ep);
+            assert_eq!((a.seed, a.n_events, a.index), (b.seed, b.n_events, b.index));
+            assert_eq!(x.changes, y.changes);
+            assert_eq!(x.change_values, y.change_values);
+            assert_eq!(x.state, y.state);
+            assert_eq!(x.chunks[0], y.chunks[0], "the opening is not an event");
+            assert_eq!(x.questions.len(), y.questions.len());
+            for (p, q) in x.questions.iter().zip(&y.questions) {
+                assert_eq!(format!("{p:?}"), format!("{q:?}"), "questions, answers, last_event, value_events");
+            }
+            assert_eq!(x.chunks.len(), y.chunks.len());
+            for (c, d) in x.chunks.iter().zip(&y.chunks) {
+                assert_eq!(c.len(), d.len(), "same events per chunk");
+                for (l, m) in c.iter().zip(d) { assert_eq!(mentions(a.domain, l), mentions(a.domain, m), "{l:?} vs {m:?}"); events += 1; differing += (l != m) as usize; }
+            }
+        }
+        // Level 1 draws a training template 3/12 of the time, so about 3/4 of the lines change wording.
+        assert!(differing * 100 > 60 * events, "{differing}/{events} lines differ");
+    }
+
+    /// Fragments of a template between its slots.
+    fn frags(t: &str) -> Vec<String> {
+        let mut out = vec![String::new()];
+        let mut rest = t;
+        while let Some(i) = rest.find('{') { out.last_mut().unwrap().push_str(&rest[..i]); out.push(String::new()); rest = &rest[i + 3..]; }
+        out.last_mut().unwrap().push_str(rest);
+        out
+    }
+    fn matches(t: &str, line: &str) -> bool {
+        let f = frags(t);
+        if !line.starts_with(f[0].as_str()) || !line.ends_with(f.last().unwrap().as_str()) || line.len() < f[0].len() + f.last().unwrap().len() { return false; }
+        let mut at = f[0].len();
+        let end = line.len() - f.last().unwrap().len();
+        for m in &f[1..f.len() - 1] {
+            match line[at..end].find(m.as_str()) { Some(i) => at += i + m.len(), None => return false }
+        }
+        at <= end || f.len() == 1
+    }
+    /// (event type index, wording index 0..4 existing, 4.. extras) of a line; exactly one match.
+    fn classify(line: &str) -> (usize, usize) {
+        let mut hits = Vec::new();
+        for (ti, (_, ts, xs, _)) in event_types().iter().enumerate() {
+            for (wi, t) in ts.iter().chain(xs.iter()).enumerate() { if matches(t, line) { hits.push((ti, wi)); } }
+        }
+        // A template with fewer literals can match another's line ("{P}: {F} -> {T}." vs "Org change: ..."):
+        // the most specific match (most literal text) must be unique.
+        let lit = |h: &(usize, usize)| { let (_, ts, xs, _) = event_types()[h.0]; frags(if h.1 < 4 { ts[h.1] } else { xs[h.1 - 4] }).concat().len() };
+        let best = hits.iter().map(lit).max().expect(line);
+        let top: Vec<(usize, usize)> = hits.iter().copied().filter(|h| lit(h) == best).collect();
+        assert_eq!(top.len(), 1, "{line:?} matches {hits:?}");
+        top[0]
+    }
+
+    #[test]
+    fn variety_level1_draws_twelve_per_event_type() {
+        let mut count = [[0usize; 13]; 5];
+        for (_, b) in train_pair(1, 100) { for l in b.ep.chunks[1..].iter().flatten() { let (t, w) = classify(l); count[t][w] += 1; } }
+        for (t, c) in count.iter().enumerate() {
+            let total: usize = c.iter().sum();
+            assert_eq!(c[3], 0, "type {t}: the held-out template is never drawn in Train");
+            for (w, &n) in c.iter().enumerate().filter(|(w, _)| *w != 3) { assert!(n * 100 > 4 * total, "type {t} wording {w}: {n}/{total}"); }
+        }
+        // Level 0 Train: the three existing templates only. Test (any level): the four, no extras.
+        let doms = [Domain::People, Domain::Inventory];
+        let mut c0 = [[0usize; 13]; 5];
+        for u in build_split(&doms, 30, &[40, 60, 80], 1, Split::Train) { for l in u.ep.chunks[1..].iter().flatten() { let (t, w) = classify(l); c0[t][w] += 1; } }
+        assert!(c0.iter().all(|c| c[3] == 0 && c[4..].iter().all(|&n| n == 0) && c[..3].iter().all(|&n| n > 0)));
+        for level in [0, 1] {
+            let mut ct = [[0usize; 13]; 5];
+            for u in build_split_v(&doms, 30, &[40, 60, 80], 0, Split::Test, level) { for l in u.ep.chunks[1..].iter().flatten() { let (t, w) = classify(l); ct[t][w] += 1; } }
+            assert!(ct.iter().all(|c| c[4..].iter().all(|&n| n == 0) && c[..4].iter().all(|&n| n > 0)));
+        }
+    }
+
+    /// Words of a wording, case-folded, edge punctuation stripped (braces kept); "->" drops out.
+    fn words(t: &str) -> Vec<String> {
+        t.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '{' && c != '}').to_lowercase()).filter(|w| !w.is_empty()).collect()
+    }
+    /// Runs of 3 consecutive words, twice: slots kept as tokens (strict), and slots removed.
+    fn trigrams(t: &str) -> std::collections::BTreeSet<Vec<String>> {
+        let w = words(t);
+        let nos: Vec<String> = w.iter().filter(|x| !x.starts_with('{')).cloned().collect();
+        w.windows(3).chain(nos.windows(3)).map(|x| x.to_vec()).collect()
+    }
+    /// Slot order of a wording, e.g. "QPT".
+    fn slot_order(t: &str) -> String {
+        let mut v: Vec<(usize, char)> = t.match_indices('{').map(|(i, _)| (i, t.as_bytes()[i + 1] as char)).collect();
+        v.sort();
+        v.iter().map(|x| x.1).collect()
+    }
+    const CHANGE_LEX: [&str; 40] = ["moves", "moved", "carried", "went", "go", "goes", "left", "leaving", "transferred", "shifted", "taken", "taking", "brought", "set", "binned", "trash", "tossed", "disposed", "chucked", "threw", "trashed", "dumped", "gone", "arrived", "made", "walked", "swapped", "came", "travelled", "turned", "caught", "met", "dropped", "headed", "joined", "answers", "reassigned", "passed", "switched", "boss"];
+    const CHANGE_LEX2: [&str; 6] = ["managing", "reports", "supervise", "works", "management", "reporting"];
+
+    #[test]
+    fn variety_extra_wording_rules() {
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, ts, xs, slots) in event_types() {
+            assert!(xs.len() >= 3 * 3, "{name}: at least 3n extras for n = 3 training templates");
+            let held = ts[3];
+            let hg = trigrams(held);
+            for x in xs.iter() {
+                for slot in slots { assert_eq!(x.matches(slot).count(), 1, "{name}: {x:?} must fill {slot} exactly once"); }
+                assert_eq!(x.matches('{').count(), slots.len(), "{name}: {x:?} has a foreign slot");
+                assert_ne!(x.to_lowercase(), held.to_lowercase(), "{name}: {x:?} is the held-out wording");
+                assert!(trigrams(x).intersection(&hg).next().is_none(), "{name}: {x:?} shares a 3-word run with the held-out wording");
+                assert!(!x.contains("->") && !x.starts_with("Log:") && !x.starts_with("Org change:") && !x.contains("Log:"), "{x:?}: held-out surface cue");
+                assert!(!ts.contains(x) && seen.insert(*x), "{x:?} duplicate");
+                assert!(!x.contains('—') && x.ends_with('.'));
+                // Every PEOPLE / INVENTORY event type changes state, so every extra must assert a change.
+                let w = words(x);
+                assert!(w.iter().any(|a| CHANGE_LEX.contains(&a.as_str()) || CHANGE_LEX2.contains(&a.as_str())), "{name}: {x:?} asserts no change");
+                // And none denies one.
+                for n in ["not", "no", "never", "nobody", "n't", "without", "nor", "neither"] { assert!(!w.iter().any(|a| a == n), "{x:?}: {n}"); }
+            }
+            // Entity order varies across extras (and the existing templates).
+            if slots.len() >= 2 {
+                let orders: std::collections::BTreeSet<String> = xs.iter().map(|x| slot_order(x)).collect();
+                assert!(orders.len() >= if slots.len() == 2 { 2 } else { 4 }, "{name}: orders {orders:?}");
+            }
+        }
+        // Multi-entity PEOPLE events: the changing entity P is first in some extras, second in others (RULE-FIRST).
+        for xs in [&X_JOIN, &X_MGR] {
+            let first_q = xs.iter().filter(|x| x.find("{Q}") < x.find("{P}")).count();
+            assert!((3..=6).contains(&first_q), "Q first in {first_q} of 9");
+        }
+        // The mention-only entity of a join (Q) is never the subject of a movement verb.
+        let moves = ["moved", "went", "left", "came", "arrived", "headed", "walked", "turned", "travelled", "joined"];
+        for x in X_JOIN.iter() {
+            let after = &x[x.find("{Q}").unwrap() + 3..];
+            let end = after.find('{').unwrap_or(after.len());
+            assert!(!words(&after[..end]).iter().any(|w| moves.contains(&w.as_str())), "join extra {x:?} moves Q");
+        }
+        // Held-out wordings are untouched and the four-per-type layout stays.
+        assert_eq!(T_GO[3], "{P}: {F} -> {T}.");
+        assert_eq!(event_types().iter().map(|e| e.2.len()).sum::<usize>(), 45);
+    }
+
+    #[test]
+    fn variety_level1_keeps_change_coverage_and_no_heldout_cues() {
+        let (mut tot, mut hit) = (0usize, 0usize);
+        for (a, b) in train_pair(1, 30) {
+            let (names, suf) = slot_entities(b.domain);
+            let lines: Vec<&String> = b.ep.chunks[1..].iter().flatten().collect();
+            for l in &lines { assert!(!(l.contains("->") || l.starts_with("Log:") || l.starts_with("Org change:")), "heldout-template cue in a Train line: {l:?}"); }
+            // every event logs at least one change (no event type of PEOPLE / INVENTORY is change-free)
+            for e in 0..lines.len() { assert!(b.ep.changes.iter().any(|(ev, _)| *ev == e), "{:?} event {e} changes nothing", lines[e]); }
+            // the entity-mention extraction of slots::extract (find_word over the entity list) finds every changing entity
+            for (ev, key) in &b.ep.changes {
+                let Some(ent) = names.iter().position(|n| suf.iter().any(|s| format!("{n}{s}") == *key)) else { continue };
+                tot += 1;
+                hit += find_word(lines[*ev], names[ent]).is_some() as usize;
+            }
+            // join: exactly one key changes (the mention-only entity Q does not)
+            for (e, l) in lines.iter().enumerate() {
+                if a.domain == Domain::People && matches(T_JOIN[0], l) | X_JOIN.iter().any(|x| matches(x, l)) | matches(T_JOIN[1], l) | matches(T_JOIN[2], l) { assert_eq!(b.ep.changes.iter().filter(|(ev, _)| *ev == e).count(), 1, "{l:?}"); }
+            }
+        }
+        assert!(tot > 1000);
+        assert_eq!(hit, tot, "change coverage at level 1");
+    }
 
     #[test]
     fn last_event_names_the_asked_entity() {
