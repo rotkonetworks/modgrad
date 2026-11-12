@@ -1,0 +1,13 @@
+LlmWeights (safetensors): loaded 290 tensors, 1308 MB host RAM
+hf_llama: safetensors → f32 in 0.5s
+rows: 312834 parameters, memory 4 rows × 64 | 1000 test worlds
+step 2000 train CE 1.4601 | test(200) M1 0.322 [rel 0.32 0.36 0.33 day 0.17 place 0.51 feel 0.25] separated 0.00 | 0.088 s/step
+step 4000 train CE 1.3801 | test(200) M1 0.334 [rel 0.32 0.35 0.30 day 0.30 place 0.50 feel 0.24] separated 0.00 | 0.091 s/step
+step 6000 train CE 1.2864 | test(200) M1 0.361 [rel 0.35 0.35 0.36 day 0.33 place 0.52 feel 0.26] separated 0.00 | 0.092 s/step
+step 8000 train CE 1.1912 | test(200) M1 0.335 [rel 0.33 0.32 0.32 day 0.32 place 0.49 feel 0.24] separated 0.00 | 0.092 s/step
+step 10000 train CE 1.1500 | test(200) M1 0.342 [rel 0.32 0.34 0.33 day 0.32 place 0.50 feel 0.24] separated 0.00 | 0.093 s/step
+step 12000 train CE 1.1270 | test(200) M1 0.314 [rel 0.25 0.29 0.28 day 0.33 place 0.51 feel 0.23] separated 0.00 | 0.093 s/step
+step 14000 train CE 1.0816 | test(200) M1 0.323 [rel 0.25 0.33 0.30 day 0.34 place 0.48 feel 0.25] separated 0.00 | 0.093 s/step
+step 16000 train CE 1.0470 | test(200) M1 0.303 [rel 0.21 0.26 0.24 day 0.36 place 0.52 feel 0.25] separated 0.00 | 0.092 s/step
+step 18000 train CE 1.0125 | test(200) M1 0.320 [rel 0.25 0.29 0.26 day 0.36 place 0.51 feel 0.26] separated 0.00 | 0.092 s/step
+step 20000 train CE 0.9509 | test(200) M1 0.316 [rel 0.22 0.25 0.22 day 0.35 place 0.61 feel 0.25] separated 0.00 | 0.091 s/step

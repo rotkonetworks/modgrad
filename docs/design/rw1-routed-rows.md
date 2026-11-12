@@ -54,3 +54,33 @@ The controller is a plain GRU on purpose. RW-1 tests the memory's structure. The
 - **ROWS BIND →** RW-2: the per-row latent objectives (prediction, good views) on this writer, against next-token and this supervised result.
 - **POOLED matches ROWS →** rows are not what was missing at this scale; the next test is the update stream (RW-3), where the E27/E28 failure lives, before any objective work.
 - **VOID →** the writer is redesigned before anything else; the first suspect is the reader's addressing of a row by a name it has never seen.
+
+## RESULT (2026-11-12, 1,000 test worlds, 3 seeds; `benchmarks/rw1/`): **VOID**
+
+| arm | M1 raw (seeds) | mean | relations | day | place | feeling | separation |
+|---|---|---|---|---|---|---|---|
+| BAG | 0.389 / 0.395 / 0.385 | **0.390** | 0.41 | 0.35 | 0.50 | 0.25 | — |
+| POOLED | 0.290 / 0.322 / 0.273 | 0.295 | 0.25 | 0.26 | 0.50 | 0.25 | — |
+| ROWS | 0.425 / 0.230 / 0.309 | 0.321 | 0.24 | 0.34 | 0.62 | 0.25 | 0.56 / 0.00 / 0.00 |
+
+- **Validity fails:** ROWS − BAG = **−6.8 points** (needed +20). The writer does not learn the task, so the run is **VOID**, as JG-0 was.
+- The primary, computed but void: ROWS − POOLED = +2.6 points (s.e. 0.3).
+- Two of three ROWS seeds never put the two people on different rows. The one that did (seed 0, 56% of worlds) fits its training worlds (train CE 0.35) and scores 0.42 on held-out names and templates.
+- POOLED was at about 0.39 on the 200-world check at 8k steps and ended at 0.29: it over-fits the training names.
+- The feeling is at chance (0.25) in every arm, as in JG-0.
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | BAG | 0.34 | 0.390 | a little higher |
+  | POOLED | 0.50 | 0.295 | wrong; below BAG |
+  | ROWS | 0.75 | 0.321 | wrong; below BAG |
+  | separation | 0.90 | 0.19 | wrong |
+  | feeling, ROWS | 0.50 | 0.25 | wrong; chance |
+
+**Reading.**
+- This is JG-0's failure again with a different writer: a small model trained with supervision on a two-person world ends at or below "knows the candidate values, cannot say whose". Two writers, one result.
+- The design left the router to be discovered, with a softmax over anonymous row keys and a reader that must find a row for a name it has never seen. That was the risk the pre-registration named, and the design did not address it.
+- Both writers are also worse than no writer on held-out names: they learn the training names' identities.
+
+**Decision (with the user, 2026-11-12):** no third from-scratch writer. The structure that has worked (entities named by a mention rule, one record per entity) is taken as given, and learning happens inside it. Next is [rw3-slots.md](rw3-slots.md).
