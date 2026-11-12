@@ -1,0 +1,23 @@
+EP-1 | 2376 past questions | 120 units
+ALL   ORACLE 100.0 | RULE-FIRST  74.2 | SUP  76.5 | RL  75.1 | K7-TOP1   4.2 | K7@5  29.6  (n=2376)
+PREVIOUS  ORACLE 100.0 | RULE-FIRST  74.1 | SUP  76.5 | RL  75.2 | K7-TOP1   4.6 | K7@5  48.7  (n=972)
+AT-SAME   ORACLE 100.0 | RULE-FIRST  47.6 | SUP  59.0 | RL  57.1 | K7-TOP1   0.0 | K7@5  14.6  (n=212)
+AT-OTHER  ORACLE 100.0 | RULE-FIRST  79.0 | SUP  79.6 | RL  78.2 | K7-TOP1   4.6 | K7@5  16.8  (n=1192)
+PEOPLE    ORACLE 100.0 | RULE-FIRST  53.3 | SUP  57.4 | RL  54.9 | K7-TOP1   1.4 | K7@5  20.6  (n=1313)
+INVENTORY ORACLE 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 | K7-TOP1   7.7 | K7@5  40.7  (n=1063)
+PEOPLE    PREVIOUS  ORACLE 100.0 | RULE-FIRST  50.5 | SUP  55.1 | RL  52.7 | K7-TOP1   3.3 | K7@5  40.3  (n=509)
+PEOPLE    AT-SAME   ORACLE 100.0 | RULE-FIRST  47.6 | SUP  59.0 | RL  57.1 | K7-TOP1   0.0 | K7@5  14.6  (n=212)
+PEOPLE    AT-OTHER  ORACLE 100.0 | RULE-FIRST  57.8 | SUP  58.8 | RL  56.1 | K7-TOP1   0.2 | K7@5   5.9  (n=592)
+INVENTORY PREVIOUS  ORACLE 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 | K7-TOP1   6.0 | K7@5  57.9  (n=463)
+INVENTORY AT-OTHER  ORACLE 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 | K7-TOP1   9.0 | K7@5  27.5  (n=600)
+
+per-seed totals (all questions):
+  SUP-S0  78.3 | SUP-S1  76.0 | SUP-S2  75.1
+  RL-S0  75.4 | RL-S1  74.9 | RL-S2  74.9
+
+VALIDITY: ORACLE exact 100.0% -> OK
+
+SUP - K7-TOP1: per-unit mean +74.1 (sd 22.1, s.e. 2.0, 120 units; pooled 76.5 vs 4.2) -> EPISODES RECALL THE PAST
+secondary:
+SUP - RULE-FIRST: per-unit mean +1.4 (sd 19.3, s.e. 1.8, 120 units; pooled 76.5 vs 74.2)
+RL - SUP: per-unit mean -1.3 (sd 2.4, s.e. 0.2, 120 units; pooled 75.1 vs 76.5)

@@ -1,0 +1,65 @@
+hf_llama: safetensors → bf16 (streamed) in 0.3s
+train features: unit 0/200 (0s)
+train features: unit 20/200 (21s)
+train features: unit 40/200 (41s)
+train features: unit 60/200 (62s)
+train features: unit 80/200 (82s)
+train features: unit 100/200 (102s)
+train features: unit 120/200 (131s)
+train features: unit 140/200 (169s)
+train features: unit 160/200 (205s)
+train features: unit 180/200 (234s)
+test features: unit 0/120 (263s)
+test features: unit 20/120 (283s)
+test features: unit 40/120 (304s)
+test features: unit 60/120 (326s)
+test features: unit 80/120 (355s)
+test features: unit 100/120 (384s)
+SUP s0 epoch 5 mean loss 0.0000
+SUP s0 epoch 10 mean loss 0.0000
+SUP s0 epoch 15 mean loss 0.0000
+SUP s0 epoch 20 mean loss 0.0000
+SUP s0 epoch 25 mean loss 0.0000
+SUP s0 epoch 30 mean loss 0.0000
+SUP s1 epoch 5 mean loss 0.0000
+SUP s1 epoch 10 mean loss 0.0000
+SUP s1 epoch 15 mean loss 0.0000
+SUP s1 epoch 20 mean loss 0.0000
+SUP s1 epoch 25 mean loss 0.0000
+SUP s1 epoch 30 mean loss 0.0000
+SUP s2 epoch 5 mean loss 0.0000
+SUP s2 epoch 10 mean loss 0.0000
+SUP s2 epoch 15 mean loss 0.0000
+SUP s2 epoch 20 mean loss 0.0000
+SUP s2 epoch 25 mean loss 0.0000
+SUP s2 epoch 30 mean loss 0.0000
+RL s0 epoch 5 mean loss 0.0000
+RL s0 epoch 10 mean loss 0.0000
+RL s0 epoch 15 mean loss 0.0000
+RL s0 epoch 20 mean loss 0.0000
+RL s0 epoch 25 mean loss 0.0000
+RL s0 epoch 30 mean loss 0.0000
+RL s1 epoch 5 mean loss 0.0000
+RL s1 epoch 10 mean loss 0.0000
+RL s1 epoch 15 mean loss 0.0000
+RL s1 epoch 20 mean loss 0.0000
+RL s1 epoch 25 mean loss 0.0000
+RL s1 epoch 30 mean loss 0.0000
+RL s2 epoch 5 mean loss 0.0000
+RL s2 epoch 10 mean loss 0.0000
+RL s2 epoch 15 mean loss 0.0000
+RL s2 epoch 20 mean loss 0.0000
+RL s2 epoch 25 mean loss 0.0000
+RL s2 epoch 30 mean loss 0.0000
+test unit 0/120 (1585s)
+test unit 10/120 (1662s)
+test unit 20/120 (1737s)
+test unit 30/120 (1816s)
+test unit 40/120 (1903s)
+test unit 50/120 (1989s)
+test unit 60/120 (2065s)
+test unit 70/120 (2168s)
+test unit 80/120 (2282s)
+test unit 90/120 (2388s)
+test unit 100/120 (2503s)
+test unit 110/120 (2618s)

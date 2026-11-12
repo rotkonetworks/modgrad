@@ -64,3 +64,44 @@ If RW-3b's verdict is JUDGEMENT HELPS, its HYB-SUP policy is added as an arm and
 
 - Chain entries get content (a latent row snapshot) and a strength. Strength is the feeling gain: surprise from row prediction and outcome, with the retroactive window ([memory-review.md](memory-review.md) §4.3).
 - Under a budget, chains must drop entries. What to drop is the next decision RL trains, and EP-1's past questions are its reward.
+
+## RESULT (2026-11-12, Test seed 0, 120 units, 2,376 past questions; `benchmarks/ep1/summary.txt`, `rows.jsonl`, `chains.txt`): **EPISODES RECALL THE PAST**
+
+**Primary:** SUP − K7-TOP1, exact per unit = **+74.1 points** (s.e. 2.0, 120 units; pooled 76.5 against 4.2). ORACLE is 100% on every cell, so the run is valid.
+
+| exact | PREVIOUS (972) | AT-TIME same (212) | AT-TIME other (1,192) | all (2,376) |
+|---|---|---|---|---|
+| K7-TOP1 (similarity read) | 4.6 | 0.0 | 4.6 | 4.2 |
+| K7, gold in top 5 | 48.7 | 14.6 | 16.8 | 29.6 |
+| RULE-FIRST chains | 74.1 | 47.6 | 79.0 | 74.2 |
+| **SUP chains** (seeds 78.3 / 76.0 / 75.1) | 76.5 | 59.0 | 79.6 | **76.5** |
+| RL chains (seeds 75.4 / 74.9 / 74.9) | 75.2 | 57.1 | 78.2 | 75.1 |
+| ORACLE chains | 100.0 | 100.0 | 100.0 | 100.0 |
+
+| by domain, all types | K7-TOP1 | RULE-FIRST | SUP | RL |
+|---|---|---|---|---|
+| PEOPLE (1,313) | 1.4 | 53.3 | 57.4 | 54.9 |
+| INVENTORY (1,063) | 7.7 | 100.0 | 100.0 | 100.0 |
+
+- **Secondary:** SUP − RULE-FIRST = +1.4 (s.e. 1.8; not distinguishable). RL − SUP = −1.3 (s.e. 0.2).
+- **Whole-chain equality with the log:** PEOPLE 12.8% for RULE-FIRST, 23–31% for SUP, 25–28% for RL; INVENTORY 100% for every chain arm.
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | K7-TOP1, all | 12 | 4.2 | lower |
+  | RULE-FIRST, all | 47 | 74.2 | wrong, far better |
+  | SUP, all | 60 | 76.5 | better |
+  | RL, all | 58 | 75.1 | better |
+  | INVENTORY, chain arms | near 100 | 100.0 | right |
+  | PEOPLE whole-chain equality, SUP | about 35% | 23–31% | a little lower |
+  | primary | +48 | +74.1 | right verdict, larger |
+
+**Reading.**
+1. **A similarity read cannot answer questions about the past at all** (4.2%; 0 of 212 on "where was P when Q became P's manager"). The gold event is in its top 5 only 30% of the time. Questions about the past name the *current* or a *reference* fact, so the most similar event is almost never the one asked for.
+2. **Chains answer three in four.** Keeping each slot's writes in order, with their times, makes "before" and "at the time of" simple lookups.
+3. **Here the structure does nearly all of it.** The learned write policy adds 1.4 points over the first-named-entity rule on these questions, against 6.7 points on "now" in RW-3. It helps most where a reference must be found in the manager chain (AT-TIME same: 59.0 against 47.6).
+4. **PEOPLE is the limit again** (57.4), for the reason RW-3 found: write decisions on unseen phrasing. Only about a quarter of PEOPLE chains equal the log's end to end, yet over half of the past questions are still answered, because a question needs only its own neighbourhood of the chain to be right.
+5. Errors compound less than I assumed: I predicted 60 from "two or three writes must be right" and measured 76.5.
+
+**Next:** chain entries get a strength (FEEL-1) and content; the write policy's phrasing gap is RW-3b's subject.
