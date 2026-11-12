@@ -1,0 +1,1 @@
+labelled rows 86414 | mean support 4.86 | teacher top move fails the fast audit 2.7% | no audited move passes (Stockfish best used) 0.03% | rows with a teacher p>=0.02 move removed 34.1%

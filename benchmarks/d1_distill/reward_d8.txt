@@ -1,0 +1,16 @@
+R0 | 300 positions | fast 20000 nodes, deep 1000000 nodes | reward = drop < 0.05 | pool 8
+BEST       reward fast 1.000 deep 0.960 | mean drop fast 0.000 deep 0.008 | label flips fast vs deep 4.0% | audits/s pooled fast 210.5 deep 5.48
+GREEDY     reward fast 0.513 deep 0.483 | mean drop fast 0.093 deep 0.104 | label flips fast vs deep 9.0% | audits/s pooled fast 99.9 deep 3.15
+RANDOM     reward fast 0.223 deep 0.173 | mean drop fast 0.235 deep 0.249 | label flips fast vs deep 8.3% | audits/s pooled fast 88.2 deep 2.73
+LEELA-BT4  reward fast 0.973 deep 0.943 | mean drop fast 0.005 deep 0.008 | label flips fast vs deep 4.3% | audits/s pooled fast 147.9 deep 5.29
+MAIA-1100  reward fast 0.680 deep 0.683 | mean drop fast 0.052 deep 0.062 | label flips fast vs deep 8.3% | audits/s pooled fast 113.4 deep 3.60
+D6K1-S0    reward fast 0.817 deep 0.797 | mean drop fast 0.038 deep 0.046 | label flips fast vs deep 6.0% | audits/s pooled fast 123.6 deep 4.09
+RF-S0      reward fast 0.803 deep 0.800 | mean drop fast 0.045 deep 0.052 | label flips fast vs deep 3.7% | audits/s pooled fast 125.8 deep 4.09
+TOPK-S0    reward fast 0.823 deep 0.797 | mean drop fast 0.032 deep 0.040 | label flips fast vs deep 6.0% | audits/s pooled fast 125.2 deep 4.07
+D6K1-S1    reward fast 0.797 deep 0.780 | mean drop fast 0.042 deep 0.050 | label flips fast vs deep 5.7% | audits/s pooled fast 122.1 deep 4.06
+RF-S1      reward fast 0.793 deep 0.780 | mean drop fast 0.044 deep 0.052 | label flips fast vs deep 5.3% | audits/s pooled fast 121.1 deep 3.85
+TOPK-S1    reward fast 0.803 deep 0.770 | mean drop fast 0.046 deep 0.055 | label flips fast vs deep 6.0% | audits/s pooled fast 122.1 deep 4.00
+D6K1-S2    reward fast 0.823 deep 0.797 | mean drop fast 0.048 deep 0.055 | label flips fast vs deep 6.7% | audits/s pooled fast 123.9 deep 3.97
+RF-S2      reward fast 0.800 deep 0.793 | mean drop fast 0.048 deep 0.055 | label flips fast vs deep 6.0% | audits/s pooled fast 123.0 deep 4.04
+TOPK-S2    reward fast 0.803 deep 0.773 | mean drop fast 0.048 deep 0.056 | label flips fast vs deep 7.0% | audits/s pooled fast 121.7 deep 4.05
+determinism (50 repeated fast audits identical): true | single engine fast audits/s 17.1
