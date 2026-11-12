@@ -1,0 +1,7 @@
+RW-3 | Test seed 0 | 120 units | 1323 questions with a single answering event | train 200 units, 30 epochs
+write decisions vs log, SUP-S0: all events P 0.961 R 0.894 F1 0.926 | held-out-template events P 0.804 R 0.586 F1 0.678
+write decisions vs log, SUP-S1: all events P 0.946 R 0.888 F1 0.916 | held-out-template events P 0.740 R 0.562 F1 0.639
+write decisions vs log, SUP-S2: all events P 0.930 R 0.881 F1 0.905 | held-out-template events P 0.675 R 0.536 F1 0.597
+write decisions vs log, RL-S0: all events P 0.960 R 0.880 F1 0.918 | held-out-template events P 0.787 R 0.531 F1 0.635
+write decisions vs log, RL-S1: all events P 0.944 R 0.878 F1 0.910 | held-out-template events P 0.721 R 0.524 F1 0.607
+write decisions vs log, RL-S2: all events P 0.952 R 0.878 F1 0.914 | held-out-template events P 0.754 R 0.524 F1 0.618

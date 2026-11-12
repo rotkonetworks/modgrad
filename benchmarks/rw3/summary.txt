@@ -1,0 +1,18 @@
+pooled                 n=1323 | ORACLE 100.0 | RULE-ALL 73.5 | RULE-FIRST 79.9 | SUP 86.6 | RL 86.0 | K7-RECENCY-2 42.0
+PEOPLE                 n= 593 | ORACLE 100.0 | RULE-ALL 40.8 | RULE-FIRST 55.1 | SUP 70.1 | RL 68.8 | K7-RECENCY-2 23.6
+  PEOPLE age 0         n= 211 | ORACLE 100.0 | RULE-ALL 79.1 | RULE-FIRST 80.6 | SUP 73.1 | RL 71.6 | K7-RECENCY-2 33.2
+  PEOPLE age 1         n=  98 | ORACLE 100.0 | RULE-ALL 44.9 | RULE-FIRST 63.3 | SUP 68.4 | RL 67.7 | K7-RECENCY-2 30.6
+  PEOPLE age 2         n=  96 | ORACLE 100.0 | RULE-ALL 21.9 | RULE-FIRST 45.8 | SUP 72.2 | RL 70.5 | K7-RECENCY-2 22.9
+  PEOPLE age 3+        n= 188 | ORACLE 100.0 | RULE-ALL 5.3 | RULE-FIRST 27.1 | SUP 66.5 | RL 65.4 | K7-RECENCY-2 9.6
+INVENTORY              n= 730 | ORACLE 100.0 | RULE-ALL 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 | K7-RECENCY-2 56.8
+  INVENTORY age 0      n= 185 | ORACLE 100.0 | RULE-ALL 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 | K7-RECENCY-2 45.4
+  INVENTORY age 1      n=  99 | ORACLE 100.0 | RULE-ALL 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 | K7-RECENCY-2 46.5
+  INVENTORY age 2      n= 118 | ORACLE 100.0 | RULE-ALL 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 | K7-RECENCY-2 58.5
+  INVENTORY age 3+     n= 328 | ORACLE 100.0 | RULE-ALL 100.0 | RULE-FIRST 100.0 | SUP 100.0 | RL 100.0 | K7-RECENCY-2 65.9
+SUP per seed, pooled exact: 88.2 / 86.2 / 85.3 | value hit: 88.3 / 86.3 / 85.5
+RL per seed, pooled exact: 86.6 / 85.6 / 85.9 | value hit: 86.8 / 85.7 / 86.0
+VALIDITY ORACLE exact 100.00% (0 misses) → valid
+PRIMARY SUP − K7-RECENCY-2, exact per episode: +44.9 points (s.e. 1.6, 120 episodes) → WRITE-TIME STATE WORKS
+  secondary RL − RULE-ALL: +13.6 points (s.e. 1.8)
+  secondary RL − SUP: -0.7 points (s.e. 0.2)
+  secondary RL − K7-RECENCY-2: +44.2 points (s.e. 1.6)
