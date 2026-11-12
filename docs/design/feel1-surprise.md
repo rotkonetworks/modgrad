@@ -87,3 +87,18 @@ Each keeps the K entries of highest arousal, ties to the more recent. Arousal is
 - The retroactive window (strengthening what came just before a strong event) needs a world where the lead-up explains the exception.
 - RL on retention: the keep / drop decision trained by the answers' reward, against these hand-set gains.
 - Outcome as reward for the agent, not only as text.
+
+## Amendments after the build (2026-11-12, before the registered run; only a plumbing smoke has executed: 2 Train and 2 Test episodes, 50 encoder steps)
+
+**What the smoke showed, disclosed.** It was meant to check plumbing, and its report also carried one number about a registered signal: on the 2 smoke Test episodes, OUT-J as worded ("Does this sentence say how it went?") is near "Yes" for almost every event, with an AUROC of 0.44 against "has an outcome" (my prediction was 0.90). VAL-J's AUROC against valence was 0.999. So the registered outcome-presence signal is broken by its wording, and 2 of the 60 Test episodes have been seen for this one fact. They stay in the test set.
+
+1. **The outcome-presence signal is selected on Train events only.** Candidates, fixed here:
+   - (a) OUT-J as registered;
+   - (b) OUT-J2: the same prompt with "Question: Does this sentence say whether things went well or badly?";
+   - (c) VAL-ABS: |VAL-J − the median VAL-J of the selection events|. No extra prompt: an event with no outcome should sit near the middle of "Did it go well?".
+
+   **Selection:** the highest AUROC against "has an outcome" on the first 10 Train episodes (2,160 events). The selected signal is called OUT everywhere the registration says OUT-J: in the learned arousal A = z(LAT-GV) + z(OUT), in LAT-RAW + OUT, and in the FELT tag gate. The gate's threshold is the one that maximises balanced accuracy on the same 10 Train episodes (it was 0). All three candidates' Train AUROCs are reported. No Test event enters the choice.
+2. **Compute: 40 Train episodes, not 100.** The LM pass measured 0.49 s per event under load; 160 episodes would be about 4.7 hours. With 40 Train and 60 Test episodes it is 21,600 events. The encoder trains on Train rows only, and 40 episodes hold about 1,400 (episode, person, place) rows. Candidate (b) is computed only on the 10 selection episodes unless it is selected.
+3. **Readings taken by the build, accepted:** LM-SURP scores every token after the first with no BOS; effective rank is the exponential of the entropy of the normalised singular values; SIGReg is the mean of the two views' terms, with no gradient clipping; in FELT, SCHEMA-ONLY always misses and ALL uses the true valence.
+
+The primary, its bar and every other rule are unchanged.
