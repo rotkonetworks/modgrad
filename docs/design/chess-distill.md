@@ -749,3 +749,27 @@ So the additive head can express the teacher's policy on a position. The limit i
 - LIN-RL: agreement with the teacher's top move falls (0.70 → about 0.62); reward 0.853 → about 0.87, so **+0.02 → NO**.
 - LIN-MIX about +0.02 as well.
 - A linear read of two squares has little room to use the freedom the objective gives it.
+
+## D11 RESULT (2026-11-12, fresh val_test set; `benchmarks/d1_distill/reward_d11.txt`, `per_position_d11.jsonl`, `scripts/primary_d11.py`): **NO** (+0.023, 1.8 s.e.)
+
+**Primary:** LIN-RL − LIN deep reward on the fresh set = **+0.023** (s.e. 0.013; LIN 0.853, LIN-RL **0.877**; seeds 0.880 / 0.860 / 0.890). Below +0.05, so **NO** by the rule. LIN's moves re-audit identical.
+
+- **Secondary:** LIN-MIX − LIN = −0.000 (s.e. 0.006; LIN-MIX 0.853, seeds 0.867 / 0.843 / 0.850).
+- **Fast reward** (the budget the labels were made at): LIN 0.877, LIN-RL 0.900, LIN-MIX 0.872.
+- **Agreement with the teacher's top move on the fresh set:** 0.701 / 0.701 / 0.700 for LIN / LIN-RL / LIN-MIX. LIN-RL's held-out agreement is 89–90%, as LIN's.
+- LIN-RL's held-out CE to the teacher is 1.30–1.36 (LIN 0.72): it no longer models the teacher's distribution, as intended.
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | LIN-RL − LIN | +0.02, NO | +0.023, NO | right |
+  | LIN-MIX − LIN | +0.02 | −0.000 | wrong |
+  | LIN-RL agreement with teacher top move | falls to 0.62 | 0.701, unchanged | wrong |
+
+**Reading.**
+- Training on the reward alone gives the best student so far (0.877), with all three seeds at or above every LIN seed. The gain is 1.8 s.e., below the pre-registered bar, so it is not claimed.
+- The policy still picks the teacher's top move exactly as often. The +0.02 comes from the positions where it does not: there it picks a passing move a little more often.
+- Half reward, half teacher gives nothing. The teacher term dominates a mixed loss.
+- Like D8, this says the labels on teacher-plausible moves carry little that the teacher's policy does not. A linear two-square reader is near what these states and 86k positions give.
+
+**RL so far, in one place.** Stockfish reward in the targets (D8): 0.00. Stockfish reward as the objective (D11): +0.02, not significant. Both use reward labels on the teacher's plausible moves at the teacher's training positions. What has not been tried is reward on positions the teacher data does not cover (self-play or search-generated positions), which needs many more labelled positions than the 86k here.
