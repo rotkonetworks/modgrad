@@ -1,0 +1,7 @@
+slot-noaddr: 33685 parameters, carried state 2048 floats
+step 1000 train CE 0.8913 | test(40 games) changed acc in-length 0.37358235260247347 beyond 0.6163830668611232 | 0.29 s/step
+step 2000 train CE 0.6906 | test(40 games) changed acc in-length 0.5332812737959951 beyond 0.6343436265827694 | 0.25 s/step
+step 3000 train CE 0.4609 | test(40 games) changed acc in-length 0.6870532575994418 beyond 0.6413031510550072 | 0.24 s/step
+step 4000 train CE 0.1223 | test(40 games) changed acc in-length 0.9165155429371193 beyond 0.8385402926392345 | 0.24 s/step
+step 5000 train CE 0.0730 | test(40 games) changed acc in-length 0.9436285775599723 beyond 0.8758337393222888 | 0.24 s/step
+step 6000 train CE 0.0544 | test(40 games) changed acc in-length 0.9579780522048262 beyond 0.899607782125367 | 0.24 s/step
