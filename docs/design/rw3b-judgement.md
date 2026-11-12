@@ -58,3 +58,34 @@ Everything else is RW-3's: the slots, the candidates, 200 Train units, 30 epochs
 ## If NO
 
 The phrasing gap is then a matter of training variety, not features: train the policy on many more surface forms (generated paraphrases of each event type), which is cheap, before spending GPU on the 3B.
+
+## RESULT (2026-11-12, Test seed 0, 120 units, 1,323 questions; `benchmarks/rw3b/summary.txt`, `decisions.txt`, `rows.jsonl`): **NO**
+
+**Primary:** PEOPLE exact, HYB-SUP − SUP = **+1.1 points** (s.e. 0.2, 60 episodes; 71.2 against 70.1). Below +3: **NO**. Both validity checks hold (ORACLE 100%; the rerun SUP reproduces RW-3's 86.6 exactly).
+
+| exact | PEOPLE | INVENTORY | pooled |
+|---|---|---|---|
+| RULE-FIRST | 55.1 | 100.0 | 79.9 |
+| J-ZERO (the LM's yes/no alone) | 28.8 | 61.0 | 46.6 |
+| J-CAL (calibrated on the log) | 27.7 | 100.0 | 67.6 |
+| SUP (RW-3) | 70.1 | 100.0 | 86.6 |
+| **HYB-SUP** (seeds 75.2 / 69.0 / 69.3 on PEOPLE) | 71.2 | 100.0 | 87.1 |
+| HYB-RL | 69.3 | 100.0 | 86.2 |
+
+- **The judgement carries almost no information on PEOPLE.** AUROC of j against the log: place 0.554 on Train and **0.451 on Test**; manager 0.564 and 0.563. The 360M's "Yes" − "No" score is nearly the same whoever is asked about.
+- Decision F1 on held-out-template events: SUP 0.60–0.68, HYB-SUP 0.63–0.68, HYB-RL 0.60–0.64. No change.
+- J-CAL reaches 100% on INVENTORY only because its fitted bias writes everything (weight 0.000), which is RULE-ALL.
+- HYB-RL − HYB-SUP = −1.9 (s.e. 0.5).
+- **Predictions:**
+
+  | | predicted | measured | |
+  |---|---|---|---|
+  | J-ZERO PEOPLE | 45 | 28.8 | wrong, much worse |
+  | J-CAL PEOPLE | 52 | 27.7 | wrong |
+  | HYB-SUP PEOPLE | 76 | 71.2 | wrong, smaller gain |
+  | held-out-template F1, HYB-SUP | 0.72 | 0.63–0.68 | wrong, unchanged |
+  | primary | +6, INCONCLUSIVE | +1.1, NO | wrong; the feature is noise |
+
+**Reading.** The SmolLM2-360M cannot say, by a yes/no question, whether a sentence changes where a named person is. This is the fourth place the 360M fails as a judge or reader of state (E26, ORACLE-SLOT, the supersession judge's own comment, and here). Its hidden states do carry the information (RW-3's policy reads them to F1 0.92 on seen phrasing); its verbal judgement does not.
+
+**Next, as registered for NO:** the phrasing gap is a matter of training variety, not of this feature. Train the write policy on many more surface forms of each event type. The simulator has four templates per type; a generator with a few dozen paraphrases per type, held-out ones for test, is cheap and CPU-only. The same test on the 3B stays a GPU item for the user to schedule.

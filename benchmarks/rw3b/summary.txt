@@ -1,0 +1,16 @@
+pooled                 n=1323 | ORACLE 100.0 | RULE-ALL 73.5 | RULE-FIRST 79.9 | J-ZERO 46.6 | J-CAL 67.6 | SUP 86.6 | HYB-SUP 87.1 | HYB-RL 86.2
+PEOPLE                 n= 593 | ORACLE 100.0 | RULE-ALL 40.8 | RULE-FIRST 55.1 | J-ZERO 28.8 | J-CAL 27.7 | SUP 70.1 | HYB-SUP 71.2 | HYB-RL 69.3
+  PEOPLE age untouched n=   0 | ORACLE 0.0 | RULE-ALL 0.0 | RULE-FIRST 0.0 | J-ZERO 0.0 | J-CAL 0.0 | SUP 0.0 | HYB-SUP 0.0 | HYB-RL 0.0
+  PEOPLE age 0         n= 211 | ORACLE 100.0 | RULE-ALL 79.1 | RULE-FIRST 80.6 | J-ZERO 46.4 | J-CAL 53.1 | SUP 73.1 | HYB-SUP 73.8 | HYB-RL 72.0
+  PEOPLE age 1         n=  98 | ORACLE 100.0 | RULE-ALL 44.9 | RULE-FIRST 63.3 | J-ZERO 32.7 | J-CAL 31.6 | SUP 68.4 | HYB-SUP 70.7 | HYB-RL 67.7
+  PEOPLE age 2         n=  96 | ORACLE 100.0 | RULE-ALL 21.9 | RULE-FIRST 45.8 | J-ZERO 24.0 | J-CAL 14.6 | SUP 72.2 | HYB-SUP 72.6 | HYB-RL 71.5
+  PEOPLE age 3+        n= 188 | ORACLE 100.0 | RULE-ALL 5.3 | RULE-FIRST 27.1 | J-ZERO 9.6 | J-CAL 3.7 | SUP 66.5 | HYB-SUP 67.7 | HYB-RL 65.8
+INVENTORY              n= 730 | ORACLE 100.0 | RULE-ALL 100.0 | RULE-FIRST 100.0 | J-ZERO 61.0 | J-CAL 100.0 | SUP 100.0 | HYB-SUP 100.0 | HYB-RL 100.0
+SUP per seed, pooled exact: 88.2 / 86.2 / 85.3 | PEOPLE exact: 73.7 / 69.3 / 67.3
+HYB-SUP per seed, pooled exact: 88.9 / 86.1 / 86.2 | PEOPLE exact: 75.2 / 69.0 / 69.3
+HYB-RL per seed, pooled exact: 87.2 / 85.6 / 85.9 | PEOPLE exact: 71.5 / 67.8 / 68.5
+VALIDITY ORACLE exact 100.00% (0 misses) → valid
+VALIDITY SUP pooled exact 86.6 vs RW-3 86.6 (within 1 point) → valid
+PRIMARY PEOPLE exact, HYB-SUP − SUP, per episode: +1.1 points (s.e. 0.2, 60 episodes) → NO
+  secondary PEOPLE exact HYB-RL − HYB-SUP: -1.9 points (s.e. 0.5)
+  secondary PEOPLE exact J-CAL − RULE-FIRST: -27.5 points (s.e. 1.8)
