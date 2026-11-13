@@ -1,0 +1,108 @@
+{
+  "args": [
+    "--out",
+    "benchmarks/ent1/run"
+  ],
+  "discovered_test_write_stats_renamed": [
+    {
+      "mean_spurious_slots_per_unit": 0.625,
+      "precision": 0.9528301886792453,
+      "recall": 0.7568813950136908,
+      "share_non_entity_writes": 0.028846153846153848,
+      "total_writes": 5512,
+      "true_changes": 6939,
+      "write_seed": 0,
+      "writes_per_unit": 45.93333333333333
+    },
+    {
+      "mean_spurious_slots_per_unit": 0.6,
+      "precision": 0.9631303090547624,
+      "recall": 0.7679780948263438,
+      "share_non_entity_writes": 0.0305440086752214,
+      "total_writes": 5533,
+      "true_changes": 6939,
+      "write_seed": 1,
+      "writes_per_unit": 46.108333333333334
+    },
+    {
+      "mean_spurious_slots_per_unit": 0.6333333333333333,
+      "precision": 0.9556480811006517,
+      "recall": 0.7607724455973484,
+      "share_non_entity_writes": 0.029326574945691526,
+      "total_writes": 5524,
+      "true_changes": 6939,
+      "write_seed": 2,
+      "writes_per_unit": 46.03333333333333
+    }
+  ],
+  "elite": 12,
+  "epochs": 30,
+  "gens": 40,
+  "n_test_units": 120,
+  "n_train_units": 200,
+  "pop": 64,
+  "timings": {
+    "cem_secs_per_generation": {
+      "DISCOVERED": 1.1403756977305557,
+      "GIVEN-LIST": 1.4456282214944445,
+      "ORACLE-WRITE": 1.082777623675
+    },
+    "cem_secs_total": {
+      "DISCOVERED": 410.535251183,
+      "GIVEN-LIST": 520.426159738,
+      "ORACLE-WRITE": 129.933314841
+    },
+    "feature_discovered_build_secs_per_unit": 0.017563365006249994,
+    "feature_given_build_secs_per_unit": 0.0030495975968749976,
+    "feature_hidden_secs_per_unit": 6.248129280968753,
+    "feature_total_secs": 2051.734946424,
+    "policy_discovered_secs_3seeds": 2285.641035425,
+    "policy_discovered_secs_per_epoch_3seeds": 76.18803451416667,
+    "policy_given_secs_3seeds": 262.45435518,
+    "policy_given_secs_per_epoch_3seeds": 8.748478506,
+    "wall_secs": 5986.851594703
+  },
+  "train_candidates": {
+    "DISCOVERED": {
+      "INVENTORY": {
+        "candidates": 77871,
+        "candidates_per_unit": 778.71,
+        "positive_cand_attr_share": 0.07679367158505734,
+        "positive_candidates": 5980,
+        "positive_share": 0.07679367158505734,
+        "units": 100
+      },
+      "PEOPLE": {
+        "candidates": 50531,
+        "candidates_per_unit": 505.31,
+        "positive_cand_attr_share": 0.054610041360748846,
+        "positive_candidates": 5519,
+        "positive_share": 0.10922008272149769,
+        "units": 100
+      }
+    },
+    "GIVEN-LIST": {
+      "INVENTORY": {
+        "candidates": 5980,
+        "candidates_per_unit": 59.8,
+        "positive_cand_attr_share": 1.0,
+        "positive_candidates": 5980,
+        "positive_share": 1.0,
+        "units": 100
+      },
+      "PEOPLE": {
+        "candidates": 7442,
+        "candidates_per_unit": 74.42,
+        "positive_cand_attr_share": 0.3708008599838753,
+        "positive_candidates": 5519,
+        "positive_share": 0.7416017199677506,
+        "units": 100
+      }
+    }
+  },
+  "units_without_past_questions": {
+    "test": 0,
+    "train": 0
+  },
+  "variety": 1
+}

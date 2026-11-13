@@ -52,3 +52,29 @@ This is the plain version: two mentions are the same entity when they are the sa
 ## Code
 
 - `crates/modgrad-lm-memory-bench/src/bin/ent1.rs`, `benchmarks/ent1/primary_ent1.py`.
+
+## RESULT (2026-11-13, Test seed 0, 120 units; `benchmarks/ent1/summary.txt`, `run/rows.jsonl`): **NO** overall (−22.8 ± 2.1), but the failure is one domain
+
+**Validity:** ORACLE-WRITE at m = ∞ 100 / 100. GIVEN-LIST on original names at m = ∞ NOW 92.1, PAST 87.0 (JOIN-1 exactly).
+
+**Primary:** DISCOVERED − GIVEN-LIST, combined, RL-DROP, m = 2, renamed Test: 64.3 against 87.1 = **−22.8 points** (s.e. 2.1).
+
+Combined (NOW / PAST), RL-DROP, renamed Test:
+
+| | m = 1.5 | m = 2 | m = 3 | ∞ |
+|---|---|---|---|---|
+| GIVEN-LIST | 83.0 | 87.1 (92.0 / 82.3) | 89.0 | 89.4 |
+| DISCOVERED | 61.5 | 64.3 (73.5 / 55.1) | 65.8 | 66.0 (73.5 / 58.5) |
+
+By domain at m = ∞ (combined): **PEOPLE 76.0 against 78.7 (−2.7); INVENTORY 56.0 against 100.0 (−44).**
+
+- **For people the list is not needed.** With every word a candidate and names never seen in training, the policy loses 2.7 points without a budget and 3.6 at m = 2 (73.5 against 77.1).
+- **For items it fails, and it fails on recall, not on spurious slots.** Over both domains: precision 95 to 96%, recall 76 to 77%, 3% of writes under a non-entity word, 0.6 spurious slots per unit. The policy does not write under item words it has not seen. Training has twelve item nouns; it learned those words, not "the thing that was moved". A proper name is recognisable as a kind of token; a common noun is not.
+- **New names cost the given-list policy nothing:** 87.1 renamed against 87.2 original (−0.09 ± 0.31).
+- The budget and the drop policy behave as in JOIN-1 on top of whatever was written (DISCOVERED keeps 97% of its unlimited score at m = 2).
+
+**Predictions, recorded honestly:** GIVEN-LIST renamed predicted 81, got 87.1 (I expected new names to cost 6 points; they cost none). DISCOVERED predicted 72, got 64.3. Primary predicted −9, got −22.8. The predicted mechanism was wrong: I expected spurious slots under container and place words to be the damage (3% of writes, as predicted, but harmless); the damage is missed writes. I did predict that INVENTORY would lose more than PEOPLE.
+
+**What follows**
+- The same lesson as VAR-1, FEEL-4 and RW-3c, one level down: twelve item nouns is a narrow training set for "what is an entity". The next test is ENT-1b: training item nouns drawn from a large vocabulary (hundreds), Test nouns still unseen.
+- The keep-score feature for rarely written slots, proposed here before the run, is not needed: spurious slots are not the problem.
