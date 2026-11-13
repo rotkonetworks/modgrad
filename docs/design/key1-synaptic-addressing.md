@@ -151,3 +151,20 @@ Everything as KEY-1 except the code map: code = the 64-of-4,096 sparse code of t
 Code: `crates/modgrad-lm-memory-bench/src/bin/key1c.rs`, `benchmarks/key1/primary_key1c.py`.
 
 **KEY-1c amendment before the run (no Test number seen):** the hash is `fmix64(fnv1a64(word ++ [i])) % 4096`, not plain FNV-1a. Plain FNV-1a's low 12 bits depend only on the low bits of its state, and the self-check found two different words ("ana", "ring") with identical codes. With the finalizer the largest overlap between different words' codes over 80 words is 6 of 64 (threshold 48). Hidden states are computed for binding and event lines only (questions are addressed lexically).
+
+### KEY-1c RESULT (2026-11-13; `benchmarks/key1/summary_c.txt`, `run_c/`): **SYNAPTIC BINDING CARRIES ALIASES**
+
+**Validity:** ORACLE-ID 100 / 100 on both streams; WORD on control 100 / 100; LEX equals WORD on every unit.
+
+| combined | control | alias stream |
+|---|---|---|
+| WORD / LEX (no binding) | 100 | 36.7 |
+| **LEX+BIND, learned gate** (all three seeds) | 100 | **100.0** |
+| LEX+BIND, true binds | 100 | 100.0 |
+
+**Primary:** LEX+BIND − WORD on the alias stream = **+63.3 points** (s.e. 0.9); 100.0 against a bar of 80. Control stream 100: the gate binds nothing that is not an alias. Addresses opened per unit equal the true number of entities (8.6), with no false merge and no split, with Test names, aliases and binding wording all unseen.
+
+- Predicted 99 and 100; got 100 and 100. As the registration said, this is mostly a check that the measured parts compose, and nothing is lost in the composition: one 4,096 × 4,096 Hebbian matrix holds a unit's 8 to 12 bindings without crosstalk, and the order of binding and mention does not matter.
+- **What is and is not shown.** Shown: stated aliases ("X is also known as the Y") are detected from hidden states on unseen wording and joined in a synaptic matrix, and the chains then behave as if the identity were given. Not shown: aliases that are never stated (pronouns, descriptions), which need the bind decision to come from context, and the mention spans and write events, which are still given by the log here.
+
+**Where the KEY line stands:** the address is lexical and sparse; association is synaptic and learned-gated; a code read from a contextual hidden state is not an address (KEY-1, KEY-1b). Next: the gate deciding binds from co-reference (pronouns) rather than from a stated alias, and the join with ENT-1's learned write gate so mentions are no longer given.
