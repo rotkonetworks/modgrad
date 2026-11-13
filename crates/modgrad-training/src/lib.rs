@@ -9,6 +9,8 @@
 //! `full` feature. Build with `default-features = false` to get just `optim`.
 
 pub mod optim;
+// Cross-entropy-method optimiser: pure std, wasm-safe, caller supplies RNG and evaluation.
+pub mod cem;
 // Weighted-MLE training (arXiv:2610.40564): no external deps, always built
 // (gen_loop uses std threads; its sync mode needs none).
 pub mod weighted_mle;
