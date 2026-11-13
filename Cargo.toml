@@ -16,6 +16,7 @@ members = [
     "crates/modgrad-c27-wasm",
     "crates/modgrad-ffn",
     "crates/modgrad-memory",
+    "crates/modgrad-trial",
     "crates/modgrad-codec",
     "crates/modgrad-prompts",
     "crates/modgrad-data",
