@@ -76,3 +76,25 @@ No budget (m = ∞): addressing is the question. Questions and scoring as JOIN-1
 ## Code
 
 - `crates/modgrad-lm-memory-bench/src/bin/key1.rs`, `benchmarks/key1/primary_key1.py`.
+
+## RESULT (2026-11-13, Test seed 0, 120 units; `benchmarks/key1/summary.txt`, `run/rows.jsonl`, `run/selection.json`): **NO**, and soft addressing with a fixed code is **NOT SAFE**
+
+**Validity:** ORACLE-ID 100 / 100 on both streams; WORD on the control stream 100 / 100.
+
+| combined (NOW / PAST) | control | alias stream |
+|---|---|---|
+| ORACLE-ID | 100 | 100 |
+| WORD | 100 | 36.7 (48.3 / 25.2) |
+| LATENT | 26.4 (33.2 / 19.6) | 15.9 |
+| LATENT+BIND, learned gate (all three seeds identical) | 26.4 | 29.0 (35.9 / 22.0) |
+| LATENT+BIND, true binds | 26.4 | 29.0 |
+
+**Primary:** LATENT+BIND − WORD on the alias stream = **−7.8 points** (s.e. 1.7); 29.0 against a bar of 80. **Second:** LATENT on the control stream 26.4 against a bar of 95.
+
+- **The fixed code is not an address.** Layer selection on Train: AUROC of code overlap for same word against different word 0.74 (block 0), 0.77 (block 2), 0.57 / 0.57 / 0.55 (blocks 6, 12, 21). At the chosen layer and threshold the same word is recognised 49% of the time and different words are told apart 93% of the time. Per unit that is 9.0 splits and 3.3 false merges for 8.6 entities. A random projection with kWTA keeps the sentence the word is in, not which word it is.
+- **Everything built on the address worked.** The bind gate is perfect on Test (2,400 of 2,400 binds, no false bind, with unseen names, unseen aliases and an unseen binding wording; identical to true binds). The matrix adds +13 points on the alias stream (15.9 → 29.0; PEOPLE 19.5 → 40.9, above WORD's 35.3) in spite of the broken address under it.
+- **WORD on the alias stream** is 36.7, as predicted (40): each entity is split in two chains.
+
+**Predictions, recorded honestly:** LATENT on control predicted 93, got 26.4; LATENT+BIND on aliases predicted 82, got 29.0. I named this failure as the likeliest one and gave the pass 55%; the size of the failure I did not foresee. The Train-side warning recorded before the run (AUROC about 0.78) was the result. I expected a middle layer to be best; the earliest layers were.
+
+**What follows: KEY-1b, a trained key.** Same stream, same matrix, same gate. The code becomes kWTA(W · state) with W trained on Train so that two mentions of one word have overlapping codes and two different words do not (contrastive, on Train words only; Test names and aliases stay unseen). The question is then whether a key trained on one set of names addresses names it has never seen.

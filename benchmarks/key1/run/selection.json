@@ -1,0 +1,86 @@
+{
+  "chosen_by": "max AUROC under selection-set centring, ties to the lower layer",
+  "chosen_layer": 2,
+  "code_dim": 4096,
+  "final_centring": {
+    "auroc": 0.7381266063667458,
+    "balanced_accuracy": 0.7083366854030564,
+    "centring": "mean over all Train mention states (binding + event lines, both streams) at the chosen layer",
+    "n_diff_word_pairs": 79650,
+    "n_same_word_pairs": 14124,
+    "tau": 11,
+    "tnr": 0.9288512241054614,
+    "tpr": 0.4878221467006514
+  },
+  "k": 64,
+  "layers": [
+    {
+      "auroc": 0.7374548506164483,
+      "balanced_accuracy": 0.7038166767202092,
+      "centring": "mean over the selection units' control mention states at this layer",
+      "layer": 0,
+      "n_diff_word_pairs": 79650,
+      "n_mentions": 2648,
+      "n_same_word_pairs": 14124,
+      "secs": 23.548175734,
+      "tau": 5,
+      "tnr": 0.8730822347771501,
+      "tpr": 0.5345511186632682
+    },
+    {
+      "auroc": 0.7677468135781669,
+      "balanced_accuracy": 0.7189959364488114,
+      "centring": "mean over the selection units' control mention states at this layer",
+      "layer": 2,
+      "n_diff_word_pairs": 79650,
+      "n_mentions": 2648,
+      "n_same_word_pairs": 14124,
+      "secs": 44.115750338,
+      "tau": 5,
+      "tnr": 0.8068675455116133,
+      "tpr": 0.6311243273860097
+    },
+    {
+      "auroc": 0.5704454292649287,
+      "balanced_accuracy": 0.5697913636603641,
+      "centring": "mean over the selection units' control mention states at this layer",
+      "layer": 6,
+      "n_diff_word_pairs": 79650,
+      "n_mentions": 2648,
+      "n_same_word_pairs": 14124,
+      "secs": 191.506983217,
+      "tau": 64,
+      "tnr": 0.9092655367231638,
+      "tpr": 0.23031719059756442
+    },
+    {
+      "auroc": 0.5692772209661962,
+      "balanced_accuracy": 0.5695982636438838,
+      "centring": "mean over the selection units' control mention states at this layer",
+      "layer": 12,
+      "n_diff_word_pairs": 79650,
+      "n_mentions": 2648,
+      "n_same_word_pairs": 14124,
+      "secs": 194.03895394,
+      "tau": 62,
+      "tnr": 0.6737476459510358,
+      "tpr": 0.4654488813367318
+    },
+    {
+      "auroc": 0.5508045002891616,
+      "balanced_accuracy": 0.5587341123362033,
+      "centring": "mean over the selection units' control mention states at this layer",
+      "layer": 21,
+      "n_diff_word_pairs": 79650,
+      "n_mentions": 2648,
+      "n_same_word_pairs": 14124,
+      "secs": 285.78792811,
+      "tau": 64,
+      "tnr": 0.9491023226616447,
+      "tpr": 0.16836590201076182
+    }
+  ],
+  "proj_seed": 19249,
+  "selection_units": 40,
+  "tau": 11
+}
