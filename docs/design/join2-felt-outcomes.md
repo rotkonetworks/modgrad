@@ -69,3 +69,33 @@ CEM as JOIN-1 (population 64, elite 12, 40 generations, CEM seeds 0/1/2 per writ
 ## Code
 
 - `crates/modgrad-lm-memory-bench/src/bin/join2.rs`, `benchmarks/join2/primary_join2.py`.
+
+## RESULT (2026-11-13, Test seed 0, 120 units; `benchmarks/join2/summary.txt`, `run/rows.jsonl`, `run/weights.json`): **THE FEELING TAG EARNS ITS PLACE IN RETENTION**, and RL-10 **BEATS** the tag-aware hand rule
+
+**Validity:** ORACLE-WRITE at m = ∞ is 100 / 100 / 100. SUP at m = ∞: NOW 90.4, PAST 85.1 (JOIN-1: 92.1 / 87.0, both within 3), FELT 86.2.
+
+**Tag probe on Test** (every clause is the unseen wording): accuracy 99.2 to 99.4%, false tags 0.4 to 0.6%, misses 1.2 to 1.5%.
+
+**Primary:** RL-10 − RL-7, combined, SUP chains, m = 2: **+8.3 points** (s.e. 0.49, 120 units). **Second:** RL-10 − SYM-FELT: **+5.6** (s.e. 0.32).
+
+Combined / NOW / PAST / FELT, SUP-written chains, mean per unit:
+
+| m | FIFO | SYM | SYM-FELT | RL-7 | **RL-10** | ORACLE-DROP | ∞ |
+|---|---|---|---|---|---|---|---|
+| 1.5 | 38.9 | 61.4 | 74.4 / 90.4 / 49.3 / 83.5 | 69.3 / 90.4 / 71.1 / 46.3 | **77.5 / 90.4 / 58.3 / 83.7** | 72.7 | 87.3 / 90.4 / 85.1 / 86.2 |
+| 2 | 48.4 | 67.5 | 78.3 / 90.4 / 58.3 / 86.2 | 75.6 / 90.4 / 78.9 / 57.6 | **83.9 / 90.4 / 75.2 / 86.2** | 84.4 | |
+| 3 | 63.9 | 76.5 | 82.0 / 90.4 / 69.4 / 86.2 | 82.0 / 90.4 / 83.2 / 72.4 | **86.8 / 90.4 / 83.6 / 86.2** | 87.3 | |
+
+- **One memory, three kinds of question, at twice the slot count: 83.9 against 87.3 unlimited** (96% kept). NOW and FELT are at their unlimited values at m = 2 and 3; all of the budget's cost falls on PAST.
+- **The cost of keeping felt entries (third):** PAST 75.2 at m = 2, against RL-7's 78.9 here and JOIN-1's 82.3. At m = 1.5 it is large: PAST 58.3 against RL-7's 71.1. The policy gives up the past to keep the felt, which the equal-weight reward asks for.
+- **Weights (12 policies):** head 1.5 to 4.2, latest-negative 1.1 to 1.9, latest-positive 1.2 to 2.0, context 0.7 to 1.4, below-head 0.6 to 1.1, tagged-at-all 0.0, recency slightly negative, write confidence unstable in sign. A tag alone is worth nothing; being the latest felt event of its kind for the entity is worth about as much as the context of another slot's change.
+- **With perfect writes:** RL-10 96.4 at m = 2 and 99.6 at m = 3, FELT 100.
+- **PEOPLE is the weak domain** (SUP, m = ∞ combined 75.9; RL-10 at m = 2 74.0): the write policy, as in JOIN-1. The clauses cost it about 3 points of NOW on PEOPLE (84.1 → 80.9).
+
+**Predictions, recorded honestly:** primary predicted +10, got +8.3; second predicted +7, got +5.6. RL-10 combined predicted 83, got 83.9; FELT 85 against 86.2; PAST 74 against 75.2; probe 97% against 99.3%. RL-7 predicted 73, got 75.6; SYM-FELT 76 against 78.3. The cost prediction (PAST about 4 under JOIN-1's) was too small: it is 7.
+
+**Caveats**
+- The tag comes from a probe trained on Train outcome labels. The label-free outcome signal is still not working (FEEL-1/2).
+- Features 9 and 10 are the FELT question's answer rule written as features; the learned part is their weight against the other needs. SYM-FELT loses because it has no context feature, as in JOIN-1.
+- ORACLE-DROP is not an upper bound at m = 1.5 (72.7, below RL-10), as noted in JOIN-1.
+- Reader-free questions, hand-designed features, entity list given.
