@@ -1,0 +1,70 @@
+# KEY-1: chains addressed by a sparse latent key, aliases bound in a synaptic matrix (pre-registered 2026-11-13, before any code or run)
+
+The joined memory (JOIN-1/2, ENT-1) finds a chain by an exact key: an entity index or a word. That cannot know that "Mira" and "the warden" are one person. KEY-1 replaces the exact key by a **sparse code computed from the mention's hidden state**, finds a chain by code overlap, and stores "these two codes are the same entity" as a **Hebbian outer product between the two codes in one association matrix**. This is the pair-state (synapse) memory of the BDH line, used where the table memory is blind, while the chains keep the order, time and budget that the table does well.
+
+KEY-1 isolates addressing. Which event writes which attribute, and where the mention is in the sentence, come from the log. Who the mention refers to is not given.
+
+## Stream
+
+- JOIN-1's units (PEOPLE and INVENTORY, no outcome clauses). Test entities renamed as in ENT-1 (unseen names).
+- **Aliases.** Each entity gets one alias, a single noun used as "the X". Train aliases and Test aliases are disjoint word lists (PEOPLE: occupations; INVENTORY: generic nouns such as "heirloom"); no alias word may occur anywhere else in any line (asserted).
+- **Binding lines.** Before the events of a unit, one line per entity states the binding, e.g. "Mira is also known as the warden." Train uses six wordings; Test uses one held-out wording. Binding lines are read by the memory before the events and are not events.
+- **Alias use.** In event lines every mention of an entity is replaced by its alias with probability 0.5 (separate RNG `unit.seed ^ 0xA11A5`; worlds and logs unchanged). The same in question texts.
+- **Control stream:** the same units with no aliases and no binding lines.
+
+## Addressing
+
+- **Mention state:** mean hidden state over the mention word's tokens at layer L, the line encoded alone; centred by the mean over all Train mention states.
+- **Code:** `kWTA(P · state)`, P a fixed random projection to 4,096 units, 64 active (the store's existing `IndexProjection`). Nothing in the code map is trained.
+- **Layer and threshold are chosen on Train only:** L ∈ {0 (embeddings), 2, 6, 12, 22}, by the AUROC of code overlap separating same-word mention pairs from different-word pairs within a unit (control stream, 40 Train units). τ = the overlap threshold with the best balanced accuracy at that L. Both are fixed before any Test unit is read.
+- **Finding a chain:** an address is the code of the first mention written under it. A mention goes to the existing address with the highest overlap if that is ≥ τ, else it opens a new address. A slot is (address, attribute).
+
+## Synaptic binding
+
+- **Matrix:** A, 4,096 × 4,096, starts at zero for each unit. A bind of codes a and b adds a·bᵀ + b·aᵀ.
+- **Resolve:** a mention with code c first looks for an address by overlap. If none reaches τ, it reads r = kWTA(A·c) and looks again with r. If that also fails, it opens a new address under c.
+- **Bind gate (learned):** for every ordered pair of distinct mentions in a line, an MLP (RW-3's, on [state of a, state of b, line-end state]) gives the probability that the two are the same entity. Trained on Train: positives are the two mentions of a binding line; negatives are all mention pairs of event lines. A bind is written when the probability is > 0.5. The gate runs on every line, events included.
+
+## Arms
+
+| arm | identity of a mention |
+|---|---|
+| ORACLE-ID | the true entity |
+| WORD | the lower-cased word (ENT-1's key) |
+| LATENT | code overlap only |
+| **LATENT+BIND** | code overlap + the matrix, learned bind gate, seeds 0/1/2 |
+| LATENT+BIND, true binds | the matrix written exactly at binding lines (separates gate errors from memory errors) |
+
+No budget (m = ∞): addressing is the question. Questions and scoring as JOIN-1 (NOW and PAST, reader-free except that the asked entity is addressed by the code of its mention in the question text). The harness accepts either surface form when it looks for the other party of an AT-TIME question in a line.
+
+## Rules
+
+- **Validity:** ORACLE-ID is 100 / 100 on both streams. WORD on the control stream is 100 / 100.
+- **Primary (alias stream, Test, combined = mean of NOW and PAST per unit, mean over gate seeds):** LATENT+BIND ≥ 80 and LATENT+BIND − WORD ≥ +20 with > 2 × s.e. → **SYNAPTIC ADDRESSING CARRIES ALIASES**. LATENT+BIND − WORD < +10 → **NO**. Otherwise INCONCLUSIVE.
+- **Second (control stream):** LATENT ≥ 95 → SOFT ADDRESSING IS SAFE; < 85 → NOT SAFE.
+- **Reported:** every arm on both streams, NOW and PAST, by domain; the chosen L and τ with the AUROC of each layer; the number of addresses opened per unit against the true number of entities; false merges and splits; bind gate precision and recall on Test (held-out wording, unseen names and aliases).
+
+## Predictions
+
+| combined | control | alias stream |
+|---|---|---|
+| ORACLE-ID | 100 | 100 |
+| WORD | 100 | 40 |
+| LATENT | 93 | 38 |
+| LATENT+BIND, true binds | 93 | 87 |
+| LATENT+BIND, learned gate | 93 | 82 |
+
+- Primary: 82 against a bar of 80, +42 over WORD → **CARRIES ALIASES**, at about 55%. The likeliest failure is the code map, not the matrix: if the same word in different sentences does not give overlapping codes, everything built on it splits.
+- Second: 93 → between the bars. A name at the start of a sentence and inside it are different tokens, so layer 0 should be worse than a middle layer; I expect L = 6 or 12.
+- WORD on the alias stream: an entity's writes are split over two chains, so NOW is right about half the time and PAST less.
+- The matrix itself should not be the limit: 8 to 12 binds of 64-of-4,096 codes barely interfere.
+- The learned gate loses about 5 points to the held-out binding wording.
+
+## What follows
+
+- If it passes: the learned write gate of ENT-1 on top (mentions no longer given), then the budget and drop policy, then pronouns (bind from co-reference, not from a stated alias).
+- If the code map fails: a trained key projection (HEBB-1's sparse key) in place of the fixed one.
+
+## Code
+
+- `crates/modgrad-lm-memory-bench/src/bin/key1.rs`, `benchmarks/key1/primary_key1.py`.
