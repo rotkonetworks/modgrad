@@ -12,6 +12,9 @@
 //!   layer (static, parametric; trained with the model)
 //! - `ngram_hints`: exact n-gram → next-token counts (non-parametric), read
 //!   as hints through the backbone's embedding with learned trust
+//! - `chains`: ordered writes per key under a fixed budget (every write
+//!   kept, read by time), with a pluggable drop decision at overflow
+//!   (oldest, keep-heads, linear keep-score over per-entry features)
 //! - `slot_index`: corpus-scale approximate n-gram index returning candidate
 //!   rows (token, count) per position, and its causal streaming twin
 
@@ -22,6 +25,7 @@ pub mod episode;
 pub mod entity;
 pub mod topic;
 pub mod episodic;
+pub mod chains;
 
 // Family B: learned, differentiable, test-time-written memory (Gated DeltaNet).
 // `gated_delta` is the autograd-tape reference (Phase 1); `gated_delta_device`
