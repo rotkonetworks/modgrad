@@ -98,3 +98,18 @@ No budget (m = ∞): addressing is the question. Questions and scoring as JOIN-1
 **Predictions, recorded honestly:** LATENT on control predicted 93, got 26.4; LATENT+BIND on aliases predicted 82, got 29.0. I named this failure as the likeliest one and gave the pass 55%; the size of the failure I did not foresee. The Train-side warning recorded before the run (AUROC about 0.78) was the result. I expected a middle layer to be best; the earliest layers were.
 
 **What follows: KEY-1b, a trained key.** Same stream, same matrix, same gate. The code becomes kWTA(W · state) with W trained on Train so that two mentions of one word have overlapping codes and two different words do not (contrastive, on Train words only; Test names and aliases stay unseen). The question is then whether a key trained on one set of names addresses names it has never seen.
+
+## KEY-1b: a trained key (pre-registered 2026-11-13, before any code or run)
+
+Everything as KEY-1 (streams, matrix, bind gate, arms, questions, rules, bars) except the code map.
+
+- **Code:** kWTA(W · state), W a 4,096 × 960 matrix without bias, 64 active; state = the mention's centred block-2 state (KEY-1's chosen layer, not re-selected).
+- **Training W uses no entity labels.** Every word occurrence in the Train control-stream event lines is a sample; two occurrences of the same lower-cased word in different lines are a positive pair, occurrences of different words are negatives. So the key is trained on the whole vocabulary of the stream (places, verbs, function words), not on the forty entity words; ENT-1 showed what a narrow word set does.
+- **Loss:** in-batch InfoNCE on z = W·state normalised to unit length, temperature 0.1, symmetric; 64 words per batch, two occurrences each; Adam, lr 1e-3, 3,000 steps; W initialised N(0, 1/960); seeds 0/1/2.
+- **Held-out words:** the Train vocabulary is split 80 / 20 by a hash of the word. W is trained on the 80%. τ is the overlap threshold with the best balanced accuracy on same-word against different-word pairs among the held-out 20% (within-unit pairs, first 40 Train units). Reported: that AUROC, and the fixed code's AUROC on the same pairs.
+- **Arms:** KEY-1's, with LATENT, LATENT+BIND (learned gate, gate seed = key seed) and LATENT+BIND-TRUE under each key seed. WORD and ORACLE-ID as before.
+- **Rules:** KEY-1's, unchanged. Primary: LATENT+BIND ≥ 80 on the alias stream and ≥ +20 over WORD with > 2 s.e. Second: LATENT ≥ 95 on the control stream (SAFE), < 85 NOT SAFE.
+
+**Predictions:** held-out-word AUROC 0.99 (fixed code about 0.75). LATENT on control 95. LATENT+BIND on the alias stream 90, true binds the same. → **CARRIES ALIASES**, about 70%. The way it fails: Test names are split into several sub-word tokens whose mean state the key has not learned to tie together, so unseen names split even though held-out Train words do not.
+
+Code: `crates/modgrad-lm-memory-bench/src/bin/key1b.rs`, `benchmarks/key1/primary_key1b.py`.
