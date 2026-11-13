@@ -141,9 +141,9 @@ Higher is better, `min_effect` 1.0, `se_multiple` 2.0.
 
 | scores | parent scores | gain | s.e. | verdict (all flags ok) |
 |---|---|---|---|---|
-| 85.2, 85.9, 85.1, 86.3, 85.6 | 83.4, 83.8, 83.3, 84.5, 83.7 | 1.88 | 0.0663325 | holds |
+| 85.2, 85.9, 85.1, 86.3, 85.6 | 83.4, 83.8, 83.3, 84.5, 83.7 | 1.88 | 0.0583095 | holds |
 | 84.0, 84.1, 83.2, 84.9, 83.5 | 83.4, 83.8, 83.3, 84.5, 83.7 | 0.20 | 0.1516575 | fails (below min effect) |
-| 86.0, 82.0, 87.5, 83.0, 86.0 | 83.4, 83.8, 83.3, 84.5, 83.7 | 1.16 | 1.1129241 | fails (within noise) |
-| 84.5, 84.9, 84.4, 85.6, 84.8 | 83.4, 83.8, 83.3, 84.5, 83.7 | 1.10 | 0.0 | holds (zero variance: gain > 0 = 2 × 0) |
+| 86.0, 82.0, 87.5, 83.0, 86.0 | 83.4, 83.8, 83.3, 84.5, 83.7 | 1.16 | 1.1927280 | fails (within noise) |
+| 84.5, 84.9, 84.4, 85.6, 84.8 | 83.4, 83.8, 83.3, 84.5, 83.7 | 1.10 | 0 (about 3.5e-15 in f64) | holds (zero variance) |
 
-(s.e. uses the sample standard deviation, n − 1.) Lower-is-better: negate both columns' differences; the first row with `higher_better: false` gives gain −1.88 → fails.
+(s.e. uses the sample standard deviation, n − 1. Rows 1 and 3 were corrected on 2026-11-13: the first draft's s.e. values were wrong; gains and verdicts were right.) Lower-is-better: negate both columns' differences; the first row with `higher_better: false` gives gain −1.88 → fails.
