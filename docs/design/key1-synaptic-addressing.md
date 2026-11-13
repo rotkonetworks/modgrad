@@ -115,3 +115,37 @@ Everything as KEY-1 (streams, matrix, bind gate, arms, questions, rules, bars) e
 Code: `crates/modgrad-lm-memory-bench/src/bin/key1b.rs`, `benchmarks/key1/primary_key1b.py`.
 
 **KEY-1b amendments before the run (from the code and its smoke; no Test number seen):** the centring vector is the mean over all Train control-stream word states, used for every code; batch sampling uses its own RNG; τ-selection pairs include two occurrences of a held-out word in the same line; the bind gate is trained once per seed as in KEY-1 and paired with the key seed. Smoke on 12 Train units with 300 key steps: held-out-word AUROC 0.88 to 0.89 against the fixed code's 0.68. That is below my 0.99 prediction; the registered run has 16 times the units and 10 times the steps.
+
+### KEY-1b RESULT (2026-11-13; `benchmarks/key1/summary_b.txt`, `run_b/`): **NO**, and still **NOT SAFE**
+
+**Validity:** ORACLE-ID 100 / 100 on both streams, WORD on control 100 / 100.
+
+| combined | control | alias stream |
+|---|---|---|
+| WORD | 100 | 36.7 |
+| LATENT, trained key (seeds 29.7 / 29.0 / 27.2) | 28.6 | 15.3 |
+| LATENT+BIND, trained key (seeds 17.6 / 19.5 / 27.1) | 28.6 | 21.4 |
+| LATENT+BIND, fixed key (KEY-1) | 26.4 | 29.0 |
+
+**Primary:** LATENT+BIND − WORD = −15.3 (s.e. 1.4). **Second:** LATENT on control 28.6.
+
+- **The trained key is better at the pair task and no better as an address.** Held-out-word AUROC 0.90 to 0.91 against the fixed code's 0.67; at the threshold the same word is recognised 79% of the time and different words told apart 88%. But an address needs both near 100%: with 8.6 entities and about 50 mentions per unit, 12% confusions between different words merge chains (3.2 false merges per unit) and 21% misses split them (5.1 splits).
+- **It trained on 135 words.** The stream's whole vocabulary is 164 words, so "which word is this, whatever the sentence" was learned from 135 examples of a word. Training loss went to 0.01 to 0.04; the held-out words did not follow. The narrow-training-set pattern again, and here the generator cannot supply the variety: a key of this kind has to be trained on ordinary text.
+- With aliases the trained key is worse than the fixed one under the matrix (21.4 against 29.0): more false merges (4.2 per unit) once binding joins codes that already confuse words.
+
+**Predictions, recorded honestly:** held-out AUROC predicted 0.99, got 0.90; LATENT control predicted 95, got 28.6; LATENT+BIND predicted 90, got 21.4; I gave the pass 70%. The smoke's 0.89 was the warning and I under-weighted it. The failure I named (sub-word names) is not the cause: held-out Train words fail the same way.
+
+**What the two results say together**
+- A sparse code read off a contextual hidden state is not an address for exact identity, fixed or trained at this scale. Exact identity is what the word (its token ids) already gives for free.
+- The part of the synaptic idea that worked both times is the association: the bind gate was perfect on unseen names, aliases and wording, and the matrix resolved every bound pair.
+- So the next arm is the one this registration lacks: **the address is a sparse code of the word itself** (a hash of its token ids, so identical words give identical codes and different words nearly orthogonal ones), **and aliases are joined in the matrix.** KEY-1c below.
+
+## KEY-1c: lexical sparse address + synaptic binding (pre-registered 2026-11-13, before any code or run)
+
+Everything as KEY-1 except the code map: code = the 64-of-4,096 sparse code of the mention's lower-cased word (`IndexProjection::code_active` over 64 hashed positions of the word's bytes; no hidden state in the address). Lookup by overlap ≥ 48. The bind gate (hidden states, as before), the matrix and the resolve step are unchanged.
+
+- **Arms:** WORD (no binding), **LEX+BIND** (learned gate, seeds 0/1/2), LEX+BIND-TRUE, ORACLE-ID.
+- **Rules:** KEY-1's primary, with LEX+BIND in place of LATENT+BIND: ≥ 80 on the alias stream and ≥ +20 over WORD with > 2 s.e. → **SYNAPTIC BINDING CARRIES ALIASES**. Control stream: LEX+BIND ≥ 95 (the gate must not bind things that are not aliases).
+- **Predictions:** LEX+BIND 99 on the alias stream, 100 on control. This is close to a check that the parts already measured compose; the information in it is whether anything is lost in the composition (binding order, alias mentioned before the binding is read, crosstalk in the matrix with 8 to 12 pairs).
+
+Code: `crates/modgrad-lm-memory-bench/src/bin/key1c.rs`, `benchmarks/key1/primary_key1c.py`.
