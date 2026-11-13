@@ -65,6 +65,14 @@ No budget (m = ∞): addressing is the question. Questions and scoring as JOIN-1
 - If it passes: the learned write gate of ENT-1 on top (mentions no longer given), then the budget and drop policy, then pronouns (bind from co-reference, not from a stated alias).
 - If the code map fails: a trained key projection (HEBB-1's sparse key) in place of the fixed one.
 
+## Amendments before the run (2026-11-13, from the code and its smoke; no Test number seen)
+
+- **Layers** are block indices {0, 2, 6, 12, 21} (state after that block); "embeddings" is block 0's output.
+- **Centring during layer selection** uses the mean over the 40 selection units' mention states at each layer (one pass per layer over 40 units, not over all of Train). After the layer is chosen, the centring vector is recomputed over all Train mention states and τ is re-derived with it on the same 40 units; that τ is used.
+- `kWTA(A·c)` keeps only strictly positive entries (at most 64). Question lookups never open an address. Only the target entity's mention in a question is alias-substituted; the reference entity is named.
+- Alias lists, the six Train binding wordings and the held-out Test wording ("Remember: {N} is identical to {A}.") are in `key1.rs`.
+- **Train-side warning from the smoke (12 Train units):** the best layer separates same-word from different-word mention pairs with AUROC about 0.78 only, and the deep layers about 0.57 with codes overlapping almost completely. If the registered selection looks the same, the fixed code map is not a usable address and the second rule will read NOT SAFE. I run the registration unchanged; the trained key projection named under "What follows" is then the next test.
+
 ## Code
 
 - `crates/modgrad-lm-memory-bench/src/bin/key1.rs`, `benchmarks/key1/primary_key1.py`.
