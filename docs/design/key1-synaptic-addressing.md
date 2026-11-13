@@ -113,3 +113,5 @@ Everything as KEY-1 (streams, matrix, bind gate, arms, questions, rules, bars) e
 **Predictions:** held-out-word AUROC 0.99 (fixed code about 0.75). LATENT on control 95. LATENT+BIND on the alias stream 90, true binds the same. → **CARRIES ALIASES**, about 70%. The way it fails: Test names are split into several sub-word tokens whose mean state the key has not learned to tie together, so unseen names split even though held-out Train words do not.
 
 Code: `crates/modgrad-lm-memory-bench/src/bin/key1b.rs`, `benchmarks/key1/primary_key1b.py`.
+
+**KEY-1b amendments before the run (from the code and its smoke; no Test number seen):** the centring vector is the mean over all Train control-stream word states, used for every code; batch sampling uses its own RNG; τ-selection pairs include two occurrences of a held-out word in the same line; the bind gate is trained once per seed as in KEY-1 and paired with the key seed. Smoke on 12 Train units with 300 key steps: held-out-word AUROC 0.88 to 0.89 against the fixed code's 0.68. That is below my 0.99 prediction; the registered run has 16 times the units and 10 times the steps.
