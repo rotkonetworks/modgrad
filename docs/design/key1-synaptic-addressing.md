@@ -149,3 +149,5 @@ Everything as KEY-1 except the code map: code = the 64-of-4,096 sparse code of t
 - **Predictions:** LEX+BIND 99 on the alias stream, 100 on control. This is close to a check that the parts already measured compose; the information in it is whether anything is lost in the composition (binding order, alias mentioned before the binding is read, crosstalk in the matrix with 8 to 12 pairs).
 
 Code: `crates/modgrad-lm-memory-bench/src/bin/key1c.rs`, `benchmarks/key1/primary_key1c.py`.
+
+**KEY-1c amendment before the run (no Test number seen):** the hash is `fmix64(fnv1a64(word ++ [i])) % 4096`, not plain FNV-1a. Plain FNV-1a's low 12 bits depend only on the low bits of its state, and the self-check found two different words ("ana", "ring") with identical codes. With the finalizer the largest overlap between different words' codes over 80 words is 6 of 64 (threshold 48). Hidden states are computed for binding and event lines only (questions are addressed lexically).
