@@ -95,3 +95,19 @@ VAR-1 ended unconverged (train CE 0.14 at 20,000 steps, seed spread 0.61–0.74)
 - **Secondary:** per attribute (feeling 0.37, day 0.60), set A / B / C, seed spread, final train CE.
 - **Predictions:** TEST 0.72; relations 0.82; day 0.65; feeling 0.40 (it needs meaning, not more steps); seed spread narrows to under 0.06. About 65% for the primary.
 - Scored with `benchmarks/var1/primary_var1b.py`.
+
+### VAR-1b RESULT (2026-11-13; `benchmarks/var1/l2x3_s{0,1,2}`): **NO**, longer training does not help
+
+**Primary:** 60,000 steps − 20,000 steps, TEST, paired by world: **−0.1 points** (s.e. 0.2, 1,000 worlds).
+
+| level 2 | TEST (seeds) | A | B | C | train CE |
+|---|---|---|---|---|---|
+| 20,000 steps | 0.674 (0.740 / 0.614 / 0.669) | 0.910 | 0.718 | 0.883 | 0.141 |
+| 60,000 steps | 0.674 (0.743 / 0.610 / 0.667) | 0.930 | 0.731 | 0.888 | 0.101 |
+
+TEST per attribute at 60k: day 0.613, feeling 0.355, place 0.803, relations 0.760 / 0.750 / 0.760 (20k: 0.597, 0.372, 0.810, 0.754 / 0.759 / 0.752).
+
+- Each seed lands within half a point of its own 20k value. The seed spread (0.61 to 0.74) is a property of the initialisation, not of unfinished training.
+- Seen wording improved a little (A +2, B +1.3); unseen names with unseen phrasing did not move. The limit at level 2 is not optimisation.
+- **Predictions, recorded honestly:** TEST 0.72 (got 0.674), relations 0.82 (got 0.76), day 0.65 (got 0.61), feeling 0.40 (got 0.36). All wrong in the same direction: I read the unconverged train CE as headroom on Test.
+- **What follows:** more steps is closed. The remaining levers are more wording variety (level 2 was the largest step so far), the seed spread (which initialisation property separates 0.74 from 0.61), and contextual hidden states as writer input for the feeling (0.36).
