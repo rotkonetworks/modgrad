@@ -1,0 +1,167 @@
+{
+  "alias_lists": {
+    "inventory_test": [
+      "heirloom",
+      "keepsake",
+      "trinket",
+      "curio",
+      "souvenir",
+      "memento",
+      "bauble",
+      "treasure",
+      "novelty",
+      "specimen",
+      "valuable",
+      "possession"
+    ],
+    "inventory_train": [
+      "gadget",
+      "widget",
+      "device",
+      "object",
+      "article",
+      "relic",
+      "token",
+      "gizmo",
+      "tool",
+      "thing",
+      "artefact",
+      "belonging"
+    ],
+    "people_test": [
+      "warden",
+      "cobbler",
+      "ranger",
+      "butcher",
+      "mason",
+      "courier",
+      "brewer",
+      "plumber"
+    ],
+    "people_train": [
+      "baker",
+      "nurse",
+      "pilot",
+      "tailor",
+      "farmer",
+      "sailor",
+      "miller",
+      "clerk"
+    ]
+  },
+  "args": [
+    "--out",
+    "benchmarks/key1/run"
+  ],
+  "chosen_layer_block": 2,
+  "code_dim": 4096,
+  "dim": 960,
+  "epochs": 30,
+  "gate": {
+    "control_stream_test_false_binds": [
+      0,
+      0,
+      0
+    ],
+    "test": [
+      {
+        "fn": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "tn": 2288,
+        "tp": 2400
+      },
+      {
+        "fn": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "tn": 2288,
+        "tp": 2400
+      },
+      {
+        "fn": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "tn": 2288,
+        "tp": 2400
+      }
+    ],
+    "train": [
+      {
+        "fn": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "tn": 3846,
+        "tp": 4000
+      },
+      {
+        "fn": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "tn": 3846,
+        "tp": 4000
+      },
+      {
+        "fn": 0,
+        "fp": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "tn": 3846,
+        "tp": 4000
+      }
+    ],
+    "train_negative_pairs": 3846,
+    "train_positive_pairs": 4000
+  },
+  "k": 64,
+  "layers": [
+    0,
+    2,
+    6,
+    12,
+    21
+  ],
+  "model": "HuggingFaceTB/SmolLM2-360M",
+  "n_test_units": 120,
+  "n_train_units": 200,
+  "proj_seed": 19249,
+  "skipped_writes": {
+    "test_per_stream_total": 0,
+    "test_writes_total_both_streams": 13878,
+    "train_alias_stream": 0
+  },
+  "tau": 11,
+  "timings": {
+    "gate_train_secs_3seeds": 473.532194795,
+    "peak_rss_kb": 1523756,
+    "selection_secs": 739.628654664,
+    "selection_secs_per_layer": [
+      23.548175734,
+      44.115750338,
+      191.506983217,
+      194.03895394,
+      285.78792811
+    ],
+    "test_hidden_secs_per_unit_stream_incl_questions": 1.3936432978666669,
+    "test_pass_secs": 537.008273879,
+    "train_hidden_secs_per_unit_stream_1layer": 0.9755832550416668,
+    "train_pass_secs": 380.714895796,
+    "wall_secs": 2167.313313873
+  },
+  "wordings": {
+    "test": "Remember: {N} is identical to {A}.",
+    "train": [
+      "{N} is also known as {A}.",
+      "{N} and {A} are one and the same.",
+      "{A} is another name for {N}.",
+      "{N} goes by {A} too.",
+      "{N} is also called {A}.",
+      "Another name for {N} is {A}."
+    ]
+  }
+}
