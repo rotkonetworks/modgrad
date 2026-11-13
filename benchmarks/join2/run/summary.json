@@ -1,0 +1,112 @@
+{
+  "args": [
+    "--out",
+    "benchmarks/join2/run"
+  ],
+  "cem_secs_per_generation": 1.3158786216197917,
+  "cem_secs_total": 1263.243476755,
+  "elite": 12,
+  "epochs": 30,
+  "feature_extraction_secs_per_unit": 2.8443918193343753,
+  "gens": 40,
+  "heldout_clause_index": 3,
+  "n_test_units": 120,
+  "n_train_units": 200,
+  "pop": 64,
+  "probe_secs": 6.41055194,
+  "tag_probe": {
+    "SUP-S0": {
+      "test": {
+        "accuracy": 0.9940616107880738,
+        "false_tag_rate": 0.0037544890630101207,
+        "miss_rate": 0.012774655084312723,
+        "n": 8083,
+        "n_no_outcome": 6126,
+        "n_outcome": 1957
+      },
+      "train": {
+        "accuracy": 1.0,
+        "false_tag_rate": 0.0,
+        "miss_rate": 0.0,
+        "n": 13422,
+        "n_no_outcome": 10017,
+        "n_outcome": 3405
+      }
+    },
+    "SUP-S1": {
+      "test": {
+        "accuracy": 0.9917109983916863,
+        "false_tag_rate": 0.00603983023179889,
+        "miss_rate": 0.015329586101175269,
+        "n": 8083,
+        "n_no_outcome": 6126,
+        "n_outcome": 1957
+      },
+      "train": {
+        "accuracy": 1.0,
+        "false_tag_rate": 0.0,
+        "miss_rate": 0.0,
+        "n": 13422,
+        "n_no_outcome": 10017,
+        "n_outcome": 3405
+      }
+    },
+    "SUP-S2": {
+      "test": {
+        "accuracy": 0.993319312136583,
+        "false_tag_rate": 0.004897159647404506,
+        "miss_rate": 0.012263668880940215,
+        "n": 8083,
+        "n_no_outcome": 6126,
+        "n_outcome": 1957
+      },
+      "train": {
+        "accuracy": 1.0,
+        "false_tag_rate": 0.0,
+        "miss_rate": 0.0,
+        "n": 13422,
+        "n_no_outcome": 10017,
+        "n_outcome": 3405
+      }
+    }
+  },
+  "train_clause_wordings_per_valence": 10,
+  "train_entries_written_per_unit": {
+    "ORACLE-WRITE": {
+      "INVENTORY": 59.8,
+      "PEOPLE": 55.19
+    },
+    "SUP-S0": {
+      "INVENTORY": 59.8,
+      "PEOPLE": 55.19
+    },
+    "SUP-S1": {
+      "INVENTORY": 59.8,
+      "PEOPLE": 55.19
+    },
+    "SUP-S2": {
+      "INVENTORY": 59.8,
+      "PEOPLE": 55.19
+    }
+  },
+  "train_outcomes_and_felt_per_unit": {
+    "INVENTORY": {
+      "events_per_unit": 59.8,
+      "felt_questions_per_unit": 8.37,
+      "outcome_events_per_unit": 14.97,
+      "positive_per_unit": 7.48
+    },
+    "PEOPLE": {
+      "events_per_unit": 55.19,
+      "felt_questions_per_unit": 8.04,
+      "outcome_events_per_unit": 14.18,
+      "positive_per_unit": 6.9
+    }
+  },
+  "units_without_past_questions": {
+    "test": 0,
+    "train": 0
+  },
+  "variety": 1,
+  "wall_secs": 2698.121508209
+}
