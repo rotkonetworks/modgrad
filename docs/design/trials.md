@@ -135,6 +135,37 @@ A, B and C run in parallel. Nothing is pushed or deployed; public release and a 
 - A hidden split shared among several verifiers needs a way to hand out the secret seeds.
 - Compute-heavy tasks (minutes to hours per seed) need contributed compute; cheap tasks on cached inputs come first.
 
+## Additions after reading Delta League (2026-11-19)
+
+Delta League (deltaleague.ai, CLI at github.com/ilblackdragon/deltaleague) runs the same loop for open weights: a parent version, a submitted change, verified scores, a lineage. Ideas taken, no code copied:
+
+### G1. Weight attempts (schema 2)
+
+An attempt may carry a weight change instead of a code patch. A task opts in with `package.weights`; an attempt then has `weights` and no `patch_sha256` (exactly one of the two).
+
+```json
+"package": { …, "weights": { "base_content_hash": "<64 hex>", "formats": ["lora", "sparse-diff", "dense-diff"], "frozen": ["embed."] } }
+"weights": { "format": "lora", "parent_content_hash": "<64 hex>", "content_hash": "<64 hex>",
+             "artifacts": [ { "name": "weights.safetensors", "sha256": "<64 hex>", "size_bytes": 1024 } ] }
+```
+
+- Formats: `lora` (`W + (alpha/r)·B·A` in f32, A `[r, in]`, B `[out, r]`, 1 ≤ r ≤ 256, finite alpha), `sparse-diff` (strictly increasing in-bounds flat indices, values of equal count, operation `add` or `replace`), `dense-diff` (values of the full shape, added). Arithmetic in f32, then cast to the parent's dtype. Tensors not named keep the parent. A change to a tensor whose name starts with a `frozen` prefix is invalid. Safetensors only; no pickle is ever read.
+- **Content hash** (`modgrad-content-v1`): SHA-256 over the bytes `modgrad-content-v1\n`, then for each tensor in byte-order of its name: u64-LE length of a JSON header `{"name":…,"shape":[…],"dtype":"…"}` (keys in that order, no spaces), the header, u64-LE length of the raw little-endian data, the data. A check reconstructs the child from the parent and the artifact and compares its content hash with the attempt's (`content_ok`, a fifth flag; a mismatch is `invalid`).
+- `parent_content_hash` must equal the parent's content hash: the base for `parent: "baseline"`, else the parent attempt's `content_hash`. So weight attempts form a lineage like code attempts.
+- Records with `weights` use `trial_schema: 2`; readers accept 1 and 2; a schema-1 record with `weights` is rejected.
+
+### G2. Item-paired comparison (beside the seed-paired rule)
+
+For tasks whose evaluator scores many items per seed. `compare(groups, resamples, seed)`: each group is a benchmark with items `(id, parent, candidate)`, paired by id; the overall difference is the **equal-weight mean over groups** of each group's mean difference; a 95% interval by percentile bootstrap that resamples items within each group (deterministic splitmix64 stream from `seed`); a two-sided exact sign test over all items pooled (ties dropped); `separable` when the interval excludes 0, sign p < 0.05 and the sign direction agrees with the mean. `separable` is labelled an exploratory screen in every output, never a verdict. The verdict stays the seed rule.
+
+### G3. Tie band
+
+Two verified gains `(g, s)` and the best `(g*, s*)` on the same parent are **tied** when `g* − g ≤ 1.96·√(s² + s*²)`. The frontier still steps to the earliest accepting check (the rule above); the task page marks siblings tied with the chosen step, so a lucky draw is not read as a better idea.
+
+### G4. Sandbox for slice F, made concrete
+
+Pinned CPython for WASI under Wasmtime with fuel, memory, wall-time and output limits, a read-only standard library, no host files, no environment, no network, and a completion marker. An infrastructure failure (missing runtime, failed preflight, no marker) is an error and fails closed, never a model zero. Native Rust tasks compile to wasm32-wasip1 and run under the same limits. The CI of a forge checks paths and file types only and never runs submitted code.
+
 ## Appendix: test vectors for the rule
 
 Higher is better, `min_effect` 1.0, `se_multiple` 2.0.
@@ -147,3 +178,10 @@ Higher is better, `min_effect` 1.0, `se_multiple` 2.0.
 | 84.5, 84.9, 84.4, 85.6, 84.8 | 83.4, 83.8, 83.3, 84.5, 83.7 | 1.10 | 0 (about 3.5e-15 in f64) | holds (zero variance) |
 
 (s.e. uses the sample standard deviation, n − 1. Rows 1 and 3 were corrected on 2026-11-13: the first draft's s.e. values were wrong; gains and verdicts were right.) Lower-is-better: negate both columns' differences; the first row with `higher_better: false` gives gain −1.88 → fails.
+
+### Test vectors for G2 and G3
+
+- One group, 10 items, every difference +1: mean 1, interval [1, 1], sign p = 2 · 0.5¹⁰ = 0.001953125, separable.
+- One group, items differences +1 × 6, −1 × 4: mean 0.2, sign p = 0.75390625 (two-sided exact), not separable.
+- Two groups: A with differences [1, 1] and B with [0, 0, 0, 0, 0, 0]: equal-weight mean 0.5 (the pooled item mean would be 0.25).
+- Tie band: (1.0, 0.3) against best (1.5, 0.2): 0.5 ≤ 1.96 · √0.13 = 0.70668 → tied; (0.5, 0.1) against (1.5, 0.2): 1.0 > 0.43827 → not tied.
