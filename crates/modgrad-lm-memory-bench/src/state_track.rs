@@ -93,8 +93,8 @@ fn template(rng: &mut SimpleRng, split: Split, ts: &[&'static str; 4]) -> &'stat
 // The world RNG draws exactly as at level 0 (the level-0 template draw is still made and
 // discarded); the level-1 indices come from a separate stream seeded from the unit seed.
 
-/// Highest variety level.
-pub const MAX_VARIETY: usize = 1;
+/// Highest variety level (2: VAR-2, Train INVENTORY move / discard only, needs [`Wordings`]).
+pub const MAX_VARIETY: usize = 2;
 /// Training wordings per event type at level 1: 3 existing + 9 extras.
 pub const N_TEMPLATES_L1: usize = 12;
 
@@ -169,11 +169,15 @@ pub fn event_types() -> [(&'static str, &'static [&'static str; 4], &'static [&'
 }
 
 /// The template of one event: the world draw is always made (as [`template`]); at level 1 on Train
-/// it is replaced by a draw from `vrng` over the 3 training templates and the 9 extras.
-fn template_v(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, split: Split, ts: &[&'static str; 4], xs: &[&'static str; 9]) -> &'static str {
+/// it is replaced by a draw from `vrng` over the 3 training templates and the 9 extras. With `gens`
+/// (level 2, INVENTORY) the draw is uniform over those 12 plus the generated wordings.
+fn template_v<'a>(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, split: Split, ts: &[&'static str; 4], xs: &[&'static str; 9], gens: Option<&'a [String]>) -> &'a str {
     let t = template(rng, split, ts);
     match vrng {
-        Some(v) if split == Split::Train => { let j = v.below(N_TEMPLATES_L1); if j < 3 { ts[j] } else { xs[j - 3] } }
+        Some(v) if split == Split::Train => {
+            let j = v.below(N_TEMPLATES_L1 + gens.map_or(0, |g| g.len()));
+            if j < 3 { ts[j] } else if j < N_TEMPLATES_L1 { xs[j - 3] } else { gens.unwrap()[j - N_TEMPLATES_L1].as_str() }
+        }
         _ => t,
     }
 }
@@ -182,6 +186,64 @@ fn template_v(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, split: Split, t
 fn variety_rng(seed: u64, split: Split, level: usize) -> Option<SimpleRng> {
     assert!(level <= MAX_VARIETY, "variety level {level} > {MAX_VARIETY}");
     (level >= 1 && split == Split::Train).then(|| SimpleRng::new(mix_seed(seed, 0x2C3C_0001)))
+}
+
+/// The level-2 INVENTORY stream (VAR-2): a separate stream from the unit seed, distinct constant.
+fn variety_rng_v2(seed: u64) -> SimpleRng { SimpleRng::new(mix_seed(seed, 0x2C3C_0002)) }
+
+// ---- VAR-2 (docs/design/var2-generated-wordings.md): generated Train wordings, level 2 ----
+//
+// Level 2 (Train only; INVENTORY move and discard only) renders each INVENTORY event from the 12 level-1
+// wordings plus the sealed generated ones, uniform, from [`variety_rng_v2`]. World draws are unchanged;
+// PEOPLE (and FILES) render exactly as at level 1. The wordings are supplied by the caller (the lib
+// reads no file); [`Wordings::validate`] re-checks the deterministic vetoes of the build.
+
+/// Generated INVENTORY wordings: `mv` (slots `{A} {I} {F} {T}`) and `discard` (`{A} {I}`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Wordings { pub mv: Vec<String>, pub discard: Vec<String> }
+
+/// True if an event line is in a held-out (index 3) form: `Log: ...` (INVENTORY), `{P}: {F} -> {T}.`,
+/// `{P} -> {T} (with {Q}).` (PEOPLE move / join) or `Org change: ...` (manager). Train never renders these.
+pub fn is_heldout_form(line: &str) -> bool { line.contains("->") || line.starts_with("Log:") || line.starts_with("Org change:") }
+
+/// Lower-cased ASCII-alphanumeric words of a wording with its `{X}` slots removed.
+pub fn wording_words(t: &str) -> Vec<String> {
+    let mut plain = String::new();
+    let mut in_slot = false;
+    for c in t.chars() {
+        match c { '{' => { in_slot = true; plain.push(' '); } '}' => { in_slot = false; plain.push(' '); } _ if in_slot => {} _ => plain.push(c.to_ascii_lowercase()) }
+    }
+    plain.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.to_string()).collect()
+}
+
+fn wording_trigrams(t: &str) -> std::collections::BTreeSet<Vec<String>> { wording_words(t).windows(3).map(|w| w.to_vec()).collect() }
+
+/// Whitespace-collapsed lower case (the duplicate key).
+pub fn wording_key(t: &str) -> String { t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase() }
+
+impl Wordings {
+    /// The deterministic vetoes of `benchmarks/var2/build_wordings.py`: each required slot exactly once and
+    /// no other `{`; 20..=160 characters after filling (Sam / widget / the tin / the crate); no shared word
+    /// trigram (lower-cased, slots removed) with a Test template of the same event type; no duplicates
+    /// (whitespace and case normalised); no `->`; no line starting `Log:`.
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, list, test, slots) in [("move", &self.mv, &T_MOVE, &["{A}", "{I}", "{F}", "{T}"][..]), ("discard", &self.discard, &T_GONE, &["{A}", "{I}"][..])] {
+            let held: std::collections::BTreeSet<Vec<String>> = test.iter().flat_map(|t| wording_trigrams(t)).collect();
+            let mut seen = std::collections::BTreeSet::new();
+            for t in list.iter() {
+                for sl in slots { if t.matches(sl).count() != 1 { return Err(format!("{name}: {t:?} must fill {sl} exactly once")); } }
+                if t.matches('{').count() != slots.len() || t.matches('}').count() != slots.len() { return Err(format!("{name}: {t:?} has a foreign slot")); }
+                let filled = fill(t, &[("{A}", "Sam"), ("{I}", "widget"), ("{F}", "the tin"), ("{T}", "the crate")]);
+                let n = filled.chars().count();
+                if !(20..=160).contains(&n) { return Err(format!("{name}: {t:?} is {n} characters after filling")); }
+                if wording_trigrams(t).intersection(&held).next().is_some() { return Err(format!("{name}: {t:?} shares a 3-word run with a Test template")); }
+                if t.contains("->") { return Err(format!("{name}: {t:?} contains ->")); }
+                if t.trim_start().to_lowercase().starts_with("log:") { return Err(format!("{name}: {t:?} starts with Log:")); }
+                if !seen.insert(wording_key(t)) { return Err(format!("{name}: {t:?} is a duplicate")); }
+            }
+        }
+        Ok(())
+    }
 }
 
 fn fill(t: &str, kv: &[(&str, &str)]) -> String {
@@ -291,7 +353,7 @@ const T_MOVE: [&str; 4] = ["{A} moves the {I} from {F} to {T}.", "{A} takes the 
                            "The {I} goes from {F} to {T}; {A} did it.", "Log: {I} relocated, {F} -> {T} (by {A})."];
 const T_GONE: [&str; 4] = ["{A} throws the {I} away.", "The {I} is thrown out by {A}.", "{A} gets rid of the {I} for good.", "Log: {I} discarded (by {A})."];
 
-fn inventory(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, split: Split) -> Episode {
+fn inventory(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, split: Split, gens: Option<&Wordings>) -> Episode {
     let mut loc: Vec<Option<usize>> = (0..ITEMS.len()).map(|_| Some(rng.below(CONTAINERS.len()))).collect();
     let opening_loc = loc.clone();
     let opening: Vec<String> = ITEMS.iter().zip(&loc).map(|(i, c)| format!("The {i} is in {}.", CONTAINERS[c.unwrap()])).collect();
@@ -309,14 +371,14 @@ fn inventory(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize,
         let from = loc[i].unwrap();
         if present > 9 && rng.below(10) == 0 {
             loc[i] = None;
-            chunks[chunk].push(fill(template_v(rng, vrng, split, &T_GONE, &X_GONE), &[("{A}", a), ("{I}", ITEMS[i])]));
+            chunks[chunk].push(fill(template_v(rng, vrng, split, &T_GONE, &X_GONE, gens.map(|g| g.discard.as_slice())), &[("{A}", a), ("{I}", ITEMS[i])]));
             log.lines += 1;
             log.record(ITEMS[i], chunk, GONE);
             log.record(CONTAINERS[from], chunk, "");
         } else {
             let to = (from + 1 + rng.below(CONTAINERS.len() - 1)) % CONTAINERS.len();
             loc[i] = Some(to);
-            chunks[chunk].push(fill(template_v(rng, vrng, split, &T_MOVE, &X_MOVE), &[("{A}", a), ("{I}", ITEMS[i]), ("{F}", CONTAINERS[from]), ("{T}", CONTAINERS[to])]));
+            chunks[chunk].push(fill(template_v(rng, vrng, split, &T_MOVE, &X_MOVE, gens.map(|g| g.mv.as_slice())), &[("{A}", a), ("{I}", ITEMS[i]), ("{F}", CONTAINERS[from]), ("{T}", CONTAINERS[to])]));
             log.lines += 1;
             log.record(ITEMS[i], chunk, CONTAINERS[to]);
             log.record(CONTAINERS[from], chunk, "");
@@ -503,7 +565,7 @@ fn people(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, sp
                 let q = (p + 1 + rng.below(n - 1)) % n;
                 if q == mgr[p] { continue; }
                 mgr[p] = q;
-                chunks[chunk].push(fill(template_v(rng, vrng, split, &T_MGR, &X_MGR), &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q])]));
+                chunks[chunk].push(fill(template_v(rng, vrng, split, &T_MGR, &X_MGR, None), &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q])]));
                 log.lines += 1;
                 log.record(&key_mgr, chunk, PEOPLE[q]);
             }
@@ -511,7 +573,7 @@ fn people(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, sp
                 let q = (p + 1 + rng.below(n - 1)) % n;
                 if at[q] == at[p] { continue; }
                 at[p] = at[q];
-                chunks[chunk].push(fill(template_v(rng, vrng, split, &T_JOIN, &X_JOIN), &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q]), ("{T}", PLACES[at[p]])]));
+                chunks[chunk].push(fill(template_v(rng, vrng, split, &T_JOIN, &X_JOIN, None), &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q]), ("{T}", PLACES[at[p]])]));
                 log.lines += 1;
                 log.record(&key_at, chunk, PLACES[at[p]]);
             }
@@ -519,7 +581,7 @@ fn people(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, sp
                 let from = at[p];
                 let to = (from + 1 + rng.below(PLACES.len() - 1)) % PLACES.len();
                 at[p] = to;
-                chunks[chunk].push(fill(template_v(rng, vrng, split, &T_GO, &X_GO), &[("{P}", PEOPLE[p]), ("{F}", PLACES[from]), ("{T}", PLACES[to])]));
+                chunks[chunk].push(fill(template_v(rng, vrng, split, &T_GO, &X_GO, None), &[("{P}", PEOPLE[p]), ("{F}", PLACES[from]), ("{T}", PLACES[to])]));
                 log.lines += 1;
                 log.record(&key_at, chunk, PLACES[to]);
             }
@@ -559,13 +621,24 @@ pub fn slot_entities(domain: Domain) -> (&'static [&'static str], &'static [&'st
 /// registration), rendered for `split`.
 pub fn episode(domain: Domain, seed: u64, n_events: usize, split: Split) -> Episode { episode_v(domain, seed, n_events, split, 0) }
 
-/// [`episode`] at a variety level (0 or 1; `Split::Test` and FILES ignore it). Level 1 changes only
+/// [`episode`] at a variety level (0, 1 or 2; `Split::Test` and FILES ignore it). Level 1 changes only
 /// which template renders each PEOPLE / INVENTORY event; every world draw is the level-0 draw.
-pub fn episode_v(domain: Domain, seed: u64, n_events: usize, split: Split, level: usize) -> Episode {
+/// Level 2 needs the generated wordings: use [`episode_w`].
+pub fn episode_v(domain: Domain, seed: u64, n_events: usize, split: Split, level: usize) -> Episode { episode_w(domain, seed, n_events, split, level, None) }
+
+/// [`episode_v`] with the VAR-2 generated INVENTORY wordings. At level 2 on `Split::Train` INVENTORY
+/// draws uniformly from the 12 level-1 wordings plus `gens` (panics if `gens` is `None`); PEOPLE and
+/// FILES render as at level 1; at levels 0 and 1, and on Test, `gens` is ignored.
+pub fn episode_w(domain: Domain, seed: u64, n_events: usize, split: Split, level: usize, gens: Option<&Wordings>) -> Episode {
     let mut rng = SimpleRng::new(seed);
-    let mut vrng = variety_rng(seed, split, level);
+    let mut vrng = variety_rng(seed, split, level.min(1));
     match domain {
-        Domain::Inventory => inventory(&mut rng, &mut vrng, n_events, split),
+        Domain::Inventory if level == 2 && split == Split::Train => {
+            let g = gens.expect("variety level 2 needs the generated wordings (episode_w / build_split_w)");
+            let mut v2 = Some(variety_rng_v2(seed));
+            inventory(&mut rng, &mut v2, n_events, split, Some(g))
+        }
+        Domain::Inventory => inventory(&mut rng, &mut vrng, n_events, split, None),
         Domain::Files => files(&mut rng, n_events, split),
         Domain::People => people(&mut rng, &mut vrng, n_events, split),
     }
@@ -620,11 +693,14 @@ pub fn build(domains: &[Domain], n: usize, events: &[usize], seed: u64) -> Vec<U
 pub fn build_split(domains: &[Domain], n: usize, events: &[usize], seed: u64, split: Split) -> Vec<Unit> { build_split_v(domains, n, events, seed, split, 0) }
 
 /// [`build_split`] at a variety level (see [`episode_v`]).
-pub fn build_split_v(domains: &[Domain], n: usize, events: &[usize], seed: u64, split: Split, level: usize) -> Vec<Unit> {
+pub fn build_split_v(domains: &[Domain], n: usize, events: &[usize], seed: u64, split: Split, level: usize) -> Vec<Unit> { build_split_w(domains, n, events, seed, split, level, None) }
+
+/// [`build_split_v`] with the VAR-2 generated wordings (see [`episode_w`]).
+pub fn build_split_w(domains: &[Domain], n: usize, events: &[usize], seed: u64, split: Split, level: usize, gens: Option<&Wordings>) -> Vec<Unit> {
     domains.iter().flat_map(|&d| (0..n).map(move |i| {
         let s = Rng::keyed(seed, 100 + d.index(), i as u64).next_u64();
         let ne = events[i % events.len()];
-        Unit { domain: d, index: i, n_events: ne, seed: s, ep: episode_v(d, s, ne, split, level) }
+        Unit { domain: d, index: i, n_events: ne, seed: s, ep: episode_w(d, s, ne, split, level, gens) }
     })).collect()
 }
 
@@ -867,6 +943,96 @@ mod tests {
         // FILES has no extras: any level is the level-0 episode.
         for seed in 0..10u64 { assert_eq!(format!("{:?}", episode_v(Domain::Files, seed, 60, Split::Train, 1)), format!("{:?}", episode(Domain::Files, seed, 60, Split::Train))); }
     }
+
+    /// VAR-2: levels 0 and 1 (every domain, Train and Test, several seeds) are byte-identical to the
+    /// episodes before level 2 existed (hashes taken on the pre-level-2 code).
+    #[test]
+    fn variety_levels_0_and_1_pinned_for_var2() {
+        let h = |split: Split, level: usize| (0..3u64).fold(0u64, |a, seed| a.wrapping_mul(0x100000001b3) ^ unit_hash(&build_split_v(&DOMAINS, 8, &[40, 60, 80], seed, split, level)));
+        assert_eq!(h(Split::Train, 0), PIN_TRAIN_0, "train level 0 {:#x}", h(Split::Train, 0));
+        assert_eq!(h(Split::Train, 1), PIN_TRAIN_1, "train level 1 {:#x}", h(Split::Train, 1));
+        assert_eq!(h(Split::Test, 0), PIN_TEST_0, "test level 0 {:#x}", h(Split::Test, 0));
+        assert_eq!(h(Split::Test, 1), PIN_TEST_1, "test level 1 {:#x}", h(Split::Test, 1));
+    }
+    const PIN_TRAIN_0: u64 = 0x5919454a2328fa03;
+    const PIN_TRAIN_1: u64 = 0x5b4adcff817a5c75;
+    const PIN_TEST_0: u64 = 0x291b101e5bbc4311;
+    const PIN_TEST_1: u64 = 0x291b101e5bbc4311;
+
+    // ── VAR-2 variety (level 2)
+
+    /// 25 synthetic generated wordings per INVENTORY event type (distinct words per k, no Test trigram).
+    fn test_wordings() -> Wordings {
+        Wordings {
+            mv: (0..25).map(|k| format!("{{A}} delivered the {{I}} from {{F}} into {{T}} during round {k}.")).collect(),
+            discard: (0..25).map(|k| format!("{{A}} sent the {{I}} to the landfill during round {k}.")).collect(),
+        }
+    }
+
+    #[test]
+    fn var2_wordings_validate_and_vetoes_fire() {
+        let w = test_wordings();
+        w.validate().unwrap();
+        let bad = |f: &dyn Fn(&mut Wordings)| { let mut x = w.clone(); f(&mut x); x.validate().is_err() };
+        assert!(bad(&|x| x.mv[0] = "{A} moved the {I} from {F}.".into()), "missing slot");
+        assert!(bad(&|x| x.mv[0] = "{A} delivered the {I} {I} from {F} into {T} please.".into()), "slot twice");
+        assert!(bad(&|x| x.mv[0] = "{A} delivered the {I} from {F} into {T} {X} ok.".into()), "foreign slot");
+        assert!(bad(&|x| x.discard[0] = "{A} bin {I}".into()), "too short");
+        assert!(bad(&|x| x.discard[0] = format!("{{A}} sent the {{I}} to the landfill {}.", "far ".repeat(40))), "too long");
+        assert!(bad(&|x| x.mv[0] = "{A} takes the {I} out of {F} and drops it in {T}.".into()), "Test trigram");
+        assert!(bad(&|x| x.discard[0] = "{A}: gets rid of the {I} now and again.".into()), "Test trigram (gets rid of)");
+        assert!(bad(&|x| x.mv[1] = x.mv[0].to_uppercase().replace("{A}", "{A}").replace("{I}", "{I}").replace("{F}", "{F}").replace("{T}", "{T}")), "duplicate after case");
+        assert!(bad(&|x| x.discard[0] = "{A} sent the {I} -> landfill during round 99.".into()), "arrow");
+        assert!(bad(&|x| x.discard[0] = "Log: {A} sent the {I} to a landfill during round 98.".into()), "Log: prefix");
+    }
+
+    #[test]
+    fn var2_level2_same_worlds_people_as_level1_test_ignores() {
+        let w = test_wordings();
+        let doms = [Domain::People, Domain::Inventory];
+        let l1 = build_split_v(&doms, 150, &[40, 60, 80], 1, Split::Train, 1);
+        let l2 = build_split_w(&doms, 150, &[40, 60, 80], 1, Split::Train, 2, Some(&w));
+        let (mut inv_lines, mut gen_lines) = (0usize, 0usize);
+        let mut used = vec![false; 50];
+        for (a, b) in l1.iter().zip(&l2) {
+            assert_eq!((a.seed, a.n_events, a.index), (b.seed, b.n_events, b.index));
+            assert_eq!((&a.ep.changes, &a.ep.change_values, &a.ep.state), (&b.ep.changes, &b.ep.change_values, &b.ep.state));
+            assert_eq!(a.ep.chunks[0], b.ep.chunks[0]);
+            for (p, q) in a.ep.questions.iter().zip(&b.ep.questions) { assert_eq!(format!("{p:?}"), format!("{q:?}")); }
+            if a.domain == Domain::People { assert_eq!(format!("{:?}", a.ep), format!("{:?}", b.ep), "PEOPLE at level 2 renders as level 1"); continue; }
+            for l in b.ep.chunks[1..].iter().flatten() {
+                inv_lines += 1;
+                assert!(!(l.contains("->") || l.starts_with("Log:")), "held-out cue in Train: {l}");
+                let hit: Vec<usize> = w.mv.iter().chain(&w.discard).enumerate().filter(|(_, t)| matches(t, l)).map(|(i, _)| i).collect();
+                if !hit.is_empty() { gen_lines += 1; for i in hit { used[i] = true; } }
+                else { let (t, wi) = classify(l); assert!(t < 2 && wi != 3, "{l}"); }
+            }
+        }
+        // 25 of 37 wordings per type are generated: about two thirds of the lines.
+        assert!(gen_lines * 100 > 50 * inv_lines && gen_lines * 100 < 80 * inv_lines, "{gen_lines}/{inv_lines}");
+        assert!(used.iter().all(|&u| u), "every generated wording is drawn");
+        // Test ignores level 2, and levels 0 / 1 ignore the wordings.
+        assert_eq!(unit_hash(&build_split_w(&doms, 8, &[40, 60, 80], 0, Split::Test, 2, Some(&w))), 0x5136d7955b814cb2);
+        assert_eq!(unit_hash(&build_split_w(&doms, 8, &[40, 60, 80], 1, Split::Train, 1, Some(&w))), unit_hash(&build_split_v(&doms, 8, &[40, 60, 80], 1, Split::Train, 1)));
+        // FILES is level 0 at any level.
+        for seed in 0..5u64 { assert_eq!(format!("{:?}", episode_w(Domain::Files, seed, 60, Split::Train, 2, Some(&w))), format!("{:?}", episode(Domain::Files, seed, 60, Split::Train))); }
+    }
+
+    #[test]
+    fn var2_heldout_form_is_template_index_3() {
+        let doms = [Domain::People, Domain::Inventory];
+        let (mut held, mut train) = (0, 0);
+        for split in [Split::Train, Split::Test] { for u in build_split_v(&doms, 40, &[40, 60, 80], 0, split, 1) { for l in u.ep.chunks[1..].iter().flatten() {
+            let (_, wi) = classify(l);
+            assert_eq!(is_heldout_form(l), wi == 3, "{l}");
+            if wi == 3 { held += 1 } else { train += 1 }
+        } } }
+        assert!(held > 100 && train > held);
+    }
+
+    #[test]
+    #[should_panic(expected = "generated wordings")]
+    fn var2_level2_without_wordings_panics() { let _ = build_split_v(&[Domain::Inventory], 2, &[40], 1, Split::Train, 2); }
 
     // ── RW-3c variety (level 1)
 

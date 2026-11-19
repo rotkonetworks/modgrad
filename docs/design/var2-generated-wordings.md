@@ -43,6 +43,8 @@ ENT-1b exactly (DISCOVERED arms, 147-word vocabulary, renamed Test, seeds, budge
 - Primary −13 → INCONCLUSIVE. Secondary +13 → WORDINGS HELP.
 - The diagnostic is the point: if ENT-1b's misses sit in the held-out form, wording width is the lever; if they sit in Train forms too, the write features (one word's hidden state at block 22 plus the line's last token) are.
 
+**Amendments before the build and the run (2026-11-20):** (1) for `discard`, the register "destination first" becomes "outcome first (the item is gone)". (2) The top-up is per type, only for a type under 60, with eight new registers of 25. (3) A checker pass also requires its `from` / `to` answers to name the filled containers with `gone` false (move), and `gone` true (discard). (4) Extra vetoes: no line break; no Test name or original entity name as a whole word (the run would otherwise abort on a sealed set); the `Log:` test ignores case. (5) Trigram windows span removed slots. (6) Duplicates are checked within the generated set only. (7) The held-out form is recognised from the line (`->`, `Log:`, `Org change:`), tested to equal template index 3. (8) **First build discarded (2026-11-20, before any training):** the writer prompt did not say that `{I}` is filled with a bare noun, so writers wrote `{A} moved {I} from {F} to {T}`; filled with `widget` the sentences lack an article, both checkers marked them ungrammatical, and only 4 wordings per type survived (seal `b75526f7…`). The prompt now says `{I}` is a bare noun to be written as `the {I}` or `a {I}`, and that `{F}` / `{T}` carry their article; the set was rebuilt from scratch with `--force`. Nothing else changed.
+
 ## Compute and code
 
 - Wordings built on the workstation (`claude -p` only). Training on bkk07 under the watchdog.
