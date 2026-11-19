@@ -48,3 +48,18 @@ Top-1 accuracy (the highest-scoring word is a true changed entity), by domain an
 ## Code
 
 `crates/modgrad-lm-memory-bench/src/bin/ext0.rs` (stream and renaming as ENT-1b; `FrozenLm` forward with log-probabilities), `benchmarks/ext0/primary_ext0.py`.
+
+## RESULT (2026-11-20, bkk07, 6,939 renamed Test lines; `benchmarks/ext0/summary.txt`, `run1/rows.jsonl`): **VOID** (the guard failed)
+
+| top-1 | sentence forms | held-out form |
+|---|---|---|
+| INVENTORY | **44.3%** (n = 2,670) | 74.9% (n = 930) |
+| PEOPLE | 90.3% (n = 2,487) | 97.5% (n = 852) |
+
+- **Guard:** INVENTORY sentence forms 44.3% < 85% → **VOID** by rule. The primary cell (74.9%, above the 70% line) is not read as a result.
+- **Why it failed:** on item sentences the top word is the actor's name (Dora 447, Chen 423, Ben 308, Ana 286 of the 1,487 misses), and the item is at rank 2 in 52% of lines. The prompt asked one question for both domains ("the thing or person whose place or boss changed") and two of its four examples answered with a person's name, so it taught "the answer is a name". On log lines the actor is in parentheses at the end, and the item still wins 75% of the time (rank ≤ 2: 98%); the misses there are the word `Log` (233). The probe measured the prompt.
+- Descriptively only: the true word is at rank 1 or 2 in 96–100% of lines in every cell, so a probe that separates "the actor" from "the thing that changed" may well find the knowledge. That is a new test (EXT-0b), not a reading of this one.
+
+**Predictions, recorded honestly:** INVENTORY 92% / 75%, PEOPLE 80% / 55% predicted; got 44% / 75% and 90% / 98%. The PEOPLE held-out form (`Org change:` lines, `->` lines) was easier than the sentences, against my expectation.
+
+**EXT-0b (to be pre-registered before any run):** a question per domain ("Which object was moved or thrown away?"; "Who moved, or got a new boss?") with two examples per domain, the prompt chosen among a few written candidates **on Train lines only** (sentence forms, which Train has) before Test is scored once. This run's Test numbers have been seen; that is disclosed in EXT-0b, and the choice of prompt must not look at Test.

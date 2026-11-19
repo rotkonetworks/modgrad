@@ -1,0 +1,61 @@
+{
+  "example_seed": 3832545281,
+  "examples": [
+    {
+      "answer": "watch",
+      "domain": "INVENTORY",
+      "line": "In the shelf you will now find the watch; Dora brought it there from the basket."
+    },
+    {
+      "answer": "Ana",
+      "domain": "PEOPLE",
+      "line": "Ana walked out of home and arrived at the gym."
+    },
+    {
+      "answer": "kettle",
+      "domain": "INVENTORY",
+      "line": "In the red box you will now find the kettle; Ana brought it there from the shelf."
+    },
+    {
+      "answer": "Ravi",
+      "domain": "PEOPLE",
+      "line": "Leaving home behind, Ravi made their way to the library."
+    }
+  ],
+  "experiment": "EXT-0",
+  "model": "HuggingFaceTB/SmolLM2-360M",
+  "n_lines": 6939,
+  "prefix_tokens": 109,
+  "smoke": false,
+  "timing": {
+    "mean_thread_secs_per_line": 9.81846677981207,
+    "wall_score_secs": 2692.794580152,
+    "wall_secs_per_line": 0.38806666380631216,
+    "wall_total_secs": 2698.747587549
+  },
+  "tokenisation_checked": 343,
+  "tokenisation_mismatches": 0,
+  "top1_by_domain_form": {
+    "INVENTORY/heldout": {
+      "hits": 697,
+      "n": 930,
+      "top1": 0.7494623655913979
+    },
+    "INVENTORY/train": {
+      "hits": 1183,
+      "n": 2670,
+      "top1": 0.44307116104868915
+    },
+    "PEOPLE/heldout": {
+      "hits": 831,
+      "n": 852,
+      "top1": 0.9753521126760564
+    },
+    "PEOPLE/train": {
+      "hits": 2245,
+      "n": 2487,
+      "top1": 0.9026940088459992
+    }
+  },
+  "units_per_domain": 60
+}
