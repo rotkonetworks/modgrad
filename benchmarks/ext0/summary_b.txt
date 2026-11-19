@@ -1,0 +1,29 @@
+prompt selection on Train (600 lines per domain, seed 1, variety 1):
+  INVENTORY a   87.0% (522/600)  'Which object was moved or thrown away?'   <- chosen
+  INVENTORY b   64.5% (387/600)  'The item this line is about:'
+  INVENTORY c   86.3% (518/600)  'What thing changed place?'
+  PEOPLE    a   82.7% (496/600)  'Who moved, or got a new boss?'
+  PEOPLE    b   83.5% (501/600)  'The person whose place or boss changed:'   <- chosen
+  PEOPLE    c   83.0% (498/600)  'Which person changed place or manager?'
+
+top-1 accuracy by cell (n):
+  INVENTORY sentence forms    78.9%  (n=2670)
+  INVENTORY held-out form     73.0%  (n=930)
+  PEOPLE    sentence forms    86.0%  (n=2487)
+  PEOPLE    held-out form     90.5%  (n=852)
+
+rank of the best true word (count; share):
+  INVENTORY/heldout: r1=679 (73%)  r2=235 (25%)  r3=14 (2%)  r4=2 (0%)  mean rank 1.29
+  INVENTORY/train: r1=2106 (79%)  r2=467 (17%)  r3=78 (3%)  r4=17 (1%)  r5=2 (0%)  mean rank 1.26
+  PEOPLE/heldout: r1=771 (90%)  r2=25 (3%)  r3=56 (7%)  mean rank 1.16
+  PEOPLE/train: r1=2139 (86%)  r2=348 (14%)  mean rank 1.14
+
+most frequent wrong picks (top word when not a true word):
+  INVENTORY/heldout: 'cupboard' x214, 'drawer' x32, 'blue' x4, 'Log' x1
+  INVENTORY/train: 'cupboard' x221, 'Dora' x202, 'drawer' x52, 'The' x48, 'blue' x41
+  PEOPLE/heldout: 'Org' x66, 'Lena' x8, 'Nadia' x5, 'Petra' x2
+  PEOPLE/train: 'Petra' x60, 'Felix' x55, 'Dario' x48, 'Omar' x43, 'Nadia' x42, 'Lena' x41, 'Hugo' x30, 'Yuki' x29
+
+GUARD  INVENTORY sentence forms 78.9% (n=2670) >= 85: FAIL
+PRIMARY INVENTORY held-out form 73.0% (n=930): knows >= 70, does not <= 40
+RESULT: VOID (guard failed: the prompt, not the model, is being measured)
