@@ -75,3 +75,17 @@ Top-1 accuracy (the highest-scoring word is a true changed entity), by domain an
 - **Test:** the chosen prompt per domain on the same 6,939 renamed Test lines, scored once.
 - **Rules (as EXT-0):** guard INVENTORY sentence forms ≥ 85% (else VOID); primary INVENTORY held-out form top-1: **THE MODEL KNOWS** ≥ 70%, **IT DOES NOT** ≤ 40%, else INCONCLUSIVE. Also reported: PEOPLE cells, rank distribution, wrong picks.
 - **Predictions:** INVENTORY sentence forms 93%, held-out form 82%; PEOPLE 92% / 96%. Primary → THE MODEL KNOWS.
+
+## EXT-0b RESULT (2026-11-20, bkk07; `benchmarks/ext0/summary_b.txt`, `run2/`): **VOID** again (guard 78.9% < 85%)
+
+Selection on Train (600 lines per domain, before Test): INVENTORY (a) 87.0%, (b) 64.5%, (c) 86.3% → **(a)** `Which object was moved or thrown away?`; PEOPLE (a) 82.7%, (b) 83.5%, (c) 83.0% → **(b)**.
+
+| top-1 on Test | sentence forms | held-out form |
+|---|---|---|
+| INVENTORY | **78.9%** (guard: FAIL) | 73.0% |
+| PEOPLE | 86.0% | 90.5% |
+
+- Wrong picks on items are now mostly containers (`cupboard` 435, `drawer` 84) and still the actor `Dora` (202): the 360M base model, read this way, confuses the moved thing with where it went.
+- **Descriptively only (both probes are VOID by rule):** the frozen model's own reading is *not* format-bound. Its accuracy on the held-out log lines (73–75%) is about its accuracy on sentences (79%), while the trained writer is 100% on sentences and 24% on log lines. The trained writer's failure is in what it learned from the features, not in what the model can read; but the model's reading on its own is too weak (≈ 75–80%) to be the writer.
+- **Predictions:** 93% / 82% for INVENTORY; got 78.9% / 73.0%. I over-rated a 360M base model's few-shot extraction twice.
+- **This line stops here.** A third prompt would be prompt search on a void guard. What the two runs license is a design, not a result: give the trained writer the probe's per-candidate score as an extra feature (it is format-robust where the writer is not) and test that on ENT-1b's Test as its own pre-registered experiment.

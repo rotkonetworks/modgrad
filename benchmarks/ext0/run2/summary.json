@@ -1,0 +1,145 @@
+{
+  "chosen_prompts": {
+    "INVENTORY": {
+      "id": "a",
+      "prefix": "Which object was moved or thrown away?\nLine: In the shelf you will now find the watch; Dora brought it there from the basket.\nChanged: watch\nLine: In the red box you will now find the kettle; Ana brought it there from the shelf.\nChanged: kettle\n",
+      "prefix_tokens": 61,
+      "question": "Which object was moved or thrown away?"
+    },
+    "PEOPLE": {
+      "id": "b",
+      "prefix": "The person whose place or boss changed:\nLine: Ana walked out of home and arrived at the gym.\nChanged: Ana\nLine: Leaving home behind, Ravi made their way to the library.\nChanged: Ravi\n",
+      "prefix_tokens": 48,
+      "question": "The person whose place or boss changed:"
+    }
+  },
+  "example_seed": 3832545281,
+  "experiment": "EXT-0b",
+  "model": "HuggingFaceTB/SmolLM2-360M",
+  "n_lines": 6939,
+  "selection": {
+    "domains": {
+      "INVENTORY": {
+        "candidates": [
+          {
+            "hits": 522,
+            "id": "a",
+            "n": 600,
+            "prefix_tokens": 61,
+            "question": "Which object was moved or thrown away?",
+            "train_top1": 0.87
+          },
+          {
+            "hits": 387,
+            "id": "b",
+            "n": 600,
+            "prefix_tokens": 60,
+            "question": "The item this line is about:",
+            "train_top1": 0.645
+          },
+          {
+            "hits": 518,
+            "id": "c",
+            "n": 600,
+            "prefix_tokens": 58,
+            "question": "What thing changed place?",
+            "train_top1": 0.8633333333333333
+          }
+        ],
+        "chosen": "a",
+        "chosen_question": "Which object was moved or thrown away?",
+        "examples": [
+          {
+            "answer": "watch",
+            "line": "In the shelf you will now find the watch; Dora brought it there from the basket."
+          },
+          {
+            "answer": "kettle",
+            "line": "In the red box you will now find the kettle; Ana brought it there from the shelf."
+          }
+        ]
+      },
+      "PEOPLE": {
+        "candidates": [
+          {
+            "hits": 496,
+            "id": "a",
+            "n": 600,
+            "prefix_tokens": 49,
+            "question": "Who moved, or got a new boss?",
+            "train_top1": 0.8266666666666667
+          },
+          {
+            "hits": 501,
+            "id": "b",
+            "n": 600,
+            "prefix_tokens": 48,
+            "question": "The person whose place or boss changed:",
+            "train_top1": 0.835
+          },
+          {
+            "hits": 498,
+            "id": "c",
+            "n": 600,
+            "prefix_tokens": 47,
+            "question": "Which person changed place or manager?",
+            "train_top1": 0.83
+          }
+        ],
+        "chosen": "b",
+        "chosen_question": "The person whose place or boss changed:",
+        "examples": [
+          {
+            "answer": "Ana",
+            "line": "Ana walked out of home and arrived at the gym."
+          },
+          {
+            "answer": "Ravi",
+            "line": "Leaving home behind, Ravi made their way to the library."
+          }
+        ]
+      }
+    },
+    "example_seed": 3832545281,
+    "experiment": "EXT-0b selection",
+    "secs": 1249.185748593,
+    "selection_sample_seed": 3832545457,
+    "train_lines_per_domain": 600,
+    "train_seed": 1,
+    "variety": 1,
+    "vocab_seed": 20261119
+  },
+  "smoke": false,
+  "timing": {
+    "mean_thread_secs_per_line": 6.945320428458571,
+    "selection_secs": 1249.185748593,
+    "wall_score_secs": 1865.132516276,
+    "wall_secs_per_line": 0.26878981355757314,
+    "wall_total_secs": 3120.595016385
+  },
+  "tokenisation_checked": 649,
+  "tokenisation_mismatches": 0,
+  "top1_by_domain_form": {
+    "INVENTORY/heldout": {
+      "hits": 679,
+      "n": 930,
+      "top1": 0.7301075268817204
+    },
+    "INVENTORY/train": {
+      "hits": 2106,
+      "n": 2670,
+      "top1": 0.7887640449438202
+    },
+    "PEOPLE/heldout": {
+      "hits": 771,
+      "n": 852,
+      "top1": 0.9049295774647887
+    },
+    "PEOPLE/train": {
+      "hits": 2139,
+      "n": 2487,
+      "top1": 0.8600723763570567
+    }
+  },
+  "units_per_domain": 60
+}

@@ -1,0 +1,92 @@
+{
+  "domains": {
+    "INVENTORY": {
+      "candidates": [
+        {
+          "hits": 522,
+          "id": "a",
+          "n": 600,
+          "prefix_tokens": 61,
+          "question": "Which object was moved or thrown away?",
+          "train_top1": 0.87
+        },
+        {
+          "hits": 387,
+          "id": "b",
+          "n": 600,
+          "prefix_tokens": 60,
+          "question": "The item this line is about:",
+          "train_top1": 0.645
+        },
+        {
+          "hits": 518,
+          "id": "c",
+          "n": 600,
+          "prefix_tokens": 58,
+          "question": "What thing changed place?",
+          "train_top1": 0.8633333333333333
+        }
+      ],
+      "chosen": "a",
+      "chosen_question": "Which object was moved or thrown away?",
+      "examples": [
+        {
+          "answer": "watch",
+          "line": "In the shelf you will now find the watch; Dora brought it there from the basket."
+        },
+        {
+          "answer": "kettle",
+          "line": "In the red box you will now find the kettle; Ana brought it there from the shelf."
+        }
+      ]
+    },
+    "PEOPLE": {
+      "candidates": [
+        {
+          "hits": 496,
+          "id": "a",
+          "n": 600,
+          "prefix_tokens": 49,
+          "question": "Who moved, or got a new boss?",
+          "train_top1": 0.8266666666666667
+        },
+        {
+          "hits": 501,
+          "id": "b",
+          "n": 600,
+          "prefix_tokens": 48,
+          "question": "The person whose place or boss changed:",
+          "train_top1": 0.835
+        },
+        {
+          "hits": 498,
+          "id": "c",
+          "n": 600,
+          "prefix_tokens": 47,
+          "question": "Which person changed place or manager?",
+          "train_top1": 0.83
+        }
+      ],
+      "chosen": "b",
+      "chosen_question": "The person whose place or boss changed:",
+      "examples": [
+        {
+          "answer": "Ana",
+          "line": "Ana walked out of home and arrived at the gym."
+        },
+        {
+          "answer": "Ravi",
+          "line": "Leaving home behind, Ravi made their way to the library."
+        }
+      ]
+    }
+  },
+  "example_seed": 3832545281,
+  "experiment": "EXT-0b selection",
+  "secs": 1249.185748593,
+  "selection_sample_seed": 3832545457,
+  "train_lines_per_domain": 600,
+  "train_seed": 1,
+  "variety": 1,
+  "vocab_seed": 20261119
+}
