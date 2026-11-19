@@ -1,0 +1,138 @@
+== (a) VALIDITY ==
+ORACLE-WRITE m=inf pooled exact (renamed Test): NOW 100.0  PAST 100.0  -> OK
+DISCOVERED-12 (renamed) combined, m=2, RL-DROP, both domains: 64.3  vs ENT-1 64.3  (-0.01) -> OK
+GIVEN-LIST (renamed) combined, m=2, RL-DROP, both domains: 87.1  vs ENT-1 87.1  (+0.00) -> OK
+vocabulary hash: run 065f33aa52c2d59c..  committed 065f33aa52c2d59c..  -> OK
+VALIDITY: PASS
+
+== (b) TABLES ==  (combined / NOW / PAST, percent, mean per row; learned arms over write seeds and CEM seeds)
+-- ORACLE-WRITE / renamed
+   m=inf (no drop)  100.0 / 100.0 / 100.0
+   m=1.5           FIFO:  42.7/ 49.2/ 36.2 | SYM:  78.2/100.0/ 56.3 | RL-DROP:  92.3/100.0/ 84.6 | ORACLE-DROP:  90.9/ 93.0/ 88.8 |
+   m=2.0           FIFO:  53.0/ 58.4/ 47.5 | SYM:  83.1/100.0/ 66.2 | RL-DROP:  97.4/100.0/ 94.8 | ORACLE-DROP:  99.8/ 99.8/ 99.8 |
+   m=3.0           FIFO:  70.8/ 74.1/ 67.5 | SYM:  90.0/100.0/ 79.9 | RL-DROP:  99.7/100.0/ 99.5 | ORACLE-DROP: 100.0/100.0/100.0 |
+-- GIVEN-LIST / original
+   m=inf (no drop)   89.5 /  92.1 /  87.0
+   m=1.5           FIFO:  39.3/ 46.1/ 32.5 | SYM:  70.9/ 92.1/ 49.8 | RL-DROP:  83.0/ 92.1/ 73.9 |
+   m=2.0           FIFO:  48.1/ 54.2/ 42.0 | SYM:  75.2/ 92.1/ 58.3 | RL-DROP:  87.2/ 92.1/ 82.3 |
+   m=3.0           FIFO:  63.8/ 68.9/ 58.6 | SYM:  80.9/ 92.1/ 69.8 | RL-DROP:  89.3/ 92.1/ 86.5 |
+-- GIVEN-LIST / renamed
+   m=inf (no drop)   89.4 /  92.0 /  86.8
+   m=1.5           FIFO:  39.3/ 46.2/ 32.4 | SYM:  70.9/ 92.0/ 49.8 | RL-DROP:  83.0/ 92.0/ 74.0 |
+   m=2.0           FIFO:  48.3/ 54.6/ 42.0 | SYM:  75.1/ 92.0/ 58.2 | RL-DROP:  87.1/ 92.0/ 82.3 |
+   m=3.0           FIFO:  63.8/ 69.0/ 58.5 | SYM:  80.8/ 92.0/ 69.6 | RL-DROP:  89.0/ 92.0/ 86.1 |
+-- DISCOVERED-12 / renamed
+   m=inf (no drop)   66.0 /  73.5 /  58.5
+   m=1.5           FIFO:  34.7/ 42.9/ 26.4 | SYM:  54.2/ 73.5/ 34.9 | RL-DROP:  61.5/ 73.5/ 49.5 |
+   m=2.0           FIFO:  42.9/ 50.8/ 34.9 | SYM:  58.2/ 73.5/ 42.9 | RL-DROP:  64.3/ 73.5/ 55.1 |
+   m=3.0           FIFO:  56.1/ 63.9/ 48.3 | SYM:  62.6/ 73.5/ 51.7 | RL-DROP:  65.8/ 73.5/ 58.2 |
+-- DISCOVERED-48 / renamed
+   m=inf (no drop)   74.4 /  80.4 /  68.5
+   m=1.5           FIFO:  35.2/ 42.9/ 27.5 | SYM:  60.2/ 80.4/ 39.9 | RL-DROP:  69.0/ 80.4/ 57.7 |
+   m=2.0           FIFO:  43.2/ 50.9/ 35.5 | SYM:  64.0/ 80.4/ 47.6 | RL-DROP:  72.3/ 80.4/ 64.2 |
+   m=3.0           FIFO:  58.6/ 65.5/ 51.8 | SYM:  69.0/ 80.4/ 57.6 | RL-DROP:  74.1/ 80.4/ 67.8 |
+-- DISCOVERED-WIDE / renamed
+   m=inf (no drop)   74.6 /  80.4 /  68.7
+   m=1.5           FIFO:  35.2/ 43.0/ 27.5 | SYM:  60.2/ 80.4/ 40.0 | RL-DROP:  69.1/ 80.4/ 57.8 |
+   m=2.0           FIFO:  43.1/ 50.7/ 35.6 | SYM:  64.1/ 80.4/ 47.7 | RL-DROP:  72.4/ 80.4/ 64.4 |
+   m=3.0           FIFO:  58.5/ 65.2/ 51.8 | SYM:  69.0/ 80.4/ 57.6 | RL-DROP:  74.3/ 80.4/ 68.1 |
+
+-- by domain: PEOPLE --
+-- ORACLE-WRITE / renamed / PEOPLE
+   m=inf (no drop)  100.0 / 100.0 / 100.0
+   m=1.5           FIFO:  53.2/ 61.7/ 44.7 | SYM:  78.7/100.0/ 57.5 | RL-DROP:  92.8/100.0/ 85.6 | ORACLE-DROP:  92.9/ 94.9/ 91.0 |
+   m=2.0           FIFO:  66.5/ 72.7/ 60.3 | SYM:  85.8/100.0/ 71.5 | RL-DROP:  97.7/100.0/ 95.3 | ORACLE-DROP:  99.9/100.0/ 99.9 |
+   m=3.0           FIFO:  84.5/ 87.1/ 81.9 | SYM:  93.6/100.0/ 87.2 | RL-DROP:  99.9/100.0/ 99.9 | ORACLE-DROP: 100.0/100.0/100.0 |
+-- GIVEN-LIST / original / PEOPLE
+   m=inf (no drop)   79.1 /  84.1 /  74.1
+   m=1.5           FIFO:  46.3/ 55.4/ 37.2 | SYM:  64.3/ 84.1/ 44.4 | RL-DROP:  74.1/ 84.1/ 64.1 |
+   m=2.0           FIFO:  56.7/ 64.2/ 49.1 | SYM:  69.9/ 84.1/ 55.7 | RL-DROP:  77.2/ 84.1/ 70.4 |
+   m=3.0           FIFO:  70.5/ 76.8/ 64.1 | SYM:  75.5/ 84.1/ 66.9 | RL-DROP:  79.0/ 84.1/ 73.9 |
+-- GIVEN-LIST / renamed / PEOPLE
+   m=inf (no drop)   78.7 /  83.9 /  73.6
+   m=1.5           FIFO:  46.4/ 55.7/ 37.0 | SYM:  64.2/ 83.9/ 44.5 | RL-DROP:  74.1/ 83.9/ 64.4 |
+   m=2.0           FIFO:  57.1/ 65.0/ 49.2 | SYM:  69.7/ 83.9/ 55.4 | RL-DROP:  77.1/ 83.9/ 70.2 |
+   m=3.0           FIFO:  70.4/ 77.0/ 63.9 | SYM:  75.2/ 83.9/ 66.4 | RL-DROP:  78.6/ 83.9/ 73.2 |
+-- DISCOVERED-12 / renamed / PEOPLE
+   m=inf (no drop)   76.0 /  81.4 /  70.6
+   m=1.5           FIFO:  44.2/ 53.4/ 34.9 | SYM:  61.4/ 81.4/ 41.3 | RL-DROP:  69.4/ 81.4/ 57.5 |
+   m=2.0           FIFO:  53.6/ 61.4/ 45.7 | SYM:  66.7/ 81.4/ 52.0 | RL-DROP:  73.5/ 81.4/ 65.7 |
+   m=3.0           FIFO:  66.6/ 73.3/ 59.9 | SYM:  72.0/ 81.4/ 62.6 | RL-DROP:  75.8/ 81.4/ 70.2 |
+-- DISCOVERED-48 / renamed / PEOPLE
+   m=inf (no drop)   76.6 /  81.9 /  71.3
+   m=1.5           FIFO:  44.4/ 53.5/ 35.3 | SYM:  61.8/ 81.9/ 41.7 | RL-DROP:  70.3/ 81.9/ 58.7 |
+   m=2.0           FIFO:  53.7/ 61.7/ 45.8 | SYM:  67.1/ 81.9/ 52.3 | RL-DROP:  74.1/ 81.9/ 66.4 |
+   m=3.0           FIFO:  67.1/ 73.8/ 60.5 | SYM:  72.4/ 81.9/ 63.0 | RL-DROP:  76.3/ 81.9/ 70.7 |
+-- DISCOVERED-WIDE / renamed / PEOPLE
+   m=inf (no drop)   76.3 /  81.6 /  71.0
+   m=1.5           FIFO:  44.4/ 53.6/ 35.1 | SYM:  61.6/ 81.6/ 41.6 | RL-DROP:  70.0/ 81.6/ 58.4 |
+   m=2.0           FIFO:  53.7/ 61.6/ 45.9 | SYM:  66.9/ 81.6/ 52.3 | RL-DROP:  73.9/ 81.6/ 66.3 |
+   m=3.0           FIFO:  67.0/ 73.5/ 60.4 | SYM:  72.2/ 81.6/ 62.9 | RL-DROP:  76.0/ 81.6/ 70.5 |
+
+-- by domain: INVENTORY --
+-- ORACLE-WRITE / renamed / INVENTORY
+   m=inf (no drop)  100.0 / 100.0 / 100.0
+   m=1.5           FIFO:  32.3/ 36.8/ 27.8 | SYM:  77.6/100.0/ 55.2 | RL-DROP:  91.8/100.0/ 83.7 | ORACLE-DROP:  88.9/ 91.2/ 86.6 |
+   m=2.0           FIFO:  39.5/ 44.2/ 34.8 | SYM:  80.5/100.0/ 60.9 | RL-DROP:  97.1/100.0/ 94.2 | ORACLE-DROP:  99.6/ 99.5/ 99.7 |
+   m=3.0           FIFO:  57.1/ 61.0/ 53.1 | SYM:  86.3/100.0/ 72.7 | RL-DROP:  99.5/100.0/ 99.1 | ORACLE-DROP: 100.0/100.0/100.0 |
+-- GIVEN-LIST / original / INVENTORY
+   m=inf (no drop)  100.0 / 100.0 / 100.0
+   m=1.5           FIFO:  32.3/ 36.8/ 27.8 | SYM:  77.6/100.0/ 55.2 | RL-DROP:  91.8/100.0/ 83.7 |
+   m=2.0           FIFO:  39.5/ 44.2/ 34.8 | SYM:  80.5/100.0/ 60.9 | RL-DROP:  97.1/100.0/ 94.3 |
+   m=3.0           FIFO:  57.1/ 61.0/ 53.1 | SYM:  86.3/100.0/ 72.7 | RL-DROP:  99.5/100.0/ 99.0 |
+-- GIVEN-LIST / renamed / INVENTORY
+   m=inf (no drop)  100.0 / 100.0 / 100.0
+   m=1.5           FIFO:  32.3/ 36.8/ 27.8 | SYM:  77.6/100.0/ 55.2 | RL-DROP:  91.8/100.0/ 83.7 |
+   m=2.0           FIFO:  39.5/ 44.2/ 34.8 | SYM:  80.5/100.0/ 60.9 | RL-DROP:  97.1/100.0/ 94.3 |
+   m=3.0           FIFO:  57.1/ 61.0/ 53.1 | SYM:  86.3/100.0/ 72.7 | RL-DROP:  99.5/100.0/ 99.0 |
+-- DISCOVERED-12 / renamed / INVENTORY
+   m=inf (no drop)   56.0 /  65.6 /  46.4
+   m=1.5           FIFO:  25.2/ 32.5/ 17.9 | SYM:  47.0/ 65.6/ 28.5 | RL-DROP:  53.5/ 65.6/ 41.4 |
+   m=2.0           FIFO:  32.2/ 40.2/ 24.1 | SYM:  49.7/ 65.6/ 33.7 | RL-DROP:  55.1/ 65.6/ 44.5 |
+   m=3.0           FIFO:  45.6/ 54.6/ 36.6 | SYM:  53.2/ 65.6/ 40.7 | RL-DROP:  55.9/ 65.6/ 46.2 |
+-- DISCOVERED-48 / renamed / INVENTORY
+   m=inf (no drop)   72.3 /  78.9 /  65.7
+   m=1.5           FIFO:  26.0/ 32.3/ 19.8 | SYM:  58.5/ 78.9/ 38.1 | RL-DROP:  67.8/ 78.9/ 56.6 |
+   m=2.0           FIFO:  32.7/ 40.1/ 25.3 | SYM:  60.9/ 78.9/ 42.9 | RL-DROP:  70.4/ 78.9/ 61.9 |
+   m=3.0           FIFO:  50.2/ 57.1/ 43.2 | SYM:  65.5/ 78.9/ 52.1 | RL-DROP:  71.9/ 78.9/ 64.9 |
+-- DISCOVERED-WIDE / renamed / INVENTORY
+   m=inf (no drop)   72.8 /  79.3 /  66.4
+   m=1.5           FIFO:  26.1/ 32.4/ 19.9 | SYM:  58.8/ 79.3/ 38.3 | RL-DROP:  68.2/ 79.3/ 57.2 |
+   m=2.0           FIFO:  32.5/ 39.7/ 25.2 | SYM:  61.2/ 79.3/ 43.1 | RL-DROP:  70.9/ 79.3/ 62.5 |
+   m=3.0           FIFO:  50.0/ 56.9/ 43.1 | SYM:  65.9/ 79.3/ 52.4 | RL-DROP:  72.5/ 79.3/ 65.7 |
+
+== (c) PRIMARY: INVENTORY, DISCOVERED-WIDE - GIVEN-LIST, combined, RL-DROP, m=2, renamed Test, paired by unit ==
+DISCOVERED-WIDE 70.9  GIVEN-LIST 97.1  diff -26.25 points, s.e. 1.75, n=60 INVENTORY units (each averaged over the 9 policies)
+VERDICT: NO
+
+== (d) SECONDARY: INVENTORY, same cell, paired by unit ==
+DISCOVERED-WIDE - DISCOVERED-12: +15.85 points, s.e. 1.11, n=60
+DISCOVERED-48 - DISCOVERED-12: +15.40 points, s.e. 1.11, n=60
+DISCOVERED-WIDE - DISCOVERED-48: +0.45 points, s.e. 0.15, n=60
+DISCOVERED-48 - GIVEN-LIST: -26.70 points, s.e. 1.78, n=60
+DISCOVERED-12 - GIVEN-LIST: -42.10 points, s.e. 1.95, n=60
+VOCABULARY WIDTH HELPS (>= +15): YES (+15.85)
+curve (INVENTORY, m=2, RL-DROP): DISCOVERED-12 55.1 | DISCOVERED-48 70.4 | DISCOVERED-WIDE 70.9 | GIVEN-LIST 97.1
+
+== (e) GUARD: PEOPLE, DISCOVERED-WIDE - DISCOVERED-12, combined, RL-DROP, m=2, paired by unit ==
+PEOPLE WIDE 73.9  DISCOVERED-12 73.5  diff +0.41, s.e. 0.21, n=60 -> no cost
+
+== (f) DISCOVERED write statistics on renamed Test (summary.json), mean over write seeds ==
+DISCOVERED-12    ALL       recall  76.2%  precision  95.7%  writes/unit   46.0  non-entity writes   163.3 (3.0%)  spurious slots/unit 0.62
+DISCOVERED-12    INVENTORY recall  65.3%  precision 100.0%  writes/unit   39.2  non-entity writes     0.0 (0.0%)  spurious slots/unit 0.00
+DISCOVERED-12    PEOPLE    recall  87.9%  precision  92.6%  writes/unit   52.8  non-entity writes   163.3 (5.2%)  spurious slots/unit 1.24
+DISCOVERED-48    ALL       recall  83.9%  precision  96.4%  writes/unit   50.4  non-entity writes   148.7 (2.5%)  spurious slots/unit 0.61
+DISCOVERED-48    INVENTORY recall  79.6%  precision  99.9%  writes/unit   47.8  non-entity writes     2.0 (0.1%)  spurious slots/unit 0.03
+DISCOVERED-48    PEOPLE    recall  88.5%  precision  93.1%  writes/unit   52.9  non-entity writes   146.7 (4.6%)  spurious slots/unit 1.18
+DISCOVERED-WIDE  ALL       recall  84.3%  precision  96.3%  writes/unit   50.6  non-entity writes   139.3 (2.3%)  spurious slots/unit 0.54
+DISCOVERED-WIDE  INVENTORY recall  80.4%  precision 100.0%  writes/unit   48.3  non-entity writes     0.0 (0.0%)  spurious slots/unit 0.00
+DISCOVERED-WIDE  PEOPLE    recall  88.4%  precision  93.0%  writes/unit   52.9  non-entity writes   139.3 (4.4%)  spurious slots/unit 1.07
+(recall on items alone = the INVENTORY rows)
+Train candidates DISCOVERED-12 INVENTORY: 778.7/unit, positive share 7.68%
+Train candidates DISCOVERED-12 PEOPLE: 505.3/unit, positive share 10.92%
+Train candidates DISCOVERED-48 INVENTORY: 778.7/unit, positive share 7.68%
+Train candidates DISCOVERED-WIDE INVENTORY: 778.7/unit, positive share 7.68%
+Train candidates GIVEN-LIST INVENTORY: 59.8/unit, positive share 100.00%
+Train candidates GIVEN-LIST PEOPLE: 74.4/unit, positive share 74.16%
+
+Test units with no PAST questions (scored on NOW alone): 0

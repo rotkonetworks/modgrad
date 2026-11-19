@@ -68,3 +68,26 @@ Hidden states for 100 Train INVENTORY units per vocabulary arm (two new texts) p
 
 - `benchmarks/ent1b/vocab/build_vocab.py` (writers, checkers, vetoes, seal; `--dry-run` with stub answers for the smoke).
 - `crates/modgrad-lm-memory-bench/src/bin/ent1b.rs` (ENT-1 plus `--vocab FILE` and the arms above), `benchmarks/ent1b/primary_ent1b.py`.
+
+## RESULT (2026-11-20, bkk07, Test seed 0, 120 units; `benchmarks/ent1b/summary.txt`, `run/rows.jsonl`): **NO** on the primary (−26.3), **width helps** (+15.9), and the gain stops at 48 words
+
+**Validity:** PASS. ORACLE-WRITE 100 / 100; DISCOVERED-12 64.3 and GIVEN-LIST 87.1 reproduce ENT-1 exactly; vocabulary hash matches.
+
+INVENTORY, combined, RL-DROP, m = 2, renamed Test:
+
+| arm | score | item recall on Test | precision |
+|---|---|---|---|
+| GIVEN-LIST | 97.1 | | |
+| DISCOVERED-WIDE (147 words) | 70.9 | 80.4% | 100% |
+| DISCOVERED-48 | 70.4 | 79.6% | 99.9% |
+| DISCOVERED-12 (ENT-1) | 55.1 | 65.3% | 100% |
+
+- **Primary:** DISCOVERED-WIDE − GIVEN-LIST = **−26.3** (s.e. 1.75) → **NO** (line −25).
+- **Secondary:** DISCOVERED-WIDE − DISCOVERED-12 = **+15.9** (s.e. 1.1) → width helps, just over the +15 bar. But **DISCOVERED-WIDE − DISCOVERED-48 = +0.45**: from 48 to 147 training nouns buys nothing. Recall rises 65 → 80% and stops.
+- **Guard:** PEOPLE +0.4 (no cost). Precision on items stays 100%: no container or place word is ever written as an item.
+
+**What it shows:** the noun count was one narrow part of Train and 48 nouns cover it. The remaining one item write in five is missed for another reason; nouns are no longer the limit. The obvious remaining narrow part is the **wordings** (a handful of event templates, with Test using held-out ones), which VAR-1/VAR-1b already showed limit the pair-state writer.
+
+**Predictions, recorded honestly:** GIVEN-LIST 97 (got 97.1); DISCOVERED-12 55 (55.1); DISCOVERED-48 75 (70.4); DISCOVERED-WIDE 88 (70.9, wrong: I expected recall near 90%, it stopped at 80%). Primary predicted −9, got −26.3. I did not predict the plateau.
+
+**Next:** VAR-2: the same writer / blind-checker / veto pipeline generates hundreds of Train event wordings per event type (move, discard; go, join, manager change), Test keeps its held-out wordings and new nouns. Before that, a cheap diagnostic on this run's rows: item recall on Test split by held-out against seen template, to confirm the misses sit in held-out wordings.
