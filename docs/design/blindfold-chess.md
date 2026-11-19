@@ -362,3 +362,52 @@ Reward rate (Stockfish 20,000 nodes, the registered measure; deep 1,000,000 node
 - **Data first:** 2,000 games is the limit for every arm. Leela's published training data (positions with the search's policy target) gives millions of positions for distillation; this is the step D2 showed pays (0.53 → 0.63 with more data).
 - **A state the reader can use:** train the slots against the seen arm's reader input (match SEEN's per-square embedding at each ply, frozen SEEN reader) rather than the piece readout, so the blind state is the seen state by construction.
 - **Eval-matched training and cheap calibrations** (from Delta League): train under the decoding the audit scores (argmax); fit one temperature on validation; average seeds only for fine-tunes that share a parent checkpoint (needs checkpointing, SDK slice 3).
+
+## BP-2: more data from Leela self-play (pre-registered 2026-11-20, before any code, data conversion or run)
+
+BP-1 trained every arm on 64,000 positions from 2,000 games (30,000 steps × 16 = 480,000 samples, about 7.5 passes) and every arm, including the one that sees the board, ended near a one-ply material search. BP-2 asks one question: **at the same compute, does more distinct data help?** It changes only the training data: Leela's published training games (storage.lczero.org, `test80`, ODbL), whose every position carries the search's policy after hundreds of visits.
+
+### Data
+
+- Source: the hourly tars `training-run1-test80-20240401-0017.tar` and `-0117.tar` (SHA-256 recorded on download), lc0 V6 training records, one game per chunk file. A converter (our code; the data is only parsed) rebuilds each game's moves from `played_idx` and checks every ply against the record's own board planes; any game that fails a check is dropped and counted.
+- Games with at least 40 plies; the first 40 plies are kept (as BP-1). Positions at plies 9 … 40 (32 per game, as BP-1). **15,000 games → 480,000 positions**: each training sample is seen about once.
+- Teacher row per position: Leela's stored search policy over the legal moves, renormalised (BP-1 used BT4's raw net policy). The converter asserts every move with probability > 0 is legal.
+- Written in BP-1's own file formats (`games_train`, `idx_train`, `pos_train`, `teacher_train` in `benchmarks/bp2/leela/`), so `bp1_play` trains unchanged with `--data`. **The test files are BP-1's** (`games_test`, `idx_test`, `pos_test`, `teacher_test`, and its 300 eval positions); no test game comes from Leela.
+- Distribution note: Leela self-play games are not human games; the test games are. A gain has to survive that shift.
+
+### Arms (BP-1's code and arguments: 30,000 steps, batch 16, lr 1e-3, aux 0.5 on blind arms, seeds 0/1/2; run on bkk07)
+
+| arm | data |
+|---|---|
+| SEEN-L, BLIND-SLOT-L, BLIND-GRU-L | Leela, 480,000 positions |
+| SEEN, BLIND-SLOT, BLIND-GRU | BP-1's runs, reused as they are (same binary, same seeds) |
+
+No RL arms: the RL term needs Stockfish labels on the train positions, and engines stay on the workstation.
+
+### Measure and rules
+
+The BP-1 measure: reward rate on BP-1's 300 test positions by Stockfish at 20,000 nodes (deep audit reported too), paired per position, mean of seeds.
+
+- **Validity:** the converter's checks pass on ≥ 95% of games; SEEN-L ≥ uniform + 0.15.
+- **Primary (data):** SEEN-L − SEEN. **DATA HELPS** if ≥ +0.05 and > 2 s.e.; **NO** if ≤ 0.
+- **Second (does the blind gap close with data?):** BLIND-SLOT-L − SEEN-L. ≥ −0.03 CARRIED STATE PLAYS; ≤ −0.08 NO; else INCONCLUSIVE. Reported beside BP-1's −0.088.
+- **Third (routing once patterns cannot be memorised):** BLIND-SLOT-L − BLIND-GRU-L ≥ +0.05 and > 2 s.e. → ROUTING MATTERS FOR PLAY.
+- Reported: by ply bin, top-1 and KL against BP-1's test teacher, whole-board accuracy, train loss against test agreement (overfitting).
+
+### Predictions
+
+| arm | reward |
+|---|---|
+| SEEN-L | 0.71 |
+| BLIND-SLOT-L | 0.63 |
+| BLIND-GRU-L | 0.56 |
+
+- Primary +0.06 → DATA HELPS (D2: 0.53 → 0.63 with more data).
+- Second −0.08 → NO, the blind gap stays: BP-1 showed the gap is the state's form, not missing data.
+- Third +0.07 → ROUTING MATTERS: with each position seen once, the GRU cannot learn opening patterns by heart and needs the board.
+
+### Not in BP-2 (and why)
+
+- **Temperature:** the audit scores the argmax move, which a temperature does not change. Not applicable.
+- **Seed soups:** BP-1/BP-2 seeds start from different random weights, so averaging them is meaningless. Needs fine-tunes from one parent checkpoint (SDK slice 3).
+- **Matching the blind state to the seen arm's input:** the fix BP-1 points to; it needs SEEN-L trained first, so it is BP-2b.
