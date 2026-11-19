@@ -1,0 +1,49 @@
+# VAR-2: generated training wordings for item events (pre-registered 2026-11-20, before any code, generation or run)
+
+ENT-1b widened the Train item nouns from 12 to 147 and item recall on Test rose from 65% to 80%, then stopped: 48 nouns did as well as 147. The other narrow part of Train is the **wording**. At variety level 1 each INVENTORY event type has 12 Train wordings; Test draws from 4, one of which (index 3, e.g. `Log: {I} discarded (by {A}).`) is never in Train. VAR-2 gives Train hundreds of wordings for the two INVENTORY event types and changes nothing else.
+
+## Wordings (built and sealed before training)
+
+The ENT-1b pipeline (Delta League's writer / blind checker / veto / seal), for templates instead of nouns:
+
+1. **Writers** (Sonnet, `claude -p`, no tools, empty working directory): for `move` (slots `{A}` actor, `{I}` item, `{F}` from-container, `{T}` to-container) and `discard` (`{A}`, `{I}`), 12 batches each of 25 one-sentence templates, each batch with an assigned register (plain report, log line, diary, inventory note, chat message, passive voice, item first, destination first, terse, long, question-and-answer, past perfect). Each template must state exactly that event and nothing else.
+2. **Two blind checkers** (Haiku, ten templates per call, each answered separately): fill the template with fixed words (`Sam`, `widget`, `the tin`, `the crate`) and answer `{states_event, from, to, gone, extra_claim, grammatical}`. The second hunts for ambiguity: is it clear what moved, from where to where, or that it is gone; does the sentence claim anything else. Kept only if both say the event is stated correctly, grammatical, and no extra claim.
+3. **Deterministic vetoes:** each required slot exactly once, no other `{…}`; 20–160 characters after filling; no word of the four Test templates' 3-word sequences (any shared word trigram with a Test template of the same event type, after lower-casing and removing slots, vetoes); no duplicates after normalising whitespace and case; no `->` and no line starting `Log:` (the Test held-out forms).
+4. **Seal:** `benchmarks/var2/wordings.json` (`{"move": [...], "discard": [...]}`, each sorted), SHA-256 committed before training; checker answers and every rejection in `report.json`. If fewer than 60 per type survive, one top-up round with new registers; the count is recorded.
+
+## Stream and arms
+
+ENT-1b exactly (DISCOVERED arms, 147-word vocabulary, renamed Test, seeds, budgets, RL-DROP / SYM / FIFO), with one new variety level for Train:
+
+- **Level 2 (Train only):** each INVENTORY event is rendered from the 12 level-1 wordings plus the sealed generated ones, uniform, from a separate stream seeded from the unit seed (as level 1). The world draws are unchanged. PEOPLE stays at level 1.
+
+| arm | Train item nouns | Train wordings |
+|---|---|---|
+| GIVEN-LIST | original 12 | level 1 |
+| DISCOVERED-WIDE (ENT-1b, rerun) | 147-word vocabulary | level 1 |
+| **DISCOVERED-WIDE-V2** | 147-word vocabulary | level 2 |
+| ORACLE-WRITE | | |
+
+## Rules
+
+- **Validity:** ORACLE-WRITE at m = ∞ 100 / 100; GIVEN-LIST and DISCOVERED-WIDE reproduce ENT-1b (97.1 and 70.9 on INVENTORY, m = 2, RL-DROP) within 0.5; wordings hash matches.
+- **Primary:** INVENTORY, combined, RL-DROP, m = 2, renamed Test, paired by unit: DISCOVERED-WIDE-V2 − GIVEN-LIST. **THE ITEM LIST IS NOT NEEDED:** ≥ −8; **NO:** ≤ −20; else INCONCLUSIVE.
+- **Secondary:** DISCOVERED-WIDE-V2 − DISCOVERED-WIDE ≥ +5 and > 2 s.e. → WORDINGS HELP.
+- **Diagnostic (reported for both DISCOVERED arms):** item write recall on Test split by the event line's template: held-out form (index 3) against the three Train forms.
+- **Guard:** PEOPLE V2 − WIDE reported; below −3 is a cost.
+
+## Predictions (INVENTORY, combined, RL-DROP, m = 2)
+
+| arm | score | item recall (Train forms / held-out form) |
+|---|---|---|
+| GIVEN-LIST | 97 | |
+| DISCOVERED-WIDE | 71 | 88% / 55% |
+| DISCOVERED-WIDE-V2 | 84 | 93% / 85% |
+
+- Primary −13 → INCONCLUSIVE. Secondary +13 → WORDINGS HELP.
+- The diagnostic is the point: if ENT-1b's misses sit in the held-out form, wording width is the lever; if they sit in Train forms too, the write features (one word's hidden state at block 22 plus the line's last token) are.
+
+## Compute and code
+
+- Wordings built on the workstation (`claude -p` only). Training on bkk07 under the watchdog.
+- `benchmarks/var2/build_wordings.py`; `state_track.rs`: variety level 2 reading the sealed file (Train only, INVENTORY only; levels 0 and 1 byte-identical); `crates/modgrad-lm-memory-bench/src/bin/var2.rs` (ENT-1b plus the V2 arm and the template diagnostic); `benchmarks/var2/primary_var2.py`.
