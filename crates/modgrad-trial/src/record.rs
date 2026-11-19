@@ -1,4 +1,4 @@
-//! Record types (schema 1), strict parsing and validation.
+//! Record types (schema 1 and 2), strict parsing and validation.
 //!
 //! Three JSON documents, each at most 64 KiB: a task, an attempt and a
 //! check. Unknown fields are rejected. `validate()` checks everything that
@@ -9,8 +9,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
 
-/// Schema version understood by this crate.
+/// Original schema: code-patch attempts only.
 pub const SCHEMA: u64 = 1;
+/// Schema that adds weight attempts (`package.weights`, `Attempt::weights`,
+/// `Check::content_ok`). Readers accept [`SCHEMA`] and this.
+pub const SCHEMA_2: u64 = 2;
+
+fn schema_ok(n: u64) -> bool {
+    n == SCHEMA || n == SCHEMA_2
+}
 /// Maximum size of a record document in bytes.
 pub const MAX_RECORD_BYTES: usize = 64 * 1024;
 const MAX_TITLE: usize = 120;
@@ -23,7 +30,7 @@ pub enum RecordError {
     TooLarge(usize),
     /// Not valid JSON, or shape/unknown-field mismatch.
     Json(String),
-    /// `trial_schema` missing or not 1.
+    /// `trial_schema` missing or not 1 or 2.
     Schema(String),
     /// `kind` missing or not the expected one.
     Kind { expected: Kind, found: String },
@@ -134,6 +141,49 @@ pub struct Package {
     pub path: String,
     pub surface: Vec<String>,
     pub sealed: Vec<Sealed>,
+    /// Opt-in to weight attempts (schema 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights: Option<WeightsSpec>,
+}
+
+/// How a weight change may be expressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WeightFormat {
+    #[serde(rename = "lora")]
+    Lora,
+    #[serde(rename = "sparse-diff")]
+    SparseDiff,
+    #[serde(rename = "dense-diff")]
+    DenseDiff,
+}
+
+/// A task's weight-attempt rules: the base model's content hash, the formats
+/// allowed and the tensor-name prefixes that may not change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeightsSpec {
+    pub base_content_hash: String,
+    pub formats: Vec<WeightFormat>,
+    pub frozen: Vec<String>,
+}
+
+/// One file of a weight attempt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Artifact {
+    pub name: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+}
+
+/// The weight change an attempt carries instead of a patch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeightsAttempt {
+    pub format: WeightFormat,
+    pub parent_content_hash: String,
+    pub content_hash: String,
+    pub artifacts: Vec<Artifact>,
 }
 
 /// Resource limits for one evaluation.
@@ -212,7 +262,12 @@ pub struct Attempt {
     pub rationale: String,
     pub predicted_gain: f64,
     pub source: Source,
-    pub patch_sha256: String,
+    /// Code attempts: hash of `patch.diff`. Exactly one of this and `weights`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch_sha256: Option<String>,
+    /// Weight attempts (schema 2). Exactly one of this and `patch_sha256`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights: Option<WeightsAttempt>,
     pub dev: DevScores,
     pub created_unix: u64,
 }
@@ -238,6 +293,10 @@ pub struct Check {
     pub sealed_ok: bool,
     pub budget_ok: bool,
     pub dev_digest_match: bool,
+    /// Reconstructed content hash equals the attempt's (schema 2). Required
+    /// for weight attempts; `Some(false)` makes the verdict `invalid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_ok: Option<bool>,
     /// Absent when the check stopped before scoring (e.g. an invalid patch).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<HiddenScores>,
@@ -295,6 +354,10 @@ fn check_commit(field: &str, s: &str) -> Result<(), RecordError> {
 
 fn check_sha(field: &str, s: &str) -> Result<(), RecordError> {
     if is_hex(s, 64) { Ok(()) } else { Err(bad(field, "must be 64 lower-case hex characters")) }
+}
+
+fn needs_schema_2(schema: u64, field: &str) -> Result<(), RecordError> {
+    if schema == SCHEMA_2 { Ok(()) } else { Err(bad(field, "requires trial_schema 2")) }
 }
 
 fn check_rows_digest(field: &str, s: &str) -> Result<(), RecordError> {
@@ -384,7 +447,7 @@ fn task_id_slug<'a>(field: &str, id: &'a str) -> Result<&'a str, RecordError> {
 }
 
 fn check_header(schema: u64, kind: Kind, expected: Kind) -> Result<(), RecordError> {
-    if schema != SCHEMA {
+    if !schema_ok(schema) {
         return Err(RecordError::Schema(schema.to_string()));
     }
     if kind != expected {
@@ -416,6 +479,20 @@ impl Task {
         for s in &p.sealed {
             check_rel_path("package.sealed.path", &s.path, false)?;
             check_sha("package.sealed.sha256", &s.sha256)?;
+        }
+        if let Some(w) = &p.weights {
+            needs_schema_2(self.trial_schema, "package.weights")?;
+            check_sha("package.weights.base_content_hash", &w.base_content_hash)?;
+            if w.formats.is_empty() {
+                return Err(bad("package.weights.formats", "must not be empty"));
+            }
+            let uniq: HashSet<_> = w.formats.iter().collect();
+            if uniq.len() != w.formats.len() {
+                return Err(bad("package.weights.formats", "must not contain duplicates"));
+            }
+            for f in &w.frozen {
+                check_nonempty("package.weights.frozen", f)?;
+            }
         }
         let pr = &self.protocol;
         if pr.dev_seeds.is_empty() {
@@ -464,7 +541,31 @@ impl Attempt {
         check_finite("predicted_gain", self.predicted_gain)?;
         check_nonempty("source.repo", &self.source.repo)?;
         check_commit("source.commit", &self.source.commit)?;
-        check_sha("patch_sha256", &self.patch_sha256)?;
+        match (&self.patch_sha256, &self.weights) {
+            (Some(h), None) => check_sha("patch_sha256", h)?,
+            (None, Some(w)) => {
+                needs_schema_2(self.trial_schema, "weights")?;
+                check_sha("weights.parent_content_hash", &w.parent_content_hash)?;
+                check_sha("weights.content_hash", &w.content_hash)?;
+                if w.artifacts.is_empty() {
+                    return Err(bad("weights.artifacts", "must not be empty"));
+                }
+                let mut names = HashSet::new();
+                for a in &w.artifacts {
+                    check_rel_path("weights.artifacts.name", &a.name, false)?;
+                    check_sha("weights.artifacts.sha256", &a.sha256)?;
+                    if a.size_bytes == 0 {
+                        return Err(bad("weights.artifacts.size_bytes", "must be positive"));
+                    }
+                    if !names.insert(a.name.as_str()) {
+                        return Err(bad("weights.artifacts.name", "duplicate artifact name"));
+                    }
+                }
+            }
+            _ => {
+                return Err(bad("patch_sha256", "exactly one of patch_sha256 and weights is required"));
+            }
+        }
         check_pair("dev", &self.dev.scores, &self.dev.parent_scores)?;
         check_rows_digest("dev.rows_digest", &self.dev.rows_digest)?;
         Ok(())
@@ -482,6 +583,17 @@ impl Attempt {
         if self.dev.scores.len() != n {
             return Err(bad("dev.scores", "must have one score per dev seed"));
         }
+        if let Some(w) = &self.weights {
+            let Some(spec) = &task.package.weights else {
+                return Err(bad("weights", "the task does not accept weight attempts"));
+            };
+            if !spec.formats.contains(&w.format) {
+                return Err(bad("weights.format", "not allowed by the task"));
+            }
+            if self.parent == "baseline" && w.parent_content_hash != spec.base_content_hash {
+                return Err(bad("weights.parent_content_hash", "differs from the task's base_content_hash"));
+            }
+        }
         Ok(())
     }
 }
@@ -494,6 +606,9 @@ impl Check {
         let (_, name) = split_id("attempt", &self.attempt)?;
         if !is_attempt_run_name(name, slug) {
             return Err(bad("attempt", "must be an attempt run id of this task"));
+        }
+        if self.content_ok.is_some() {
+            needs_schema_2(self.trial_schema, "content_ok")?;
         }
         if let Some(h) = &self.hidden {
             check_pair("hidden", &h.scores, &h.parent_scores)?;
@@ -510,6 +625,9 @@ impl Check {
         attempt.validate_against(task)?;
         if self.task != attempt.task {
             return Err(bad("task", "differs from the attempt's task"));
+        }
+        if attempt.weights.is_some() && self.content_ok.is_none() {
+            return Err(bad("content_ok", "required when the attempt is a weight attempt"));
         }
         if task_id_slug("task", &self.task)? != task.slug {
             return Err(bad("task", "does not name this task"));
@@ -535,7 +653,7 @@ fn parse_checked<T: for<'de> Deserialize<'de>>(
     let v: serde_json::Value =
         serde_json::from_str(input).map_err(|e| RecordError::Json(e.to_string()))?;
     match v.get("trial_schema").and_then(|s| s.as_u64()) {
-        Some(SCHEMA) => {}
+        Some(n) if schema_ok(n) => {}
         Some(n) => return Err(RecordError::Schema(n.to_string())),
         None => return Err(RecordError::Schema("missing".into())),
     }
@@ -671,7 +789,7 @@ mod tests {
         rejects_task(|t| t.baseline.rows_digest = h64());
         rejects_task(|t| t.baseline.rows_digest = format!("sha256:{}", "CD".repeat(32)));
         rejects_attempt(|a| a.source.commit = "x".repeat(40));
-        rejects_attempt(|a| a.patch_sha256 = "cd".repeat(33));
+        rejects_attempt(|a| a.patch_sha256 = Some("cd".repeat(33)));
         rejects_attempt(|a| a.dev.rows_digest = "sha256:abc".into());
     }
 
@@ -782,7 +900,7 @@ mod tests {
     fn parse_rejects_envelope_problems() {
         let big = format!("{}{}", task_json(), " ".repeat(65 * 1024));
         assert!(matches!(parse_task(&big), Err(RecordError::TooLarge(_))));
-        let w = task_json().replace("\"trial_schema\": 1", "\"trial_schema\": 2");
+        let w = task_json().replace("\"trial_schema\": 1", "\"trial_schema\": 3");
         assert!(matches!(parse_task(&w), Err(RecordError::Schema(_))));
         let w = task_json().replace("\"trial_schema\": 1,", "");
         assert!(matches!(parse_task(&w), Err(RecordError::Schema(_))));
@@ -857,5 +975,143 @@ mod tests {
         assert!(is_check_run_name("check.ex.3", "ex"));
         assert!(!is_check_run_name("check.ex.03", "ex"));
         assert!(!is_check_run_name("attempt.ex.3", "ex"));
+    }
+
+    // ---------- schema 2 ----------
+
+    fn task2() -> Task {
+        let mut t = task();
+        t.trial_schema = 2;
+        t.package.weights = Some(WeightsSpec {
+            base_content_hash: h64(),
+            formats: vec![WeightFormat::Lora, WeightFormat::SparseDiff],
+            frozen: vec!["embed.".into()],
+        });
+        t
+    }
+    fn wattempt() -> Attempt {
+        let mut a = attempt();
+        a.trial_schema = 2;
+        a.patch_sha256 = None;
+        a.weights = Some(WeightsAttempt {
+            format: WeightFormat::Lora,
+            parent_content_hash: h64(),
+            content_hash: "ef".repeat(32),
+            artifacts: vec![Artifact { name: "weights.safetensors".into(), sha256: h64(), size_bytes: 1024 }],
+        });
+        a
+    }
+    fn wcheck() -> Check {
+        let mut c = check();
+        c.trial_schema = 2;
+        c.content_ok = Some(true);
+        c
+    }
+
+    #[test]
+    fn schema_2_round_trip() {
+        let t = task2();
+        let a = wattempt();
+        let c = wcheck();
+        let t2 = parse_task(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!(t2, t);
+        assert_eq!(parse_attempt(&serde_json::to_string(&a).unwrap()).unwrap(), a);
+        assert_eq!(parse_check(&serde_json::to_string(&c).unwrap()).unwrap(), c);
+        let j = serde_json::to_value(&a).unwrap();
+        assert!(j.get("patch_sha256").is_none());
+        assert_eq!(j["weights"]["format"], "lora");
+        a.validate_against(&t).unwrap();
+        c.validate_against(&t, &a).unwrap();
+        // schema 2 without weights is fine; schema 1 documents still parse
+        let mut p = attempt();
+        p.trial_schema = 2;
+        assert!(p.validate().is_ok());
+    }
+
+    #[test]
+    fn schema_1_rejects_weights() {
+        let mut t = task2();
+        t.trial_schema = 1;
+        assert!(matches!(t.validate(), Err(RecordError::Invalid { .. })));
+        let mut a = wattempt();
+        a.trial_schema = 1;
+        assert!(matches!(a.validate(), Err(RecordError::Invalid { .. })));
+        let mut c = wcheck();
+        c.trial_schema = 1;
+        assert!(matches!(c.validate(), Err(RecordError::Invalid { .. })));
+        let j = serde_json::to_string(&a).unwrap();
+        assert!(parse_attempt(&j).is_err());
+    }
+
+    #[test]
+    fn exactly_one_of_patch_and_weights() {
+        rejects_attempt(|a| a.patch_sha256 = None);
+        let mut a = wattempt();
+        a.patch_sha256 = Some(h64());
+        assert!(matches!(a.validate(), Err(RecordError::Invalid { .. })));
+        let mut a = wattempt();
+        a.weights.as_mut().unwrap().artifacts.clear();
+        assert!(a.validate().is_err());
+    }
+
+    #[test]
+    fn weights_field_rules() {
+        let bad: Vec<Box<dyn Fn(&mut Attempt)>> = vec![
+            Box::new(|a| a.weights.as_mut().unwrap().parent_content_hash = "ab".into()),
+            Box::new(|a| a.weights.as_mut().unwrap().content_hash = "AB".repeat(32)),
+            Box::new(|a| a.weights.as_mut().unwrap().artifacts[0].sha256 = "x".repeat(64)),
+            Box::new(|a| a.weights.as_mut().unwrap().artifacts[0].size_bytes = 0),
+            Box::new(|a| a.weights.as_mut().unwrap().artifacts[0].name = "../w".into()),
+            Box::new(|a| { let x = a.weights.as_ref().unwrap().artifacts[0].clone(); a.weights.as_mut().unwrap().artifacts.push(x); }),
+        ];
+        for f in bad {
+            let mut a = wattempt();
+            f(&mut a);
+            assert!(matches!(a.validate(), Err(RecordError::Invalid { .. })), "{:?}", a.validate());
+        }
+        let bad_t: Vec<Box<dyn Fn(&mut Task)>> = vec![
+            Box::new(|t| t.package.weights.as_mut().unwrap().base_content_hash = "ab".into()),
+            Box::new(|t| t.package.weights.as_mut().unwrap().formats.clear()),
+            Box::new(|t| t.package.weights.as_mut().unwrap().formats = vec![WeightFormat::Lora, WeightFormat::Lora]),
+            Box::new(|t| t.package.weights.as_mut().unwrap().frozen = vec!["".into()]),
+        ];
+        for f in bad_t {
+            let mut t = task2();
+            f(&mut t);
+            assert!(matches!(t.validate(), Err(RecordError::Invalid { .. })), "{:?}", t.validate());
+        }
+        // unknown format and unknown fields are JSON errors
+        let j = serde_json::to_string(&wattempt()).unwrap().replace("\"lora\"", "\"pickle\"");
+        assert!(matches!(parse_attempt(&j), Err(RecordError::Json(_))));
+        let j = serde_json::to_string(&wattempt()).unwrap().replace("\"size_bytes\"", "\"extra\":1,\"size_bytes\"");
+        assert!(matches!(parse_attempt(&j), Err(RecordError::Json(_))));
+    }
+
+    #[test]
+    fn weights_cross_record_checks() {
+        let t = task2();
+        let a = wattempt();
+        // task without opt-in
+        assert!(a.validate_against(&task()).is_err());
+        // format not allowed
+        let mut a2 = a.clone();
+        a2.weights.as_mut().unwrap().format = WeightFormat::DenseDiff;
+        assert!(a2.validate_against(&t).is_err());
+        // baseline parent hash must equal the base
+        let mut a2 = a.clone();
+        a2.weights.as_mut().unwrap().parent_content_hash = "11".repeat(32);
+        assert!(a2.validate_against(&t).is_err());
+        a2.parent = "p/attempt.example.3".into(); // lineage: checked by the verifier, not here
+        assert!(a2.validate_against(&t).is_ok());
+        // content_ok required for weight attempts, optional for patches
+        let mut c = wcheck();
+        c.content_ok = None;
+        assert!(c.validate().is_ok());
+        assert!(c.validate_against(&t, &a).is_err());
+        let mut c = wcheck();
+        c.content_ok = Some(false);
+        assert!(c.validate_against(&t, &a).is_ok());
+        let pa = attempt();
+        assert!(check().validate_against(&task(), &pa).is_ok());
     }
 }

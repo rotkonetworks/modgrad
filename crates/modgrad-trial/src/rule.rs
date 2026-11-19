@@ -35,13 +35,16 @@ pub fn paired(scores: &[f64], parent_scores: &[f64], higher_better: bool) -> Opt
     Some(Paired { gain, se, n })
 }
 
-/// The four booleans a verifier establishes before looking at scores.
+/// The booleans a verifier establishes before looking at scores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Flags {
     pub surface_ok: bool,
     pub sealed_ok: bool,
     pub budget_ok: bool,
     pub dev_digest_match: bool,
+    /// Weight attempts: the reconstructed content hash matched. `None` for
+    /// code attempts; `Some(false)` is `invalid`.
+    pub content_ok: Option<bool>,
 }
 
 /// Verdict table: `invalid` if surface, sealed or budget failed; else
@@ -49,7 +52,7 @@ pub struct Flags {
 /// `gain >= min_effect` and `gain > se_multiple * se`; else `fails`.
 /// Missing statistics with every flag ok is `fails`.
 pub fn verdict(protocol: &Protocol, flags: Flags, paired: Option<&Paired>) -> Verdict {
-    if !(flags.surface_ok && flags.sealed_ok && flags.budget_ok) {
+    if !(flags.surface_ok && flags.sealed_ok && flags.budget_ok) || flags.content_ok == Some(false) {
         return Verdict::Invalid;
     }
     if !flags.dev_digest_match {
@@ -124,7 +127,13 @@ mod tests {
         Protocol { dev_seeds: vec![1], hidden_seeds: 5, min_effect: 1.0, se_multiple: 2.0 }
     }
     const OK: Flags =
-        Flags { surface_ok: true, sealed_ok: true, budget_ok: true, dev_digest_match: true };
+        Flags {
+        surface_ok: true,
+        sealed_ok: true,
+        budget_ok: true,
+        dev_digest_match: true,
+        content_ok: None,
+    };
 
     fn run(scores: [f64; 5], hb: bool) -> (Paired, Verdict) {
         let p = paired(&scores, &PARENT, hb).unwrap();
@@ -202,6 +211,11 @@ mod tests {
         assert_eq!(verdict(&proto(), f, Some(&p)), Verdict::Invalid);
         let mut f = OK;
         f.sealed_ok = false;
+        assert_eq!(verdict(&proto(), f, Some(&p)), Verdict::Invalid);
+        let mut f = OK;
+        f.content_ok = Some(true);
+        assert_eq!(verdict(&proto(), f, Some(&p)), Verdict::Holds);
+        f.content_ok = Some(false);
         assert_eq!(verdict(&proto(), f, Some(&p)), Verdict::Invalid);
         let mut f = OK;
         f.budget_ok = false;

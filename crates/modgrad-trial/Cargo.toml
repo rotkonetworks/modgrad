@@ -5,7 +5,14 @@ edition = "2024"
 description = "Trial records, decision rule, row digests and patch-surface checks: pure logic for verifiable attempts on fixed tasks"
 license = "MIT"
 
+[features]
+default = ["fs"]
+# File IO for weights::reconstruct; disable for wasm targets without a filesystem.
+fs = []
+
 [dependencies]
+half = "2"
+safetensors = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

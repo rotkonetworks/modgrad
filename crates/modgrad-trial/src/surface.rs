@@ -240,6 +240,7 @@ mod tests {
             path: path.into(),
             surface: surface.iter().map(|s| s.to_string()).collect(),
             sealed: vec![],
+            weights: None,
         }
     }
 
