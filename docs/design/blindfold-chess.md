@@ -328,3 +328,37 @@ The **reader**: two self-attention layers over the 64 square states (4 heads, pr
 7. Reward is scored at 20,000 nodes as registered (`drop_fast`); the 1M-node figure is reported beside it.
 
 **BP-1 amendment (2026-11-13, during the run):** the registered training was started on the workstation at 08:04 and paused (SIGSTOP) at 20:27 after 12 h, at steps 6,000 to 18,000 of 30,000, because it made the user's machine unusable. The same 15 runs were restarted from step 0 on bkk07 (container 977) with the same arguments, seeds and data, from commit 43e026b built with rustc 1.97 stable (the workstation used a nightly). `eval_positions.jsonl` and the teacher's moves are byte-identical on both machines. The result will be the bkk07 runs; the paused workstation runs are discarded once the bkk07 runs are confirmed healthy. Nothing from the workstation runs' logs was used to change the protocol. The Stockfish audit runs on the workstation on the moves files copied back.
+
+## BP-1 RESULT (2026-11-19, bkk07 runs, 300 test positions, Stockfish audit on the workstation; `benchmarks/bp1/summary_fast.txt`, `summary_deep.txt`, `runs/per_position.jsonl`): **NO** — carried state does not yet suffice to act
+
+**Validity:** teacher 0.970 ≥ 0.90; SEEN 0.651 ≥ uniform 0.300 + 0.15. VALID. Only 2 of the 300 positions occur in train games; every number below moves by at most 0.005 without them.
+
+Reward rate (Stockfish 20,000 nodes, the registered measure; deep 1,000,000 nodes in brackets), mean of three seeds:
+
+| arm | reward | top-1 with teacher (9–20 / 21–30 / 31–40) | whole board exact (9–20 / 21–30 / 31–40) |
+|---|---|---|---|
+| TEACHER | 0.970 (0.963) | | |
+| SEEN | 0.651 (0.627) | 0.33 / 0.29 / 0.24 | (sees it) |
+| SEEN-RL | 0.661 | 0.33 / 0.36 / 0.23 | |
+| BLIND-GRU | 0.616 (0.588) | 0.30 / 0.23 / 0.21 | 0.33 / 0.02 / 0.00 |
+| BLIND-SLOT-RL | 0.617 | 0.27 / 0.29 / 0.22 | 0.95 / 0.83 / 0.66 |
+| BLIND-SLOT | 0.563 (0.533) | 0.25 / 0.25 / 0.22 | 0.96 / 0.80 / 0.69 |
+| uniform legal move | 0.300 | | |
+| one-ply material search (R0's GREEDY) | 0.620 | | |
+
+- **Primary:** BLIND-SLOT − SEEN = **−0.088** (s.e. 0.019) → **NO** (deep audit −0.093, also NO).
+- **Second (routing):** BLIND-SLOT − BLIND-GRU = −0.052 (s.e. 0.018): the bar is not met; the GRU plays *better*.
+- **Third (RL):** BLIND-SLOT-RL − BLIND-SLOT = +0.053 (s.e. 0.018) meets the bar; SEEN-RL − SEEN = +0.010 does not → RL does not help by the registered rule (both pairs must meet it). On the blind slots it does help, by the bar.
+
+**What it shows**
+- **The gap is not board error.** BLIND-SLOT − SEEN is −0.085, −0.094 and −0.084 in the three ply bins, while the slot board is 0.96 exact at plies 9–20 and 0.69 at 31–40. If the missing piece were wrong squares, the gap would grow with ply. It does not: the slot state holds the pieces in a form the shared reader uses worse than the raw board. This is the registered "NO →" branch: the readout loss is the wrong auxiliary.
+- **The GRU plays without knowing the board.** 0.616 with a whole board exact at 0.00 past ply 30; its lead over the slots is all early (+0.088 at plies 9–20, −0.008 at 31–40). It plays move-pattern heuristics from the stream, which is what a 2,000-game training set rewards.
+- **Every arm is weak, the seen one too.** SEEN 0.651 is barely above a one-ply material search (0.620) and its top-1 agreement with the teacher is 0.24–0.33. The reader and the data (64,000 positions from 2,000 games), not memory, limit play here. Train loss falls far below what test agreement supports (BP-1's overfitting, observed in the run).
+- RL on the audited teacher moves helps the weakest arm (+0.053) and not the seen one (+0.010): it fixes blunders the state causes, not what the reader lacks.
+
+**Predictions, recorded honestly:** SEEN 0.50 predicted, 0.651; BLIND-SLOT 0.46, 0.563; BLIND-GRU 0.33, 0.616 (very wrong: I expected its missing board to cost it, and it plays without one); BLIND-SLOT-RL 0.49, 0.617; teacher 0.94, 0.970; random 0.20, 0.300. Primary predicted −0.04 (INCONCLUSIVE leaning plays), got −0.088 (NO). RL predicted +0.03, got +0.053 on the slots and +0.010 seen.
+
+**What follows (BP-2, to be pre-registered)**
+- **Data first:** 2,000 games is the limit for every arm. Leela's published training data (positions with the search's policy target) gives millions of positions for distillation; this is the step D2 showed pays (0.53 → 0.63 with more data).
+- **A state the reader can use:** train the slots against the seen arm's reader input (match SEEN's per-square embedding at each ply, frozen SEEN reader) rather than the piece readout, so the blind state is the seen state by construction.
+- **Eval-matched training and cheap calibrations** (from Delta League): train under the decoding the audit scores (argmax); fit one temperature on validation; average seeds only for fine-tunes that share a parent checkpoint (needs checkpointing, SDK slice 3).
