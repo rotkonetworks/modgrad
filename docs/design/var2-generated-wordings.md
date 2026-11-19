@@ -49,3 +49,27 @@ ENT-1b exactly (DISCOVERED arms, 147-word vocabulary, renamed Test, seeds, budge
 
 - Wordings built on the workstation (`claude -p` only). Training on bkk07 under the watchdog.
 - `benchmarks/var2/build_wordings.py`; `state_track.rs`: variety level 2 reading the sealed file (Train only, INVENTORY only; levels 0 and 1 byte-identical); `crates/modgrad-lm-memory-bench/src/bin/var2.rs` (ENT-1b plus the V2 arm and the template diagnostic); `benchmarks/var2/primary_var2.py`.
+
+## RESULT (2026-11-20, bkk07, Test seed 0, 120 units; `benchmarks/var2/summary.txt`, `run/rows.jsonl`): **NO**, and the diagnostic finds the whole cause
+
+**Validity:** PASS (ORACLE-WRITE 100 / 100; GIVEN-LIST 97.1 and DISCOVERED-WIDE 70.9 reproduce ENT-1b; both hashes match).
+
+INVENTORY, combined, RL-DROP, m = 2, renamed Test: GIVEN-LIST 97.1, DISCOVERED-WIDE 70.9, **DISCOVERED-WIDE-V2 69.9**.
+
+- **Primary:** V2 − GIVEN-LIST = **−27.3** (s.e. 1.7) → **NO**.
+- **Secondary:** V2 − WIDE = **−1.0** (s.e. 0.3) → wordings do not help (they cost a point).
+- **Guard:** PEOPLE +1.5, no cost.
+
+**Diagnostic, item write recall on Test by the line's form:**
+
+| arm | three Train forms | held-out form (`Log: {I} relocated, {F} -> {T} (by {A}).`, `Log: {I} discarded (by {A}).`) |
+|---|---|---|
+| DISCOVERED-WIDE | **100.0%** (n = 8,010) | **24.3%** (n = 2,790) |
+| DISCOVERED-WIDE-V2 | 99.7% | 24.3% |
+| PEOPLE, WIDE / V2 (held-out `->` / `Org change:` forms) | 99.4% / 99.4% | 56.6% / 61.0% |
+
+**What it shows:** every item write the policy misses is in the log-style line. On sentences it finds new nouns perfectly (100% recall with 147 training nouns, unseen Test nouns); on `Log: vase discarded (by Ana).` it finds a quarter. Eighty-two generated sentence wordings change nothing there, because by registration they were all sentences: the vetoes removed `Log:` and `->` forms so that the held-out form stayed held out. So the gap is not wording count and not noun count; it is **format**: a structured log line, with a bare noun and no article, is a different kind of text from anything in Train. ENT-1b's "plateau at 80%" is exactly the share of Test lines in the held-out form (25.8% of item events) times its 76% miss rate.
+
+**Predictions, recorded honestly:** DISCOVERED-WIDE predicted 88% / 55% recall (Train / held-out forms), got 100% / 24%; V2 predicted 93% / 85% and 84 points, got 99.7% / 24% and 69.9. I expected sentence variety to carry over to the log form; it does not at all.
+
+**Next (VAR-3):** the same pipeline generating **structured formats** for Train (key–value records, table rows, CSV-like lines, shorthand notes, status updates, each with its own punctuation), still vetoed against the Test held-out forms (no `Log:` prefix, no `->`). The question becomes whether format variety in Train transfers to an unseen format, which is the real question for discovered entities in mixed text.
