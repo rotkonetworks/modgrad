@@ -5013,6 +5013,8 @@ dependencies = [
 name = "modgrad-trial"
 version = "0.1.0"
 dependencies = [
+ "half",
+ "safetensors",
  "serde",
  "serde_json",
  "sha2 0.10.9",
