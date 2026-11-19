@@ -1,0 +1,66 @@
+# ENT-1b: discovered entities with a wide training vocabulary (pre-registered 2026-11-19, before any code or run)
+
+ENT-1 removed the entity list. For people it was not needed (−2.7 at m = ∞); for items it failed (INVENTORY 56.0 against 100.0) on **recall**: the write policy did not write under item nouns it had not seen, because Train had only twelve item nouns. ENT-1b changes one thing: **in Train, every INVENTORY unit's twelve item nouns are drawn from a vocabulary of hundreds.** Test is ENT-1's renamed Test, unchanged (vase, coin, mug, …, none of them in the vocabulary).
+
+## The vocabulary (built and sealed before any training)
+
+Built with the pipeline Delta League uses for its held-out sets (`benchmarks/heldout-v1` in ilblackdragon/deltaleague, ideas only, no code copied): model writers, two blind checkers, deterministic vetoes, a sealed hash. It runs on `claude -p` (subscription).
+
+1. **Writers** (Sonnet): for each of 16 categories (kitchen, office, tools, clothing accessories, toys and games, sports gear, music, jewellery, small electronics, garden, bathroom, craft and sewing, travel, school, medicine cabinet, keepsakes), 50 candidates: a small object a person can carry and put in a box, a drawer or a bag; one lower-case English word; singular; countable; common.
+2. **Two blind checkers** (Haiku, independent calls, each sees only the word): JSON `{portable, single_countable_noun, common, other_main_sense}`. The second is told to hunt for a reason to reject (a word that is mainly a verb, a name, a place, a container, a mass noun). A word is kept only if both answer `portable`, `single_countable_noun` and `common` true and `other_main_sense` false.
+3. **Deterministic vetoes**, no model: matches `^[a-z]{3,12}$`; does not end in `s`; is not any word of any line of any original Train or Test unit of any domain (all splits, variety levels 0 and 1), not an ENT-1 Test name (people or items), not an original item noun; duplicates removed.
+4. **Seal:** the kept words, sorted, one per line, in `benchmarks/ent1b/vocab/vocab.txt`; its SHA-256 is committed in `vocab.sha256` before any training. The per-word checker answers and the reason for every rejection go to `vocab/report.json`.
+
+Expected size 300 to 600. If fewer than 200 words survive, the categories are topped up once (same rules, new categories) before sealing; the count is recorded.
+
+## Stream
+
+- JOIN-1's units, Train variety level 1, Test seed 0, as ENT-1.
+- **Train INVENTORY renaming:** each Train INVENTORY unit `u` replaces its twelve item nouns, whole word, by twelve distinct words drawn without replacement from the vocabulary with seed `20261119 + u`. The world, events and log are unchanged; only words change (ENT-1's `rename_line`). PEOPLE Train units are unchanged.
+- **Test:** ENT-1's renamed Test (new people names and new item nouns), unchanged. Asserted: no Test name is in the vocabulary.
+
+## Arms
+
+| arm | Train item nouns | candidates | same-entity |
+|---|---|---|---|
+| GIVEN-LIST | the original 12 | the true name list | list index |
+| DISCOVERED-12 | the original 12 (ENT-1 DISCOVERED, rerun) | every word | same word |
+| DISCOVERED-48 | drawn from the first 48 words of the vocabulary in a seeded shuffle (seed 20261119) | every word | same word |
+| **DISCOVERED-WIDE** | drawn from the whole vocabulary | every word | same word |
+| ORACLE-WRITE | the log | | |
+
+Everything else is ENT-1: candidates, features (block 22, z-scored with each arm's own Train statistics), write policy (RW-3's MLP, SUP on the change log, seeds 0/1/2, 30 epochs), slots, budgets m ∈ {1.5, 2, 3, ∞}, RL-DROP (CEM, three seeds per write seed, retrained per arm), SYM, FIFO, reader-free NOW and PAST.
+
+## Rules
+
+- **Validity:** ORACLE-WRITE at m = ∞ is 100 / 100. DISCOVERED-12 reproduces ENT-1 DISCOVERED (combined, m = 2, RL-DROP: 64.3) within 0.5, and GIVEN-LIST reproduces 87.1 within 0.5. The vocabulary hash matches the committed one.
+- **Primary:** INVENTORY only, combined score, RL-DROP, m = 2, renamed Test, per unit, mean over the 9 policies: DISCOVERED-WIDE − GIVEN-LIST, paired by unit.
+  - **THE ITEM LIST IS NOT NEEDED:** ≥ −8 points.
+  - **NO:** ≤ −25 points (ENT-1 was −44 at m = ∞).
+  - Between: INCONCLUSIVE.
+- **Secondary:** INVENTORY, DISCOVERED-WIDE − DISCOVERED-12 ("vocabulary width helps": ≥ +15). DISCOVERED-48 places a middle point on the curve.
+- **Guard:** PEOPLE must not fall: PEOPLE DISCOVERED-WIDE − DISCOVERED-12 is reported; below −3 is called a cost.
+- **Reported:** every arm at every m with every drop rule, NOW and PAST, by domain; for each DISCOVERED arm on Test: recall of true writes, precision, writes under a non-entity word, spurious slots per unit; recall on items alone.
+
+## Predictions (INVENTORY, combined, RL-DROP, m = 2, renamed Test)
+
+| arm | prediction |
+|---|---|
+| GIVEN-LIST | 97 |
+| DISCOVERED-12 | 55 (ENT-1 gave 56.0 at m = ∞) |
+| DISCOVERED-48 | 75 |
+| DISCOVERED-WIDE | 88 |
+
+- Primary about −9 → INCONCLUSIVE, close to the line. Secondary about +33 → width helps.
+- Item recall rises from about 55% to about 90%; precision stays above 90% (wider nouns do not make container words look like items, because containers never change state).
+- PEOPLE unchanged within ±2.
+- If DISCOVERED-WIDE holds, the next step joins it with KEY-1c's synaptic binding (aliases for discovered entities). If width helps but stops short, the next step is wider Train **wordings** from the same pipeline (VAR-2), since templates are the other narrow part of Train.
+
+## Compute
+
+Hidden states for 100 Train INVENTORY units per vocabulary arm (two new texts) plus ENT-1's texts. Run on bkk07 (pct 977, under the watchdog). The vocabulary is built on the workstation (it is only `claude -p` calls).
+
+## Code
+
+- `benchmarks/ent1b/vocab/build_vocab.py` (writers, checkers, vetoes, seal; `--dry-run` with stub answers for the smoke).
+- `crates/modgrad-lm-memory-bench/src/bin/ent1b.rs` (ENT-1 plus `--vocab FILE` and the arms above), `benchmarks/ent1b/primary_ent1b.py`.
