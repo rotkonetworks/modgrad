@@ -1,0 +1,90 @@
+BP-1 scorer | reward = drop_deep < 0.05 | policies: BLIND-GRU-S0, BLIND-GRU-S1, BLIND-GRU-S2, BLIND-SLOT-RL-S0, BLIND-SLOT-RL-S1, BLIND-SLOT-RL-S2, BLIND-SLOT-S0, BLIND-SLOT-S1, BLIND-SLOT-S2, SEEN-RL-S0, SEEN-RL-S1, SEEN-RL-S2, SEEN-S0, SEEN-S1, SEEN-S2, TEACHER, UNIFORM
+eval positions: 300, of which 2 also occur in train games (in_train)
+
+==============================================================================
+ALL EVAL POSITIONS: 300 positions
+==============================================================================
+
+Reward rate (share of positions where the chosen move loses < 0.05)
+  TEACHER        0.963
+  UNIFORM        0.270
+  BLIND-SLOT     0.533   (s0 0.517 s1 0.570 s2 0.513)
+  BLIND-GRU      0.588   (s0 0.573 s1 0.593 s2 0.597)
+  SEEN           0.627   (s0 0.637 s1 0.607 s2 0.637)
+  BLIND-SLOT-RL  0.590   (s0 0.587 s1 0.583 s2 0.600)
+  SEEN-RL        0.640   (s0 0.673 s1 0.600 s2 0.647)
+
+Validity
+  teacher reward rate 0.963 >= 0.90: ok
+  SEEN 0.627 >= UNIFORM 0.270 + 0.15: ok
+  -> VALID
+
+Primary: BLIND-SLOT - SEEN (does carried state suffice to act?)
+  -0.093 (s.e. 0.018; BLIND-SLOT 0.533, SEEN 0.627)  -> NO
+  rule: >= -0.03 CARRIED STATE PLAYS; <= -0.08 NO; else INCONCLUSIVE
+
+Second: BLIND-SLOT - BLIND-GRU (routing)
+  -0.054 (s.e. 0.017; BLIND-GRU 0.588)  -> bar not met (>= +0.05 and > 2 s.e.); no verdict word registered
+
+Third: RL (each >= +0.05 and > 2 s.e.)
+  BLIND-SLOT-RL - BLIND-SLOT: +0.057 (s.e. 0.018)  meets the bar
+  SEEN-RL - SEEN: +0.013 (s.e. 0.018)  bar not met
+  -> RL does not help by the registered rule (both pairs must meet the bar)
+
+By ply (reward rate; n positions in the bin)
+                    9-20 (114)    21-30 (99)    31-40 (87)
+  TEACHER                0.956         0.960         0.977
+  UNIFORM                0.254         0.141         0.437
+  BLIND-SLOT             0.629         0.458         0.494
+  BLIND-GRU              0.711         0.508         0.517
+  SEEN                   0.708         0.556         0.602
+  BLIND-SLOT-RL          0.678         0.532         0.540
+  SEEN-RL                0.734         0.599         0.563
+  BLIND-SLOT - SEEN                   -0.079±0.033    -0.098±0.030    -0.107±0.030
+  BLIND-SLOT - BLIND-GRU              -0.082±0.027    -0.051±0.031    -0.023±0.032
+  BLIND-SLOT-RL - BLIND-SLOT          +0.050±0.029    +0.074±0.034    +0.046±0.029
+  SEEN-RL - SEEN                      +0.026±0.029    +0.044±0.031    -0.038±0.030
+
+==============================================================================
+WITHOUT in_train POSITIONS: 298 positions
+==============================================================================
+
+Reward rate (share of positions where the chosen move loses < 0.05)
+  TEACHER        0.963
+  UNIFORM        0.268
+  BLIND-SLOT     0.530   (s0 0.513 s1 0.567 s2 0.510)
+  BLIND-GRU      0.585   (s0 0.570 s1 0.591 s2 0.594)
+  SEEN           0.629   (s0 0.638 s1 0.611 s2 0.638)
+  BLIND-SLOT-RL  0.587   (s0 0.584 s1 0.581 s2 0.597)
+  SEEN-RL        0.639   (s0 0.671 s1 0.601 s2 0.644)
+
+Validity
+  teacher reward rate 0.963 >= 0.90: ok
+  SEEN 0.629 >= UNIFORM 0.268 + 0.15: ok
+  -> VALID
+
+Primary: BLIND-SLOT - SEEN (does carried state suffice to act?)
+  -0.098 (s.e. 0.018; BLIND-SLOT 0.530, SEEN 0.629)  -> NO
+  rule: >= -0.03 CARRIED STATE PLAYS; <= -0.08 NO; else INCONCLUSIVE
+
+Second: BLIND-SLOT - BLIND-GRU (routing)
+  -0.055 (s.e. 0.017; BLIND-GRU 0.585)  -> bar not met (>= +0.05 and > 2 s.e.); no verdict word registered
+
+Third: RL (each >= +0.05 and > 2 s.e.)
+  BLIND-SLOT-RL - BLIND-SLOT: +0.057 (s.e. 0.018)  meets the bar
+  SEEN-RL - SEEN: +0.010 (s.e. 0.017)  bar not met
+  -> RL does not help by the registered rule (both pairs must meet the bar)
+
+By ply (reward rate; n positions in the bin)
+                    9-20 (112)    21-30 (99)    31-40 (87)
+  TEACHER                0.955         0.960         0.977
+  UNIFORM                0.250         0.141         0.437
+  BLIND-SLOT             0.622         0.458         0.494
+  BLIND-GRU              0.705         0.508         0.517
+  SEEN                   0.714         0.556         0.602
+  BLIND-SLOT-RL          0.673         0.532         0.540
+  SEEN-RL                0.732         0.599         0.563
+  BLIND-SLOT - SEEN                   -0.092±0.032    -0.098±0.030    -0.107±0.030
+  BLIND-SLOT - BLIND-GRU              -0.083±0.027    -0.051±0.031    -0.023±0.032
+  BLIND-SLOT-RL - BLIND-SLOT          +0.051±0.029    +0.074±0.034    +0.046±0.029
+  SEEN-RL - SEEN                      +0.018±0.029    +0.044±0.031    -0.038±0.030

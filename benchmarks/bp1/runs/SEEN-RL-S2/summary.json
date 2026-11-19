@@ -1,0 +1,86 @@
+{
+  "allow_partial": false,
+  "arm": "seen",
+  "aux_weight": 0.0,
+  "batch": 16,
+  "d": 64,
+  "eval": {
+    "all_positions": {
+      "21-30": {
+        "board_exact": null,
+        "kl": 1.9006548722214578,
+        "n": 99,
+        "n_teacher": 99,
+        "top1": 0.36363636363636365
+      },
+      "31-40": {
+        "board_exact": null,
+        "kl": 2.330947868060091,
+        "n": 87,
+        "n_teacher": 87,
+        "top1": 0.21839080459770116
+      },
+      "9-20": {
+        "board_exact": null,
+        "kl": 1.3810375791614211,
+        "n": 114,
+        "n_teacher": 114,
+        "top1": 0.37719298245614036
+      },
+      "all": {
+        "board_exact": null,
+        "kl": 1.8279852696518488,
+        "n": 300,
+        "n_teacher": 300,
+        "top1": 0.32666666666666666
+      }
+    },
+    "not_in_train": {
+      "21-30": {
+        "board_exact": null,
+        "kl": 1.9006548722214578,
+        "n": 99,
+        "n_teacher": 99,
+        "top1": 0.36363636363636365
+      },
+      "31-40": {
+        "board_exact": null,
+        "kl": 2.330947868060091,
+        "n": 87,
+        "n_teacher": 87,
+        "top1": 0.21839080459770116
+      },
+      "9-20": {
+        "board_exact": null,
+        "kl": 1.3896763918850772,
+        "n": 112,
+        "n_teacher": 112,
+        "top1": 0.375
+      },
+      "all": {
+        "board_exact": null,
+        "kl": 1.8342317206787961,
+        "n": 298,
+        "n_teacher": 298,
+        "top1": 0.32550335570469796
+      }
+    }
+  },
+  "eval_in_train": 2,
+  "eval_n": 300,
+  "final_train_loss": 1.2281240224838257,
+  "gru": 1024,
+  "hidden": 128,
+  "lr": 0.0010000000474974513,
+  "params": 105285,
+  "reader_params": 105285,
+  "rl_weight": 0.5,
+  "s_per_step": 3.278984785079956,
+  "seconds": 98369.546875,
+  "seed": 2,
+  "steps": 30000,
+  "steps_done": 30000,
+  "train_positions": 64000,
+  "train_with_labels": 64000,
+  "train_with_teacher": 64000
+}
