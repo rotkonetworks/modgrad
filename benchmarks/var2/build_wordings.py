@@ -89,6 +89,35 @@ Reply with ONLY a JSON array with one object per sentence, in the form
 {{"id": 1, "states_event": true, "from": "the tin", "to": "the crate", "gone": false, "extra_claim": false, "grammatical": true}}""",
 }
 
+# ---- VAR-3 (docs/design/var3-generated-formats.md): structured formats instead of sentences (--formats) ----
+FORMATS = False
+F_REGISTERS = ["key-value record", "table row with | separators", "comma-separated row", "shorthand note", "status update",
+               "ticket or changelog entry", "ledger entry", "telegram style", "bullet point", "headline", "audit-trail entry",
+               "label-colon-value list"]
+F_TOPUP_REGISTERS = ["spreadsheet cell text", "packing slip line", "chat bot notification", "field report", "receipt line",
+                     "maintenance record", "index card", "form field summary"]
+F_WRITER_PROMPT = """Write {n} different one-line templates in the format "{reg}".
+Each template is one line of a structured record that reports exactly one event: {event_desc}
+It uses these slots, each EXACTLY ONCE and written exactly like this: {slots} ({slot_desc}). No other braces.
+In a record a bare {{I}} without an article is fine and expected; {{F}} and {{T}} already carry their article.
+Rules: one line, not necessarily a sentence; state that event and NOTHING else (no reason, no time, no date, no feeling, no extra object,
+no second action); plain ASCII; do not start with the word "Log"; no arrows (no "->"); no line breaks.
+Vary the layout, punctuation and the order of the slots; do not repeat yourself.
+Reply with ONLY a JSON array of {n} strings and nothing else."""
+
+
+def use_formats():
+    """Switch the module to VAR-3's structured-format mode."""
+    global FORMATS, REGISTERS, TOPUP_REGISTERS, WRITER_PROMPT, SCHEMA, CHECKER_PROMPT
+    FORMATS = True
+    REGISTERS, TOPUP_REGISTERS, WRITER_PROMPT = F_REGISTERS, F_TOPUP_REGISTERS, F_WRITER_PROMPT
+    SCHEMA = SCHEMA.replace("  grammatical: true if it is a grammatical English sentence",
+                            "  well_formed: true if a careful reader would read this line as a complete record of this event")
+    CHECKER_PROMPT = {k: v.replace('"grammatical": true', '"well_formed": true').replace("Is it ungrammatical\nor awkward?", "Is it malformed\nor unclear as a record?")
+                      for k, v in CHECKER_PROMPT.items()}
+    assert "well_formed" in SCHEMA and all("well_formed" in v for v in CHECKER_PROMPT.values())
+
+
 _CWD = None  # the empty working directory of every `claude -p`
 
 
@@ -256,7 +285,7 @@ def stub_writer(etype, reg, n):
 def stub_check(kind, etype, t):
     h = int(hashlib.sha256(f"{kind}/{etype}/{t}".encode()).hexdigest(), 16)
     bad = h % (6 if kind == "A" else 4) == 0
-    a = {"states_event": not bad, "extra_claim": bad and h % 2 == 0, "grammatical": True}
+    a = {"states_event": not bad, "extra_claim": bad and h % 2 == 0, ("well_formed" if FORMATS else "grammatical"): True}
     if etype == "move":
         a.update({"from": "the tin", "to": "the crate", "gone": False})
     else:
@@ -328,7 +357,8 @@ def passes(etype, a):
     """Kept only if the checker says: the event is stated correctly, grammatical, no extra claim."""
     if not a or "error" in a:
         return False
-    if a.get("states_event") is not True or a.get("grammatical") is not True or a.get("extra_claim") is not False:
+    form_ok = a.get("well_formed") if FORMATS else a.get("grammatical")
+    if a.get("states_event") is not True or form_ok is not True or a.get("extra_claim") is not False:
         return False
     if etype == "move":
         return a.get("gone") is False and mentions(a.get("from"), "tin") and not mentions(a.get("from"), "crate") and mentions(a.get("to"), "crate")
@@ -371,8 +401,11 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="offline stub writers and checkers; no model calls")
     ap.add_argument("--force", action="store_true", help="overwrite an existing sealed wordings.sha256")
     ap.add_argument("--self-check", action="store_true")
-    ap.add_argument("--registers", type=int, default=len(REGISTERS), help="(--dry-run only) use only the first N registers, to exercise the top-up")
+    ap.add_argument("--registers", type=int, default=12, help="(--dry-run only) use only the first N registers, to exercise the top-up")
+    ap.add_argument("--formats", action="store_true", help="VAR-3: structured formats instead of sentences")
     args = ap.parse_args()
+    if args.formats:
+        use_formats()
     self_check_only = args.self_check
     if not os.path.exists(STATE_TRACK):
         sys.exit(f"{STATE_TRACK} not found: cannot verify the Test templates")
