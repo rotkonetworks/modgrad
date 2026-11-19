@@ -63,3 +63,15 @@ Top-1 accuracy (the highest-scoring word is a true changed entity), by domain an
 **Predictions, recorded honestly:** INVENTORY 92% / 75%, PEOPLE 80% / 55% predicted; got 44% / 75% and 90% / 98%. The PEOPLE held-out form (`Org change:` lines, `->` lines) was easier than the sentences, against my expectation.
 
 **EXT-0b (to be pre-registered before any run):** a question per domain ("Which object was moved or thrown away?"; "Who moved, or got a new boss?") with two examples per domain, the prompt chosen among a few written candidates **on Train lines only** (sentence forms, which Train has) before Test is scored once. This run's Test numbers have been seen; that is disclosed in EXT-0b, and the choice of prompt must not look at Test.
+
+## EXT-0b (pre-registered 2026-11-20, after EXT-0's VOID result, before any EXT-0b code or run)
+
+**Disclosed:** EXT-0's Test accuracies (above) have been seen. EXT-0b's prompt is chosen without Test: on Train lines only.
+
+- **Prompt per domain:** the domain's own question and two examples of that domain (Train sentence forms, original names, fixed seed; never a held-out-form line). Three written candidates per domain, fixed now:
+  - INVENTORY: (a) `Which object was moved or thrown away?` (b) `The item this line is about:` (c) `What thing changed place?`
+  - PEOPLE: (a) `Who moved, or got a new boss?` (b) `The person whose place or boss changed:` (c) `Which person changed place or manager?`
+- **Selection on Train:** each candidate is scored on 600 Train lines per domain (seed 1, variety level 1, sentence forms only, the 147-word vocabulary for INVENTORY nouns so that the item words are not the four Train actors' names' neighbours by habit), and the candidate with the highest Train top-1 is fixed per domain. Ties: (a) before (b) before (c). The choice and the Train accuracies are recorded before Test is scored.
+- **Test:** the chosen prompt per domain on the same 6,939 renamed Test lines, scored once.
+- **Rules (as EXT-0):** guard INVENTORY sentence forms ≥ 85% (else VOID); primary INVENTORY held-out form top-1: **THE MODEL KNOWS** ≥ 70%, **IT DOES NOT** ≤ 40%, else INCONCLUSIVE. Also reported: PEOPLE cells, rank distribution, wrong picks.
+- **Predictions:** INVENTORY sentence forms 93%, held-out form 82%; PEOPLE 92% / 96%. Primary → THE MODEL KNOWS.
