@@ -60,6 +60,10 @@ Everything else is ENT-1: candidates, features (block 22, z-scored with each arm
 
 Hidden states for 100 Train INVENTORY units per vocabulary arm (two new texts) plus ENT-1's texts. Run on bkk07 (pct 977, under the watchdog). The vocabulary is built on the workstation (it is only `claude -p` calls).
 
+**Amendments before the build and the run (2026-11-19):** (1) the checkers judge ten words per call, each with its own JSON answer, rather than one word per call; a missing or unparsable answer is a reject. (2) The deterministic vetoes run before the checkers (to save calls); both are recorded. (3) The exclusion list is a superset of the spec's: every line, state text and question of Train and Test units of all three domains, variety levels 0 and 1, seeds 0 to 2, plus domain headers. (4) `claude -p` runs with no tools, no session persistence and from an empty working directory, so no repository instructions reach the writers or checkers.
+
+**Vocabulary as sealed (2026-11-19, before training):** 126 words survived the first pass, below 200, so the categories were topped up once as registered; **147 words** were sealed (SHA-256 `065f33aa52c2d59ce2df792a176dd65527bd6ee055f6234d497566167eea7395`), below the expected 300 to 600. Rejections: checker B 458, checker A 266, duplicates 439, stream or Test word 85, ends in s 53, format 4. The run proceeds with 147 (12× ENT-1's twelve; DISCOVERED-48 stays a middle point). A few kept words are not ideal items (`crate` and `lid` are container-like; `tooth`, `petal`); they are training nouns only and are kept as sealed.
+
 ## Code
 
 - `benchmarks/ent1b/vocab/build_vocab.py` (writers, checkers, vetoes, seal; `--dry-run` with stub answers for the smoke).
