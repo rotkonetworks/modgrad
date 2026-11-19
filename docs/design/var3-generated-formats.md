@@ -45,7 +45,9 @@ INVENTORY, combined, RL-DROP, m = 2, renamed Test: GIVEN-LIST 97.1, DISCOVERED-W
 - **Secondary (format transfer):** item recall on the held-out log line **24.3% → 84.4%** (+60.1; by write seed 75.6 / 92.0 / 85.7) → **FORMAT VARIETY TRANSFERS**. Sentence forms stay at 100.0%. In score: +16.5 (s.e. 1.5).
 - **Guard:** PEOPLE −1.0 (s.e. 0.9), no cost. PEOPLE's own held-out forms move 56.6 → 63.6% with large seed spread (42–79%), though no PEOPLE format was generated.
 
-**What it shows:** the writer did not need the exact held-out format; 266 generated record formats (none starting `Log:`, none with `->`) carried it from 24% to 84% on the unseen one. Format is a data-coverage problem, and the writer/checker/veto pipeline covers it. The remaining gap to the given list (−9.8) is the last 16% of log-line misses plus their effect on PAST questions; the seed spread (76–92%) says the write policy's training, not only the data, decides how far it transfers.
+**Precision fell:** items precision 100% → 89.2% (non-entity writes 0% → 10.8%, spurious slots per unit 0 → 1.22); PEOPLE 93.0% → 86.0%. Overall recall 84.3% → 93.2%. The writer now also writes under words that are not entities, which takes budget and makes slots that no question asks for.
+
+**What it shows:** the writer did not need the exact held-out format; 266 generated record formats (none starting `Log:`, none with `->`) carried it from 24% to 84% on the unseen one. Format is a data-coverage problem, and the writer/checker/veto pipeline covers it. The remaining gap to the given list (−9.8) is the last 16% of log-line misses **and the new spurious writes** (precision 89%); the seed spread (76–92%) says the write policy's training, not only the data, decides how far it transfers.
 
 **Caveat noted before the run:** a few sealed formats sit close to the held-out form without breaking a veto (`Moved {I} from {F} to {T} (by {A})`). How much of the +60 comes from those few lines is not measured here; an ablation without the closest lines would answer it.
 
