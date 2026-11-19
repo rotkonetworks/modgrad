@@ -1,0 +1,21 @@
+top-1 accuracy by cell (n):
+  INVENTORY sentence forms    44.3%  (n=2670)
+  INVENTORY held-out form     74.9%  (n=930)
+  PEOPLE    sentence forms    90.3%  (n=2487)
+  PEOPLE    held-out form     97.5%  (n=852)
+
+rank of the best true word (count; share):
+  INVENTORY/heldout: r1=697 (75%)  r2=211 (23%)  r3=22 (2%)  mean rank 1.27
+  INVENTORY/train: r1=1183 (44%)  r2=1390 (52%)  r3=88 (3%)  r4=9 (0%)  mean rank 1.60
+  PEOPLE/heldout: r1=831 (98%)  r2=9 (1%)  r3=5 (1%)  r4=7 (1%)  mean rank 1.05
+  PEOPLE/train: r1=2245 (90%)  r2=242 (10%)  mean rank 1.10
+
+most frequent wrong picks (top word when not a true word):
+  INVENTORY/heldout: 'Log' x233
+  INVENTORY/train: 'Dora' x447, 'Chen' x423, 'Ben' x308, 'Ana' x286, 'The' x17, 'cupboard' x4, 'the' x2
+  PEOPLE/heldout: 'Org' x21
+  PEOPLE/train: 'Nadia' x37, 'Petra' x35, 'Hugo' x32, 'Dario' x31, 'Felix' x31, 'Lena' x30, 'Omar' x29, 'Yuki' x17
+
+GUARD  INVENTORY sentence forms 44.3% (n=2670) >= 85: FAIL
+PRIMARY INVENTORY held-out form 74.9% (n=930): knows >= 70, does not <= 40
+RESULT: VOID (guard failed: the prompt, not the model, is being measured)
