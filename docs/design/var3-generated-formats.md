@@ -32,3 +32,5 @@ The `var2` binary unchanged, with `--wordings benchmarks/var3/wordings.json`. It
 
 - Primary −12 → INCONCLUSIVE. Secondary +46 → FORMAT VARIETY TRANSFERS.
 - If the held-out recall stays low, the limit is the write feature (the hidden state of one word at block 22 plus the line's last token), not the data, and the next step is the feature.
+
+**Formats as sealed (2026-11-20, before training):** 136 move and 130 discard lines (SHA-256 `b21f81d0cea03a2259c3a5e4de8b386a9fb15bf8fd73712c70ebe4239c3f685a`); no top-up needed. Rejections: checker B 223, checker A 102, shared trigram 71, duplicate 31. Noted before the run: a few kept lines sit close to the held-out form without breaking a veto, e.g. `Moved {I} from {F} to {T} (by {A})` and `{I} thrown away by {A} and gone permanently`; they are kept as sealed, and the result will be read with that closeness in mind.
