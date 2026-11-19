@@ -34,3 +34,21 @@ The `var2` binary unchanged, with `--wordings benchmarks/var3/wordings.json`. It
 - If the held-out recall stays low, the limit is the write feature (the hidden state of one word at block 22 plus the line's last token), not the data, and the next step is the feature.
 
 **Formats as sealed (2026-11-20, before training):** 136 move and 130 discard lines (SHA-256 `b21f81d0cea03a2259c3a5e4de8b386a9fb15bf8fd73712c70ebe4239c3f685a`); no top-up needed. Rejections: checker B 223, checker A 102, shared trigram 71, duplicate 31. Noted before the run: a few kept lines sit close to the held-out form without breaking a veto, e.g. `Moved {I} from {F} to {T} (by {A})` and `{I} thrown away by {A} and gone permanently`; they are kept as sealed, and the result will be read with that closeness in mind.
+
+## RESULT (2026-11-20, bkk07, Test seed 0, 120 units; `benchmarks/var3/summary.txt`, `run/rows.jsonl`): **FORMAT VARIETY TRANSFERS**; primary **INCONCLUSIVE** (−9.8, line −8)
+
+**Validity:** PASS (ORACLE-WRITE 100 / 100; GIVEN-LIST 97.1, DISCOVERED-WIDE 70.9 reproduced; hashes match). The first launch stopped at the hash check (the launch script did not pass `--wordings-hash`, so the binary compared against VAR-2's seal); it trained nothing and produced no Test number; the relaunch used the same code and data.
+
+INVENTORY, combined, RL-DROP, m = 2, renamed Test: GIVEN-LIST 97.1, DISCOVERED-WIDE 70.9, **V3 87.4**.
+
+- **Primary:** V3 − GIVEN-LIST = **−9.8** (s.e. 0.96) → INCONCLUSIVE, 1.8 points short of THE ITEM LIST IS NOT NEEDED.
+- **Secondary (format transfer):** item recall on the held-out log line **24.3% → 84.4%** (+60.1; by write seed 75.6 / 92.0 / 85.7) → **FORMAT VARIETY TRANSFERS**. Sentence forms stay at 100.0%. In score: +16.5 (s.e. 1.5).
+- **Guard:** PEOPLE −1.0 (s.e. 0.9), no cost. PEOPLE's own held-out forms move 56.6 → 63.6% with large seed spread (42–79%), though no PEOPLE format was generated.
+
+**What it shows:** the writer did not need the exact held-out format; 266 generated record formats (none starting `Log:`, none with `->`) carried it from 24% to 84% on the unseen one. Format is a data-coverage problem, and the writer/checker/veto pipeline covers it. The remaining gap to the given list (−9.8) is the last 16% of log-line misses plus their effect on PAST questions; the seed spread (76–92%) says the write policy's training, not only the data, decides how far it transfers.
+
+**Caveat noted before the run:** a few sealed formats sit close to the held-out form without breaking a veto (`Moved {I} from {F} to {T} (by {A})`). How much of the +60 comes from those few lines is not measured here; an ablation without the closest lines would answer it.
+
+**Predictions, recorded honestly:** V3 85 predicted, got 87.4; held-out recall 70% predicted, got 84.4%; primary −12 predicted (INCONCLUSIVE), got −9.8 (INCONCLUSIVE). The first prediction in this line that held.
+
+**Next:** (1) the closeness ablation (drop the generated lines nearest the held-out form by a fixed rule, rerun V3); (2) WRT-1: the frozen model's format-robust probe score (EXT-0b) as an extra write feature on top of V3, aimed at the last 16%; (3) PEOPLE formats by the same pipeline.
