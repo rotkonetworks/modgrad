@@ -38,3 +38,9 @@ Seeds 0/1/2; RL-DROP / SYM / FIFO; m ∈ {1.5, 2, 3, ∞}; reader-free NOW / PAS
 ## Code and compute
 
 `crates/modgrad-lm-memory-bench/src/bin/co1.rs` (state_track gets reference lines behind a new option; levels and outputs of existing bins byte-identical), `benchmarks/co1/primary_co1.py`. On bkk07.
+
+**Amendments before the run (2026-11-21):**
+1. **Validity:** the refs-off rerun checks that **GIVEN-LIST** (independent of Train references) reproduces VAR-3 within 0.5, plus ORACLE-WRITE 100 / 100 and zero reference lines. WORD's refs-off score against VAR-3 is reported as the cost of training with references, not as validity: WORD is retrained on a Train that contains reference lines, so it is not VAR-3's writer, and the original rule could fail for a legitimate reason.
+2. **QUERY's entity set at Test** = the words WORD (same write seed) has written under up to and including the current line; so a reference can only be resolved if WORD wrote its referent before. The share of Test reference lines whose referent is in that set is reported (a coverage cap on QUERY). At Train, teacher forcing: entities changed so far on lines naming them, plus up to 2 distractors per line (on a reference line one is the reference word).
+3. Reference lines come out at about 6% of all lines (0.3 × the share of events repeating the previous event's entity). PEOPLE use a description ("the same person") or a pronoun; INVENTORY "that one" or "it"; each about 25% descriptions.
+4. A smoke-only switch that skipped Test redaction was removed from the code before the run.
