@@ -1,0 +1,495 @@
+//! RT-2 (docs/design/rt2-generated-paragraphs.md): the query-conditioned writer PP trained on ProPara train and / or
+//! on generated process paragraphs with gold change grids, scored on ProPara test. Built from `rt1.rs` (a binary
+//! cannot be imported; rt1 is untouched): the data loading, features (`pp_features`), PP training, scoring and row
+//! format are copied verbatim, SYN is dropped, and the training sets differ by arm.
+//!
+//!   MODGRAD_BACKEND=cpu rt2 --data DIR/emnlp18 --out DIR
+//!       [--train-extra benchmarks/rt2/paragraphs.jsonl --train-extra-hash benchmarks/rt2/paragraphs.sha256]
+//!       [--epochs 30] [--train-paragraphs N] [--test-paragraphs N] [--dev-paragraphs N] [--extra-paragraphs N]
+//!   Arms (rows.jsonl, same fields as rt1): ORACLE, MENTION, PP-PROPARA (rt1's PP: ProPara train), and with
+//!   --train-extra also PP-GEN (the extra paragraphs only) and PP-BOTH (ProPara train, then the extra paragraphs).
+//!   Each PP arm is z-scored with the statistics of its own training rows (test rows with the same statistics); seeds
+//!   0/1/2, the last epoch is kept, threshold 0.5 (logit > 0).
+//!   --smoke: few paragraphs and epochs, no hash check, and every Test-split number redacted (rows carry ids only;
+//!            summary arms are null). MENTION / ORACLE on dev paragraphs stay unredacted so the scorer can be validated
+//!            against benchmarks/rt1/mention_check.py.
+//!
+//! The data files are JSON Lines (one paragraph object per line; a JSON list is also accepted). Only parsed.
+#![allow(dead_code)]
+
+use std::collections::{BTreeMap, HashSet};
+use std::io::Write;
+use std::path::PathBuf;
+
+use rayon::prelude::*;
+
+use modgrad_compute::neuron::SimpleRng;
+use modgrad_io::hf_llama::{hf_cache_snapshot, load_hf_llama_family_bf16};
+use modgrad_io::tokenizer::HfTokenizer;
+use modgrad_lm_memory::FrozenLm;
+use modgrad_lm_memory_bench::carried;
+use modgrad_lm_memory_bench::slots::{attr_id, sigmoid, Cand, Mlp, UnitData, LAYER, N_ATTR};
+use modgrad_lm_memory_bench::state_track::Domain;
+
+
+
+/// Maximal ASCII-alphanumeric runs of `line`: (byte start, byte length).
+fn runs(line: &str) -> Vec<(usize, usize)> {
+    let b = line.as_bytes();
+    let mut v = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_alphanumeric() {
+            let s = i;
+            while i < b.len() && b[i].is_ascii_alphanumeric() { i += 1; }
+            v.push((s, i - s));
+        } else { i += 1; }
+    }
+    v
+}
+
+// ---------------------------------------------------------------- feature standardisation
+
+/// Mean / sd / floor over all rows of the given training sets (rt1's `stats`, over a concatenation).
+fn stats(parts: &[&[UnitData]], din: usize) -> (Vec<f64>, Vec<f64>, f64) {
+    let n: f64 = parts.iter().flat_map(|p| p.iter()).map(|d| d.cands.len() as f64).sum();
+    let (mut mu, mut sd) = (vec![0.0f64; din], vec![0.0f64; din]);
+    for d in parts.iter().flat_map(|p| p.iter()) { for r in d.x.chunks_exact(din) { for j in 0..din { mu[j] += r[j] as f64; sd[j] += (r[j] as f64).powi(2); } } }
+    for j in 0..din { mu[j] /= n; sd[j] = (sd[j] / n - mu[j] * mu[j]).max(0.0).sqrt(); }
+    let floor = 1e-3 * sd.iter().cloned().fold(0.0, f64::max);
+    (mu, sd, floor)
+}
+
+fn zscore(ds: &mut [UnitData], st: &(Vec<f64>, Vec<f64>, f64), din: usize) {
+    let (mu, sd, floor) = st;
+    for d in ds.iter_mut() { for r in d.x.chunks_exact_mut(din) { for j in 0..din { r[j] = ((r[j] as f64 - mu[j]) / sd[j].max(*floor)) as f32; } } }
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+    let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 { msg.push(0); }
+    msg.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+    for blk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 { w[i] = u32::from_be_bytes([blk[4 * i], blk[4 * i + 1], blk[4 * i + 2], blk[4 * i + 3]]); }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let mut v = h;
+        for i in 0..64 {
+            let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
+            let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
+            let t1 = v[7].wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
+            let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+            let t2 = s0.wrapping_add(maj);
+            v = [t1.wrapping_add(t2), v[0], v[1], v[2], v[3].wrapping_add(t1), v[4], v[5], v[6]];
+        }
+        for i in 0..8 { h[i] = h[i].wrapping_add(v[i]); }
+    }
+    h.iter().map(|x| format!("{x:08x}")).collect()
+}
+
+fn clone_ud(d: &UnitData) -> UnitData {
+    UnitData { domain: d.domain, cands: d.cands.iter().map(|c| Cand { event: c.event, entity: c.entity, first: c.first, heldout_tpl: c.heldout_tpl }).collect(), x: d.x.clone(), y: d.y.clone(), n_attr: d.n_attr }
+}
+
+/// One paragraph: sentences, participants (each a list of `;`-separated names, trimmed), states[p][0..=n].
+struct Para { id: String, sents: Vec<String>, names: Vec<Vec<String>>, states: Vec<Vec<String>> }
+
+/// Read a ProPara grids file: JSON Lines (the shipped format) or one JSON list. Parsed only, never executed.
+fn load_paras(path: &std::path::Path) -> Vec<Para> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let vals: Vec<serde_json::Value> = if text.trim_start().starts_with('[') {
+        serde_json::from_str(&text).expect("json list")
+    } else {
+        text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).expect("json line")).collect()
+    };
+    let strs = |v: &serde_json::Value| -> Vec<String> { v.as_array().expect("array").iter().map(|x| x.as_str().expect("string").to_string()).collect() };
+    vals.iter().map(|v| {
+        let sents = strs(&v["sentence_texts"]);
+        let parts = strs(&v["participants"]);
+        let names: Vec<Vec<String>> = parts.iter().map(|p| p.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).collect();
+        let states: Vec<Vec<String>> = v["states"].as_array().expect("states").iter().map(strs).collect();
+        let id = v["para_id"].as_str().map(|s| s.to_string()).unwrap_or_else(|| v["para_id"].to_string());
+        assert!(!sents.is_empty(), "paragraph {id}: no sentences");
+        assert_eq!(states.len(), names.len(), "paragraph {id}: participants vs states");
+        for (n, s) in names.iter().zip(&states) {
+            assert!(!n.is_empty(), "paragraph {id}: participant with no name");
+            assert_eq!(s.len(), sents.len() + 1, "paragraph {id}: states row length");
+        }
+        for s in &sents { assert!(!runs(s).is_empty(), "paragraph {id}: sentence without a word: {s:?}"); }
+        Para { id, sents, names, states }
+    }).collect()
+}
+
+/// Lower-cased whole words (ASCII-alphanumeric runs, as ENT-1's candidates) of all of a participant's names.
+fn name_words(names: &[String]) -> HashSet<String> {
+    names.iter().flat_map(|n| runs(n).into_iter().map(move |(s, l)| n[s..s + l].to_lowercase())).collect()
+}
+
+const KINDS: [&str; 4] = ["move", "create", "destroy", "unk"];
+/// Change kind of a label transition a -> b (a != b): `?` on either side = "unk"; `-` -> x create; x -> `-` destroy; else move.
+fn kind_of(a: &str, b: &str) -> usize {
+    if a == "?" || b == "?" { 3 } else if a == "-" { 1 } else if b == "-" { 2 } else { 0 }
+}
+
+/// Gold and mention structure of a paragraph; index `[participant][k - 1]` for sentence k = 1..=n.
+struct Gold { n: usize, kind: Vec<Vec<Option<usize>>>, named: Vec<Vec<bool>>, words: Vec<HashSet<String>>, sent_words: Vec<HashSet<String>> }
+
+fn gold_of(p: &Para) -> Gold {
+    let n = p.sents.len();
+    let words: Vec<HashSet<String>> = p.names.iter().map(|x| name_words(x)).collect();
+    let sent_words: Vec<HashSet<String>> = p.sents.iter().map(|s| runs(s).into_iter().map(|(a, l)| s[a..a + l].to_lowercase()).collect()).collect();
+    let kind = p.states.iter().map(|st| (1..=n).map(|k| (st[k - 1] != st[k]).then(|| kind_of(&st[k - 1], &st[k]))).collect()).collect();
+    let named = words.iter().map(|w| (0..n).map(|k| !w.is_disjoint(&sent_words[k])).collect()).collect();
+    Gold { n, kind, named, words, sent_words }
+}
+
+// ================================================================ scoring
+
+#[derive(Default, Clone)]
+struct Cnt {
+    now_e: usize, now_n: usize, past_e: usize, past_n: usize,
+    tp: usize, fp: usize, fnn: usize,
+    kind_tp: [usize; 4], kind_n: [usize; 4],
+    /// index 0 = p named in sentence k, 1 = not named
+    nm_tp: [usize; 2], nm_fp: [usize; 2], nm_n: [usize; 2],
+}
+
+/// Score write decisions `pred[p][k-1]`: the questions (last write at or before k, or none; exact) and the change detection.
+fn evaluate(g: &Gold, pred: &[Vec<bool>]) -> Cnt {
+    let mut c = Cnt::default();
+    for (p, row) in g.kind.iter().enumerate() {
+        let (mut lg, mut lp): (Option<usize>, Option<usize>) = (None, None);
+        for k in 1..=g.n {
+            let gold = row[k - 1];
+            let w = pred[p][k - 1];
+            if gold.is_some() { lg = Some(k); }
+            if w { lp = Some(k); }
+            let ok = (lg == lp) as usize;
+            if k == g.n { c.now_e += ok; c.now_n += 1; } else { c.past_e += ok; c.past_n += 1; }
+            let nm = if g.named[p][k - 1] { 0 } else { 1 };
+            match (gold, w) {
+                (Some(kd), true) => { c.tp += 1; c.kind_tp[kd] += 1; c.kind_n[kd] += 1; c.nm_tp[nm] += 1; c.nm_n[nm] += 1; }
+                (Some(kd), false) => { c.fnn += 1; c.kind_n[kd] += 1; c.nm_n[nm] += 1; }
+                (None, true) => { c.fp += 1; c.nm_fp[nm] += 1; }
+                (None, false) => {}
+            }
+        }
+    }
+    c
+}
+
+fn cnt_json(c: &Cnt) -> serde_json::Value {
+    let kinds: serde_json::Map<String, serde_json::Value> = (0..4).map(|i| (KINDS[i].to_string(), serde_json::json!([c.kind_tp[i], c.kind_n[i]]))).collect();
+    let nm = |i: usize| serde_json::json!({"tp": c.nm_tp[i], "fp": c.nm_fp[i], "n_gold": c.nm_n[i]});
+    serde_json::json!({"now_exact": c.now_e, "now_n": c.now_n, "past_exact": c.past_e, "past_n": c.past_n, "tp": c.tp, "fp": c.fp, "fn": c.fnn,
+        "kind": kinds, "named": nm(0), "not_named": nm(1)})
+}
+
+fn ratio(a: usize, b: usize) -> Option<f64> { (b > 0).then(|| a as f64 / b as f64) }
+
+/// Aggregate of one (arm, seed) over paragraphs: mean over paragraphs of the per-paragraph fractions (questions),
+/// micro-pooled change detection. Flat name -> value (NaN-free: a missing denominator is omitted).
+fn agg(rows: &[Cnt]) -> BTreeMap<String, f64> {
+    let mut m = BTreeMap::new();
+    let mean = |f: &dyn Fn(&Cnt) -> Option<f64>| -> Option<f64> { let v: Vec<f64> = rows.iter().filter_map(f).collect(); (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64) };
+    let mut put = |k: &str, v: Option<f64>| if let Some(v) = v { m.insert(k.to_string(), v); };
+    put("now", mean(&|c| ratio(c.now_e, c.now_n)));
+    put("past", mean(&|c| ratio(c.past_e, c.past_n)));
+    put("combined", mean(&|c| ratio(c.now_e + c.past_e, c.now_n + c.past_n)));
+    let s = |f: &dyn Fn(&Cnt) -> usize| rows.iter().map(f).sum::<usize>();
+    let (tp, fp, fnn) = (s(&|c| c.tp), s(&|c| c.fp), s(&|c| c.fnn));
+    let (pr, rc) = (ratio(tp, tp + fp), ratio(tp, tp + fnn));
+    put("precision", pr); put("recall", rc);
+    put("f1", match (pr, rc) { (Some(p), Some(r)) if p + r > 0.0 => Some(2.0 * p * r / (p + r)), (Some(_), Some(_)) => Some(0.0), _ => None });
+    for i in 0..4 { put(&format!("recall_{}", KINDS[i]), ratio(s(&|c| c.kind_tp[i]), s(&|c| c.kind_n[i]))); }
+    for (i, nm) in ["named", "not_named"].iter().enumerate() {
+        put(&format!("recall_{nm}"), ratio(s(&|c| c.nm_tp[i]), s(&|c| c.nm_n[i])));
+        put(&format!("precision_{nm}"), ratio(s(&|c| c.nm_tp[i]), s(&|c| c.nm_tp[i] + c.nm_fp[i])));
+        put(&format!("n_gold_{nm}"), Some(s(&|c| c.nm_n[i]) as f64));
+    }
+    put("n_gold", Some((tp + fnn) as f64)); put("n_pred", Some((tp + fp) as f64));
+    put("paragraphs", Some(rows.len() as f64));
+    m
+}
+
+// ================================================================ arms
+
+fn pred_oracle(g: &Gold) -> Vec<Vec<bool>> { g.kind.iter().map(|r| r.iter().map(|k| k.is_some()).collect()).collect() }
+fn pred_mention(g: &Gold) -> Vec<Vec<bool>> { g.named.clone() }
+
+fn bail_if_playing() { if carried::user_playing() { eprintln!("dota2 is running: stopping (rerun to redo)"); std::process::exit(3); } }
+
+// ---------------------------------------------------------------- PP: query-conditioned features
+
+/// Features of every (p, k): `sentences 1..k` joined by a space, then `\n` and p's first name, as one text.
+/// (1) hidden of the last token, (2) hidden at the end of sentence k, (3) mean hidden of p's first mention
+/// (first whole-word occurrence of any name word) in sentence k, else zeros, (4) the mention flag. Rows are p-major, k = 1..=n.
+fn pp_features(lm: &FrozenLm, p: &Para, g: &Gold) -> UnitData {
+    let dim = lm.model.config.model_dim.get();
+    let n = g.n;
+    // byte start of each sentence in the space-joined text
+    let mut start = Vec::with_capacity(n);
+    let mut off = 0;
+    for s in &p.sents { start.push(off); off += s.len() + 1; }
+    let mut texts: Vec<String> = Vec::new();
+    for pi in 0..p.names.len() { for k in 1..=n {
+        let mut t = p.sents[..k].join(" ");
+        t.push('\n');
+        t.push_str(&p.names[pi][0]);
+        texts.push(t);
+    } }
+    let toks: Vec<Vec<u32>> = texts.iter().map(|t| lm.encode(t)).collect();
+    let hid = lm.token_hidden_packed(&toks, LAYER);
+    let (mut x, mut y, mut cands) = (Vec::with_capacity(texts.len() * (3 * dim + 1)), Vec::new(), Vec::new());
+    for pi in 0..p.names.len() { for k in 1..=n {
+        let ti = pi * n + (k - 1);
+        let (text, t, h) = (&texts[ti], toks[ti].len(), &hid[ti]);
+        let mut f = vec![0.0f32; 3 * dim + 1];
+        f[..dim].copy_from_slice(&h[(t - 1) * dim..t * dim]);
+        let end_sent = start[k - 1] + p.sents[k - 1].len();
+        let e = lm.encode(&text[..end_sent]).len().saturating_sub(1).min(t - 1);
+        f[dim..2 * dim].copy_from_slice(&h[e * dim..(e + 1) * dim]);
+        if let Some((s, l)) = runs(&p.sents[k - 1]).into_iter().find(|&(s, l)| g.words[pi].contains(&p.sents[k - 1][s..s + l].to_lowercase())) {
+            let o = start[k - 1] + s;
+            let a = lm.encode(&text[..o]).len().min(t - 1);
+            let b = lm.encode(&text[..o + l]).len().clamp(a + 1, t);
+            for tk in a..b { for j in 0..dim { f[2 * dim + j] += h[tk * dim + j] / (b - a) as f32; } }
+            f[3 * dim] = 1.0;
+        }
+        debug_assert_eq!(f[3 * dim] == 1.0, g.named[pi][k - 1]);
+        x.extend_from_slice(&f);
+        y.push(vec![g.kind[pi][k - 1].is_some()]);
+        cands.push(Cand { event: k - 1, entity: pi, first: true, heldout_tpl: false });
+    } }
+    UnitData { domain: Domain::Inventory, cands, x, y, n_attr: 1 }
+}
+
+/// SUP on the change labels, one live logit (index 2 = `attr_id(Inventory, 0)`; the other two outputs get no gradient),
+/// mirroring `slots::train_policy`'s SUP loop: per-epoch shuffle (`SimpleRng::new(seed + 77)`), one Adam step per paragraph,
+/// BCE averaged over the paragraph's rows, last epoch kept.
+fn pp_train(din: usize, seed: u64, epochs: usize, lr: f32, train: &[UnitData]) -> Mlp {
+    let mut m = Mlp::new(din, seed);
+    let mut order: Vec<usize> = (0..train.len()).collect();
+    let mut rng = SimpleRng::new(seed + 77);
+    for ep in 0..epochs {
+        for i in (1..order.len()).rev() { let j = rng.below(i + 1); order.swap(i, j); }
+        let mut tot = 0.0f64;
+        for &ui in &order {
+            let d = &train[ui];
+            let (pre, z) = m.forward(&d.x);
+            let mut dz = vec![0.0f32; z.len()];
+            let k = d.cands.len().max(1) as f32;
+            for i in 0..d.cands.len() {
+                let g = attr_id(d.domain, 0);
+                let p = sigmoid(z[i * N_ATTR + g]);
+                let y = if d.y[i][0] { 1.0 } else { 0.0 };
+                tot -= (if d.y[i][0] { p } else { 1.0 - p }).max(1e-9).ln() as f64 / k as f64;
+                dz[i * N_ATTR + g] = (p - y) / k;
+            }
+            m.step(&d.x, &pre, &dz, lr);
+        }
+        if ep % 5 == 4 || ep + 1 == epochs { eprintln!("PP s{seed} epoch {} mean loss {:.4}", ep + 1, tot / train.len() as f64); }
+    }
+    m
+}
+
+fn pp_predict(m: &Mlp, d: &UnitData, n_part: usize, n: usize) -> Vec<Vec<bool>> {
+    let z = m.forward(&d.x).1;
+    let g = attr_id(d.domain, 0);
+    (0..n_part).map(|p| (0..n).map(|k| z[(p * n + k) * N_ATTR + g] > 0.0).collect()).collect()
+}
+
+// ================================================================ RT-2 additions
+
+/// Verify the SHA-256 of `path` against the first token of `hash_file`; returns the digest. Skipped (digest only) in smoke.
+fn verify_sha(path: &str, hash_file: Option<&str>, smoke: bool) -> String {
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let got = sha256_hex(&bytes);
+    if smoke { eprintln!("--smoke: {path} hash not checked ({got})"); return got; }
+    let hf = hash_file.expect("--train-extra needs --train-extra-hash FILE (outside --smoke)");
+    let want = std::fs::read_to_string(hf).unwrap_or_else(|e| panic!("hash file {hf}: {e}"));
+    let want = want.split_whitespace().next().expect("empty hash file").to_lowercase();
+    assert_eq!(got, want, "{path}: SHA-256 does not match {hf}");
+    eprintln!("{path}: hash OK {got}");
+    got
+}
+
+/// Lower-cased word windows of length 8 (words = ASCII-alphanumeric runs, within one sentence).
+fn grams8(s: &str) -> Vec<Vec<String>> {
+    let w: Vec<String> = runs(s).into_iter().map(|(a, l)| s[a..a + l].to_lowercase()).collect();
+    if w.len() < 8 { return Vec::new(); }
+    w.windows(8).map(|x| x.to_vec()).collect()
+}
+
+/// One PP arm: z-score with the statistics of `train_sets` (concatenated), train seeds 0/1/2 (in parallel), predict the test
+/// paragraphs (`te_raw` is cloned and z-scored with the same statistics). Returns `[seed][paragraph]` write decisions.
+fn pp_arm(name: &str, train_sets: &[&[UnitData]], te_raw: &[UnitData], test: &[Para], g_te: &[Gold], din: usize, epochs: usize) -> (Vec<Vec<Vec<Vec<bool>>>>, usize, usize) {
+    let st = stats(train_sets, din);
+    let mut tr: Vec<UnitData> = train_sets.iter().flat_map(|p| p.iter()).map(clone_ud).collect();
+    zscore(&mut tr, &st, din);
+    let mut te: Vec<UnitData> = te_raw.iter().map(clone_ud).collect();
+    zscore(&mut te, &st, din);
+    let pos: usize = tr.iter().map(|d| d.y.iter().filter(|y| y[0]).count()).sum();
+    let rows: usize = tr.iter().map(|d| d.cands.len()).sum();
+    eprintln!("{name}: train paragraphs {}, rows {rows}, positive {pos}", tr.len());
+    let mlps: Vec<Mlp> = (0..3u64).into_par_iter().map(|s| pp_train(din, s, epochs, 1e-3, &tr)).collect();
+    let pred = mlps.iter().map(|m| te.iter().zip(test).zip(g_te).map(|((d, p), g)| pp_predict(m, d, p.names.len(), g.n)).collect()).collect();
+    (pred, rows, pos)
+}
+
+fn main() {
+    let v: Vec<String> = std::env::args().skip(1).collect();
+    let val = |k: &str| v.iter().position(|a| a == k).and_then(|i| v.get(i + 1).cloned());
+    let num = |k: &str, d: usize| val(k).map_or(d, |x| x.parse().unwrap());
+    let smoke = v.iter().any(|a| a == "--smoke");
+    let data = PathBuf::from(val("--data").expect("--data DIR (the emnlp18 directory)"));
+    let out = PathBuf::from(val("--out").expect("--out DIR"));
+    std::fs::create_dir_all(&out).unwrap();
+    let pp_epochs = num("--epochs", if smoke { 2 } else { 30 });
+    let lim = |k: &str, d: usize| num(k, if smoke { d } else { usize::MAX });
+    let (n_tr, n_te, n_dev, n_ex) = (lim("--train-paragraphs", 6), lim("--test-paragraphs", 4), lim("--dev-paragraphs", 4), lim("--extra-paragraphs", 6));
+    let extra_path = val("--train-extra");
+    let t_all = std::time::Instant::now();
+    bail_if_playing();
+
+    let take = |mut v: Vec<Para>, n: usize| { v.truncate(n); v };
+    let train = take(load_paras(&data.join("grids.v1.train.json")), n_tr);
+    let dev = take(load_paras(&data.join("grids.v1.dev.json")), n_dev);
+    let test_full = load_paras(&data.join("grids.v1.test.json"));
+    let test = take(test_full.iter().map(|p| Para { id: p.id.clone(), sents: p.sents.clone(), names: p.names.clone(), states: p.states.clone() }).collect(), n_te);
+    let (g_tr, g_dev, g_te): (Vec<Gold>, Vec<Gold>, Vec<Gold>) = (train.iter().map(gold_of).collect(), dev.iter().map(gold_of).collect(), test.iter().map(gold_of).collect());
+
+    // ---- the extra (generated) paragraphs: hash, format, and an independent test-overlap check
+    let (mut extra, mut extra_sha): (Vec<Para>, Option<String>) = (Vec::new(), None);
+    if let Some(p) = &extra_path {
+        extra_sha = Some(verify_sha(p, val("--train-extra-hash").as_deref(), smoke));
+        extra = take(load_paras(std::path::Path::new(p)), n_ex);
+        let test_grams: HashSet<Vec<String>> = test_full.iter().flat_map(|t| t.sents.iter().flat_map(|s| grams8(s))).collect();
+        let overlap = extra.iter().flat_map(|e| e.sents.iter()).filter(|s| grams8(s).iter().any(|g| test_grams.contains(g))).count();
+        assert_eq!(overlap, 0, "{overlap} generated sentences share an 8-word sequence with a ProPara test sentence");
+        let ids: HashSet<&String> = extra.iter().map(|e| &e.id).collect();
+        assert_eq!(ids.len(), extra.len(), "duplicate para_id in the extra paragraphs");
+        eprintln!("extra paragraphs: {} (no 8-word overlap with ProPara test, {} test 8-grams)", extra.len(), test_grams.len());
+    }
+    let g_ex: Vec<Gold> = extra.iter().map(gold_of).collect();
+    eprintln!("paragraphs: train {} extra {} dev {} test {}", train.len(), extra.len(), dev.len(), test.len());
+
+    let data_stats = |ps: &[Para], gs: &[Gold]| {
+        let mut kinds = [0usize; 4];
+        let (mut parts, mut multi, mut never, mut qs, mut changes, mut named_changes) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+        for (p, g) in ps.iter().zip(gs) {
+            for pi in 0..p.names.len() {
+                parts += 1;
+                if p.names[pi].len() > 1 { multi += 1; }
+                if g.named[pi].iter().all(|&b| !b) { never += 1; }
+                for k in 0..g.n { qs += 1; if let Some(kd) = g.kind[pi][k] { kinds[kd] += 1; changes += 1; if g.named[pi][k] { named_changes += 1; } } }
+            }
+        }
+        serde_json::json!({"paragraphs": ps.len(), "participants": parts, "multi_name_participants": multi, "never_named_participants": never,
+            "questions": qs, "changes": changes, "changes_named": named_changes, "changes_by_kind": KINDS.iter().zip(kinds).map(|(k, n)| (k.to_string(), n)).collect::<BTreeMap<_, _>>()})
+    };
+
+    let name = "HuggingFaceTB/SmolLM2-360M";
+    let snap = hf_cache_snapshot(name).expect("snapshot");
+    let tok = HfTokenizer::from_file(snap.join("tokenizer.json").to_str().unwrap()).unwrap();
+    let lm = FrozenLm { model: load_hf_llama_family_bf16(&snap, 4096, None).unwrap(), tok, name: name.into() };
+    let dim = lm.model.config.model_dim.get();
+    let din = 3 * dim + 1;
+
+    // ---- features (raw; each arm z-scores its own copy)
+    let t_f = std::time::Instant::now();
+    let feats = |what: &str, ps: &[Para], gs: &[Gold]| -> Vec<UnitData> {
+        let mut o = Vec::with_capacity(ps.len());
+        for (i, (p, g)) in ps.iter().zip(gs).enumerate() {
+            bail_if_playing();
+            if i % 50 == 0 { eprintln!("PP {what} features: paragraph {i}/{} ({:.0}s)", ps.len(), t_f.elapsed().as_secs_f32()); }
+            o.push(pp_features(&lm, p, g));
+        }
+        o
+    };
+    let tr_ud = feats("train", &train, &g_tr);
+    let te_ud = feats("test", &test, &g_te);
+    let ex_ud = feats("extra", &extra, &g_ex);
+    let feat_secs = t_f.elapsed().as_secs_f64();
+
+    // ---- PP arms
+    let t_pp = std::time::Instant::now();
+    let mut pp_pred: Vec<(&str, Vec<Vec<Vec<Vec<bool>>>>)> = Vec::new();
+    let mut pp_info = serde_json::Map::new();
+    let mut run_arm = |arm: &'static str, sets: &[&[UnitData]]| {
+        let t = std::time::Instant::now();
+        let (pred, rows, pos) = pp_arm(arm, sets, &te_ud, &test, &g_te, din, pp_epochs);
+        pp_info.insert(arm.into(), serde_json::json!({"train_rows": rows, "train_positive": pos, "secs": t.elapsed().as_secs_f64()}));
+        pp_pred.push((arm, pred));
+    };
+    run_arm("PP-PROPARA", &[&tr_ud]);
+    if extra_path.is_some() {
+        run_arm("PP-GEN", &[&ex_ud]);
+        run_arm("PP-BOTH", &[&tr_ud, &ex_ud]);
+    }
+    let pp_secs = t_pp.elapsed().as_secs_f64();
+
+    // ---- rows: (split, para index, arm, seed) -> Cnt
+    let mut rows = std::fs::File::create(out.join("rows.jsonl")).unwrap();
+    let mut test_cnt: BTreeMap<(String, i64), Vec<Cnt>> = BTreeMap::new();
+    let mut dev_cnt: BTreeMap<(String, i64), Vec<Cnt>> = BTreeMap::new();
+    let mut emit = |split: &str, p: &Para, g: &Gold, arm: &str, seed: Option<usize>, pred: &[Vec<bool>], redact: bool| {
+        let c = evaluate(g, pred);
+        let mut j = serde_json::json!({"split": split, "para_id": p.id, "arm": arm, "seed": seed, "n_sentences": g.n, "n_participants": p.names.len()});
+        if redact { j["redacted"] = serde_json::json!(true); } else {
+            if let serde_json::Value::Object(m) = cnt_json(&c) { for (k, x) in m { j[k] = x; } }
+            let tgt = if split == "test" { &mut test_cnt } else { &mut dev_cnt };
+            tgt.entry((arm.to_string(), seed.map_or(-1, |s| s as i64))).or_default().push(c);
+        }
+        writeln!(rows, "{j}").unwrap();
+    };
+    for (p, g) in dev.iter().zip(&g_dev) {
+        emit("dev", p, g, "ORACLE", None, &pred_oracle(g), false);
+        emit("dev", p, g, "MENTION", None, &pred_mention(g), false);
+    }
+    for (i, (p, g)) in test.iter().zip(&g_te).enumerate() {
+        emit("test", p, g, "ORACLE", None, &pred_oracle(g), smoke);
+        emit("test", p, g, "MENTION", None, &pred_mention(g), smoke);
+        for (arm, pred) in &pp_pred { for s in 0..3 { emit("test", p, g, arm, Some(s), &pred[s][i], smoke); } }
+    }
+    drop(emit);
+
+    // ---- summary
+    let arm_names: Vec<&str> = ["ORACLE", "MENTION"].into_iter().chain(pp_pred.iter().map(|x| x.0)).collect();
+    let arm_json = |cnt: &BTreeMap<(String, i64), Vec<Cnt>>| -> serde_json::Value {
+        let mut o = serde_json::Map::new();
+        for arm in &arm_names {
+            let keys: Vec<i64> = cnt.keys().filter(|k| k.0 == *arm).map(|k| k.1).collect();
+            if keys.is_empty() { continue; }
+            let per: Vec<BTreeMap<String, f64>> = keys.iter().map(|&s| agg(&cnt[&(arm.to_string(), s)])).collect();
+            let mut mean: BTreeMap<String, f64> = BTreeMap::new();
+            for k in per[0].keys() { let xs: Vec<f64> = per.iter().filter_map(|m| m.get(k)).cloned().collect(); mean.insert(k.clone(), xs.iter().sum::<f64>() / xs.len() as f64); }
+            o.insert(arm.to_string(), serde_json::json!({"seeds": keys, "per_seed": per, "mean_over_seeds": mean}));
+        }
+        serde_json::Value::Object(o)
+    };
+    let summary = serde_json::json!({
+        "args": v, "smoke": smoke, "scores": "fractions in 0..1; accuracy = mean over paragraphs of per-paragraph exact fraction; precision/recall/F1 pooled over (participant, sentence) pairs",
+        "kinds": KINDS, "arms": arm_names, "train_extra": extra_path, "train_extra_sha256": extra_sha,
+        "train_data": data_stats(&train, &g_tr), "extra_data": if extra.is_empty() { serde_json::Value::Null } else { data_stats(&extra, &g_ex) },
+        "test_data": if smoke { serde_json::json!("redacted (smoke)") } else { data_stats(&test, &g_te) },
+        "arms_test": if smoke { serde_json::json!("REDACTED (smoke)") } else { arm_json(&test_cnt) },
+        "arms_dev_validity": arm_json(&dev_cnt),
+        "pp": {"din": din, "epochs": pp_epochs, "arms": pp_info},
+        "timings": {"pp_feature_secs": feat_secs, "pp_total_secs": pp_secs, "wall_secs": t_all.elapsed().as_secs_f64()},
+    });
+    std::fs::write(out.join("summary.json"), serde_json::to_string_pretty(&summary).unwrap()).unwrap();
+    eprintln!("done: wall {:.0}s", t_all.elapsed().as_secs_f32());
+}
