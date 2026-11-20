@@ -26,6 +26,7 @@ pub mod entity;
 pub mod topic;
 pub mod episodic;
 pub mod chains;
+pub mod probe;
 
 // Family B: learned, differentiable, test-time-written memory (Gated DeltaNet).
 // `gated_delta` is the autograd-tape reference (Phase 1); `gated_delta_device`

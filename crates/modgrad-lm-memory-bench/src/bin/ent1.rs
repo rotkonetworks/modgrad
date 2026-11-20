@@ -9,10 +9,12 @@
 //!   MODGRAD_BACKEND=cpu ent1 --out DIR [--train-episodes 100] [--test-episodes 60]
 //!       [--epochs 30] [--variety 1] [--gens 40] [--pop 64] [--elite 12]
 //!   ent1 --self-check        (no LM)
+//!   ent1 --golden-oracle DIR (no LM: the ORACLE-WRITE arm on renamed Test only, same args)
 //!
 //! Outputs: rows.jsonl, cem_log.jsonl, weights.json, summary.json (scores are fractions in 0..1).
 #![allow(dead_code)]
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
@@ -26,6 +28,8 @@ use modgrad_lm_memory::FrozenLm;
 use modgrad_lm_memory_bench::carried;
 use modgrad_lm_memory_bench::slots::{attr_id, find_word, key_of, train_policy, Cand, Mlp, UnitData, LAYER, N_ATTR};
 use modgrad_lm_memory_bench::state_track::{build_split, build_split_v, slot_entities, Domain, Split, Unit};
+use modgrad_memory::chains::{standard_keep, ChainMemory, Entry, EntryRef, KeepHeads, Oldest, Retention, Tag, View};
+use modgrad_training::cem::Cem;
 
 /// (entity index or word id, attribute)
 type Slot = (usize, usize);
@@ -288,9 +292,6 @@ fn label_ud(domain: Domain, sp: &Spans) -> UnitData {
 const NF: usize = 7;
 type W7 = [f64; NF];
 
-#[derive(Clone, Copy)]
-struct Entry { slot: Slot, ev: usize, conf: f64 }
-
 #[derive(Clone)]
 enum Arm { Fifo, Sym, Rl(W7), OracleDrop }
 
@@ -343,75 +344,39 @@ fn word_map(vocab: &[String], used: &[String]) -> Vec<usize> {
 
 fn budget(m: f64, p: &Prep) -> usize { if m.is_infinite() { usize::MAX } else { (m * p.n_slots as f64).round() as usize } }
 
-/// The seven RL-DROP features for every entry, at decision time `cur`.
-fn features(ent: &[Entry], cur: usize) -> Vec<W7> {
-    let mut slots: Vec<Slot> = ent.iter().map(|e| e.slot).collect();
-    slots.sort_unstable();
-    slots.dedup();
-    let sid = |s: Slot| slots.binary_search(&s).unwrap();
-    let mut chain: Vec<Vec<usize>> = vec![Vec::new(); slots.len()];
-    for (i, e) in ent.iter().enumerate() { chain[sid(e.slot)].push(i); }
-    let maxlen = chain.iter().map(|c| c.len()).max().unwrap_or(1).max(1) as f64;
-    let head_ev = |c: &Vec<usize>| ent[*c.last().unwrap()].ev;
-    let mut cnt = vec![0usize; ent.len()];
-    for s in 0..chain.len() { for s2 in 0..chain.len() {
-        if s2 == s { continue; }
-        let t = head_ev(&chain[s2]);
-        if let Some(&i) = chain[s].iter().rev().find(|&&i| ent[i].ev < t) { cnt[i] += 1; }
-    } }
-    let denom = chain.len().saturating_sub(1) as f64;
-    let mut f = vec![[0.0; NF]; ent.len()];
-    for c in &chain { for (pos, &i) in c.iter().enumerate() {
-        let depth = c.len() - 1 - pos;
-        f[i] = [
-            (depth == 0) as u8 as f64,
-            (depth == 1) as u8 as f64,
-            1.0 / (1.0 + depth as f64),
-            1.0 - (cur as f64 - ent[i].ev as f64) / (cur as f64 + 1.0),
-            c.len() as f64 / maxlen,
-            if denom > 0.0 { cnt[i] as f64 / denom } else { 0.0 },
-            ent[i].conf,
-        ];
-    } }
-    f
-}
+/// A unit's memory: chains per slot, no payload (the event index is the entry time).
+type Mem = ChainMemory<Slot, ()>;
 
-fn is_head(ent: &[Entry]) -> Vec<bool> {
-    let mut last: HashMap<Slot, usize> = HashMap::new();
-    for (i, e) in ent.iter().enumerate() { last.insert(e.slot, i); }
-    ent.iter().enumerate().map(|(i, e)| last[&e.slot] == i).collect()
-}
-
-fn oldest(ent: &[Entry], ok: &dyn Fn(usize) -> bool) -> Option<usize> {
-    (0..ent.len()).filter(|&i| ok(i)).min_by_key(|&i| (ent[i].ev, ent[i].slot))
-}
-
-fn pick(ent: &[Entry], cur: usize, arm: &Arm, p: &Prep) -> usize {
-    match arm {
-        Arm::Fifo => oldest(ent, &|_| true).unwrap(),
-        Arm::Sym => { let h = is_head(ent); oldest(ent, &|i| !h[i]).or_else(|| oldest(ent, &|_| true)).unwrap() }
-        Arm::OracleDrop => oldest(ent, &|i| !p.needed.contains(&(ent[i].slot, ent[i].ev))).or_else(|| oldest(ent, &|_| true)).unwrap(),
-        Arm::Rl(w) => {
-            let f = features(ent, cur);
-            let sc: Vec<f64> = f.iter().map(|x| x.iter().zip(w).map(|(a, b)| a * b).sum()).collect();
-            (0..ent.len()).min_by(|&a, &b| sc[a].total_cmp(&sc[b]).then((ent[a].ev, ent[a].slot).cmp(&(ent[b].ev, ent[b].slot)))).unwrap()
-        }
+/// ORACLE-DROP: hindsight. Drops the oldest entry no question needs, else the oldest.
+struct OracleDrop<'a>(&'a HashSet<(Slot, usize)>);
+impl Retention<Slot, ()> for OracleDrop<'_> {
+    fn evict(&self, view: &View<'_, Slot, ()>, _now: u64) -> EntryRef {
+        view.oldest_where(|it| !self.0.contains(&(*it.key, it.entry.time as usize)))
+            .or_else(|| view.oldest_where(|_| true))
+            .expect("non-empty memory")
     }
 }
 
-fn simulate(p: &Prep, writes: &Writes, b: usize, arm: &Arm) -> Vec<Entry> {
-    let mut ent: Vec<Entry> = Vec::new();
+fn run_writes<R: Retention<Slot, ()>>(mem: &mut Mem, writes: &Writes, policy: &R) {
     for (ev, ws) in writes {
-        for (s, c) in ws { ent.push(Entry { slot: *s, ev: *ev, conf: *c }); }
-        while ent.len() > b { let i = pick(&ent, *ev, arm, p); ent.remove(i); }
+        mem.write_batch(ws.iter().map(|(s, c)| (*s, Entry { time: *ev as u64, payload: (), confidence: *c, tag: Tag::NONE })), *ev as u64, policy);
     }
-    ent
 }
 
-fn to_chains(ent: &[Entry]) -> Chains {
-    let mut c: Chains = HashMap::new();
-    for e in ent { c.entry(e.slot).or_default().push(e.ev); }
-    c
+fn simulate(p: &Prep, writes: &Writes, b: usize, arm: &Arm) -> Mem {
+    let mut mem = Mem::new(Some(b));
+    match arm {
+        Arm::Fifo => run_writes(&mut mem, writes, &Oldest),
+        Arm::Sym => run_writes(&mut mem, writes, &KeepHeads),
+        Arm::OracleDrop => run_writes(&mut mem, writes, &OracleDrop(&p.needed)),
+        // seven weights: the SDK's score ignores the trailing (tag) features
+        Arm::Rl(w) => run_writes(&mut mem, writes, &standard_keep::<Slot, ()>(w.to_vec(), |k| k.0 as u64)),
+    }
+    mem
+}
+
+fn to_chains(m: &Mem) -> Chains {
+    m.keys().map(|k| (*k, m.chain(k).map(|e| e.time as usize).collect())).collect()
 }
 
 struct Score { now_exact: usize, now_n: usize, past_exact: usize, past_n: usize }
@@ -423,7 +388,7 @@ impl Score {
     }
 }
 
-fn score(p: &Prep, ent: &[Entry]) -> Score {
+fn score(p: &Prep, ent: &Mem) -> Score {
     let c = to_chains(ent);
     let now_exact = p.now_gold.iter().filter(|(s, g)| c.get(s).and_then(|v| v.last()) == Some(g)).count();
     let past_exact = p.qs.iter().filter(|q| answer(&c, &p.lines, q) == Some(q.gold)).count();
@@ -431,12 +396,6 @@ fn score(p: &Prep, ent: &[Entry]) -> Score {
 }
 
 // ---------------------------------------------------------------- CEM
-
-fn gauss(rng: &mut SimpleRng) -> f64 {
-    let u1 = (rng.next_f32() as f64).max(1e-12);
-    let u2 = rng.next_f32() as f64;
-    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
-}
 
 const TRAIN_MS: [f64; 3] = [1.5, 2.0, 3.0];
 
@@ -451,57 +410,55 @@ fn bail_if_playing() { if carried::user_playing() { eprintln!("dota2 is running:
 
 fn cem(ps: &[Prep], ws: &[Writes], label: &str, seed: u64, gens: usize, pop: usize, elite: usize, log: &mut std::fs::File) -> W7 {
     let mut rng = SimpleRng::new(0x0E11 ^ seed.wrapping_mul(0x9E3779B97F4A7C15) ^ label.bytes().fold(7u64, |a, b| a.wrapping_mul(131).wrapping_add(b as u64)));
-    let (mut mean, mut sd) = ([0.0f64; NF], [1.0f64; NF]);
-    for g in 1..=gens {
+    let settings = Cem { population: pop, elite, generations: gens, init_mean: 0.0, init_sd: 1.0, sd_floor: 0.05 };
+    let t0 = Cell::new(std::time::Instant::now());
+    let w = settings.maximise(NF, None, &mut || rng.next_f32(), |samples| {
         bail_if_playing();
-        let t0 = std::time::Instant::now();
-        let samples: Vec<W7> = (0..pop).map(|_| { let mut s = [0.0; NF]; for j in 0..NF { s[j] = mean[j] + sd[j] * gauss(&mut rng); } s }).collect();
-        let rw: Vec<f64> = samples.par_iter().map(|s| reward(ps, ws, s)).collect();
-        let mut order: Vec<usize> = (0..pop).collect();
-        order.sort_by(|&a, &b| rw[b].total_cmp(&rw[a]).then(a.cmp(&b)));
-        let el: Vec<&W7> = order.iter().take(elite).map(|&i| &samples[i]).collect();
-        for j in 0..NF {
-            let m = el.iter().map(|s| s[j]).sum::<f64>() / el.len() as f64;
-            let v = el.iter().map(|s| (s[j] - m).powi(2)).sum::<f64>() / el.len() as f64;
-            mean[j] = m; sd[j] = v.sqrt().max(0.05);
-        }
-        let (best, avg) = (rw[order[0]], rw.iter().sum::<f64>() / pop as f64);
-        let secs = t0.elapsed().as_secs_f64();
-        writeln!(log, "{}", serde_json::json!({"write": label, "cem_seed": seed, "gen": g, "best": best, "mean": avg, "secs": secs, "new_mean": mean})).unwrap();
-        if g == 1 || g % 5 == 0 || g == gens { eprintln!("CEM {label} seed {seed} gen {g}: best {best:.4} mean {avg:.4} | {secs:.2} s/gen"); }
+        t0.set(std::time::Instant::now());
+        samples.par_iter().map(|s| reward(ps, ws, &W7::try_from(s.as_slice()).unwrap())).collect()
+    }, |g| {
+        let secs = t0.get().elapsed().as_secs_f64();
+        writeln!(log, "{}", serde_json::json!({"write": label, "cem_seed": seed, "gen": g.generation, "best": g.best, "mean": g.mean_reward, "secs": secs, "new_mean": g.new_mean})).unwrap();
+        if g.generation == 1 || g.generation % 5 == 0 || g.generation == gens { eprintln!("CEM {label} seed {seed} gen {}: best {:.4} mean {:.4} | {secs:.2} s/gen", g.generation, g.best, g.mean_reward); }
+    });
+    W7::try_from(w.as_slice()).unwrap()
+}
+
+/// CEM seeds 0/1/2 for one write arm: (learned weights per seed, weights.json entries).
+fn fit_arm(key: &str, arm: &str, seed: Option<u64>, ps: &[Prep], ws: &[Writes], gens: usize, pop: usize, elite: usize, log: &mut std::fs::File) -> (Vec<W7>, Vec<serde_json::Value>) {
+    let (mut per, mut js) = (Vec::new(), Vec::new());
+    for cs in 0..3u64 {
+        let w = cem(ps, ws, key, cs, gens, pop, elite, log);
+        let r = reward(ps, ws, &w);
+        eprintln!("CEM {key} seed {cs}: final {w:?} Train reward {r:.4}");
+        js.push(serde_json::json!({"arm": arm, "write": key, "write_seed": seed, "cem_seed": cs, "weights": w, "train_reward": r}));
+        per.push(w);
     }
-    mean
+    (per, js)
 }
 
 // ---------------------------------------------------------------- self-check
 
 fn self_check() {
-    let mk = |s: Slot, ev: usize| Entry { slot: s, ev, conf: 1.0 };
     let doms = [Domain::People, Domain::Inventory];
     let train = build_split_v(&doms, 20, &[40, 60, 80], 1, Split::Train, 1);
     let test = build_split(&doms, 10, &[40, 60, 80], 0, Split::Test);
 
     // ---- memory mechanics (JOIN-1's checks on the generalised slot)
     let p0 = prep_plain(&train[0]);
-    let ent = vec![mk((0, 0), 0), mk((1, 0), 1), mk((2, 0), 2), mk((0, 0), 3), mk((2, 0), 5)];
-    assert_eq!(pick(&ent, 5, &Arm::Fifo, &p0), 0);
-    assert_eq!(pick(&ent, 5, &Arm::Sym, &p0), 0);
-    let mut r = SimpleRng::new(7);
-    for _ in 0..200 {
-        let n = 2 + r.below(12);
-        let mut e: Vec<Entry> = (0..n).map(|i| mk((r.below(50), r.below(2)), i * 2 + r.below(2))).collect();
-        e.sort_by_key(|x| x.ev);
-        let h = is_head(&e);
-        let i = pick(&e, 30, &Arm::Sym, &p0);
-        if h.iter().any(|&x| !x) { assert!(!h[i], "SYM dropped a head with a non-head present"); }
-    }
+    // The mechanisms (oldest / keep-heads / linear keep / standard features) are unit-tested in
+    // modgrad-memory::chains; here: the arms as wired, on hand-built writes, including slot ids above 32.
+    let wr = |es: &[(Slot, usize)]| -> Writes { es.iter().map(|&(s, ev)| (ev, vec![(s, 1.0)])).collect() };
+    let kept = |m: &Mem| -> Vec<(Slot, usize)> { let mut v: Vec<(Slot, usize)> = m.view().iter().map(|it| (*it.key, it.entry.time as usize)).collect(); v.sort(); v };
+    let base = wr(&[((0, 0), 0), ((1, 0), 1), ((2, 0), 2), ((0, 0), 3), ((2, 0), 5)]);
+    let want = vec![((0, 0), 3), ((1, 0), 1), ((2, 0), 2), ((2, 0), 5)];
+    assert_eq!(kept(&simulate(&p0, &base, 4, &Arm::Fifo)), want);
+    assert_eq!(kept(&simulate(&p0, &base, 4, &Arm::Sym)), want);
     let mut w = [0.0; NF]; w[0] = 1.0;
-    assert!(!is_head(&ent)[pick(&ent, 5, &Arm::Rl(w), &p0)]);
-    // slot ids above 32 work (feature extraction, drop)
-    let big = vec![mk((100, 0), 0), mk((57, 1), 1), mk((100, 0), 2)];
-    let f = features(&big, 3);
-    assert_eq!(f.len(), 3);
-    assert_eq!(f[2][0], 1.0);
+    assert!(!kept(&simulate(&p0, &base, 4, &Arm::Rl(w))).contains(&((0, 0), 0)), "head weight keeps heads");
+    let big = wr(&[((100, 0), 0), ((57, 1), 1), ((100, 0), 2)]);
+    let m = simulate(&p0, &big, 2, &Arm::Rl(w));
+    assert_eq!(kept(&m), vec![((57, 1), 1), ((100, 0), 2)], "big slot ids: the non-head of slot (100,0) is dropped");
     let writes: Writes = vec![(0, vec![((0, 0), 1.0), ((1, 0), 1.0)]), (1, vec![((0, 0), 1.0)]), (2, vec![((0, 0), 0.5)])];
     for arm in [Arm::Fifo, Arm::Sym, Arm::OracleDrop, Arm::Rl([0.3; NF])] { assert_eq!(simulate(&p0, &writes, usize::MAX, &arm).len(), 4); }
     assert_eq!(simulate(&p0, &writes, 2, &Arm::Fifo).len(), 2);
@@ -605,6 +562,28 @@ fn zscore(ds: &mut [UnitData], st: &(Vec<f64>, Vec<f64>, f64), din: usize) {
 /// One test-time write arm: which chains, on which text, with which learned drop policy.
 struct WA<'a> { arm: &'static str, names: &'static str, seed: Option<u64>, cem_key: String, preps: &'a [Prep], writes: &'a [Writes] }
 
+/// Test rows (jsonl lines) of one unit under one write arm, over every m and drop arm.
+fn arm_rows(ui: usize, u: &Unit, wa: &WA, learned: &[W7]) -> Vec<String> {
+    let ms: [(f64, &str); 4] = [(1.5, "1.5"), (2.0, "2"), (3.0, "3"), (f64::INFINITY, "inf")];
+    let (p, w) = (&wa.preps[ui], &wa.writes[ui]);
+    let mut rows = Vec::new();
+    let mut emit = |m: &(f64, &str), drop: &str, cs: Option<u64>, arm: &Arm| {
+        let ent = simulate(p, w, budget(m.0, p), arm);
+        let s = score(p, &ent);
+        let mval = if m.0.is_infinite() { serde_json::json!("inf") } else { serde_json::json!(m.0) };
+        rows.push(serde_json::json!({"unit": ui, "domain": u.domain.label(), "n_events": p.n_events, "names": wa.names, "arm": wa.arm, "write_seed": wa.seed, "m": mval, "drop": drop,
+            "cem_seed": cs, "now_exact": s.now_exact, "now_n": s.now_n, "past_exact": s.past_exact, "past_n": s.past_n, "combined": s.combined(), "entries_kept": ent.len()}).to_string());
+    };
+    for m in &ms {
+        if m.0.is_infinite() { emit(m, "NONE", None, &Arm::Fifo); continue; }
+        emit(m, "FIFO", None, &Arm::Fifo);
+        emit(m, "SYM", None, &Arm::Sym);
+        if wa.arm == "ORACLE-WRITE" { emit(m, "ORACLE-DROP", None, &Arm::OracleDrop); }
+        for cs in 0..3 { emit(m, "RL-DROP", Some(cs as u64), &Arm::Rl(learned[cs])); }
+    }
+    rows
+}
+
 fn main() {
     let v: Vec<String> = std::env::args().skip(1).collect();
     if v.iter().any(|a| a == "--self-check") { self_check(); return; }
@@ -616,6 +595,32 @@ fn main() {
     let (variety, gens, pop, elite) = (num("--variety", 1), num("--gens", 40), num("--pop", 64), num("--elite", 12));
     let t_all = std::time::Instant::now();
     bail_if_playing();
+
+    if let Some(dir) = val("--golden-oracle") {
+        // Golden check without the LM: only the ORACLE-WRITE arm (renamed Test), end to end. Its writes
+        // come from the log, so no hidden state is needed. Its rows and weights must equal the
+        // ORACLE-WRITE lines of the registered run.
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let doms = [Domain::People, Domain::Inventory];
+        let train_u = build_split_v(&doms, n_train, &[40, 60, 80], 1, Split::Train, variety);
+        let test_u = build_split(&doms, n_test, &[40, 60, 80], 0, Split::Test);
+        let used_new: Vec<Vec<String>> = test_u.iter().map(|u| new_names(u.domain).iter().map(|s| s.to_string()).collect()).collect();
+        let train_lines: Vec<Vec<String>> = train_u.iter().map(unit_lines).collect();
+        let train_pg: Vec<Prep> = train_u.iter().zip(&train_lines).map(|(u, l)| prep(u, l.clone(), &orig_names(u.domain), None)).collect();
+        let test_lines_ren: Vec<Vec<String>> = test_u.iter().map(renamed_lines).collect();
+        let test_pg_ren: Vec<Prep> = (0..test_u.len()).map(|i| prep(&test_u[i], test_lines_ren[i].clone(), &used_new[i], None)).collect();
+        let train_wo: Vec<Writes> = train_u.iter().map(log_writes).collect();
+        let test_wo: Vec<Writes> = test_u.iter().map(log_writes).collect();
+        let mut cem_log = std::fs::File::create(dir.join("cem_log.jsonl")).unwrap();
+        let (learned, wjson) = fit_arm("ORACLE-WRITE", "ORACLE-WRITE", None, &train_pg, &train_wo, gens, pop, elite, &mut cem_log);
+        std::fs::write(dir.join("weights.json"), serde_json::to_string_pretty(&wjson).unwrap()).unwrap();
+        let wa = WA { arm: "ORACLE-WRITE", names: "renamed", seed: None, cem_key: "ORACLE-WRITE".into(), preps: &test_pg_ren, writes: &test_wo };
+        let lines_by_unit: Vec<Vec<String>> = (0..test_u.len()).into_par_iter().map(|ui| arm_rows(ui, &test_u[ui], &wa, &learned)).collect();
+        let mut f = std::fs::File::create(dir.join("rows.jsonl")).unwrap();
+        for l in lines_by_unit.iter().flatten() { writeln!(f, "{l}").unwrap(); }
+        return;
+    }
 
     let name = "HuggingFaceTB/SmolLM2-360M";
     let snap = hf_cache_snapshot(name).expect("snapshot");
@@ -753,16 +758,10 @@ fn main() {
     for s in 0..3usize { jobs.push((format!("GIVEN-LIST-S{s}"), "GIVEN-LIST", Some(s as u64), &train_pg, &train_wg[s])); }
     for s in 0..3usize { jobs.push((format!("DISCOVERED-S{s}"), "DISCOVERED", Some(s as u64), &train_pd, &train_wd[s])); }
     for (key, arm, seed, ps, ws) in &jobs {
-        let mut per = Vec::new();
         let t = std::time::Instant::now();
-        for cs in 0..3u64 {
-            let w = cem(ps, ws, key, cs, gens, pop, elite, &mut cem_log);
-            let r = reward(ps, ws, &w);
-            eprintln!("CEM {key} seed {cs}: final {w:?} Train reward {r:.4}");
-            wjson.push(serde_json::json!({"arm": arm, "write": key, "write_seed": seed, "cem_seed": cs, "weights": w, "train_reward": r}));
-            per.push(w);
-        }
-        *cem_secs.entry(arm.to_string()).or_default() += t.elapsed().as_secs_f64();
+        let (per, js) = fit_arm(key, arm, *seed, ps, ws, gens, pop, elite, &mut cem_log);
+        wjson.extend(js);
+    *cem_secs.entry(arm.to_string()).or_default() += t.elapsed().as_secs_f64();
         learned.insert(key.clone(), per);
     }
     std::fs::write(out.join("weights.json"), serde_json::to_string_pretty(&wjson).unwrap()).unwrap();
@@ -775,28 +774,8 @@ fn main() {
         was.push(WA { arm: "GIVEN-LIST", names: "original", seed: Some(s as u64), cem_key: format!("GIVEN-LIST-S{s}"), preps: &test_pg_orig, writes: &test_wg_orig[s] });
         was.push(WA { arm: "DISCOVERED", names: "renamed", seed: Some(s as u64), cem_key: format!("DISCOVERED-S{s}"), preps: &test_pd_ren, writes: &test_wd_ren[s] });
     }
-    let ms: [(f64, &str); 4] = [(1.5, "1.5"), (2.0, "2"), (3.0, "3"), (f64::INFINITY, "inf")];
     let lines_by_unit: Vec<Vec<String>> = (0..test_u.len()).into_par_iter().map(|ui| {
-        let u = &test_u[ui];
-        let mut rows = Vec::new();
-        for wa in &was {
-            let (p, w) = (&wa.preps[ui], &wa.writes[ui]);
-            let mut emit = |m: &(f64, &str), drop: &str, cs: Option<u64>, arm: &Arm| {
-                let ent = simulate(p, w, budget(m.0, p), arm);
-                let s = score(p, &ent);
-                let mval = if m.0.is_infinite() { serde_json::json!("inf") } else { serde_json::json!(m.0) };
-                rows.push(serde_json::json!({"unit": ui, "domain": u.domain.label(), "n_events": p.n_events, "names": wa.names, "arm": wa.arm, "write_seed": wa.seed, "m": mval, "drop": drop,
-                    "cem_seed": cs, "now_exact": s.now_exact, "now_n": s.now_n, "past_exact": s.past_exact, "past_n": s.past_n, "combined": s.combined(), "entries_kept": ent.len()}).to_string());
-            };
-            for m in &ms {
-                if m.0.is_infinite() { emit(m, "NONE", None, &Arm::Fifo); continue; }
-                emit(m, "FIFO", None, &Arm::Fifo);
-                emit(m, "SYM", None, &Arm::Sym);
-                if wa.arm == "ORACLE-WRITE" { emit(m, "ORACLE-DROP", None, &Arm::OracleDrop); }
-                for cs in 0..3 { emit(m, "RL-DROP", Some(cs as u64), &Arm::Rl(learned[&wa.cem_key][cs])); }
-            }
-        }
-        rows
+        was.iter().flat_map(|wa| arm_rows(ui, &test_u[ui], wa, &learned[&wa.cem_key])).collect()
     }).collect();
     let mut f = std::fs::File::create(out.join("rows.jsonl")).unwrap();
     for l in lines_by_unit.iter().flatten() { writeln!(f, "{l}").unwrap(); }
