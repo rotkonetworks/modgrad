@@ -252,6 +252,90 @@ fn fill(t: &str, kv: &[(&str, &str)]) -> String {
     s
 }
 
+// ---- CO-1 (docs/design/co1-coreference.md): reference lines, behind an option (default off) ----
+//
+// With `refs = Some(p)` an event line whose entity (PEOPLE: the person; INVENTORY: the item) equals the entity of the
+// immediately preceding event line of the unit is rendered, with probability `p`, from a reference template instead of the
+// entity-naming one: a per-unit pronoun for a person (she / he / they) or "the same person"; "it" or "that one" for an item.
+// Every world draw is unchanged (the template draw is still made and discarded); the reference decisions come from a
+// separate stream seeded from the unit seed. The change log is unchanged. Reference templates start with a connective, so
+// the reference expression `{R}` (subject) / `{O}` (object) is always mid-sentence and lower case; they are in the past
+// tense and never use a possessive, so "they" / "the same person" agree. Train draws from 6 per event type, Test from 2
+// different ones; none contains `->`, so none is a held-out *form* ([`is_heldout_form`]).
+
+/// Reference templates per event type (order of [`event_types`]), Train. Slots as the type's, plus `{R}` / `{O}`.
+pub const R_TRAIN: [[&str; 6]; 5] = [
+    // INVENTORY move ({R} {A} {F} {T})
+    ["Then {R} was moved to {T}.", "Later {R} was taken out of {F} and put in {T}.", "After that, {A} carried {R} over to {T}.",
+     "Next, {R} went from {F} to {T}, carried by {A}.", "Soon after, {R} ended up in {T}.", "Afterwards {A} shifted {R} into {T}."],
+    // INVENTORY discard ({R} {A})
+    ["Then {R} was thrown away.", "Later {A} threw {R} out.", "After that, {R} was binned.",
+     "Next, {A} dumped {R}.", "Soon after, {R} was gone for good.", "Afterwards {A} tossed {R} in the trash."],
+    // PEOPLE move ({R} {F} {T})
+    ["Then {R} moved to {T}.", "Later {R} left {F} and went to {T}.", "After that, {R} headed over to {T}.",
+     "Next, {R} walked from {F} to {T}.", "Soon after, {R} was at {T}, having left {F}.", "Afterwards {R} travelled on to {T}."],
+    // PEOPLE join ({R} {Q} {T})
+    ["Then {R} went to meet {Q} at {T}.", "Later {R} dropped by {T} to see {Q}.", "After that, {R} caught up with {Q} at {T}.",
+     "Next, {R} came along to {T}, where {Q} was.", "Soon after, {R} turned up at {T} beside {Q}.", "Afterwards {R} headed to {T} to be with {Q}."],
+    // PEOPLE manager ({O} {R} {Q}): the person's manager becomes Q
+    ["Then {Q} became the manager of {O}.", "Later {R} started reporting to {Q}.", "After that, {Q} took charge of {O}.",
+     "Next, {R} moved under {Q}.", "Soon after, {Q} began supervising {O}.", "Afterwards {R} got {Q} as a new manager."],
+];
+/// Reference templates per event type, Test (2 each, wording distinct from [`R_TRAIN`]).
+pub const R_TEST: [[&str; 2]; 5] = [
+    ["Meanwhile {R} had been relocated to {T}.", "In the end {A} placed {R} in {T}, away from {F}."],
+    ["Meanwhile {R} had been discarded.", "In the end {A} disposed of {R}."],
+    ["Meanwhile {R} had relocated to {T}.", "In the end {R} settled at {T}."],
+    ["Meanwhile {R} had gone across to {T} and sat with {Q}.", "In the end {R} arrived at {T} and found {Q} there."],
+    ["Meanwhile {Q} had taken {O} onto their team.", "In the end {R} found a new boss in {Q}."],
+];
+
+/// One event line rendered as a reference: the entity it changes (index in [`slot_entities`]), the expression used and
+/// whether it is a pronoun (she / he / they / it) or a description ("the same person" / "that one").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefLine { pub entity: usize, pub expr: String, pub pronoun: bool }
+
+/// The reference stream of one unit.
+struct RefGen { rng: SimpleRng, prob: f32, split: Split, pron: Vec<usize>, prev: Option<usize>, lines: Vec<Option<RefLine>> }
+
+struct RefDraw { tpl: &'static str, subj: String, obj: String }
+
+const PRONOUNS: [(&str, &str); 3] = [("she", "her"), ("he", "him"), ("they", "them")];
+
+impl RefGen {
+    fn new(seed: u64, split: Split, prob: f32) -> Self {
+        let mut rng = SimpleRng::new(mix_seed(seed, 0x2C3C_0003));
+        let pron = (0..PEOPLE.len()).map(|_| rng.below(PRONOUNS.len())).collect();
+        RefGen { rng, prob, split, pron, prev: None, lines: Vec::new() }
+    }
+    /// Called once per pushed event line with its entity and event type; records the line and returns the draw if it is a reference.
+    fn decide(&mut self, domain: Domain, ent: usize, ty: usize) -> Option<RefDraw> {
+        let hit = self.prev == Some(ent);
+        self.prev = Some(ent);
+        let (coin, ti, form) = if hit {
+            (self.rng.next_f32(), self.rng.below(match self.split { Split::Train => 6, Split::Test => 2 }), self.rng.below(4))
+        } else { (1.0, 0, 0) };
+        if !(hit && coin < self.prob) { self.lines.push(None); return None; }
+        let tpl = match self.split { Split::Train => R_TRAIN[ty][ti], Split::Test => R_TEST[ty][ti] };
+        let (subj, obj, pronoun) = match (domain, form == 0) {
+            (Domain::People, true) => ("the same person".to_string(), "the same person".to_string(), false),
+            (Domain::People, false) => (PRONOUNS[self.pron[ent]].0.to_string(), PRONOUNS[self.pron[ent]].1.to_string(), true),
+            (_, true) => ("that one".to_string(), "that one".to_string(), false),
+            (_, false) => ("it".to_string(), "it".to_string(), true),
+        };
+        self.lines.push(Some(RefLine { entity: ent, expr: subj.clone(), pronoun }));
+        Some(RefDraw { tpl, subj, obj })
+    }
+}
+
+/// An event line: the reference rendering if the line is a reference, else `tpl` filled.
+fn render_event(rg: &mut Option<RefGen>, domain: Domain, ent: usize, ty: usize, tpl: &str, kv: &[(&str, &str)]) -> String {
+    match rg.as_mut().and_then(|g| g.decide(domain, ent, ty)) {
+        Some(d) => fill(&d.tpl.replace("{R}", &d.subj).replace("{O}", &d.obj), kv),
+        None => fill(tpl, kv),
+    }
+}
+
 /// The last chunk in which each of `n` entities may change, uniform over
 /// 0..=`n_chunks` (0: never, so untouched), so ages spread over the bins
 /// instead of piling up at 0 (state-tracking.md, open item 3). `keep` of them,
@@ -353,7 +437,7 @@ const T_MOVE: [&str; 4] = ["{A} moves the {I} from {F} to {T}.", "{A} takes the 
                            "The {I} goes from {F} to {T}; {A} did it.", "Log: {I} relocated, {F} -> {T} (by {A})."];
 const T_GONE: [&str; 4] = ["{A} throws the {I} away.", "The {I} is thrown out by {A}.", "{A} gets rid of the {I} for good.", "Log: {I} discarded (by {A})."];
 
-fn inventory(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, split: Split, gens: Option<&Wordings>) -> Episode {
+fn inventory(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, split: Split, gens: Option<&Wordings>, rg: &mut Option<RefGen>) -> Episode {
     let mut loc: Vec<Option<usize>> = (0..ITEMS.len()).map(|_| Some(rng.below(CONTAINERS.len()))).collect();
     let opening_loc = loc.clone();
     let opening: Vec<String> = ITEMS.iter().zip(&loc).map(|(i, c)| format!("The {i} is in {}.", CONTAINERS[c.unwrap()])).collect();
@@ -371,14 +455,16 @@ fn inventory(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize,
         let from = loc[i].unwrap();
         if present > 9 && rng.below(10) == 0 {
             loc[i] = None;
-            chunks[chunk].push(fill(template_v(rng, vrng, split, &T_GONE, &X_GONE, gens.map(|g| g.discard.as_slice())), &[("{A}", a), ("{I}", ITEMS[i])]));
+            let tpl = template_v(rng, vrng, split, &T_GONE, &X_GONE, gens.map(|g| g.discard.as_slice()));
+            chunks[chunk].push(render_event(rg, Domain::Inventory, i, 1, tpl, &[("{A}", a), ("{I}", ITEMS[i])]));
             log.lines += 1;
             log.record(ITEMS[i], chunk, GONE);
             log.record(CONTAINERS[from], chunk, "");
         } else {
             let to = (from + 1 + rng.below(CONTAINERS.len() - 1)) % CONTAINERS.len();
             loc[i] = Some(to);
-            chunks[chunk].push(fill(template_v(rng, vrng, split, &T_MOVE, &X_MOVE, gens.map(|g| g.mv.as_slice())), &[("{A}", a), ("{I}", ITEMS[i]), ("{F}", CONTAINERS[from]), ("{T}", CONTAINERS[to])]));
+            let tpl = template_v(rng, vrng, split, &T_MOVE, &X_MOVE, gens.map(|g| g.mv.as_slice()));
+            chunks[chunk].push(render_event(rg, Domain::Inventory, i, 0, tpl, &[("{A}", a), ("{I}", ITEMS[i]), ("{F}", CONTAINERS[from]), ("{T}", CONTAINERS[to])]));
             log.lines += 1;
             log.record(ITEMS[i], chunk, CONTAINERS[to]);
             log.record(CONTAINERS[from], chunk, "");
@@ -539,7 +625,7 @@ const T_GO: [&str; 4] = ["{P} left {F} and went to {T}.", "{P} is at {T} now, ha
 const T_JOIN: [&str; 4] = ["{P} joined {Q} at {T}.", "{P} went to meet {Q} at {T}.", "{Q} was at {T}, and {P} came along there.", "{P} -> {T} (with {Q})."];
 const T_MGR: [&str; 4] = ["{Q} is now {P}'s manager.", "{P} reports to {Q} from today.", "{P}'s new manager is {Q}.", "Org change: {P} -> manager {Q}."];
 
-fn people(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, split: Split) -> Episode {
+fn people(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, split: Split, rg: &mut Option<RefGen>) -> Episode {
     let n = PEOPLE.len();
     let mut at: Vec<usize> = (0..n).map(|_| rng.below(PLACES.len())).collect();
     let mut mgr: Vec<usize> = (0..n).map(|i| (i + 1 + rng.below(n - 1)) % n).collect();
@@ -565,7 +651,8 @@ fn people(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, sp
                 let q = (p + 1 + rng.below(n - 1)) % n;
                 if q == mgr[p] { continue; }
                 mgr[p] = q;
-                chunks[chunk].push(fill(template_v(rng, vrng, split, &T_MGR, &X_MGR, None), &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q])]));
+                let tpl = template_v(rng, vrng, split, &T_MGR, &X_MGR, None);
+                chunks[chunk].push(render_event(rg, Domain::People, p, 4, tpl, &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q])]));
                 log.lines += 1;
                 log.record(&key_mgr, chunk, PEOPLE[q]);
             }
@@ -573,7 +660,8 @@ fn people(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, sp
                 let q = (p + 1 + rng.below(n - 1)) % n;
                 if at[q] == at[p] { continue; }
                 at[p] = at[q];
-                chunks[chunk].push(fill(template_v(rng, vrng, split, &T_JOIN, &X_JOIN, None), &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q]), ("{T}", PLACES[at[p]])]));
+                let tpl = template_v(rng, vrng, split, &T_JOIN, &X_JOIN, None);
+                chunks[chunk].push(render_event(rg, Domain::People, p, 3, tpl, &[("{P}", PEOPLE[p]), ("{Q}", PEOPLE[q]), ("{T}", PLACES[at[p]])]));
                 log.lines += 1;
                 log.record(&key_at, chunk, PLACES[at[p]]);
             }
@@ -581,7 +669,8 @@ fn people(rng: &mut SimpleRng, vrng: &mut Option<SimpleRng>, n_events: usize, sp
                 let from = at[p];
                 let to = (from + 1 + rng.below(PLACES.len() - 1)) % PLACES.len();
                 at[p] = to;
-                chunks[chunk].push(fill(template_v(rng, vrng, split, &T_GO, &X_GO, None), &[("{P}", PEOPLE[p]), ("{F}", PLACES[from]), ("{T}", PLACES[to])]));
+                let tpl = template_v(rng, vrng, split, &T_GO, &X_GO, None);
+                chunks[chunk].push(render_event(rg, Domain::People, p, 2, tpl, &[("{P}", PEOPLE[p]), ("{F}", PLACES[from]), ("{T}", PLACES[to])]));
                 log.lines += 1;
                 log.record(&key_at, chunk, PLACES[to]);
             }
@@ -630,18 +719,28 @@ pub fn episode_v(domain: Domain, seed: u64, n_events: usize, split: Split, level
 /// draws uniformly from the 12 level-1 wordings plus `gens` (panics if `gens` is `None`); PEOPLE and
 /// FILES render as at level 1; at levels 0 and 1, and on Test, `gens` is ignored.
 pub fn episode_w(domain: Domain, seed: u64, n_events: usize, split: Split, level: usize, gens: Option<&Wordings>) -> Episode {
+    episode_r(domain, seed, n_events, split, level, gens, None).0
+}
+
+/// [`episode_w`] with CO-1's reference lines: `refs = Some(p)` renders each event line whose entity is the previous event
+/// line's with probability `p` as a reference (see the CO-1 section above); `None` is [`episode_w`] exactly. Returns the
+/// episode and, per event line (flat over chunks 1.., aligned with [`Episode::changes`]' event indices), its [`RefLine`]
+/// if it is a reference (empty when `refs` is `None`). FILES has no references.
+pub fn episode_r(domain: Domain, seed: u64, n_events: usize, split: Split, level: usize, gens: Option<&Wordings>, refs: Option<f32>) -> (Episode, Vec<Option<RefLine>>) {
     let mut rng = SimpleRng::new(seed);
     let mut vrng = variety_rng(seed, split, level.min(1));
-    match domain {
+    let mut rg = match domain { Domain::Files => None, _ => refs.map(|p| RefGen::new(seed, split, p)) };
+    let ep = match domain {
         Domain::Inventory if level == 2 && split == Split::Train => {
             let g = gens.expect("variety level 2 needs the generated wordings (episode_w / build_split_w)");
             let mut v2 = Some(variety_rng_v2(seed));
-            inventory(&mut rng, &mut v2, n_events, split, Some(g))
+            inventory(&mut rng, &mut v2, n_events, split, Some(g), &mut rg)
         }
-        Domain::Inventory => inventory(&mut rng, &mut vrng, n_events, split, None),
+        Domain::Inventory => inventory(&mut rng, &mut vrng, n_events, split, None, &mut rg),
         Domain::Files => files(&mut rng, n_events, split),
-        Domain::People => people(&mut rng, &mut vrng, n_events, split),
-    }
+        Domain::People => people(&mut rng, &mut vrng, n_events, split, &mut rg),
+    };
+    (ep, rg.map_or(Vec::new(), |g| g.lines))
 }
 
 // ─── READER CONTEXTS (bin/state_track) ──────────────────────
@@ -677,7 +776,9 @@ impl Domain {
 
 /// One benchmark episode with its place in the run.
 #[derive(Debug, Clone)]
-pub struct Unit { pub domain: Domain, pub index: usize, pub n_events: usize, pub seed: u64, pub ep: Episode }
+pub struct Unit { pub domain: Domain, pub index: usize, pub n_events: usize, pub seed: u64, pub ep: Episode,
+    /// CO-1: per event line, `Some` if it is a reference line (empty unless built with [`build_split_r`] and `refs = Some`).
+    pub refs: Vec<Option<RefLine>> }
 
 impl Unit {
     /// The WRONG-EPISODE group: same domain, same event count.
@@ -697,10 +798,16 @@ pub fn build_split_v(domains: &[Domain], n: usize, events: &[usize], seed: u64, 
 
 /// [`build_split_v`] with the VAR-2 generated wordings (see [`episode_w`]).
 pub fn build_split_w(domains: &[Domain], n: usize, events: &[usize], seed: u64, split: Split, level: usize, gens: Option<&Wordings>) -> Vec<Unit> {
+    build_split_r(domains, n, events, seed, split, level, gens, None)
+}
+
+/// [`build_split_w`] with CO-1's reference lines (see [`episode_r`]).
+pub fn build_split_r(domains: &[Domain], n: usize, events: &[usize], seed: u64, split: Split, level: usize, gens: Option<&Wordings>, refs: Option<f32>) -> Vec<Unit> {
     domains.iter().flat_map(|&d| (0..n).map(move |i| {
         let s = Rng::keyed(seed, 100 + d.index(), i as u64).next_u64();
         let ne = events[i % events.len()];
-        Unit { domain: d, index: i, n_events: ne, seed: s, ep: episode_w(d, s, ne, split, level, gens) }
+        let (ep, refs) = episode_r(d, s, ne, split, level, gens, refs);
+        Unit { domain: d, index: i, n_events: ne, seed: s, ep, refs }
     })).collect()
 }
 
@@ -958,6 +1065,148 @@ mod tests {
     const PIN_TRAIN_1: u64 = 0x5b4adcff817a5c75;
     const PIN_TEST_0: u64 = 0x291b101e5bbc4311;
     const PIN_TEST_1: u64 = 0x291b101e5bbc4311;
+
+    // ── CO-1 reference lines
+
+    /// The entity an event changes, from the change log alone: the item (INVENTORY) or the person (PEOPLE).
+    fn ent_of(d: Domain, ep: &Episode, e: usize) -> usize {
+        let (names, suf) = slot_entities(d);
+        let hits: Vec<usize> = ep.changes.iter().filter(|(ev, _)| *ev == e)
+            .filter_map(|(_, k)| names.iter().position(|n| suf.iter().any(|s| format!("{n}{s}") == *k))).collect();
+        assert_eq!(hits.len(), 1, "event {e}: one changing entity");
+        hits[0]
+    }
+
+    fn co1_units(split: Split, level: usize, refs: Option<f32>) -> Vec<Unit> {
+        build_split_r(&[Domain::People, Domain::Inventory], 500, &[40, 60, 80], 3, split, level, Some(&test_wordings()), refs)
+    }
+
+    /// With the option off (None, or probability 0) every level and split is byte-identical to the pinned pre-CO-1 episodes.
+    #[test]
+    fn co1_refs_off_is_byte_identical() {
+        let h = |split: Split, level: usize, refs: Option<f32>| (0..3u64).fold(0u64, |a, seed| a.wrapping_mul(0x100000001b3) ^ unit_hash(&build_split_r(&DOMAINS, 8, &[40, 60, 80], seed, split, level, None, refs)));
+        for refs in [None, Some(0.0)] {
+            assert_eq!(h(Split::Train, 0, refs), PIN_TRAIN_0);
+            assert_eq!(h(Split::Train, 1, refs), PIN_TRAIN_1);
+            assert_eq!(h(Split::Test, 0, refs), PIN_TEST_0);
+            assert_eq!(h(Split::Test, 1, refs), PIN_TEST_1);
+        }
+        let w = test_wordings();
+        let doms = [Domain::People, Domain::Inventory];
+        let base = unit_hash(&build_split_w(&doms, 8, &[40, 60, 80], 1, Split::Train, 2, Some(&w)));
+        for refs in [None, Some(0.0)] { assert_eq!(unit_hash(&build_split_r(&doms, 8, &[40, 60, 80], 1, Split::Train, 2, Some(&w), refs)), base); }
+        for u in build_split_r(&DOMAINS, 6, &[40, 60, 80], 1, Split::Train, 1, None, None) { assert!(u.refs.is_empty()); }
+        for u in build_split_r(&DOMAINS, 6, &[40, 60, 80], 1, Split::Train, 1, None, Some(0.0)) {
+            assert!(u.refs.iter().all(|r| r.is_none()));
+            if u.domain != Domain::Files { assert_eq!(u.refs.len(), u.ep.chunks[1..].iter().map(|c| c.len()).sum::<usize>()); }
+        }
+    }
+
+    #[test]
+    fn co1_reference_lines() {
+        let doms = [Domain::People, Domain::Inventory];
+        let mut seen: std::collections::BTreeSet<(bool, usize, usize)> = Default::default();
+        for (split, level) in [(Split::Train, 1), (Split::Train, 2), (Split::Test, 0)] {
+            let (off, on) = (co1_units(split, level, None), co1_units(split, level, Some(0.3)));
+            let (mut cand, mut hit, mut pron, mut desc) = (0usize, 0usize, 0usize, 0usize);
+            for (a, b) in off.iter().zip(&on) {
+                let (x, y) = (&a.ep, &b.ep);
+                // the world is untouched
+                assert_eq!((&x.changes, &x.change_values, &x.state, &x.chunks[0]), (&y.changes, &y.change_values, &y.state, &y.chunks[0]));
+                assert_eq!(format!("{:?}", x.questions), format!("{:?}", y.questions));
+                let (lo, ln): (Vec<&String>, Vec<&String>) = (x.chunks[1..].iter().flatten().collect(), y.chunks[1..].iter().flatten().collect());
+                assert_eq!(lo.len(), ln.len());
+                assert_eq!(b.refs.len(), ln.len());
+                let (names, _) = slot_entities(b.domain);
+                let mut pron_of: std::collections::BTreeMap<usize, String> = Default::default();
+                for e in 0..ln.len() {
+                    let is_cand = e > 0 && ent_of(b.domain, y, e) == ent_of(b.domain, y, e - 1);
+                    cand += is_cand as usize;
+                    match &b.refs[e] {
+                        None => assert_eq!(lo[e], ln[e], "a non-reference line is the unchanged line"),
+                        Some(r) => {
+                            hit += 1;
+                            assert!(is_cand, "a reference only after a line of the same entity");
+                            assert_eq!(r.entity, ent_of(b.domain, y, e));
+                            assert_ne!(lo[e], ln[e]);
+                            assert!(find_word(ln[e], names[r.entity]).is_none(), "{}: still names its entity", ln[e]);
+                            let obj = match r.expr.as_str() { "she" => "her", "he" => "him", "they" => "them", x => x };
+                            assert!(ln[e].to_lowercase().contains(&r.expr) || ln[e].to_lowercase().contains(obj), "{}: lacks {}", ln[e], r.expr);
+                            assert!(!is_heldout_form(ln[e]) && !ln[e].contains("->"));
+                            // own split's templates only
+                            let (own, other): (Vec<&str>, Vec<&str>) = match split {
+                                Split::Train => (R_TRAIN.iter().flatten().copied().collect(), R_TEST.iter().flatten().copied().collect()),
+                                Split::Test => (R_TEST.iter().flatten().copied().collect(), R_TRAIN.iter().flatten().copied().collect()),
+                            };
+                            assert!(own.iter().any(|t| matches(t, ln[e])), "{}", ln[e]);
+                            assert!(!other.iter().any(|t| matches(t, ln[e])), "{} matches the other split's template", ln[e]);
+                            for (ty, ts) in (match split { Split::Train => R_TRAIN.iter().map(|t| t.to_vec()).collect::<Vec<_>>(), Split::Test => R_TEST.iter().map(|t| t.to_vec()).collect() }).iter().enumerate() {
+                                for (ti, t) in ts.iter().enumerate() { if matches(t, ln[e]) && (ty < 2) == (b.domain == Domain::Inventory) { seen.insert((split == Split::Train, ty, ti)); } }
+                            }
+                            if r.pronoun { pron += 1 } else { desc += 1 }
+                            match b.domain {
+                                Domain::People => {
+                                    assert!(["she", "he", "they", "the same person"].contains(&r.expr.as_str()));
+                                    if r.pronoun { assert_eq!(pron_of.entry(r.entity).or_insert(r.expr.clone()), &r.expr, "one pronoun per person per unit"); }
+                                }
+                                _ => assert!(["it", "that one"].contains(&r.expr.as_str())),
+                            }
+                        }
+                    }
+                }
+            }
+            let rate = hit as f32 / cand as f32;
+            assert!((0.25..=0.35).contains(&rate), "{split:?}: {hit}/{cand} candidate lines are references");
+            assert!(pron > desc && desc * 100 > 10 * (pron + desc), "pronoun {pron} description {desc}");
+            for d in [Domain::People, Domain::Inventory] {
+                let (mut p, mut q) = (0usize, 0usize);
+                for u in on.iter().filter(|u| u.domain == d) { for r in u.refs.iter().flatten() { if r.pronoun { p += 1 } else { q += 1 } } }
+                assert!(q * 100 > 15 * (p + q) && q * 100 < 35 * (p + q), "{split:?} {d:?}: description share {q}/{}", p + q);
+            }
+        }
+        // all 6 Train and 2 Test templates of every one of the five event types occur
+        for ty in 0..5 { for ti in 0..6 { assert!(seen.contains(&(true, ty, ti)), "Train ({ty}, {ti}) never drawn"); } for ti in 0..2 { assert!(seen.contains(&(false, ty, ti)), "Test ({ty}, {ti}) never drawn"); } }
+    }
+
+    #[test]
+    fn co1_reference_templates_are_well_formed_and_distinct() {
+        let tr: std::collections::BTreeSet<Vec<String>> = R_TRAIN.iter().flatten().flat_map(|t| trigrams(t)).collect();
+        for (ty, (name, _, _, slots)) in event_types().iter().enumerate() {
+            let mut all: Vec<&str> = R_TRAIN[ty].to_vec();
+            all.extend(R_TEST[ty]);
+            assert_eq!(all.iter().collect::<std::collections::BTreeSet<_>>().len(), 8, "{name}: duplicate reference template");
+            for t in &all {
+                assert!(t.matches("{R}").count() + t.matches("{O}").count() == 1, "{name}: {t:?} needs exactly one reference slot");
+                for sl in ["{P}", "{I}"] { assert!(!t.contains(sl), "{name}: {t:?} names its entity"); }
+                // only slots of the type (the entity slot is replaced by {R} / {O})
+                let mut rest = t.to_string();
+                for sl in slots.iter().copied().chain(["{R}", "{O}"]) { rest = rest.replace(sl, ""); }
+                assert!(!rest.contains('{'), "{name}: {t:?} has a foreign slot");
+                assert!(t.ends_with('.') && !t.contains("->") && !t.starts_with("Log:"));
+                assert!(!t.starts_with("{R}") && !t.starts_with("{O}"), "{t:?}: reference at the start (capitalisation)");
+                assert!(!t.contains("'s"), "{t:?}: possessive");
+            }
+            // Test wording is distinct: no 3-word run shared with any Train reference template
+            for t in &R_TEST[ty] { assert!(trigrams(t).intersection(&tr).next().is_none(), "{name}: Test {t:?} shares {:?} with a Train reference template", trigrams(t).intersection(&tr).next()); }
+        }
+    }
+
+    /// Reference-on episodes are pinned (hash taken at the first run on this code; recompute on a toolchain change only).
+    #[test]
+    fn co1_reference_episodes_are_pinned() {
+        let doms = [Domain::People, Domain::Inventory];
+        let w = test_wordings();
+        let h = |split: Split, level: usize| (0..3u64).fold(0u64, |a, seed| a.wrapping_mul(0x100000001b3) ^ unit_hash(&build_split_r(&doms, 8, &[40, 60, 80], seed, split, level, Some(&w), Some(0.3))));
+        let lines = |split: Split, level: usize| -> u64 {
+            let mut x: u64 = 0xcbf29ce484222325;
+            for seed in 0..3u64 { for u in build_split_r(&doms, 8, &[40, 60, 80], seed, split, level, Some(&w), Some(0.3)) { for b in format!("{:?}", u.refs).bytes() { x = (x ^ b as u64).wrapping_mul(0x100000001b3); } } }
+            x
+        };
+        assert_eq!((h(Split::Train, 1), h(Split::Train, 2), h(Split::Test, 0)), PIN_CO1_EPISODES, "{:#x} {:#x} {:#x}", h(Split::Train, 1), h(Split::Train, 2), h(Split::Test, 0));
+        assert_eq!((lines(Split::Train, 1), lines(Split::Train, 2), lines(Split::Test, 0)), PIN_CO1_REFS, "{:#x} {:#x} {:#x}", lines(Split::Train, 1), lines(Split::Train, 2), lines(Split::Test, 0));
+    }
+    const PIN_CO1_EPISODES: (u64, u64, u64) = (18255216371468333627, 2989116734138564814, 2589258553006387107);
+    const PIN_CO1_REFS: (u64, u64, u64) = (9275033371702352230, 9275033371702352230, 9275033371702352230);
 
     // ── VAR-2 variety (level 2)
 
