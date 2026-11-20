@@ -1,0 +1,123 @@
+{
+ "validity_dev": {
+  "oracle_ok": true,
+  "mention_mismatches": 0,
+  "paragraphs": 43
+ },
+ "validity_test": {
+  "oracle_ok": true,
+  "mention_mismatches": 0,
+  "paragraphs": 54
+ },
+ "validity": true,
+ "accuracy": {
+  "ORACLE": {
+   "now": 100.0,
+   "past": 100.0,
+   "combined": 100.0
+  },
+  "MENTION": {
+   "now": 51.58509700176367,
+   "past": 67.89698899106968,
+   "combined": 65.35702038016854
+  },
+  "SYN": {
+   "now": 40.781158142269256,
+   "past": 59.80354343383444,
+   "combined": 56.80488484831518
+  },
+  "PP": {
+   "now": 46.53365667254556,
+   "past": 68.81592964689305,
+   "combined": 65.44621977734853
+  }
+ },
+ "primary": {
+  "diff": 0.08919939717999743,
+  "se": 2.2336375235915527,
+  "verdict": "INCONCLUSIVE"
+ },
+ "secondary": {
+  "diff": -8.552135531853345,
+  "se": 1.652090644341501,
+  "verdict": "NO"
+ },
+ "detection": {
+  "ORACLE": {
+   "precision": 1.0,
+   "recall": 1.0,
+   "f1": 1.0,
+   "recall_by_kind": {
+    "move": 1.0,
+    "create": 1.0,
+    "destroy": 1.0,
+    "unk": 1.0
+   },
+   "recall_named": {
+    "named": 1.0,
+    "not_named": 1.0
+   },
+   "precision_named": {
+    "named": 1.0,
+    "not_named": 1.0
+   }
+  },
+  "MENTION": {
+   "precision": 0.5248713550600344,
+   "recall": 0.7630922693266833,
+   "f1": 0.6219512195121952,
+   "recall_by_kind": {
+    "move": 0.6732673267326733,
+    "create": 0.8543689320388349,
+    "destroy": 0.7857142857142857,
+    "unk": 0.7373737373737373
+   },
+   "recall_named": {
+    "named": 1.0,
+    "not_named": 0.0
+   },
+   "precision_named": {
+    "named": 0.5248713550600344,
+    "not_named": NaN
+   }
+  },
+  "SYN": {
+   "precision": 0.5556896115366365,
+   "recall": 0.47547797173732337,
+   "f1": 0.5110349435411593,
+   "recall_by_kind": {
+    "move": 0.42574257425742573,
+    "create": 0.5242718446601942,
+    "destroy": 0.49659863945578236,
+    "unk": 0.4545454545454546
+   },
+   "recall_named": {
+    "named": 0.6230936819172114,
+    "not_named": 0.0
+   },
+   "precision_named": {
+    "named": 0.5556896115366365,
+    "not_named": NaN
+   }
+  },
+  "PP": {
+   "precision": 0.656368588566532,
+   "recall": 0.5926849542809642,
+   "f1": 0.6223527228568956,
+   "recall_by_kind": {
+    "move": 0.48184818481848185,
+    "create": 0.6957928802588996,
+    "destroy": 0.5952380952380952,
+    "unk": 0.5959595959595959
+   },
+   "recall_named": {
+    "named": 0.7200435729847494,
+    "not_named": 0.18245614035087718
+   },
+   "precision_named": {
+    "named": 0.7267170344049937,
+    "not_named": 0.29002760524499654
+   }
+  }
+ }
+}
