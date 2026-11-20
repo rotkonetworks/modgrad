@@ -85,3 +85,10 @@ The per-square state of BT-1/BP-1 as a differentiable layer on the autograd tape
 4. **A hidden-state cache** in `modgrad-lm-memory` keyed by (model, layer, text hash), so runs stop re-encoding the same sentences.
 
 Each slice: I write the spec, a subagent writes the code and runs unit tests and a smoke, I review the diff and run the golden comparison.
+
+## Slice 2 acceptance (2026-11-20, bkk07)
+
+- **ENT-1:** the ported `ent1` writes `rows.jsonl` and `weights.json` byte-identical to the registered run (`benchmarks/ent1/run/`). Accepted.
+- **JOIN-2:** the ported `join2` differs from the registered run (3,300 of 14,880 rows), **but so does the pre-port `join2` built from 728abaa^ on the same machine, and the pre-port and ported outputs are byte-identical to each other** (rows and weights). The port preserves behaviour exactly; the registered JOIN-2 run does not reproduce across machines (workstation nightly rustc against bkk07's 1.97). ENT-1, which shares the hidden-state features and the write policy, does reproduce, so the sensitive part is JOIN-2-specific (the outcome-tag probe or the clause features); not investigated further. Accepted on the port-equality criterion.
+- **JOIN-2's registered verdicts hold on the server's run:** primary RL-10 − RL-7 = +8.44 (s.e. 0.50) against +8.31 registered; RL-10 − SYM-FELT +5.71 against +5.63; same verdicts.
+- Left local, as reported: `KeepHeadsAndTagged` (one binary), `OracleDrop` (hindsight, three copies), the probe's Adam loop. Connecting `modgrad-memory::entity` needs its own golden check (slot ids change) and is not done.
