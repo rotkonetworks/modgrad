@@ -138,6 +138,9 @@ def norm(label):
     return label.strip().lower()
 
 
+MAX_DISPUTED = 2  # RT-2 amendment: cells on which writer and solvers may disagree (majority is gold)
+
+
 def change_set(states):
     """{(participant, k)}, k = 1..n: label after k differs from the label before k (strip + lower-case)."""
     return {(i, k) for i, row in enumerate(states) for k in range(1, len(row)) if norm(row[k - 1]) != norm(row[k])}
@@ -302,6 +305,7 @@ def run_job(job, ctx):
             good.append(par)
     if not good:
         return res
+    grids_by = {}
     chg = {}  # (solver, position in good) -> change set, or None if the call failed / the grid is malformed
     for which in ("A", "B"):
         if ctx["dry"]:
@@ -324,7 +328,21 @@ def run_job(job, ctx):
             ok = (isinstance(grid, list) and len(grid) == len(g["participants"])
                   and all(isinstance(r, list) and len(r) == len(g["sentences"]) + 1 and all(isinstance(x, str) for x in r) for r in grid))
             chg[(which, i)] = change_set(grid) if ok else None
+            grids_by[(which, i)] = [[norm(x) for x in r] for r in grid] if ok else None
     for i, g in enumerate(good):
+        # Amendment (2026-11-21, before the real build): gold = per-cell majority of writer, A and B; accept when at most
+        # MAX_DISPUTED cells are disputed and one annotator's grid has exactly the majority change set (that grid is stored).
+        want0 = change_set(g["states"])
+        if chg[("A", i)] is not None and chg[("B", i)] is not None:
+            votes = [want0, chg[("A", i)], chg[("B", i)]]
+            cells = set().union(*votes)
+            major = {c for c in cells if sum(c in v for v in votes) >= 2}
+            disputed = sum(1 for c in cells if 0 < sum(c in v for v in votes) < 3)
+            pick = next((gr for v, gr in zip(votes, [g["states"], grids_by[("A", i)], grids_by[("B", i)]]) if v == major), None)
+            if disputed <= MAX_DISPUTED and pick is not None and all(any(norm(r[k - 1]) != norm(r[k]) for k in range(1, len(r))) for r in pick):
+                res["candidates"].append(dict(topic=topic, call=call, index=g["index"], sentences=g["sentences"], participants=g["participants"],
+                                              states=[[norm(x) for x in r] for r in pick], disputed_cells=disputed))
+                continue
         want = change_set(g["states"])
         why = None
         for which in ("A", "B"):
@@ -336,7 +354,9 @@ def run_job(job, ctx):
                 why = "solver %s change set differs from the writer's" % which
                 break
         if why:
-            res["rejected"].append(dict(topic=topic, call=call, index=g["index"], reason=why, first_sentence=g["sentences"][0]))
+            sets = {k: (sorted(map(list, v)) if v is not None else None) for k, v in (("writer", want), ("A", chg[("A", i)]), ("B", chg[("B", i)]))}
+            res["rejected"].append(dict(topic=topic, call=call, index=g["index"], reason=why, first_sentence=g["sentences"][0],
+                                        sentences=g["sentences"], participants=g["participants"], change_sets=sets))
         else:
             res["candidates"].append(dict(topic=topic, call=call, index=g["index"], sentences=g["sentences"], participants=g["participants"], states=g["states"]))
     return res
@@ -438,8 +458,8 @@ def main():
     ex_i, ex = worked_example(train)
     example_text = fmt_example(ex)
 
-    if args.topics_limit is not None and not args.dry_run:
-        sys.exit("--topics-limit is for --dry-run only")
+    if args.topics_limit is not None and os.path.abspath(args.out_dir) == HERE:
+        sys.exit("--topics-limit needs an explicit --out-dir (a partial build must never write the sealed paragraphs)")
     if args.dry_run and os.path.abspath(args.out_dir) == HERE:
         sys.exit("--dry-run needs an explicit --out-dir (it must never write the sealed paragraphs)")
     topics = [l.strip() for l in open(args.topics, encoding="utf-8") if l.strip() and not l.lstrip().startswith("#")]
