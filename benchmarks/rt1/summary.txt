@@ -1,0 +1,32 @@
+== VALIDITY ==
+dev: ORACLE 100 on 43 paragraphs: OK
+dev: MENTION matches mention_check.py exactly on 43 paragraphs (0 field mismatches): OK
+test: ORACLE 100 on 54 paragraphs: OK
+test: MENTION matches mention_check.py exactly on 54 paragraphs (0 field mismatches): OK
+VALIDITY: PASS
+
+== QUESTION ACCURACY (percent; mean over test paragraphs, seeds averaged per paragraph) ==
+arm           NOW     PAST  COMBINED
+ORACLE      100.0    100.0     100.0
+MENTION      51.6     67.9      65.4
+SYN          40.8     59.8      56.8
+PP           46.5     68.8      65.4
+
+== PRIMARY: PP - MENTION, combined, paired by paragraph (54 paragraphs) ==
+diff +0.09 points, s.e. 2.23 (2 s.e. = 4.47): INCONCLUSIVE
+   PP seed 0: +1.35 (s.e. 2.49)
+   PP seed 1: -0.85 (s.e. 2.49)
+   PP seed 2: -0.24 (s.e. 2.41)
+
+== SECONDARY: SYN - MENTION, combined, paired ==
+diff -8.55 points, s.e. 1.65 (2 s.e. = 3.30): NO
+   SYN seed 0: -8.60 (s.e. 1.85)
+   SYN seed 1: -6.47 (s.e. 1.53)
+   SYN seed 2: -10.58 (s.e. 2.28)
+
+== CHANGE DETECTION (percent; pooled over (participant, sentence) pairs, mean of seeds) ==
+arm        prec    rec     F1 | recall by kind:    move  create destroy     unk | recall named / not named | precision named / not named
+ORACLE   100.0 100.0 100.0 |                   100.0   100.0   100.0   100.0 | 100.0 / 100.0 | 100.0 / 100.0
+MENTION   52.5  76.3  62.2 |                    67.3    85.4    78.6    73.7 | 100.0 /   0.0 |  52.5 /   n/a
+SYN       55.6  47.5  51.1 |                    42.6    52.4    49.7    45.5 |  62.3 /   0.0 |  55.6 /   n/a
+PP        65.6  59.3  62.2 |                    48.2    69.6    59.5    59.6 |  72.0 /  18.2 |  72.7 /  29.0
