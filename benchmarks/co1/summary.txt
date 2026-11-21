@@ -1,0 +1,40 @@
+== (a) VALIDITY ==
+ORACLE-WRITE m=inf pooled exact (renamed Test, references on): NOW 100.0  PAST 100.0  -> OK
+refs-off Test, WORD INVENTORY         combined m=2 RL-DROP: CO-1  86.5 vs VAR-3  87.4 (-0.88) -> FAIL (reported, not validity: WORD is retrained on a Train with references)
+refs-off Test, WORD PEOPLE            combined m=2 RL-DROP: CO-1  76.5 vs VAR-3  72.9 (+3.61) -> FAIL (reported, not validity: WORD is retrained on a Train with references)
+refs-off Test, GIVEN-LIST INVENTORY   combined m=2 RL-DROP: CO-1  97.2 vs VAR-3  97.1 (+0.03) -> OK
+refs-off run has 0 reference lines in Test (must be 0): OK
+VALIDITY: PASS
+
+== (b) WRITE RECALL / PRECISION (percent; Test, held-out templates; mean over 3 write seeds) ==
+arm        domain    |       ref  ref-pron  ref-desc     named | precision  prec-ref prec-name | true ref / named (seed 0)
+GIVEN-LIST ALL       |       0.0       0.0       0.0      95.2 |      99.0       n/a      99.0 | 448 / 6491
+WORD       ALL       |       0.0       0.0       0.0      93.7 |      90.2       n/a      90.2 | 448 / 6491
+QUERY      ALL       |      80.5      81.4      77.7      96.3 |      97.8      93.5      98.2 | 448 / 6491
+GIVEN-LIST PEOPLE    |       0.0       0.0       0.0      90.1 |      97.8       n/a      97.8 | 202 / 3137
+WORD       PEOPLE    |       0.0       0.0       0.0      92.8 |      88.1       n/a      88.1 | 202 / 3137
+QUERY      PEOPLE    |      74.8      74.9      74.2      93.9 |      96.1      92.9      96.4 | 202 / 3137
+GIVEN-LIST INVENTORY |       0.0       0.0       0.0     100.0 |     100.0       n/a     100.0 | 246 / 3354
+WORD       INVENTORY |       0.0       0.0       0.0      94.4 |      92.4       n/a      92.4 | 246 / 3354
+QUERY      INVENTORY |      85.2      87.1      79.9      98.5 |      99.4      93.9      99.9 | 246 / 3354
+QUERY entity-set coverage of reference lines (referent among the candidates):  99.6
+WORD writes on reference lines (seed 0): 0, of which under a non-entity word (she / it / ...): 0
+
+== (c) PRIMARY: write recall on reference lines, QUERY - WORD ==
+QUERY  80.5  WORD   0.0  GIVEN-LIST   0.0  QUERY - WORD +80.5 points (rule: QUERY >= 70 and >= +40 -> WORKS; QUERY <= 30 -> NO)
+PRIMARY: CO-REFERENCE WORKS
+per write seed (QUERY hit/true ref): [(361, 448), (327, 448), (394, 448)] | (WORD): [(0, 448), (0, 448), (0, 448)]
+
+== (d) SECONDARY: combined score, m = 2, RL-DROP (percent; paired by unit; mean over write x CEM seeds) ==
+ALL       GIVEN-LIST  80.3  WORD  74.7  QUERY  85.6  ORACLE-WRITE  97.4
+          QUERY - WORD: +10.9 points (s.e. 0.95, 120 units)
+          QUERY - GIVEN-LIST: +5.3 points (s.e. 0.92, 120 units)
+INVENTORY GIVEN-LIST  88.4  WORD  78.6  QUERY  92.1  ORACLE-WRITE  97.1
+          QUERY - WORD: +13.6 points (s.e. 1.43, 60 units)
+          QUERY - GIVEN-LIST: +3.7 points (s.e. 1.22, 60 units)
+PEOPLE    GIVEN-LIST  72.3  WORD  70.8  QUERY  79.1  ORACLE-WRITE  97.7
+          QUERY - WORD: +8.3 points (s.e. 1.17, 60 units)
+          QUERY - GIVEN-LIST: +6.9 points (s.e. 1.35, 60 units)
+
+== (e) GUARD: QUERY write recall on named lines >= 95% ==
+QUERY named-line recall  96.3 -> OK   (WORD  93.7, GIVEN-LIST  95.2)

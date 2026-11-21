@@ -1,0 +1,284 @@
+{
+ "oracle_ok": true,
+ "refs_off": {
+  "WORD INVENTORY": {
+   "co1_refs_off": 0.8647445683409521,
+   "var3": 0.873512629644273,
+   "diff_points": -0.8768061303320862,
+   "ok": false
+  },
+  "WORD PEOPLE": {
+   "co1_refs_off": 0.765249290101876,
+   "var3": 0.7291988362122811,
+   "diff_points": 3.6050453889594936,
+   "ok": false
+  },
+  "GIVEN-LIST INVENTORY": {
+   "co1_refs_off": 0.9718031905744754,
+   "var3": 0.9714934537005185,
+   "diff_points": 0.030973687395685623,
+   "ok": true
+  }
+ },
+ "validity": true,
+ "write_table": {
+  "ALL/GIVEN-LIST": {
+   "ref": 0.0,
+   "pron": 0.0,
+   "desc": 0.0,
+   "named": 0.9521388589328814,
+   "precision": 0.9897436621411734,
+   "prec_ref": null,
+   "prec_named": 0.9897436621411734,
+   "per_seed_ref": [
+    [
+     0,
+     448
+    ],
+    [
+     0,
+     448
+    ],
+    [
+     0,
+     448
+    ]
+   ],
+   "in_set": null
+  },
+  "ALL/WORD": {
+   "ref": 0.0,
+   "pron": 0.0,
+   "desc": 0.0,
+   "named": 0.9366815590818055,
+   "precision": 0.9016230398074039,
+   "prec_ref": null,
+   "prec_named": 0.9016230398074039,
+   "per_seed_ref": [
+    [
+     0,
+     448
+    ],
+    [
+     0,
+     448
+    ],
+    [
+     0,
+     448
+    ]
+   ],
+   "in_set": null
+  },
+  "ALL/QUERY": {
+   "ref": 0.8050595238095237,
+   "pron": 0.8135265700483091,
+   "desc": 0.7766990291262136,
+   "named": 0.9627176089970728,
+   "precision": 0.9784206993490406,
+   "prec_ref": 0.934500222000222,
+   "prec_named": 0.9818696672778917,
+   "per_seed_ref": [
+    [
+     361,
+     448
+    ],
+    [
+     327,
+     448
+    ],
+    [
+     394,
+     448
+    ]
+   ],
+   "in_set": 0.9955357142857143
+  },
+  "PEOPLE/GIVEN-LIST": {
+   "ref": 0.0,
+   "pron": 0.0,
+   "desc": 0.0,
+   "named": 0.9009669535649771,
+   "precision": 0.977822316221603,
+   "prec_ref": null,
+   "prec_named": 0.977822316221603,
+   "per_seed_ref": [
+    [
+     0,
+     202
+    ],
+    [
+     0,
+     202
+    ],
+    [
+     0,
+     202
+    ]
+   ],
+   "in_set": null
+  },
+  "PEOPLE/WORD": {
+   "ref": 0.0,
+   "pron": 0.0,
+   "desc": 0.0,
+   "named": 0.9284879396450961,
+   "precision": 0.881057950551174,
+   "prec_ref": null,
+   "prec_named": 0.881057950551174,
+   "per_seed_ref": [
+    [
+     0,
+     202
+    ],
+    [
+     0,
+     202
+    ],
+    [
+     0,
+     202
+    ]
+   ],
+   "in_set": null
+  },
+  "PEOPLE/QUERY": {
+   "ref": 0.7475247524752474,
+   "pron": 0.7489711934156379,
+   "desc": 0.7416666666666667,
+   "named": 0.9387950270959515,
+   "precision": 0.9610326119245979,
+   "prec_ref": 0.9286142519465542,
+   "prec_named": 0.9636614958104563,
+   "per_seed_ref": [
+    [
+     157,
+     202
+    ],
+    [
+     120,
+     202
+    ],
+    [
+     176,
+     202
+    ]
+   ],
+   "in_set": 0.9966996699669967
+  },
+  "INVENTORY/GIVEN-LIST": {
+   "ref": 0.0,
+   "pron": 0.0,
+   "desc": 0.0,
+   "named": 1.0,
+   "precision": 1.0,
+   "prec_ref": null,
+   "prec_named": 1.0,
+   "per_seed_ref": [
+    [
+     0,
+     246
+    ],
+    [
+     0,
+     246
+    ],
+    [
+     0,
+     246
+    ]
+   ],
+   "in_set": null
+  },
+  "INVENTORY/WORD": {
+   "ref": 0.0,
+   "pron": 0.0,
+   "desc": 0.0,
+   "named": 0.9443450606241304,
+   "precision": 0.9243435869461191,
+   "prec_ref": null,
+   "prec_named": 0.9243435869461191,
+   "per_seed_ref": [
+    [
+     0,
+     246
+    ],
+    [
+     0,
+     246
+    ],
+    [
+     0,
+     246
+    ]
+   ],
+   "in_set": null
+  },
+  "INVENTORY/QUERY": {
+   "ref": 0.8523035230352303,
+   "pron": 0.8706739526411656,
+   "desc": 0.798941798941799,
+   "named": 0.9850924269528921,
+   "precision": 0.9943942104143666,
+   "prec_ref": 0.9386906115564653,
+   "prec_named": 0.9987911444670825,
+   "per_seed_ref": [
+    [
+     204,
+     246
+    ],
+    [
+     207,
+     246
+    ],
+    [
+     218,
+     246
+    ]
+   ],
+   "in_set": 0.9945799457994581
+  }
+ },
+ "primary": {
+  "query": 0.8050595238095237,
+  "word": 0.0,
+  "diff_points": 80.50595238095238,
+  "verdict": "CO-REFERENCE WORKS"
+ },
+ "secondary": {
+  "ALL QUERY-WORD": {
+   "diff_points": 10.929157456679436,
+   "se_points": 0.9541850991956434,
+   "units": 120
+  },
+  "ALL QUERY-GIVEN-LIST": {
+   "diff_points": 5.311102974315041,
+   "se_points": 0.9188867782019905,
+   "units": 120
+  },
+  "INVENTORY QUERY-WORD": {
+   "diff_points": 13.565515322438268,
+   "se_points": 1.4342014972759425,
+   "units": 60
+  },
+  "INVENTORY QUERY-GIVEN-LIST": {
+   "diff_points": 3.7397250677694456,
+   "se_points": 1.2236684119599757,
+   "units": 60
+  },
+  "PEOPLE QUERY-WORD": {
+   "diff_points": 8.292799590920602,
+   "se_points": 1.1748191544507947,
+   "units": 60
+  },
+  "PEOPLE QUERY-GIVEN-LIST": {
+   "diff_points": 6.882480880860636,
+   "se_points": 1.3509132958484413,
+   "units": 60
+  }
+ },
+ "guard_named_recall": {
+  "query": 0.9627176089970728,
+  "ok": true
+ }
+}
