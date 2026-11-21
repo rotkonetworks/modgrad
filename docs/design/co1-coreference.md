@@ -44,3 +44,24 @@ Seeds 0/1/2; RL-DROP / SYM / FIFO; m ∈ {1.5, 2, 3, ∞}; reader-free NOW / PAS
 2. **QUERY's entity set at Test** = the words WORD (same write seed) has written under up to and including the current line; so a reference can only be resolved if WORD wrote its referent before. The share of Test reference lines whose referent is in that set is reported (a coverage cap on QUERY). At Train, teacher forcing: entities changed so far on lines naming them, plus up to 2 distractors per line (on a reference line one is the reference word).
 3. Reference lines come out at about 6% of all lines (0.3 × the share of events repeating the previous event's entity). PEOPLE use a description ("the same person") or a pronoun; INVENTORY "that one" or "it"; each about 25% descriptions.
 4. A smoke-only switch that skipped Test redaction was removed from the code before the run.
+
+## RESULT (2026-11-21, bkk07, renamed Test, 120 units; `benchmarks/co1/summary.txt`, `run/`, `run_off/`): **CO-REFERENCE WORKS**
+
+**Validity (as amended):** PASS. ORACLE-WRITE 100 / 100; refs-off GIVEN-LIST INVENTORY 97.2 against VAR-3 97.1; no reference lines in the refs-off Test. Reported cost: WORD trained with references and tested without them scores 86.5 on INVENTORY (VAR-3 87.4, −0.9) and 76.5 on PEOPLE (VAR-3 72.9, +3.6).
+
+Test write recall, mean of three write seeds (448 reference lines, 6,491 named lines per seed):
+
+| writer | reference lines (pronoun / description) | named lines | precision |
+|---|---|---|---|
+| GIVEN-LIST | 0 | 95.2 | 99.0 |
+| WORD | 0 | 93.7 | 90.2 |
+| **QUERY** | **80.5** (81.4 / 77.7) | 96.3 | 97.8 |
+
+- **Primary:** QUERY 80.5% on reference lines (held-out reference templates), WORD 0% → **+80.5** → **CO-REFERENCE WORKS** (seeds 80.6 / 73.0 / 87.9%). By domain: INVENTORY 85.2%, PEOPLE 74.8%.
+- QUERY's candidate set (entities WORD wrote under so far) covered the referent on 99.6% of reference lines, so the coverage cap did not bind.
+- **Guard:** QUERY named-line recall 96.3% ≥ 95%. Its precision is also the best of the learned writers (97.8% against WORD's 90.2%): asking "did this line change *this* entity?" removes most of WORD's spurious writes.
+- **Secondary, combined score, m = 2, RL-DROP:** QUERY 85.6 against WORD 74.7 (+10.9, s.e. 0.95) and against GIVEN-LIST 80.3 (+5.3, s.e. 0.92). INVENTORY: QUERY 92.1, GIVEN-LIST 88.4, WORD 78.6. **The discovered, query-conditioned writer now beats the writer that is handed the entity list**, because the list writer cannot follow a pronoun.
+
+**Predictions, recorded honestly:** QUERY reference recall 75% predicted, got 80.5%; named 97%, got 96.3%; precision 90%, got 97.8%; QUERY − WORD combined +8, got +10.9. WORD ≈ 0% on references, as predicted.
+
+**What it shows:** the per-entity question ("given the previous line and this line, did *e* change?") is the right shape for the write decision: it resolves references it was trained on only in other wordings, and it is more precise than per-word writing. It is RT-1's PP design; on real text PP failed for lack of data (391 paragraphs), which RT-2 now tests with 2,153 generated paragraphs.
