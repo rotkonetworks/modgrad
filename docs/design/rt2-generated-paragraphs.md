@@ -50,3 +50,24 @@ Primary +7.6 → INCONCLUSIVE, leaning to works. The lesson of RT-1 (and every V
 **Amendment before the real build (2026-11-21):** two real probe builds into scratch (2 and 3 topics; not sealed, not used for training) showed that exact three-way agreement accepts 17% of paragraphs, and that the disagreements are almost always one or two genuinely ambiguous cells (e.g. "Some of the water evaporates": the writer marks `water` as changed, both solvers do not). Acceptance is changed to: **gold = the per-cell majority of writer, solver A and solver B; a paragraph is accepted when at most 2 cells are disputed and one annotator's grid has exactly the majority change set** (that grid is stored, labels stripped and lower-cased, and it must still pass "every participant changes"). Rejection records now keep the three change sets. `--topics-limit` is allowed for real runs only into a non-default output directory. The 3-topic probe under this rule accepted 28 of 45 (62%) with 24.4% of changes unnamed (ProPara test: 23.7%). Nothing else changed.
 
 **Paragraphs as sealed (2026-11-21, before training):** 2,153 of 3,045 proposed accepted (70.7%; target 1,500 met); 14,768 sentences, 16,488 changes, 27.7% of them unnamed. Rejections: solver A disagreement 809, solver B 36, malformed solver output 34, duplicates 10, counts 3. 609 writer and 1,218 solver calls.
+
+## RESULT (2026-11-21, bkk07, ProPara test, 54 paragraphs; `benchmarks/rt2/summary.txt`, `run/`): **INCONCLUSIVE** (PP-BOTH − MENTION +1.9); generated data helps a little, not enough
+
+**Validity:** PASS (ORACLE 100; MENTION equals `mention_check.py`; PP-PROPARA reproduces RT-1, +0.05; paragraph hash matches).
+
+| arm | combined | NOW / PAST | change precision / recall / F1 | recall named / **unnamed** |
+|---|---|---|---|---|
+| MENTION | 65.4 | 51.6 / 67.9 | 52.5 / 76.3 / 62.2 | 100 / 0 |
+| PP-PROPARA (391 real) | 65.4 | 46.5 / 68.8 | 65.6 / 59.3 / 62.2 | 72.0 / 18.2 |
+| PP-GEN (2,153 generated) | 67.2 | 53.2 / 69.6 | 63.8 / 68.8 / **66.2** | 82.1 / 26.0 |
+| PP-BOTH | 67.3 | 54.2 / 69.6 | 63.1 / 67.2 / 65.1 | 78.8 / **30.2** |
+
+- **Primary:** PP-BOTH − MENTION = **+1.9** (s.e. 2.2; seeds +1.3 / +1.6 / +2.8) → INCONCLUSIVE, far from +10.
+- **Secondary:** PP-GEN − PP-PROPARA = +1.7 (s.e. 1.6), within noise: 2,153 generated paragraphs do as well as 391 real ones, not clearly better. Unnamed-change recall rises 18 → 26 → 30%; change F1 62.2 → 66.2.
+- Training loss again ends near 0.06: the writer fits five times more data and still transfers only slightly.
+
+**Predictions, recorded honestly:** PP-GEN 70 / PP-BOTH 73 predicted, got 67.2 / 67.3; unnamed recall 35 / 40 predicted, got 26 / 30; primary +7.6 predicted, got +1.9.
+
+**What it shows:** on ProPara, data volume is not the main limit (5.5× more paragraphs: +1.9). The same query-conditioned writer resolves 80% of references in our stream (CO-1) and 30% on ProPara. What differs is the text: ProPara's changes are implicit (`Is buried in mud`), its participants are often abstract (`energy`, `mineral`), and its labels are noisy crowd judgements (our own three annotators disputed one or two cells in 30% of paragraphs). The frozen 360M's block-22 state of a name after the paragraph may simply not encode "this participant just changed" for such text. For scale, ProPara's own 2018 models reported sentence-level F1 around 0.5–0.6 on a related but different measure, so the name rule (and our 0.66) is a strong baseline here, not a weak one.
+
+**Next for real text:** the reader, not the data: (1) a larger frozen model (SmolLM3-3B is local) for the same query features, which tests whether the 360M's reading is the limit; (2) the probe score of EXT-0b as a feature. Both on ProPara test, which has now been scored three times (RT-1, RT-2 arms): further real-text tests should move to ProPara dev for model choice and keep test for one final run.

@@ -1,0 +1,49 @@
+== VALIDITY ==
+dev: ORACLE 100 on 43 paragraphs: OK
+dev: MENTION matches mention_check.py exactly on 43 paragraphs (0 field mismatches): OK
+test: ORACLE 100 on 54 paragraphs: OK
+test: MENTION matches mention_check.py exactly on 54 paragraphs (0 field mismatches): OK
+paragraph hash: rt2 used 2ab6b4dc3208552a84c89b6411fcff208c136d64942c09a72b3b9a1ca3cd7215, sealed 2ab6b4dc3208552a84c89b6411fcff208c136d64942c09a72b3b9a1ca3cd7215: OK
+
+== QUESTION ACCURACY (percent; mean over test paragraphs, seeds averaged per paragraph) ==
+arm             NOW     PAST  COMBINED
+ORACLE        100.0    100.0     100.0
+MENTION        51.6     67.9      65.4
+PP-PROPARA     46.5     68.8      65.4
+PP-GEN         53.2     69.6      67.2
+PP-BOTH        54.2     69.6      67.3
+PP-PROPARA reproduces RT-1 PP combined (65.4): +0.05 points (limit 0.5): OK
+VALIDITY: PASS
+
+== PRIMARY: PP-BOTH - MENTION, combined, paired by paragraph (54 paragraphs) ==
+diff +1.91 points, s.e. 2.24 (2 s.e. = 4.49): INCONCLUSIVE
+   PP-BOTH seed 0: +1.28 (s.e. 2.62)
+   PP-BOTH seed 1: +1.62 (s.e. 2.32)
+   PP-BOTH seed 2: +2.84 (s.e. 2.34)
+
+== SECONDARY: PP-GEN - PP-PROPARA, combined, paired (does generated data beat the real train set?) ==
+diff +1.71 points, s.e. 1.63 (2 s.e. = 3.26): NO DIFFERENCE (within 2 s.e.)
+   PP-GEN seed 0: +1.76 (s.e. 2.01)
+   PP-GEN seed 1: +2.33 (s.e. 2.02)
+   PP-GEN seed 2: +1.04 (s.e. 2.43)
+
+== REPORTED (no rule): other pairs, combined ==
+PP-GEN - MENTION: +1.80 points, s.e. 2.00
+PP-BOTH - PP-PROPARA: +1.83 points, s.e. 1.39
+PP-BOTH - PP-GEN: +0.12 points, s.e. 1.48
+PP-PROPARA - MENTION: +0.09 points, s.e. 2.23
+
+== CHANGE DETECTION (percent; pooled over (participant, sentence) pairs, mean of seeds) ==
+arm          prec    rec     F1 | recall by kind:    move  create destroy     unk | recall named / NOT NAMED | precision named / not named
+ORACLE     100.0 100.0 100.0 |                   100.0   100.0   100.0   100.0 | 100.0 / 100.0 | 100.0 / 100.0
+MENTION     52.5  76.3  62.2 |                    67.3    85.4    78.6    73.7 | 100.0 /   0.0 |  52.5 /   n/a
+PP-PROPARA  65.6  59.3  62.2 |                    48.2    69.6    59.5    59.6 |  72.0 /  18.2 |  72.7 /  29.0
+PP-GEN      63.8  68.8  66.2 |                    65.0    76.4    67.0    66.7 |  82.1 /  26.0 |  69.9 /  33.8
+PP-BOTH     63.1  67.2  65.1 |                    63.7    77.7    63.9    63.3 |  78.8 /  30.2 |  72.8 /  29.7
+
+== UNNAMED-CHANGE RECALL per arm (RT-1: PP 18.2; predictions: PP-GEN 35, PP-BOTH 40) ==
+ORACLE     100.0
+MENTION      0.0
+PP-PROPARA  18.2
+PP-GEN      26.0
+PP-BOTH     30.2
