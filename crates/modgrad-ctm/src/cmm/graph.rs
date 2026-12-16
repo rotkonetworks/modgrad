@@ -23,9 +23,11 @@ use modgrad_autograd::{Ops, Tensor};
 use modgrad_compute::neuron::SimpleRng;
 use serde::{Deserialize, Serialize};
 
-use super::ctm::{BlockState, Ctm, CtmCoreConfig};
+use super::ctm::{BlockState, CoreOptions, Ctm, CtmCoreConfig};
 use super::memory::{CmmConfig, CmmMemory, CmmState, NoMemory, Reset};
 use super::params::{Init, ParamStore, P};
+
+fn default_one() -> usize { 1 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Source { Observation, Block(usize) }
@@ -49,6 +51,49 @@ pub struct BlockSpec {
     pub m_s: usize,
     pub nlm_hidden: usize,
     pub n_sync: usize,
+    /// Per-block `SynapseUNET` depth (`1` = single GLU layer; `4..8` = U-Net).
+    #[serde(default = "default_one")]
+    pub syn_depth: usize,
+    /// Multi-clock divider (`1` = fires every step; `N > 1` = slow hierarchical
+    /// block firing every `N`-th step over a differentiable EMA of its inputs,
+    /// holding its `z` across intermediate steps).
+    #[serde(default = "default_one")]
+    pub clock_div: usize,
+    /// Internal CTM deliberation ticks per firing (`1` = standard single tick;
+    /// `K > 1` = multi-tick deliberation via `Ctm::step_ticks` with 0 extra params).
+    #[serde(default = "default_one")]
+    pub inner_ticks: usize,
+}
+
+impl BlockSpec {
+    pub fn new(name: impl Into<String>, kind: BlockKind, d: usize, m_s: usize, nlm_hidden: usize, n_sync: usize) -> Self {
+        Self {
+            name: name.into(),
+            kind,
+            d,
+            m_s,
+            nlm_hidden,
+            n_sync,
+            syn_depth: 1,
+            clock_div: 1,
+            inner_ticks: 1,
+        }
+    }
+
+    pub fn with_syn_depth(mut self, syn_depth: usize) -> Self {
+        self.syn_depth = syn_depth.max(1);
+        self
+    }
+
+    pub fn with_clock_div(mut self, clock_div: usize) -> Self {
+        self.clock_div = clock_div.max(1);
+        self
+    }
+
+    pub fn with_inner_ticks(mut self, inner_ticks: usize) -> Self {
+        self.inner_ticks = inner_ticks.max(1);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,6 +190,30 @@ enum State<V: Clone> { Plain(BlockState<V, ()>), Memory(BlockState<V, CmmState<V
 
 impl<V: Clone> State<V> {
     fn z(&self) -> &V { match self { State::Plain(s) => &s.z, State::Memory(s) => &s.z } }
+    fn ltm_b(&self) -> Option<&V> {
+        match self {
+            State::Plain(_) => None,
+            State::Memory(s) => Some(&s.memory().b),
+        }
+    }
+}
+
+/// Carried streaming state of a [`Graph`] across ticks (supports both `Eager`
+/// real-time inference and `Tape` truncated-BPTT training).
+pub struct GraphState<V: Clone> {
+    states: Vec<State<V>>,
+    inp_ema: Vec<Option<V>>,
+    last_out: Option<V>,
+    step_idx: usize,
+}
+
+impl<V: Clone> GraphState<V> {
+    /// Post-activation `z` of block `idx`.
+    pub fn z(&self, idx: usize) -> &V { self.states[idx].z() }
+    /// Working-memory bank `B` of block `idx` (if it is a `BlockKind::Memory` block).
+    pub fn ltm_b(&self, idx: usize) -> Option<&V> { self.states[idx].ltm_b() }
+    /// Outer steps taken since [`Graph::init`].
+    pub fn steps(&self) -> usize { self.step_idx }
 }
 
 struct EdgeParams { w: P, b: P, gate: Option<(P, P)> }
@@ -165,14 +234,31 @@ pub struct GraphRun<V> {
 
 impl Graph {
     pub fn build(spec: GraphSpec, store: &mut ParamStore, rng: &mut SimpleRng) -> Result<Graph, GraphError> {
+        Self::build_with(spec, CoreOptions::default(), store, rng)
+    }
+
+    /// Like [`Self::build`] with explicit [`CoreOptions`] (e.g. [`CoreOptions::cmm_v4`]).
+    /// Blocks with `syn_depth > 1` automatically disable redundant `syn_out_ln`.
+    pub fn build_with(spec: GraphSpec, opts: CoreOptions, store: &mut ParamStore, rng: &mut SimpleRng) -> Result<Graph, GraphError> {
         spec.check()?;
         let blocks = spec.blocks.iter().enumerate().map(|(i, b)| {
             let out = if i == spec.readout { spec.out_dims } else { 1 };
-            let cfg = CtmCoreConfig { d_in: spec.block_in, d: b.d, m_s: b.m_s, nlm_hidden: b.nlm_hidden, n_sync: b.n_sync, out_dims: out, syn_depth: 1 };
+            let sd = b.syn_depth.max(1);
+            let mut b_opts = opts;
+            if sd > 1 { b_opts.syn_out_ln = false; }
+            let cfg = CtmCoreConfig {
+                d_in: spec.block_in,
+                d: b.d,
+                m_s: b.m_s,
+                nlm_hidden: b.nlm_hidden,
+                n_sync: b.n_sync,
+                out_dims: out,
+                syn_depth: sd,
+            };
             let prefix = format!("g.{i}.{}", b.name);
             match &b.kind {
-                BlockKind::Plain => Block::Plain(Ctm::build_prefixed(&prefix, cfg, &(), store, rng)),
-                BlockKind::Memory(m) => Block::Memory(Ctm::build_prefixed(&prefix, cfg, m, store, rng)),
+                BlockKind::Plain => Block::Plain(Ctm::build_with(&prefix, cfg, b_opts, &(), store, rng)),
+                BlockKind::Memory(m) => Block::Memory(Ctm::build_with(&prefix, cfg, b_opts, m, store, rng)),
             }
         }).collect();
         let edges = spec.edges.iter().enumerate().map(|(i, e)| {
@@ -191,44 +277,123 @@ impl Graph {
         Ok(Graph { spec, blocks, edges })
     }
 
-    /// Run `xs.len()` ticks (`xs[t]` = observation `[batch, obs_dim]`).
-    pub fn run<O: Ops>(&self, o: &mut O, p: &[O::Val], xs: &[O::Val], batch: usize) -> GraphRun<O::Val> {
-        let mut states: Vec<State<O::Val>> = self.blocks.iter().map(|b| match b {
+    /// Fresh episode state for streaming [`Self::step`] execution.
+    pub fn init<O: Ops>(&self, o: &mut O, p: &[O::Val], batch: usize) -> GraphState<O::Val> {
+        let states = self.blocks.iter().map(|b| match b {
             Block::Plain(c) => State::Plain(c.init(o, p, batch, &Reset::Learned)),
             Block::Memory(c) => State::Memory(c.init(o, p, batch, &Reset::Learned)),
         }).collect();
+        GraphState {
+            states,
+            inp_ema: vec![None; self.blocks.len()],
+            last_out: None,
+            step_idx: 0,
+        }
+    }
+
+    /// Advance the graph by one outer observation `x` (`[batch, obs_dim]`).
+    ///
+    /// Fast blocks (`clock_div == 1`) fire every step; slow hierarchical blocks
+    /// (`clock_div > 1`) accumulate a differentiable EMA of their incoming edges
+    /// and fire `inner_ticks` CTM steps only when `step_idx % clock_div == 0`,
+    /// holding their cached `z` on intermediate steps so gradients flow back
+    /// from every fast step that reads them.
+    pub fn step<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut GraphState<O::Val>, x: &O::Val, batch: usize) -> O::Val {
         let ones = o.constant(Tensor::from_slice(&vec![1.0f32; self.spec.block_in], 1, self.spec.block_in));
+        let zs: Vec<O::Val> = st.states.iter().map(|s| s.z().clone()).collect();
+        let mut inputs: Vec<Option<O::Val>> = vec![None; self.blocks.len()];
+        for (e, ep) in self.spec.edges.iter().zip(&self.edges) {
+            let src = match e.from { Source::Observation => x, Source::Block(b) => &zs[b] };
+            let mut v = o.linear(src, &p[ep.w.0], Some(&p[ep.b.0]));
+            if let Some((gw, gb)) = ep.gate {
+                let g = o.linear(&zs[e.to], &p[gw.0], Some(&p[gb.0]));
+                let g = o.sigmoid(&g);
+                let g = o.matmul(&g, &ones); // [batch, 1] → [batch, block_in]
+                v = o.mul(&v, &g);
+            }
+            inputs[e.to] = Some(match inputs[e.to].take() { None => v, Some(a) => o.add(&a, &v) });
+        }
+        let mut out = None;
+        for (i, (b, s)) in self.blocks.iter().zip(st.states.iter_mut()).enumerate() {
+            let inp = inputs[i].take().expect("reachable blocks have an input");
+            let div = self.spec.blocks[i].clock_div.max(1);
+            let k_ticks = self.spec.blocks[i].inner_ticks.max(1);
+            let effective_inp = if div == 1 {
+                inp
+            } else {
+                let alpha = 1.0 / div as f32;
+                let ema = match st.inp_ema[i].take() {
+                    None => inp,
+                    Some(prev) => {
+                        let a = o.scalar_mul(&prev, 1.0 - alpha);
+                        let b = o.scalar_mul(&inp, alpha);
+                        o.add(&a, &b)
+                    }
+                };
+                st.inp_ema[i] = Some(ema.clone());
+                ema
+            };
+            if st.step_idx % div == 0 {
+                let y = match (b, s) {
+                    (Block::Plain(c), State::Plain(s)) => c.step_ticks(o, p, s, &effective_inp, batch, k_ticks),
+                    (Block::Memory(c), State::Memory(s)) => c.step_ticks(o, p, s, &effective_inp, batch, k_ticks),
+                    _ => unreachable!("block and state kinds are built together"),
+                };
+                if i == self.spec.readout {
+                    st.last_out = Some(y.clone());
+                    out = Some(y);
+                }
+            } else if i == self.spec.readout {
+                out = st.last_out.clone();
+            }
+        }
+        st.step_idx += 1;
+        out.expect("readout block must have produced an output")
+    }
+
+    /// Map every value inside a [`GraphState`] through `f` (e.g. `to_tensor` to detach off a `Tape`).
+    pub fn map_state<A: Clone, B: Clone>(&self, st: &GraphState<A>, f: &mut dyn FnMut(&A) -> B) -> GraphState<B> {
+        let states = self.blocks.iter().zip(&st.states).map(|(b, s)| match (b, s) {
+            (Block::Plain(c), State::Plain(s)) => State::Plain(c.map_state(s, f)),
+            (Block::Memory(c), State::Memory(s)) => State::Memory(c.map_state(s, f)),
+            _ => unreachable!("block and state kinds are built together"),
+        }).collect();
+        GraphState {
+            states,
+            inp_ema: st.inp_ema.iter().map(|opt| opt.as_ref().map(&mut *f)).collect(),
+            last_out: st.last_out.as_ref().map(&mut *f),
+            step_idx: st.step_idx,
+        }
+    }
+
+    /// Lift a detached host `GraphState<Tensor>` onto `o` as truncated-BPTT constants.
+    pub fn lift_state<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &GraphState<Tensor>) -> GraphState<O::Val> {
+        let states = self.blocks.iter().zip(&st.states).map(|(b, s)| match (b, s) {
+            (Block::Plain(c), State::Plain(s)) => State::Plain(c.lift_state(o, p, s)),
+            (Block::Memory(c), State::Memory(s)) => State::Memory(c.lift_state(o, p, s)),
+            _ => unreachable!("block and state kinds are built together"),
+        }).collect();
+        GraphState {
+            states,
+            inp_ema: st.inp_ema.iter().map(|opt| opt.as_ref().map(|t| o.constant(t.clone()))).collect(),
+            last_out: st.last_out.as_ref().map(|t| o.constant(t.clone())),
+            step_idx: st.step_idx,
+        }
+    }
+
+    /// Run `xs.len()` ticks (`xs[t]` = observation `[batch, obs_dim]`).
+    pub fn run<O: Ops>(&self, o: &mut O, p: &[O::Val], xs: &[O::Val], batch: usize) -> GraphRun<O::Val> {
+        let mut st = self.init(o, p, batch);
         let mut logits = Vec::with_capacity(xs.len());
         let mut z_prev = Vec::new();
         for (t, x) in xs.iter().enumerate() {
-            // Jacobi: every input reads the states after the previous tick.
-            let zs: Vec<O::Val> = states.iter().map(|s| s.z().clone()).collect();
-            let mut inputs: Vec<Option<O::Val>> = vec![None; self.blocks.len()];
-            for (e, ep) in self.spec.edges.iter().zip(&self.edges) {
-                let src = match e.from { Source::Observation => x, Source::Block(b) => &zs[b] };
-                let mut v = o.linear(src, &p[ep.w.0], Some(&p[ep.b.0]));
-                if let Some((gw, gb)) = ep.gate {
-                    let g = o.linear(&zs[e.to], &p[gw.0], Some(&p[gb.0]));
-                    let g = o.sigmoid(&g);
-                    let g = o.matmul(&g, &ones); // [batch, 1] → [batch, block_in]
-                    v = o.mul(&v, &g);
-                }
-                inputs[e.to] = Some(match inputs[e.to].take() { None => v, Some(a) => o.add(&a, &v) });
+            if t + 1 == xs.len() {
+                z_prev = st.states.iter().map(|s| s.z().clone()).collect();
             }
-            if t + 1 == xs.len() { z_prev = zs; }
-            let mut out = None;
-            for (i, (b, s)) in self.blocks.iter().zip(states.iter_mut()).enumerate() {
-                let inp = inputs[i].take().expect("reachable blocks have an input");
-                let y = match (b, s) {
-                    (Block::Plain(c), State::Plain(s)) => c.step(o, p, s, &inp, batch),
-                    (Block::Memory(c), State::Memory(s)) => c.step(o, p, s, &inp, batch),
-                    _ => unreachable!("block and state kinds are built together"),
-                };
-                if i == self.spec.readout { out = Some(y); }
-            }
-            logits.push(out.unwrap());
+            let y = self.step(o, p, &mut st, x, batch);
+            logits.push(y);
         }
-        let z_last = states.iter().map(|s| s.z().clone()).collect();
+        let z_last = st.states.iter().map(|s| s.z().clone()).collect();
         GraphRun { logits, z_prev, z_last }
     }
 }
@@ -238,7 +403,7 @@ mod tests {
     use super::*;
 
     fn blk(name: &str) -> BlockSpec {
-        BlockSpec { name: name.into(), kind: BlockKind::Plain, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 12 }
+        BlockSpec::new(name, BlockKind::Plain, 8, 3, 2, 12)
     }
 
     fn spec(edges: Vec<Edge>, n: usize, min_ticks: usize) -> GraphSpec {
@@ -344,5 +509,104 @@ mod tests {
             worst = worst.max(best);
         }
         assert!(worst < 5e-2, "graph FD worst rel {worst}");
+    }
+
+    #[test]
+    fn multi_clock_hierarchical_graph_eager_tape_and_fd() {
+        use modgrad_autograd::{Eager, Tape};
+        use Source::*;
+        // Fast Plain reflex block (clock_div=1, syn_depth=4) <-> Slow Memory strategist (clock_div=3, inner_ticks=2)
+        let sp = GraphSpec {
+            obs_dim: 4,
+            out_dims: 2,
+            block_in: 6,
+            blocks: vec![
+                BlockSpec::new("fast", BlockKind::Plain, 8, 3, 2, 10).with_syn_depth(4),
+                BlockSpec::new(
+                    "slow",
+                    BlockKind::Memory(CmmConfig { m_l: 2, blocks: 1, heads: 2, ..Default::default() }),
+                    8,
+                    3,
+                    2,
+                    10,
+                )
+                .with_clock_div(3)
+                .with_inner_ticks(2),
+            ],
+            edges: vec![
+                e(Observation, 0),
+                e(Observation, 1),
+                e(Block(0), 1),
+                Edge { from: Block(1), to: 0, kind: EdgeKind::Routed },
+            ],
+            readout: 0,
+            min_ticks: 2,
+        };
+        let mut store = ParamStore::new();
+        let g = Graph::build_with(sp, CoreOptions::cmm_v4(4), &mut store, &mut SimpleRng::new(7)).unwrap();
+        super::super::ctm::init_log_spaced_decay(&mut store, 0.35, 3.0);
+        for en in &store.entries.clone() {
+            let r = en.offset..en.offset + en.rows * en.cols;
+            if en.name.ends_with("gamma") || en.name.ends_with("gate.w") {
+                for (k, v) in store.data[r].iter_mut().enumerate() {
+                    *v = 0.25 * ((k as f32) * 0.6).sin() + 0.2;
+                }
+            }
+        }
+        let x = xs(2, 6, 4, 0.43);
+
+        // Eager vs Tape bit-exact across 6 ticks (slow block fires on ticks 0 and 3!)
+        let mut ea = Eager;
+        let pe = store.lift(&mut ea);
+        let x_e: Vec<_> = x.iter().map(|v| ea.constant(Tensor::from_slice(v, 2, 4))).collect();
+        let y_e = g.run(&mut ea, &pe, &x_e, 2).logits;
+
+        let eval = |st_store: &ParamStore| -> (f32, Vec<f32>, Vec<Vec<f32>>) {
+            let mut t = Tape::new();
+            let p = st_store.lift_tape(&mut t);
+            let xv: Vec<_> = x.iter().map(|v| t.constant(Tensor::from_slice(v, 2, 4))).collect();
+            let run = g.run(&mut t, &p, &xv, 2);
+            let ys: Vec<Vec<f32>> = run.logits.iter().map(|v| t.vals[v.0].data.clone()).collect();
+            let mut tot = None;
+            for (k, y) in run.logits.iter().enumerate() {
+                let l = t.softmax_cross_entropy(*y, vec![k % 2, (k + 1) % 2]);
+                tot = Some(match tot { None => l, Some(a) => t.add(a, l) });
+            }
+            let root = tot.unwrap();
+            let loss = t.vals[root.0].data[0];
+            (loss, st_store.collect_grads(&t.backward(root), &p), ys)
+        };
+
+        let (_, grad, y_t) = eval(&store);
+        for (a, b) in y_e.iter().zip(&y_t) {
+            assert_eq!(a.data, *b);
+        }
+        // Verify gradients flow into slow strategist block even though readout is on fast block!
+        let slow_grad: f32 = store
+            .entries
+            .iter()
+            .filter(|en| en.name.starts_with("g.1.slow"))
+            .flat_map(|en| &grad[en.offset..en.offset + en.rows * en.cols])
+            .map(|v| v.abs())
+            .sum();
+        assert!(slow_grad > 1e-5, "expected non-zero gradients in slow block, got {slow_grad}");
+
+        // Finite-difference check on 40 random parameters across both blocks & edges
+        let mut probe = SimpleRng::new(23);
+        let mut worst = 0.0f32;
+        for _ in 0..40 {
+            let i = probe.below(store.data.len());
+            let orig = store.data[i];
+            let eps = 2e-3f32;
+            store.data[i] = orig + eps;
+            let (lp, _, _) = eval(&store);
+            store.data[i] = orig - eps;
+            let (lm, _, _) = eval(&store);
+            store.data[i] = orig;
+            let fd = (lp - lm) / (2.0 * eps);
+            let rel = (fd - grad[i]).abs() / fd.abs().max(grad[i].abs()).max(1e-2);
+            worst = worst.max(rel);
+        }
+        assert!(worst < 5e-2, "multi-clock graph FD worst rel={worst}");
     }
 }

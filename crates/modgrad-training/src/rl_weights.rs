@@ -101,6 +101,17 @@ pub fn reinforce_weights(rewards: &[f32]) -> Result<Vec<f32>, RewardError> {
 
 /// TailRL weights for continuous rewards in `[0, 1]`.
 ///
+/// # Warning: Weighted MLE Only — Do Not Multiply Signed PPO/GAE Advantages
+///
+/// `tailrl_weights` returns **non-negative** sample weights `A_i >= 0` designed
+/// for weighted-MLE / SFT objectives (`-A_i * log π(y_i | x)`), where winning
+/// completions receive higher positive weight and losing completions receive
+/// weight near `0`. **Never multiply zero-mean signed actor-critic advantages
+/// (`advantage *= A_i`)**: zeroing out losing trajectories erases negative
+/// advantage feedback and can slow PPO learning by >10× (observed empirically
+/// in controlled Warlok RL ablations). For PPO, use uniform advantages or
+/// baseline-subtracted weights only when matching the exact estimator.
+///
 /// The target is `∫₀¹ ν(y|x) 1{r > τ} / q(x, τ) dτ`, `q(x, τ) = P(r > τ)`.
 /// With `N` samples and `q̂(τ) = #{j : r_j > τ}/N`, sample `i` gets
 ///

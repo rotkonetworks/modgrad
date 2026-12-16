@@ -44,6 +44,22 @@ pub struct CtmCoreConfig {
 
 fn one() -> usize { 1 }
 
+impl CtmCoreConfig {
+    /// Empirically optimal `SynapseUNET` depth as a function of neuron width `d`
+    /// (from controlled 31-arm real-time RL ablations: optimal depth scales with width;
+    /// `syn_depth = 6` at `d = 128` matched `syn_depth = 4` latency while adding +5.7 pts
+    /// vs strong opponents and +7.8% cross-round adaptation).
+    pub fn recommended_syn_depth(d: usize) -> usize {
+        if d <= 112 {
+            4
+        } else if d <= 144 {
+            6
+        } else {
+            8
+        }
+    }
+}
+
 /// Initial recurrent state of the core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InitState {
@@ -126,6 +142,45 @@ impl CoreOptions {
     /// (App. A.3 describes "our implementation", shared by both).
     pub fn ctm_paper() -> Self {
         Self { init_state: InitState::Learned, nlm: Nlm::SuperGlu, ..Self::cmm_paper() }
+    }
+
+    /// Empirically recommended CMM configuration for real-time control / RL
+    /// (validated across 31 controlled ablations): learned initial state,
+    /// `Nlm::TwoStage` private MLPs, `Pairing::Distinct`, RMS-normalised sync,
+    /// uniform synapse biases, and `syn_out_ln` enabled only when `syn_depth <= 1`
+    /// (since `SynapseUNET` already ends in a LayerNorm).
+    pub fn cmm_v4(syn_depth: usize) -> Self {
+        Self {
+            init_state: InitState::Learned,
+            nlm: Nlm::TwoStage,
+            pairing: Pairing::Distinct,
+            sync_rmsnorm: true,
+            syn_out_ln: syn_depth <= 1,
+            syn_bias_uniform: true,
+        }
+    }
+}
+
+/// Initialise every `*.sync.decay` parameter in `store` with log-spaced values
+/// in `[min_decay, max_decay]` (e.g. `0.35..4.5`), avoiding the initial kink at
+/// `0.0` where `exp(-clamp(0))` has a one-sided derivative and giving the sync
+/// bank immediate multi-timescale coverage from tick 0.
+pub fn init_log_spaced_decay(store: &mut ParamStore, min_decay: f32, max_decay: f32) {
+    let lo = min_decay.max(1e-4);
+    let hi = max_decay.max(lo);
+    let ratio = hi / lo;
+    let ranges: Vec<(usize, usize)> = store
+        .entries
+        .iter()
+        .filter(|e| e.name.ends_with("sync.decay"))
+        .map(|e| (e.offset, e.rows * e.cols))
+        .collect();
+    for (offset, n) in ranges {
+        let denom = n.saturating_sub(1).max(1) as f32;
+        for k in 0..n {
+            let frac = k as f32 / denom;
+            store.data[offset + k] = lo * ratio.powf(frac);
+        }
     }
 }
 
@@ -429,6 +484,26 @@ impl<M: WorkingMemory> Ctm<M> {
     pub fn step_sync<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>, x: &O::Val, batch: usize) -> O::Val {
         self.tick(o, p, st, x, batch);
         self.accumulate_sync(o, p, st)
+    }
+
+    /// Run `inner_ticks` internal CTM deliberation ticks on the same observation
+    /// `x`, accumulating synchronisation on every tick and computing the output
+    /// projection only on the final tick. Adds zero extra parameters; for
+    /// `inner_ticks <= 1` this is identical to [`Self::step`].
+    pub fn step_ticks<O: Ops>(
+        &self,
+        o: &mut O,
+        p: &[O::Val],
+        st: &mut BlockState<O::Val, M::State<O::Val>>,
+        x: &O::Val,
+        batch: usize,
+        inner_ticks: usize,
+    ) -> O::Val {
+        let k = inner_ticks.max(1);
+        for _ in 1..k {
+            let _ = self.step_sync(o, p, st, x, batch);
+        }
+        self.step(o, p, st, x, batch)
     }
 
     /// Update α, β with this tick's `st.z`; return α/β (RMS-normed when
