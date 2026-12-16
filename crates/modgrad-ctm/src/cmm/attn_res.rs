@@ -14,7 +14,7 @@
 //!   matching SwiGLU near the origin while strictly bounding outputs to
 //!   `|y| ≤ β₁·β₂` (`≤ 100`) to prevent activation explosion in RL & low precision.
 
-use modgrad_autograd::{Ops, Tensor};
+use modgrad_autograd::Ops;
 use modgrad_compute::neuron::SimpleRng;
 
 use super::params::{Init, ParamStore, P};
@@ -157,7 +157,7 @@ pub fn situ_glu_scalar(gate: f32, up: f32, beta_gate: f32, beta_up: f32) -> f32 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use modgrad_autograd::{Eager, Tape};
+    use modgrad_autograd::{Eager, Tape, Tensor};
 
     #[test]
     fn attn_res_block_eager_tape_and_fd_gradcheck() {
@@ -183,11 +183,15 @@ mod tests {
         let (x0, f1, f2, f3) = (mk(1), mk(2), mk(3), mk(4));
 
         let run = |o: &mut Eager, p: &[Tensor]| -> Tensor {
-            let mut acc = BlockAttnRes::new(o.constant(x0.clone()), 2);
-            acc.push(o, o.constant(f1.clone()));
+            let v0 = o.constant(x0.clone());
+            let mut acc = BlockAttnRes::new(v0, 2);
+            let v1 = o.constant(f1.clone());
+            acc.push(o, v1);
             let h1 = acc.query(o, p, &m1, batch);
-            acc.push(o, o.constant(f2.clone())); // commits block 1
-            acc.push(o, o.constant(f3.clone())); // partial of block 2
+            let v2 = o.constant(f2.clone());
+            acc.push(o, v2); // commits block 1
+            let v3 = o.constant(f3.clone());
+            acc.push(o, v3); // partial of block 2
             let h2 = acc.query(o, p, &m2, batch);
             let s = o.add(&h1, &h2);
             o.linear(&s, &p[w_out.0], None)
@@ -199,14 +203,18 @@ mod tests {
         let eval = |st_data: &ParamStore| -> (f32, Vec<f32>, Vec<f32>) {
             let mut t = Tape::new();
             let p = st_data.lift_tape(&mut t);
-            let mut acc = BlockAttnRes::new(t.constant(x0.clone()), 2);
-            acc.push(&mut t, t.constant(f1.clone()));
+            let v0 = t.constant(x0.clone());
+            let mut acc = BlockAttnRes::new(v0, 2);
+            let v1 = t.constant(f1.clone());
+            acc.push(&mut t, v1);
             let h1 = acc.query(&mut t, &p, &m1, batch);
-            acc.push(&mut t, t.constant(f2.clone()));
-            acc.push(&mut t, t.constant(f3.clone()));
+            let v2 = t.constant(f2.clone());
+            acc.push(&mut t, v2);
+            let v3 = t.constant(f3.clone());
+            acc.push(&mut t, v3);
             let h2 = acc.query(&mut t, &p, &m2, batch);
-            let s = t.add(&h1, &h2);
-            let y = t.linear(&s, &p[w_out.0], None);
+            let s = t.add(h1, h2);
+            let y = t.linear(s, p[w_out.0], None);
             let out = t.vals[y.0].data.clone();
             let loss = t.softmax_cross_entropy(y, vec![0, 2]);
             let lv = t.vals[loss.0].data[0];
@@ -251,14 +259,14 @@ mod tests {
 
         let eval = |gv: &[f32]| -> (f32, Vec<f32>, Vec<f32>) {
             let mut t = Tape::new();
-            let g = t.param(Tensor::from_slice(gv, 2, 3));
+            let g = t.leaf(Tensor::from_slice(gv, 2, 3));
             let u = t.constant(Tensor::from_slice(&u_vec, 2, 3));
             let y = situ_glu(&mut t, &g, &u, 4.0, 25.0);
             let out = t.vals[y.0].data.clone();
-            let loss = t.sum(&y);
+            let loss = t.sum(y);
             let lv = t.vals[loss.0].data[0];
             let gs = t.backward(loss);
-            (lv, gs[g.0].data.clone(), out)
+            (lv, gs.get(g).data.clone(), out)
         };
         let (_, grad, yt) = eval(&g_vec);
         for (a, b) in ye.data.iter().zip(&yt) {
