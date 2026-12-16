@@ -17,6 +17,7 @@ use modgrad_autograd::{Ops, Tensor};
 use modgrad_compute::neuron::SimpleRng;
 use serde::{Deserialize, Serialize};
 
+use super::attn_res::{situ_glu, AttnRes};
 use super::params::{Init, ParamStore, P};
 
 /// Episode-start policy for the LTM bank.
@@ -144,11 +145,36 @@ pub struct CmmConfig {
     /// long-horizon RL and deeper memory stacks.
     #[serde(default)]
     pub qk_norm: bool,
+    /// **Kimi K3 Gated Attention** (arXiv:2607.24653 §2.1.2 Eq. 7; Qiu et al. 2025):
+    /// applies a full-rank data-dependent output gate `σ(W_g · LN(x)) ⊙ õ` before
+    /// `W_O`, suppressing noisy LTM writes and stabilizing attention.
+    #[serde(default)]
+    pub attn_gate: bool,
+    /// **Kimi K3 SiTU-GLU FFN** (arXiv:2607.24653 §2.3.2 Eq. 12):
+    /// replaces `W2 · SiLU(W1 · x)` with bounded `W2 · SiTU-GLU(W1 · x, W_up · x)`
+    /// (`β₁=4, β₂=25`, `|act| ≤ 100`) to eliminate activation spikes in RL.
+    #[serde(default)]
+    pub situ_glu: bool,
+    /// **Kimi K3 Attention Residuals (`AttnRes`)** (arXiv:2607.24653 §2.2 Eq. 8–9):
+    /// replaces uniform additive residuals across CMM sublayers with learned
+    /// softmax depth attention `w_lᵀ · RMSNorm(v_i)` over `[x_0, a_0, f_0, ...]`.
+    #[serde(default)]
+    pub attn_res: bool,
 }
 
 impl Default for CmmConfig {
     fn default() -> Self {
-        Self { m_l: 4, blocks: 1, heads: 1, residual: Residual::Gated, cadence: NonZeroU32::MIN, qk_norm: false }
+        Self {
+            m_l: 4,
+            blocks: 1,
+            heads: 1,
+            residual: Residual::Gated,
+            cadence: NonZeroU32::MIN,
+            qk_norm: false,
+            attn_gate: false,
+            situ_glu: false,
+            attn_res: false,
+        }
     }
 }
 
@@ -156,10 +182,15 @@ impl Default for CmmConfig {
 struct Block {
     ln1_g: P, ln1_b: P,
     wq: P, wk: P, wv: P, wo: P,
+    wg: Option<P>,
     qk_norm: Option<(P, P)>,
     ln2_g: P, ln2_b: P,
-    w1: P, w2: P,
+    w1: P,
+    w_up: Option<P>,
+    w2: P,
     gamma: Option<P>,
+    res_attn: Option<AttnRes>,
+    res_ffn: Option<AttnRes>,
 }
 
 /// The CMM memory-update transformer and its LTM bank.
@@ -172,6 +203,7 @@ pub struct CmmMemory {
     sink: P,
     pos: P,
     blocks: Vec<Block>,
+    res_out: Option<AttnRes>,
     out_ln_g: P, out_ln_b: P,
     seed_alpha: P,
 }
@@ -194,15 +226,22 @@ impl CmmMemory {
         Tensor::from_slice(&m, s * batch, self.d)
     }
 
-    /// One pre-norm, bias-free block (CMM eqs. 7–12) on token-major `x`.
+    /// One pre-norm, bias-free block (CMM eqs. 7–12, with optional Kimi K3
+    /// Gated Attention, SiTU-GLU, and Attention Residuals) on token-major `x`.
     fn block<O: Ops>(
-        &self, o: &mut O, p: &[O::Val], blk: &Block, x: &O::Val, pos: &O::Val, vmask: &O::Val,
-        batch: usize, trace: Option<&mut MemoryAttnTrace>,
+        &self, o: &mut O, p: &[O::Val], blk: &Block, x: &O::Val, history: &mut Vec<O::Val>,
+        pos: &O::Val, vmask: &O::Val, batch: usize, trace: Option<&mut MemoryAttnTrace>,
     ) -> O::Val {
         let (s, d, h) = (self.tokens(), self.d, self.cfg.heads);
         let dh = d / h;
+        let sb = s * batch;
+        // Attention sublayer input: either standard residual x or AttnRes mix over history.
+        let h_in = match &blk.res_attn {
+            Some(ar) => ar.mix(o, p, history, sb),
+            None => x.clone(),
+        };
         // X̄ = LN(X); Q,K see X̄ + P; V sees X̄ only; sink value zeroed.
-        let xb = o.layer_norm(x, &p[blk.ln1_g.0], &p[blk.ln1_b.0], 1e-5);
+        let xb = o.layer_norm(&h_in, &p[blk.ln1_g.0], &p[blk.ln1_b.0], 1e-5);
         let xp = o.add(&xb, pos);
         let q = o.linear(&xp, &p[blk.wq.0], None);
         let k = o.linear(&xp, &p[blk.wk.0], None);
@@ -229,18 +268,45 @@ impl CmmMemory {
         let oh = o.bmm(&att, &vh, e, s, s, dh, false); // [B·H·S, dh]
         // [B, H, S, dh] → [S, B, H, dh]
         let ot = o.permute4(&oh, [batch, h, s, dh], [2, 0, 1, 3]);
-        let ot = o.reshape(&ot, s * batch, d);
+        let ot = o.reshape(&ot, sb, d);
+        let ot = match blk.wg {
+            Some(wg) => {
+                let g_lin = o.linear(&xb, &p[wg.0], None);
+                let g = o.sigmoid(&g_lin);
+                o.mul(&ot, &g)
+            }
+            None => ot,
+        };
         let a = o.linear(&ot, &p[blk.wo.0], None);
         let a = match blk.gamma { Some(g) => o.scale_by(&a, &p[g.0]), None => a };
-        let x1 = o.add(x, &a);
-        // FFN: W2 · SiLU(W1 · LN(X'))
+        let x1 = if let Some(ar) = &blk.res_ffn {
+            history.push(a);
+            ar.mix(o, p, history, sb)
+        } else {
+            o.add(&h_in, &a)
+        };
+        // FFN: either CMM W2 · SiLU(W1 · LN(X')) or Kimi K3 W2 · SiTU-GLU(W1 · X', W_up · X')
         let xn = o.layer_norm(&x1, &p[blk.ln2_g.0], &p[blk.ln2_b.0], 1e-5);
-        let f = o.linear(&xn, &p[blk.w1.0], None);
-        let sg = o.sigmoid(&f);
-        let f = o.mul(&f, &sg);
+        let f = match blk.w_up {
+            Some(w_up) => {
+                let g = o.linear(&xn, &p[blk.w1.0], None);
+                let u = o.linear(&xn, &p[w_up.0], None);
+                situ_glu(o, &g, &u, 4.0, 25.0)
+            }
+            None => {
+                let f = o.linear(&xn, &p[blk.w1.0], None);
+                let sg = o.sigmoid(&f);
+                o.mul(&f, &sg)
+            }
+        };
         let f = o.linear(&f, &p[blk.w2.0], None);
         let f = match blk.gamma { Some(g) => o.scale_by(&f, &p[g.0]), None => f };
-        o.add(&x1, &f)
+        if blk.res_ffn.is_some() {
+            history.push(f.clone());
+            f
+        } else {
+            o.add(&x1, &f)
+        }
     }
 }
 
@@ -293,6 +359,7 @@ impl WorkingMemory for CmmMemory {
                 wk: st.add(n("wk"), d, d, Init::Normal(std), rng),
                 wv: st.add(n("wv"), d, d, Init::Normal(std), rng),
                 wo: st.add(n("wo"), d, d, Init::Normal(std), rng),
+                wg: cfg.attn_gate.then(|| st.add(n("wg"), d, d, Init::Normal(std), rng)),
                 qk_norm: cfg.qk_norm.then(|| (
                     st.add(n("q_norm.g"), 1, dh, Init::Ones, rng),
                     st.add(n("k_norm.g"), 1, dh, Init::Ones, rng),
@@ -300,17 +367,21 @@ impl WorkingMemory for CmmMemory {
                 ln2_g: st.add(n("ln2.g"), 1, d, Init::Ones, rng),
                 ln2_b: st.add(n("ln2.b"), 1, d, Init::Zeros, rng),
                 w1: st.add(n("w1"), d, d, Init::Normal(std), rng),
+                w_up: cfg.situ_glu.then(|| st.add(n("w_up"), d, d, Init::Normal(std), rng)),
                 w2: st.add(n("w2"), d, d, Init::Normal(std), rng),
                 gamma: match cfg.residual {
                     Residual::Gated => Some(st.add(n("gamma"), 1, 1, Init::Zeros, rng)),
                     Residual::Plain => None,
                 },
+                res_attn: cfg.attn_res.then(|| AttnRes::build(&n("res_a"), d, st, rng)),
+                res_ffn: cfg.attn_res.then(|| AttnRes::build(&n("res_f"), d, st, rng)),
             }
         }).collect();
+        let res_out = cfg.attn_res.then(|| AttnRes::build("cmm.res_out", d, st, rng));
         let out_ln_g = st.add("cmm.out_ln.g", 1, d, Init::Ones, rng);
         let out_ln_b = st.add("cmm.out_ln.b", 1, d, Init::Zeros, rng);
         let seed_alpha = st.add("cmm.seed_alpha", 1, 1, Init::Zeros, rng);
-        CmmMemory { cfg: cfg.clone(), d, m_s, b0, sink, pos, blocks, out_ln_g, out_ln_b, seed_alpha }
+        CmmMemory { cfg: cfg.clone(), d, m_s, b0, sink, pos, blocks, res_out, out_ln_g, out_ln_b, seed_alpha }
     }
 
     fn init<O: Ops>(&self, o: &mut O, p: &[O::Val], batch: usize, reset: &Reset<'_>) -> CmmState<O::Val> {
@@ -345,8 +416,12 @@ impl WorkingMemory for CmmMemory {
         let mut x = o.vcat(&parts);
         let pos = o.repeat_rows(&p[self.pos.0], batch);
         let vmask = o.constant(self.value_mask(batch));
+        let mut history = if self.res_out.is_some() { vec![x.clone()] } else { Vec::new() };
         for blk in &self.blocks {
-            x = self.block(o, p, blk, &x, &pos, &vmask, batch, trace.as_deref_mut());
+            x = self.block(o, p, blk, &x, &mut history, &pos, &vmask, batch, trace.as_deref_mut());
+        }
+        if let Some(ar) = &self.res_out {
+            x = ar.mix(o, p, &history, self.tokens() * batch);
         }
         // B ← LN(B̃); Ã → NLMs (discarded after).
         let bt = o.slice_rows(&x, batch, m_l * batch);
@@ -382,7 +457,7 @@ mod tests {
         let mut store = ParamStore::new();
         let mut rng = SimpleRng::new(11);
         let cfg = CtmCoreConfig { d_in: 4, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 10, out_dims: 3, syn_depth: 1 };
-        let mem = CmmConfig { m_l: 3, blocks: 1, heads: 2, residual: Residual::Gated, cadence: NonZeroU32::MIN, qk_norm: true };
+        let mem = CmmConfig { m_l: 3, blocks: 1, heads: 2, residual: Residual::Gated, cadence: NonZeroU32::MIN, qk_norm: true, ..Default::default() };
         let ctm = Ctm::<CmmMemory>::build_with("qk", cfg, CoreOptions::cmm_v4(1), &mem, &mut store, &mut rng);
         init_log_spaced_decay(&mut store, 0.35, 3.0);
         for e in &store.entries.clone() {
@@ -434,5 +509,85 @@ mod tests {
             worst = worst.max(rel);
         }
         assert!(worst < 5e-2, "qk_norm FD mismatch: worst rel={worst}");
+    }
+
+    #[test]
+    fn kimi_k3_cmm_gate_situ_attnres_eager_tape_and_fd() {
+        let mut store = ParamStore::new();
+        let mut rng = SimpleRng::new(29);
+        let cfg = CtmCoreConfig { d_in: 4, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 10, out_dims: 3, syn_depth: 1 };
+        let mem = CmmConfig {
+            m_l: 3,
+            blocks: 2,
+            heads: 2,
+            residual: Residual::Gated,
+            cadence: NonZeroU32::MIN,
+            qk_norm: false,
+            attn_gate: true,
+            situ_glu: true,
+            attn_res: true,
+        };
+        let ctm = Ctm::<CmmMemory>::build_with("k3", cfg, CoreOptions::cmm_v4(1), &mem, &mut store, &mut rng);
+        init_log_spaced_decay(&mut store, 0.35, 3.0);
+        // Perturb zero-init params off LN/zero kinks so FD probes every new parameter cleanly.
+        for e in &store.entries.clone() {
+            if e.name.ends_with("gamma") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.35; }
+            } else if e.name.ends_with("sink") || e.name.ends_with(".a0") || e.name.ends_with(".attnres.q") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.12 * (k as f32 + 1.0).sin(); }
+            }
+        }
+        let xs: Vec<Vec<f32>> = (0..3).map(|t| (0..4).map(|i| ((t * 11 + i * 7 + 1) as f32 * 0.35).sin()).collect()).collect();
+
+        let mut ea = Eager;
+        let pe = store.lift(&mut ea);
+        let x_e: Vec<_> = xs.iter().map(|v| Ctm::<CmmMemory>::input(&mut ea, v, 1, 4)).collect();
+        let y_e = ctm.forward(&mut ea, &pe, &x_e, 1, &Reset::Learned);
+
+        let eval = |st_data: &ParamStore| -> (f32, Vec<f32>, Vec<Vec<f32>>) {
+            let mut t = Tape::new();
+            let p = st_data.lift_tape(&mut t);
+            let xv: Vec<_> = xs.iter().map(|v| Ctm::<CmmMemory>::input(&mut t, v, 1, 4)).collect();
+            let ys = ctm.forward(&mut t, &p, &xv, 1, &Reset::Learned);
+            let out: Vec<Vec<f32>> = ys.iter().map(|v| t.vals[v.0].data.clone()).collect();
+            let mut tot = None;
+            for (k, y) in ys.iter().enumerate() {
+                let l = t.softmax_cross_entropy(*y, vec![k % 3]);
+                tot = Some(match tot { None => l, Some(a) => t.add(a, l) });
+            }
+            let root = tot.unwrap();
+            let lv = t.vals[root.0].data[0];
+            (lv, st_data.collect_grads(&t.backward(root), &p), out)
+        };
+        let (_, grad, y_t) = eval(&store);
+        for (a, b) in y_e.iter().zip(&y_t) {
+            for (va, vb) in a.data.iter().zip(b.iter()) {
+                assert!((va - vb).abs() < 1e-5, "CMM K3 Eager vs Tape: {va} vs {vb}");
+            }
+        }
+        // Probe every new K3 parameter (wg, w_up, attnres.q, attnres.kn) + random params.
+        let mut indices: Vec<usize> = store.entries.iter()
+            .filter(|e| e.name.contains("wg") || e.name.contains("w_up") || e.name.contains("attnres"))
+            .map(|e| e.offset)
+            .collect();
+        let mut probe = SimpleRng::new(71);
+        for _ in 0..20 { indices.push(probe.below(store.data.len())); }
+
+        let mut worst = 0.0f32;
+        for i in indices {
+            let orig = store.data[i];
+            let eps = 2e-3f32;
+            store.data[i] = orig + eps; let (lp, _, _) = eval(&store);
+            store.data[i] = orig - eps; let (lm, _, _) = eval(&store);
+            store.data[i] = orig;
+            let fd = (lp - lm) / (2.0 * eps);
+            let rel = (fd - grad[i]).abs() / fd.abs().max(grad[i].abs()).max(1e-2);
+            if rel > 5e-2 {
+                let en = store.entries.iter().find(|en| i >= en.offset && i < en.offset + en.rows * en.cols).unwrap();
+                eprintln!("CMM K3 FD MISMATCH {} idx={} fd={} grad={} rel={}", en.name, i - en.offset, fd, grad[i], rel);
+            }
+            worst = worst.max(rel);
+        }
+        assert!(worst < 5e-2, "CMM K3 FD mismatch: worst rel={worst}");
     }
 }
