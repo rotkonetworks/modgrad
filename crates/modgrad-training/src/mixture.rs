@@ -158,6 +158,136 @@ impl MixtureSampler {
     }
 }
 
+/// Variance-weighted dynamic prompt / task / opponent sampler
+/// (CCCaption §3.2 Eq. 7, arXiv:2602.21655; DAPO dynamic sampling).
+///
+/// In GRPO / MaxRL / PPO, tasks that are almost always solved (`acc → 1`) or
+/// always failed (`acc → 0`) produce near-zero intra-group advantage and waste
+/// rollout compute. `DynamicTaskSampler` tracks an EMA of each task's rollout
+/// reward mean and variance and maps variance into a sampling probability
+/// `c_i ∈ [min_prob, 1.0]`:
+///
+/// ```text
+/// var_i  = mean_k (r_k − r̄)²          (peaks at 0.25 for binary {0, 1} with p = 0.5)
+/// c_i    = min_prob + (1 − min_prob) · clamp(4 · ema_var_i, 0, 1)
+/// ```
+///
+/// Early in training every task starts at maximum variance (`0.25 ⇒ c_i = 1.0`)
+/// so sampling is uniform; as training progresses, rollouts concentrate
+/// automatically on high-variance "frontier" tasks while `min_prob` preserves
+/// exploration and guards against forgetting.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DynamicTaskSampler {
+    ema_mean: Vec<f32>,
+    ema_var: Vec<f32>,
+    weights: Vec<f32>,
+    visits: Vec<u64>,
+    ema_alpha: f32,
+    min_prob: f32,
+}
+
+impl DynamicTaskSampler {
+    /// Create a sampler over `num_tasks` tasks.
+    ///
+    /// - `ema_alpha ∈ (0, 1]`: responsiveness to new rollout groups (typical: `0.2`).
+    /// - `min_prob ∈ [0, 1]`: exploration floor so saturated tasks are never
+    ///   dropped permanently (typical: `0.05`).
+    pub fn new(num_tasks: usize, ema_alpha: f32, min_prob: f32) -> Self {
+        assert!(ema_alpha > 0.0 && ema_alpha <= 1.0 && ema_alpha.is_finite());
+        assert!((0.0..=1.0).contains(&min_prob) && min_prob.is_finite());
+        Self {
+            ema_mean: vec![0.5; num_tasks],
+            ema_var: vec![0.25; num_tasks],
+            weights: vec![1.0; num_tasks],
+            visits: vec![0; num_tasks],
+            ema_alpha,
+            min_prob,
+        }
+    }
+
+    pub fn len(&self) -> usize { self.weights.len() }
+    pub fn is_empty(&self) -> bool { self.weights.is_empty() }
+    pub fn weights(&self) -> &[f32] { &self.weights }
+    pub fn ema_mean(&self) -> &[f32] { &self.ema_mean }
+    pub fn ema_var(&self) -> &[f32] { &self.ema_var }
+    pub fn visits(&self) -> &[u64] { &self.visits }
+
+    /// Update task `task_id` from a group of rollout rewards (expected in `[0, 1]`,
+    /// or arbitrary bounded rewards whose meaningful spread is ~0.5).
+    pub fn observe_group(&mut self, task_id: usize, rewards: &[f32]) {
+        if rewards.is_empty() || task_id >= self.weights.len() {
+            return;
+        }
+        let n = rewards.len() as f32;
+        let mean = rewards.iter().copied().sum::<f32>() / n;
+        let var = rewards.iter().map(|&r| (r - mean) * (r - mean)).sum::<f32>() / n;
+        if self.visits[task_id] == 0 {
+            self.ema_mean[task_id] = mean;
+            self.ema_var[task_id] = var;
+        } else {
+            let a = self.ema_alpha;
+            self.ema_mean[task_id] = (1.0 - a) * self.ema_mean[task_id] + a * mean;
+            self.ema_var[task_id] = (1.0 - a) * self.ema_var[task_id] + a * var;
+        }
+        self.visits[task_id] += 1;
+        let norm_var = (4.0 * self.ema_var[task_id]).clamp(0.0, 1.0);
+        self.weights[task_id] = self.min_prob + (1.0 - self.min_prob) * norm_var;
+    }
+
+    /// Normalized categorical sampling distribution over all tasks.
+    pub fn sampling_probs(&self) -> Vec<f32> {
+        let sum: f32 = self.weights.iter().sum();
+        if sum <= 0.0 || !sum.is_finite() {
+            let u = 1.0 / (self.weights.len().max(1) as f32);
+            return vec![u; self.weights.len()];
+        }
+        self.weights.iter().map(|&w| w / sum).collect()
+    }
+
+    /// Draw one task index given a caller-supplied uniform `u01 ∈ [0, 1)`.
+    pub fn sample_index(&self, u01: f32) -> usize {
+        assert!(!self.weights.is_empty(), "cannot sample from empty DynamicTaskSampler");
+        let total: f32 = self.weights.iter().sum();
+        if total <= 0.0 || !total.is_finite() {
+            return ((u01.clamp(0.0, 0.999_999) * self.weights.len() as f32) as usize)
+                .min(self.weights.len() - 1);
+        }
+        let mut target = u01.clamp(0.0, 0.999_999) * total;
+        for (i, &w) in self.weights.iter().enumerate() {
+            target -= w;
+            if target <= 0.0 {
+                return i;
+            }
+        }
+        self.weights.len() - 1
+    }
+
+    /// CCCaption Eq. 7 Bernoulli filter: retains each candidate `q` with
+    /// probability `c(q) = weights[q]`. Guarantees at least one retained task
+    /// (highest weight) if `candidates` is non-empty and all coin flips miss.
+    pub fn sample_bernoulli_batch<F>(&self, candidates: &[usize], mut next_u01: F) -> Vec<usize>
+    where
+        F: FnMut() -> f32,
+    {
+        let mut kept = Vec::with_capacity(candidates.len());
+        for &q in candidates {
+            if q < self.weights.len() && next_u01() < self.weights[q] {
+                kept.push(q);
+            }
+        }
+        if kept.is_empty() && !candidates.is_empty() {
+            if let Some(&best) = candidates
+                .iter()
+                .filter(|&&q| q < self.weights.len())
+                .max_by(|&&a, &&b| self.weights[a].total_cmp(&self.weights[b]))
+            {
+                kept.push(best);
+            }
+        }
+        kept
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,5 +412,36 @@ mod tests {
         let n: usize = (0..1000).map(|_| s.counts(&[1.0], &[10.0])[0]).sum();
         assert_eq!(n, 300);
         assert_eq!(s.counts(&[0.0], &[10.0]), vec![0]);
+    }
+
+    #[test]
+    fn dynamic_task_sampler_prioritizes_frontier_variance() {
+        // 3 tasks: task 0 always fails (0), task 1 is 50/50 frontier, task 2 always passes (1).
+        let mut dts = DynamicTaskSampler::new(3, 0.5, 0.05);
+        // Initially uniform (all weights 1.0).
+        assert_eq!(dts.weights(), &[1.0, 1.0, 1.0]);
+        dts.observe_group(0, &[0.0, 0.0, 0.0, 0.0]);
+        dts.observe_group(1, &[0.0, 1.0, 0.0, 1.0]);
+        dts.observe_group(2, &[1.0, 1.0, 1.0, 1.0]);
+        assert!((dts.weights()[0] - 0.05).abs() < 1e-6);
+        assert!((dts.weights()[1] - 1.00).abs() < 1e-6);
+        assert!((dts.weights()[2] - 0.05).abs() < 1e-6);
+
+        let probs = dts.sampling_probs();
+        assert!((probs.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+        assert!(probs[1] > 0.90 && probs[0] < 0.05 && probs[2] < 0.05, "probs={probs:?}");
+
+        // Sample categorical 1000 times and check frontier task dominates.
+        let mut st = 123u64;
+        let mut counts = [0usize; 3];
+        for _ in 0..1000 {
+            let u = (lcg(&mut st) as f32) / ((1u64 << 31) as f32);
+            counts[dts.sample_index(u)] += 1;
+        }
+        assert!(counts[1] > 850, "frontier counts too low: {counts:?}");
+
+        // Bernoulli filter keeps task 1 always, drops saturated tasks most of the time.
+        let kept = dts.sample_bernoulli_batch(&[0, 1, 2], || 0.5);
+        assert_eq!(kept, vec![1]);
     }
 }
