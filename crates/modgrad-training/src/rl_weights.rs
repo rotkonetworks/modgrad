@@ -246,6 +246,128 @@ pub fn on_policy_distill_advantage(log_p_teacher: f32, log_p_student: f32) -> f3
     log_p_teacher - log_p_student
 }
 
+/// **Clipped Multi-Teacher On-Policy Distillation** advantage (Kimi K3,
+/// arXiv:2607.24653 §4.1.3 Eq. 15).
+///
+/// Clips `sg[log π_teacher(a|s) - log π_student(a|s)]` to `[-r_max, +r_max]`
+/// so extreme outlier log-ratios cannot destabilize RL updates.
+#[inline]
+pub fn on_policy_distill_advantage_clipped(
+    log_p_teacher: f32,
+    log_p_student: f32,
+    r_max: f32,
+) -> f32 {
+    (log_p_teacher - log_p_student).clamp(-r_max, r_max)
+}
+
+/// **LK Loss** for speculative-decoding draft models (Kimi K3 §4.1.4 Eq. 16;
+/// Samarin et al., arXiv:2602.23881):
+///
+/// ```text
+/// L_LK = -log( Σ_x min(p(x), q(x)) )
+/// ```
+///
+/// Directly maximizes the exact lossless speculative acceptance rate `α = Σ min(p, q)`
+/// instead of using a KL surrogate. Returns `(loss, dL/d_draft_logits)` given
+/// target distribution `p` (probabilities summing to 1) and draft logits `q_logits`.
+pub fn lk_speculative_loss_and_grad(target_probs: &[f32], draft_logits: &[f32]) -> (f32, Vec<f32>) {
+    assert_eq!(target_probs.len(), draft_logits.len());
+    let n = draft_logits.len();
+    if n == 0 {
+        return (0.0, Vec::new());
+    }
+    let max_l = draft_logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let exps: Vec<f32> = draft_logits.iter().map(|&z| (z - max_l).exp()).collect();
+    let sum_e: f32 = exps.iter().sum::<f32>().max(1e-30);
+    let q: Vec<f32> = exps.iter().map(|&e| e / sum_e).collect();
+
+    let mut alpha = 0.0f32;
+    let mut active_q_sum = 0.0f32;
+    for i in 0..n {
+        if q[i] < target_probs[i] {
+            alpha += q[i];
+            active_q_sum += q[i];
+        } else {
+            alpha += target_probs[i];
+        }
+    }
+    let alpha_safe = alpha.max(1e-12);
+    let loss = -alpha_safe.ln();
+
+    // ∂α / ∂q_j = 1_{q_j < p_j}; via softmax Jacobian ∂q_j/∂z_i = q_i (δ_{ij} - q_j):
+    // ∂α / ∂z_i = q_i * (1_{q_i < p_i} - Σ_{j: q_j < p_j} q_j)
+    // ∂L / ∂z_i = -(1 / α) * ∂α / ∂z_i
+    let inv_a = -1.0 / alpha_safe;
+    let grad = (0..n)
+        .map(|i| {
+            let ind = if q[i] < target_probs[i] { 1.0 } else { 0.0 };
+            inv_a * q[i] * (ind - active_q_sum)
+        })
+        .collect();
+    (loss, grad)
+}
+
+/// **Quantile Balancing (QB)** auxiliary-loss-free MoE router bias update
+/// (Kimi K3, arXiv:2607.24653 §2.3.3 Eq. 13–14).
+///
+/// Given a batch of `m` tokens' raw router scores `scores` (`[m * n_experts]`,
+/// row-major, typically `sigmoid(W_r x)`), the current expert bias `bias`
+/// (`[n_experts]`), and `top_k` active experts per token:
+/// 1. For each token `i`, finds the `(top_k + 1)`-th largest biased score
+///    `α_i` (the entry cutoff to reach token `i`'s Top-k).
+/// 2. For each expert `j`, computes margins `s_{i,j} - α_i` across the `m` tokens
+///    and sets `b̂_j = -quantile_{1 - k/n}(s_{:,j} - α)`.
+/// 3. Zero-centers `b_next = b̂ - mean(b̂)` so Top-k order is invariant to drift.
+///
+/// Use the returned `b_next` on the *next* step (never on the current batch).
+pub fn quantile_balance_bias(
+    scores: &[f32],
+    bias: &[f32],
+    m_tokens: usize,
+    n_experts: usize,
+    top_k: usize,
+) -> Vec<f32> {
+    assert_eq!(scores.len(), m_tokens * n_experts);
+    assert_eq!(bias.len(), n_experts);
+    if m_tokens == 0 || n_experts == 0 || top_k == 0 || top_k >= n_experts {
+        return vec![0.0; n_experts];
+    }
+
+    // Step 1: per-token (top_k + 1)-th largest biased score α_i.
+    let mut cutoffs = vec![0.0f32; m_tokens];
+    let mut row_buf = vec![0.0f32; n_experts];
+    for i in 0..m_tokens {
+        let row = &scores[i * n_experts..(i + 1) * n_experts];
+        for j in 0..n_experts {
+            row_buf[j] = row[j] + bias[j];
+        }
+        // Descending sort; index `top_k` is the (top_k + 1)-th largest entry.
+        row_buf.sort_by(|a, b| b.total_cmp(a));
+        cutoffs[i] = row_buf[top_k];
+    }
+
+    // Step 2: per-expert (1 - k/n)-quantile of margins `s_{i,j} - α_i`.
+    // Target load q = floor(m * k / n); the (q + 1)-th largest margin has index `q`
+    // in descending order (0-based), so exactly `q` margins strictly exceed it.
+    let q_idx = ((m_tokens * top_k) / n_experts).min(m_tokens - 1);
+    let mut margins = vec![0.0f32; m_tokens];
+    let mut b_next = vec![0.0f32; n_experts];
+    for j in 0..n_experts {
+        for i in 0..m_tokens {
+            margins[i] = scores[i * n_experts + j] - cutoffs[i];
+        }
+        margins.sort_by(|a, b| b.total_cmp(a));
+        b_next[j] = -margins[q_idx];
+    }
+
+    // Step 3: zero-mean centering.
+    let mean = b_next.iter().copied().sum::<f32>() / (n_experts as f32);
+    for b in &mut b_next {
+        *b -= mean;
+    }
+    b_next
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,5 +515,59 @@ mod tests {
         // On-policy cross-stage distillation advantage = log(pi_teacher / pi_student).
         assert!((on_policy_distill_advantage(-0.5, -1.2) - 0.7).abs() < 1e-6);
         assert!((on_policy_distill_advantage(-1.5, -0.5) - (-1.0)).abs() < 1e-6);
+
+        // Kimi K3 clipped MOPD advantage.
+        assert!((on_policy_distill_advantage_clipped(-0.1, -5.0, 2.0) - 2.0).abs() < 1e-6);
+        assert!((on_policy_distill_advantage_clipped(-5.0, -0.1, 2.0) - (-2.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn kimi_k3_lk_speculative_loss_grad_and_quantile_balance() {
+        // 1. LK loss FD gradient check on a non-degenerate target/draft pair.
+        let p = [0.5f32, 0.25, 0.15, 0.10];
+        let mut z = [0.4f32, 0.9, -0.3, 0.1];
+        let (loss0, grad) = lk_speculative_loss_and_grad(&p, &z);
+        assert!(loss0 > 0.0 && loss0.is_finite());
+        for i in 0..z.len() {
+            let orig = z[i];
+            let eps = 1e-3f32;
+            z[i] = orig + eps; let (lp, _) = lk_speculative_loss_and_grad(&p, &z);
+            z[i] = orig - eps; let (lm, _) = lk_speculative_loss_and_grad(&p, &z);
+            z[i] = orig;
+            let fd = (lp - lm) / (2.0 * eps);
+            assert!((fd - grad[i]).abs() < 2e-3, "LK grad[{i}] fd={fd} ana={}", grad[i]);
+        }
+        // When q == p, acceptance rate == 1 => loss == 0.
+        let z_exact: Vec<f32> = p.iter().map(|&x| x.ln()).collect();
+        let (l_exact, _) = lk_speculative_loss_and_grad(&p, &z_exact);
+        assert!(l_exact.abs() < 1e-6, "exact match loss={l_exact}");
+
+        // 2. Quantile Balancing: 8 tokens, 4 experts, top-1 with heavily skewed initial scores.
+        // Expert 0 initially dominates all 8 tokens; QB should drop expert 0's bias and lift
+        // under-utilized experts so routing balances.
+        let mut scores = vec![0.0f32; 8 * 4];
+        for t in 0..8 {
+            scores[t * 4 + 0] = 0.90 + 0.01 * (t as f32);
+            scores[t * 4 + 1] = 0.50 + 0.02 * ((t % 4) as f32);
+            scores[t * 4 + 2] = 0.30 + 0.03 * (((t + 1) % 4) as f32);
+            scores[t * 4 + 3] = 0.10 + 0.04 * (((t + 2) % 4) as f32);
+        }
+        let mut bias = vec![0.0f32; 4];
+        for _ in 0..4 {
+            bias = quantile_balance_bias(&scores, &bias, 8, 4, 1);
+        }
+        // Mean bias is zero, expert 0 got penalized most, expert 3 boosted most.
+        let mean_b: f32 = bias.iter().sum::<f32>() / 4.0;
+        assert!(mean_b.abs() < 1e-5);
+        assert!(bias[0] < bias[1] && bias[1] < bias[2] && bias[2] < bias[3], "bias={bias:?}");
+        // Count routed tokens per expert after QB: every expert gets ~2 tokens (target m*k/n = 2).
+        let mut loads = [0usize; 4];
+        for t in 0..8 {
+            let best = (0..4)
+                .max_by(|&a, &b| (scores[t * 4 + a] + bias[a]).total_cmp(&(scores[t * 4 + b] + bias[b])))
+                .unwrap();
+            loads[best] += 1;
+        }
+        assert!(loads.iter().all(|&c| c >= 1 && c <= 3), "imbalanced loads after QB: {loads:?}");
     }
 }
