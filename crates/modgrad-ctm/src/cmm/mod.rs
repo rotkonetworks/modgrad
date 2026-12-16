@@ -2,6 +2,7 @@
 //! arXiv 2610.07907). See `docs/AFFECT_AND_EPISODIC.md` §11.
 
 pub mod attn;
+pub mod attn_res;
 pub mod consolidation;
 pub mod conv_ctm;
 pub mod ctm;
@@ -12,6 +13,7 @@ pub mod memory;
 pub mod params;
 
 pub use attn::{AttnCtm, AttnCtmConfig};
+pub use attn_res::{situ_glu, situ_glu_scalar, softcap, AttnRes, BlockAttnRes};
 pub use consolidation::{consolidate_reverse, SalienceBuffer};
 pub use conv_ctm::{ConvCtm, ConvCtmConfig};
 pub use ctm::{init_log_spaced_decay, settle_penalty, BlockState, CoreOptions, Ctm, CtmCoreConfig, InitState, Nlm, Pairing};

@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use super::memory::{Cost, MemoryAttnTrace, Reset, Residual, WorkingMemory};
 use super::params::{Init, ParamStore, P};
 
-/// Configuration for [`DeltaMemory`] (SimpleGDN working memory).
+/// Configuration for [`DeltaMemory`] (SimpleGDN or Kimi K3 KDA working memory).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeltaConfig {
     /// Number of associative heads (`d` must be divisible by `heads`).
@@ -38,13 +38,28 @@ pub struct DeltaConfig {
     pub residual: Residual,
     /// Update cadence in inner ticks (1 = every tick).
     pub cadence: NonZeroU32,
-    /// Initial bias for the forget gate `α = σ(W_α x + b_α)`.
-    /// Default `+2.0` (`α ≈ 0.88`) favors persistent cross-step retention.
+    /// Initial bias for the forget gate. Positive values favor long retention
+    /// in both SimpleGDN (`α = σ(z)`) and KDA (`α = exp(-g_mag · σ(-z))`).
     pub alpha_bias_init: f32,
     /// Initial bias for the delta write rate `β = σ(W_β x + b_β)`.
     /// Default `-1.0` (`β ≈ 0.27`) gives smooth associative writes.
     pub beta_bias_init: f32,
+    /// **Kimi K3 KDA channel-wise lower-bounded decay** (arXiv:2607.24653 §2.1.1 Eq. 5):
+    /// when `true`, replaces per-head scalar decay with per-key-channel decay
+    /// `α_t = exp(-g_mag · σ(-z_t)) ∈ (e^{-g_mag}, 1)^d`, letting each key
+    /// channel learn its own half-life while staying strictly bounded.
+    #[serde(default)]
+    pub channel_decay: bool,
+    /// Magnitude `|g_min|` for KDA lower-bounded log-decay (Kimi K3 default: `5.0`).
+    #[serde(default = "default_g_mag")]
+    pub decay_g_mag: f32,
+    /// **Kimi K3 full-rank output gate** (arXiv:2607.24653 §2.1.1 Eq. 6):
+    /// when `true`, applies `W_O · (σ(W_g x) ⊙ RMSNorm(õ))` before residual add.
+    #[serde(default)]
+    pub output_gate: bool,
 }
+
+fn default_g_mag() -> f32 { 5.0 }
 
 impl Default for DeltaConfig {
     fn default() -> Self {
@@ -54,6 +69,24 @@ impl Default for DeltaConfig {
             cadence: NonZeroU32::MIN,
             alpha_bias_init: 2.0,
             beta_bias_init: -1.0,
+            channel_decay: false,
+            decay_g_mag: 5.0,
+            output_gate: false,
+        }
+    }
+}
+
+impl DeltaConfig {
+    /// Kimi K3 KDA preset: channel-wise lower-bounded decay (`g_min = -5`) +
+    /// full-rank data-dependent output gate (`σ(W_g x) ⊙ RMSNorm(õ)`).
+    pub fn kimi_kda(heads: usize) -> Self {
+        Self {
+            heads,
+            alpha_bias_init: 3.0, // σ(-3)≈0.047 ⇒ exp(-5*0.047)≈0.79 initial retention
+            channel_decay: true,
+            decay_g_mag: 5.0,
+            output_gate: true,
+            ..Self::default()
         }
     }
 }
@@ -65,7 +98,7 @@ pub struct DeltaState<V> {
     pub s: V,
 }
 
-/// SimpleGDN fast-weight associative memory (`Ctm<DeltaMemory>`).
+/// SimpleGDN / Kimi KDA fast-weight associative memory (`Ctm<DeltaMemory>`).
 #[derive(Debug, Clone)]
 pub struct DeltaMemory {
     pub cfg: DeltaConfig,
@@ -81,6 +114,7 @@ pub struct DeltaMemory {
     b_alpha: P,
     w_beta: P,
     b_beta: P,
+    output_gate: Option<(P, P)>, // (w_g [d, d], head_rms_g [1, dh])
     gamma: Option<P>,
     out_ln_g: P,
     out_ln_b: P,
@@ -122,10 +156,18 @@ impl WorkingMemory for DeltaMemory {
         let wk = store.add("delta.wk", d, d, Init::Uniform(bound), rng);
         let wv = store.add("delta.wv", d, d, Init::Uniform(bound), rng);
         let wo = store.add("delta.wo", d, d, Init::Uniform(bound), rng);
-        let w_alpha = store.add("delta.w_alpha", h, d, Init::Uniform(bound), rng);
-        let b_alpha = store.add("delta.b_alpha", 1, h, Init::Const(cfg.alpha_bias_init), rng);
+        let alpha_out = if cfg.channel_decay { d } else { h };
+        let w_alpha = store.add("delta.w_alpha", alpha_out, d, Init::Uniform(bound), rng);
+        let b_alpha = store.add("delta.b_alpha", 1, alpha_out, Init::Const(cfg.alpha_bias_init), rng);
         let w_beta = store.add("delta.w_beta", h, d, Init::Uniform(bound), rng);
         let b_beta = store.add("delta.b_beta", 1, h, Init::Const(cfg.beta_bias_init), rng);
+        let output_gate = if cfg.output_gate {
+            let wg = store.add("delta.wg", d, d, Init::Uniform(bound), rng);
+            let hrms = store.add("delta.out_rms.g", 1, dh, Init::Ones, rng);
+            Some((wg, hrms))
+        } else {
+            None
+        };
         let gamma = match cfg.residual {
             Residual::Plain => None,
             Residual::Gated => Some(store.add("delta.gamma", 1, 1, Init::Zeros, rng)),
@@ -149,6 +191,7 @@ impl WorkingMemory for DeltaMemory {
             b_alpha,
             w_beta,
             b_beta,
+            output_gate,
             gamma,
             out_ln_g,
             out_ln_b,
@@ -204,19 +247,33 @@ impl WorkingMemory for DeltaMemory {
         let k_h = o.reshape(&k_raw, e, dh);
         let k_unit = self.l2_norm_rows(o, &k_h, dh); // [B*H, dh], ‖k‖₂ = 1
 
-        // Per-head scalar forget α_t ∈ (0, 1) and write rate β_t ∈ (0, 1): [B, H] → [e, 1]
+        // Forget decay α_t: either SimpleGDN per-head scalar σ(z) or Kimi K3 KDA
+        // channel-wise lower-bounded decay α = exp(-g_mag · σ(-z)) ∈ (e^{-g_mag}, 1)^{d}.
         let alpha_logits = o.linear(&xn, &p[self.w_alpha.0], Some(&p[self.b_alpha.0]));
-        let alpha = o.sigmoid(&alpha_logits);
-        let alpha_e = o.reshape(&alpha, e, 1);
+        let s_dec = if self.cfg.channel_decay {
+            let neg_z = o.scalar_mul(&alpha_logits, -1.0);
+            let sig_neg = o.sigmoid(&neg_z);
+            let g_mag = self.cfg.decay_g_mag.max(0.1);
+            let neg_g = o.scalar_mul(&sig_neg, g_mag);
+            let alpha_d = o.exp_neg_clamp(&neg_g, 0.0, g_mag); // [B, d]
+            let alpha_h = o.reshape(&alpha_d, e, dh); // [e, dh]
+            // Broadcast key-channel decay across value rows: [e, dh] → [e*dh, dh]
+            let rep = o.repeat_rows(&alpha_h, dh); // [dh * e, dh] = [dh, e, 1, dh]
+            let perm = o.permute4(&rep, [dh, e, 1, dh], [1, 0, 2, 3]);
+            let alpha_mat = o.reshape(&perm, e * dh, dh);
+            o.mul(&state.s, &alpha_mat) // S_{t-1} · Diag(α_t)
+        } else {
+            let alpha = o.sigmoid(&alpha_logits);
+            let alpha_e = o.reshape(&alpha, e, 1);
+            // S_dec = α_t · S_{t-1} via batched scalar bmm: [e, dh*dh, 1] × [e, 1, 1]
+            let s_flat = o.reshape(&state.s, e * dh * dh, 1);
+            let s_dec_flat = o.bmm(&s_flat, &alpha_e, e, dh * dh, 1, 1, false);
+            o.reshape(&s_dec_flat, e * dh, dh)
+        };
 
         let beta_logits = o.linear(&xn, &p[self.w_beta.0], Some(&p[self.b_beta.0]));
         let beta = o.sigmoid(&beta_logits);
         let beta_e = o.reshape(&beta, e, 1);
-
-        // S_dec = α_t · S_{t-1}  via batched scalar bmm: [e, dh*dh, 1] × [e, 1, 1]
-        let s_flat = o.reshape(&state.s, e * dh * dh, 1);
-        let s_dec_flat = o.bmm(&s_flat, &alpha_e, e, dh * dh, 1, 1, false);
-        let s_dec = o.reshape(&s_dec_flat, e * dh, dh);
 
         // Recall v̂ = S_dec · k_t  ([e, dh, dh] × [e, dh, 1] → [e*dh, 1])
         let k_col = o.reshape(&k_unit, e * dh, 1);
@@ -243,9 +300,23 @@ impl WorkingMemory for DeltaMemory {
 
         // o_h = Q_unit · S_tᵀ  ([e, m_s, dh] × [e, dh, dh]ᵀ → [e*m_s, dh])
         let oh = o.bmm(&q_unit, &state.s, e, self.m_s, dh, dh, true);
+        // Optional Kimi K3 head-wise RMSNorm + full-rank data-dependent output gate:
+        // y = W_O · [σ(W_g x) ⊙ RMSNorm(õ)]
+        let oh = match self.output_gate {
+            Some((_, hrms)) => o.rms_norm(&oh, &p[hrms.0], 1e-6),
+            None => oh,
+        };
         // [B, H, m_s, dh] → [m_s, B, H, dh] → [m_s * B, d]
         let ot = o.permute4(&oh, [batch, h, self.m_s, dh], [2, 0, 1, 3]);
         let ot = o.reshape(&ot, self.m_s * batch, self.d);
+        let ot = match self.output_gate {
+            Some((wg, _)) => {
+                let g_lin = o.linear(&x_all_ln, &p[wg.0], None);
+                let g_sig = o.sigmoid(&g_lin);
+                o.mul(&ot, &g_sig)
+            }
+            None => ot,
+        };
         let out = o.linear(&ot, &p[self.wo.0], None);
         let out = match self.gamma {
             Some(g) => o.scale_by(&out, &p[g.0]),
@@ -407,5 +478,77 @@ mod tests {
         }
         let max_s = st.s.data.iter().fold(0.0f32, |a, &b| a.max(b.abs()));
         assert!(max_s.is_finite() && max_s > 1e-3 && max_s < 50.0, "S norm out of range: {max_s}");
+    }
+
+    #[test]
+    fn delta_memory_kimi_kda_eager_tape_and_fd_gradcheck() {
+        let core = CtmCoreConfig {
+            d_in: 4,
+            d: 8,
+            m_s: 3,
+            nlm_hidden: 2,
+            n_sync: 10,
+            out_dims: 3,
+            syn_depth: 1,
+        };
+        let dcfg = DeltaConfig::kimi_kda(2);
+        let mut store = ParamStore::new();
+        let mut rng = SimpleRng::new(53);
+        let ctm = Ctm::<DeltaMemory>::build_with("kda", core, CoreOptions::cmm_v4(1), &dcfg, &mut store, &mut rng);
+        init_log_spaced_decay(&mut store, 0.35, 3.0);
+        for e in &store.entries.clone() {
+            if e.name.ends_with("gamma") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.35; }
+            } else if e.name.ends_with("s0") || e.name.ends_with(".a0") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.05 * ((k + 1) as f32).cos(); }
+            }
+        }
+        let xs: Vec<Vec<f32>> = (0..4)
+            .map(|t| (0..4).map(|i| ((t * 9 + i * 5 + 2) as f32 * 0.41).sin()).collect())
+            .collect();
+
+        let mut ea = Eager;
+        let pe = store.lift(&mut ea);
+        let x_e: Vec<_> = xs.iter().map(|v| Ctm::<DeltaMemory>::input(&mut ea, v, 1, 4)).collect();
+        let y_e = ctm.forward(&mut ea, &pe, &x_e, 1, &Reset::Learned);
+
+        let eval = |st_data: &ParamStore| -> (f32, Vec<f32>, Vec<Vec<f32>>) {
+            let mut t = Tape::new();
+            let p = st_data.lift_tape(&mut t);
+            let xv: Vec<_> = xs.iter().map(|v| Ctm::<DeltaMemory>::input(&mut t, v, 1, 4)).collect();
+            let ys = ctm.forward(&mut t, &p, &xv, 1, &Reset::Learned);
+            let out: Vec<Vec<f32>> = ys.iter().map(|v| t.vals[v.0].data.clone()).collect();
+            let mut tot = None;
+            for (k, y) in ys.iter().enumerate() {
+                let l = t.softmax_cross_entropy(*y, vec![k % 3]);
+                tot = Some(match tot { None => l, Some(a) => t.add(a, l) });
+            }
+            let root = tot.unwrap();
+            let lv = t.vals[root.0].data[0];
+            (lv, st_data.collect_grads(&t.backward(root), &p), out)
+        };
+        let (_, grad, y_t) = eval(&store);
+        for (a, b) in y_e.iter().zip(&y_t) {
+            for (va, vb) in a.data.iter().zip(b.iter()) {
+                assert!((va - vb).abs() < 1e-5, "KDA Eager vs Tape: {va} vs {vb}");
+            }
+        }
+        let mut worst = 0.0f32;
+        for e in &store.entries.clone() {
+            if !e.name.starts_with("delta.") { continue; }
+            let i = e.offset;
+            let orig = store.data[i];
+            let eps = 2e-3f32;
+            store.data[i] = orig + eps; let (lp, _, _) = eval(&store);
+            store.data[i] = orig - eps; let (lm, _, _) = eval(&store);
+            store.data[i] = orig;
+            let fd = (lp - lm) / (2.0 * eps);
+            let rel = (fd - grad[i]).abs() / fd.abs().max(grad[i].abs()).max(1e-2);
+            if rel > 5e-2 {
+                eprintln!("KDA FD MISMATCH {} fd={} grad={} rel={}", e.name, fd, grad[i], rel);
+            }
+            worst = worst.max(rel);
+        }
+        assert!(worst < 5e-2, "KDA FD mismatch: worst rel={worst}");
     }
 }
