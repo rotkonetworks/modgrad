@@ -177,6 +177,7 @@ mod tests {
             heads: 2,
             residual: Residual::Gated,
             cadence: NonZeroU32::new(1).unwrap(),
+            ..Default::default()
         };
         let ctm = Ctm::<CmmMemory>::build_with(
             "con",

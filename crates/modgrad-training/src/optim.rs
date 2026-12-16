@@ -179,6 +179,260 @@ impl Optimizer for AdamW {
     }
 }
 
+// ─── Muon (Newton-Schulz Orthogonalized Momentum) ──────────
+// Keller Jordan et al. (2024/2025) + Moonlight RMS scaling (Liu et al. 2025).
+// Applies 5-step quintic Newton-Schulz orthogonalization to 2D weight matrices
+// (`rows >= 2 && cols >= 2`), falling back to AdamW for 1D biases, norms, and
+// scalar parameters.
+
+/// Configuration for [`Muon`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MuonConfig {
+    pub lr: f32,
+    /// Momentum factor `β` for 2D Muon matrices (default `0.95`).
+    pub momentum: f32,
+    /// Use Nesterov lookahead momentum before Newton-Schulz (default `true`).
+    pub nesterov: bool,
+    /// Newton-Schulz iterations (default `5`).
+    pub ns_steps: usize,
+    /// Decoupled weight decay applied to both 2D Muon and 1D AdamW params.
+    pub weight_decay: f32,
+    /// AdamW `β₁` for 1D parameters (default `0.9`).
+    pub adam_beta1: f32,
+    /// AdamW `β₂` for 1D parameters (default `0.999`).
+    pub adam_beta2: f32,
+    /// AdamW `ε` for 1D parameters (default `1e-8`).
+    pub adam_eps: f32,
+    pub grad_clip: f32,
+}
+
+impl Default for MuonConfig {
+    fn default() -> Self {
+        Self {
+            lr: 3e-4,
+            momentum: 0.95,
+            nesterov: true,
+            ns_steps: 5,
+            weight_decay: 1e-4,
+            adam_beta1: 0.9,
+            adam_beta2: 0.999,
+            adam_eps: 1e-8,
+            grad_clip: 0.5,
+        }
+    }
+}
+
+/// Persistent state for [`Muon`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MuonState {
+    /// Momentum buffer for all parameters (Muon `m` on 2D, AdamW `m` on 1D).
+    pub m: Vec<f32>,
+    /// Second-moment buffer (used on 1D AdamW parameters).
+    pub v: Vec<f32>,
+    pub t: usize,
+    pub config: MuonConfig,
+}
+
+/// Quintic Newton-Schulz iteration that maps a 2D matrix `G` (`rows × cols`,
+/// row-major) to its approximate nearest semi-orthogonal matrix `U Vᵀ`.
+///
+/// Uses the optimal quintic coefficients `(3.4445, -4.7750, 2.0315)` from
+/// Jordan et al. (2024), working along the shorter dimension so complexity is
+/// `O(steps · min(r, c)² · max(r, c))`.
+pub fn newton_schulz5(mat: &mut [f32], rows: usize, cols: usize, steps: usize) {
+    assert_eq!(mat.len(), rows * cols);
+    if rows == 0 || cols == 0 || steps == 0 {
+        return;
+    }
+    let norm = mat.iter().map(|&x| x * x).sum::<f32>().sqrt();
+    if norm < 1e-12 || !norm.is_finite() {
+        return;
+    }
+    let inv = 1.0 / (norm + 1e-7);
+    for x in mat.iter_mut() {
+        *x *= inv;
+    }
+
+    const A: f32 = 3.4445;
+    const B: f32 = -4.7750;
+    const C: f32 = 2.0315;
+
+    // Transpose if tall (`rows > cols`) so `r <= c` and Gram matrix `X Xᵀ` is `r × r`.
+    let transposed = rows > cols;
+    let (r, c) = if transposed { (cols, rows) } else { (rows, cols) };
+    let mut x = vec![0.0f32; r * c];
+    if transposed {
+        for i in 0..rows {
+            for j in 0..cols {
+                x[j * rows + i] = mat[i * cols + j];
+            }
+        }
+    } else {
+        x.copy_from_slice(mat);
+    }
+
+    let mut gram = vec![0.0f32; r * r];
+    let mut gram2 = vec![0.0f32; r * r];
+    let mut poly = vec![0.0f32; r * r];
+    let mut next = vec![0.0f32; r * c];
+
+    for _ in 0..steps {
+        // gram = X · Xᵀ  [r, r]
+        for i in 0..r {
+            let ri = &x[i * c..(i + 1) * c];
+            for j in i..r {
+                let rj = &x[j * c..(j + 1) * c];
+                let mut dot = 0.0f32;
+                for k in 0..c {
+                    dot += ri[k] * rj[k];
+                }
+                gram[i * r + j] = dot;
+                gram[j * r + i] = dot;
+            }
+        }
+        // gram2 = gram · gram  [r, r]
+        for i in 0..r {
+            for j in 0..r {
+                let mut s = 0.0f32;
+                for k in 0..r {
+                    s += gram[i * r + k] * gram[k * r + j];
+                }
+                gram2[i * r + j] = s;
+            }
+        }
+        // poly = B · gram + C · gram2  [r, r]
+        for idx in 0..(r * r) {
+            poly[idx] = B * gram[idx] + C * gram2[idx];
+        }
+        // next = A · X + poly · X  [r, c]
+        for i in 0..r {
+            for j in 0..c {
+                let mut s = A * x[i * c + j];
+                for k in 0..r {
+                    s += poly[i * r + k] * x[k * c + j];
+                }
+                next[i * c + j] = s;
+            }
+        }
+        std::mem::swap(&mut x, &mut next);
+    }
+
+    if transposed {
+        for i in 0..rows {
+            for j in 0..cols {
+                mat[i * cols + j] = x[j * rows + i];
+            }
+        }
+    } else {
+        mat.copy_from_slice(&x);
+    }
+}
+
+/// Hybrid Muon + AdamW optimizer for flat parameter stores (`ParamStore`).
+pub struct Muon;
+
+impl Muon {
+    pub fn init(n_params: usize, config: &MuonConfig) -> MuonState {
+        MuonState {
+            m: vec![0.0; n_params],
+            v: vec![0.0; n_params],
+            t: 0,
+            config: config.clone(),
+        }
+    }
+
+    /// **Muon Split** (GLM-5, arXiv:2602.15763 §2.1): split a multi-head
+    /// projection matrix `(offset, rows, cols)` with `rows == n_heads * d_head`
+    /// into `n_heads` independent `(offset_h, d_head, cols)` descriptors so each
+    /// attention head (`W_Q`, `W_K`, `W_V`) is orthogonalized at its own scale.
+    ///
+    /// In GLM-5 this closes the MLA-vs-GQA gap and keeps attention logits stable
+    /// without logit clipping. If `n_heads <= 1` or `rows` is not divisible by
+    /// `n_heads`, returns the unsplit descriptor as a single-element `Vec`.
+    pub fn split_head_shapes(
+        offset: usize,
+        rows: usize,
+        cols: usize,
+        n_heads: usize,
+    ) -> Vec<(usize, usize, usize)> {
+        if n_heads <= 1 || rows % n_heads != 0 {
+            return vec![(offset, rows, cols)];
+        }
+        let d_head = rows / n_heads;
+        let stride = d_head * cols;
+        (0..n_heads)
+            .map(|h| (offset + h * stride, d_head, cols))
+            .collect()
+    }
+
+    /// Update `weights` given flat `grads` and per-tensor `(offset, rows, cols)`
+    /// descriptors (e.g. from `ParamStore::entries`).
+    ///
+    /// - 2D tensors (`rows >= 2 && cols >= 2`): Muon (momentum + 5-step Newton-Schulz
+    ///   orthogonalization + Moonlight RMS scaling `0.2 · √max(r, c)` + decoupled decay).
+    /// - 1D/scalar tensors (`rows <= 1 || cols <= 1`): AdamW with the same `lr`.
+    pub fn step_slices(
+        weights: &mut [f32],
+        grads: &[f32],
+        shapes: &[(usize, usize, usize)],
+        mut state: MuonState,
+        lr: f32,
+        grad_clip: f32,
+    ) -> MuonState {
+        state.t += 1;
+        let scale = clip_scale(grads, grad_clip);
+        let cfg = &state.config;
+        let (bc1_inv, bc2_inv) = adam_bias_correction(cfg.adam_beta1, cfg.adam_beta2, state.t as u32);
+        let wd = cfg.weight_decay;
+        let beta = cfg.momentum;
+        let mut scratch = Vec::new();
+
+        for &(offset, rows, cols) in shapes {
+            let len = rows * cols;
+            if len == 0 || offset + len > weights.len() || offset + len > grads.len() {
+                continue;
+            }
+            let w = &mut weights[offset..offset + len];
+            let g = &grads[offset..offset + len];
+            let m = &mut state.m[offset..offset + len];
+            let v = &mut state.v[offset..offset + len];
+
+            if rows >= 2 && cols >= 2 {
+                scratch.resize(len, 0.0);
+                for i in 0..len {
+                    let gi = g[i] * scale;
+                    m[i] = beta * m[i] + gi;
+                    scratch[i] = if cfg.nesterov { gi + beta * m[i] } else { m[i] };
+                }
+                newton_schulz5(&mut scratch, rows, cols, cfg.ns_steps);
+                // Moonlight RMS-matched LR scaling (0.2 * sqrt(max(r, c))) so Muon
+                // shares AdamW's learning rate scale across arbitrary matrix shapes.
+                let rms_scale = 0.2 * (rows.max(cols) as f32).sqrt();
+                let step_lr = lr * rms_scale;
+                for i in 0..len {
+                    w[i] -= step_lr * scratch[i] + lr * wd * w[i];
+                }
+            } else {
+                adamw_update(
+                    w,
+                    g,
+                    m,
+                    v,
+                    lr,
+                    cfg.adam_beta1,
+                    cfg.adam_beta2,
+                    cfg.adam_eps,
+                    wd,
+                    bc1_inv,
+                    bc2_inv,
+                    scale,
+                );
+            }
+        }
+        state
+    }
+}
+
 // ─── Scheduler ─────────────────────────────────────────────
 // Pure function: step → lr.
 
@@ -414,5 +668,84 @@ mod tests {
             Stage { until_step: 10, seq_len: 1, grad_accum: 1, lr_mul: 1.0 },
             Stage { until_step: 10, seq_len: 1, grad_accum: 1, lr_mul: 1.0 },
         ]);
+    }
+
+    #[test]
+    fn newton_schulz5_orthogonalizes_both_wide_and_tall() {
+        // Test with an ill-conditioned diagonal + rotation matrix:
+        // quintic NS5 (a=3.4445, b=-4.775, c=2.0315) maps singular values in (0, 1] into ~[0.65, 1.25],
+        // compressing a 20:1 condition number down to <2:1 for both wide and tall shapes!
+        let mut wide = vec![0.0f32; 32]; // 4x8
+        let scales = [1.0f32, 0.4, 0.15, 0.05];
+        for i in 0..4 {
+            wide[i * 8 + i] = scales[i];
+        }
+        newton_schulz5(&mut wide, 4, 8, 5);
+        for i in 0..4 {
+            for j in 0..4 {
+                let dot: f32 = (0..8).map(|k| wide[i * 8 + k] * wide[j * 8 + k]).sum();
+                if i == j {
+                    assert!(dot > 0.45 && dot < 1.55, "wide diag ({i},{i})={dot}");
+                } else {
+                    assert!(dot.abs() < 1e-4, "wide offdiag ({i},{j})={dot}");
+                }
+            }
+        }
+        // Tall 8x4 matrix with 20:1 singular value spread
+        let mut tall = vec![0.0f32; 32];
+        for i in 0..4 {
+            tall[i * 4 + i] = scales[i];
+        }
+        newton_schulz5(&mut tall, 8, 4, 5);
+        for i in 0..4 {
+            for j in 0..4 {
+                let dot: f32 = (0..8).map(|k| tall[k * 4 + i] * tall[k * 4 + j]).sum();
+                if i == j {
+                    assert!(dot > 0.45 && dot < 1.55, "tall diag ({i},{i})={dot}");
+                } else {
+                    assert!(dot.abs() < 1e-4, "tall offdiag ({i},{j})={dot}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn muon_step_slices_minimizes_2d_and_1d_params() {
+        // 2x3 matrix (Muon) + 1x2 bias (AdamW)
+        let shapes = [(0usize, 2usize, 3usize), (6usize, 1usize, 2usize)];
+        let target = [0.5f32, -0.4, 0.2, -0.3, 0.7, -0.1, 0.25, -0.5];
+        let mut w = vec![0.0f32; 8];
+        let cfg = MuonConfig { lr: 0.08, momentum: 0.85, weight_decay: 0.0, grad_clip: 0.0, ..MuonConfig::default() };
+        let mut st = Muon::init(8, &cfg);
+        let init_loss: f32 = w.iter().zip(&target).map(|(a, b)| (a - b).powi(2)).sum();
+        for step in 0..160 {
+            let lr = 0.08 * (1.0 - step as f32 / 162.0).max(0.01);
+            let g: Vec<f32> = w.iter().zip(&target).map(|(a, b)| 2.0 * (a - b)).collect();
+            st = Muon::step_slices(&mut w, &g, &shapes, st, lr, 0.0);
+        }
+        let final_loss: f32 = w.iter().zip(&target).map(|(a, b)| (a - b).powi(2)).sum();
+        assert!(final_loss < init_loss * 0.01, "muon failed to converge: {init_loss} -> {final_loss}");
+    }
+
+    #[test]
+    fn muon_split_head_shapes_partitions_and_orthogonalizes_per_head() {
+        let split = Muon::split_head_shapes(10, 8, 6, 4);
+        assert_eq!(split, vec![(10, 2, 6), (22, 2, 6), (34, 2, 6), (46, 2, 6)]);
+        // Non-divisible or n_heads<=1 falls back to unsplit.
+        assert_eq!(Muon::split_head_shapes(4, 7, 6, 4), vec![(4, 7, 6)]);
+        assert_eq!(Muon::split_head_shapes(4, 8, 6, 1), vec![(4, 8, 6)]);
+        // Per-head orthogonalization normalizes head 0 and head 1 independently even
+        // when head 0 has 100× larger gradient norm than head 1.
+        let mut w_split = vec![0.0f32; 2 * 2 * 4];
+        let mut g = vec![0.0f32; 16];
+        g[0] = 100.0; g[5] = 100.0; // head 0
+        g[8] = 1.0; g[13] = 1.0;    // head 1 (100× smaller)
+        let cfg = MuonConfig { lr: 0.1, momentum: 0.0, weight_decay: 0.0, grad_clip: 0.0, ..MuonConfig::default() };
+        let st = Muon::init(16, &cfg);
+        let shapes = Muon::split_head_shapes(0, 4, 4, 2);
+        let _ = Muon::step_slices(&mut w_split, &g, &shapes, st, 0.1, 0.0);
+        let h0_norm: f32 = w_split[0..8].iter().map(|x| x * x).sum::<f32>().sqrt();
+        let h1_norm: f32 = w_split[8..16].iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((h0_norm - h1_norm).abs() < 1e-4 && h0_norm > 0.01, "per-head step norms diverged: {h0_norm} vs {h1_norm}");
     }
 }

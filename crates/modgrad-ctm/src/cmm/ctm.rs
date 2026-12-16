@@ -506,6 +506,48 @@ impl<M: WorkingMemory> Ctm<M> {
         self.step(o, p, st, x, batch)
     }
 
+    /// Certainty-gated adaptive compute on [`modgrad_autograd::Eager`] (`batch == 1`):
+    /// runs `1..=max_ticks` internal ticks on `x` and exits early as soon as the
+    /// normalised Shannon entropy `H(softmax(logits[logit_range])) / ln(K)` drops
+    /// at or below `entropy_thresh` (`0.0..=1.0`). Returns `(logits, ticks_used)`.
+    pub fn step_adaptive(
+        &self,
+        p: &[Tensor],
+        st: &mut BlockState<Tensor, M::State<Tensor>>,
+        x: &Tensor,
+        max_ticks: usize,
+        logit_range: std::ops::Range<usize>,
+        entropy_thresh: f32,
+    ) -> (Tensor, usize) {
+        let mut ea = modgrad_autograd::Eager;
+        let max_k = max_ticks.max(1);
+        let lo = logit_range.start.min(self.cfg.out_dims);
+        let hi = logit_range.end.min(self.cfg.out_dims);
+        let n = hi.saturating_sub(lo);
+        let max_h = (n as f32).ln().max(1e-6);
+        let mut last = Tensor::zeros(1, self.cfg.out_dims);
+        for k in 1..=max_k {
+            let y = self.step(&mut ea, p, st, x, 1);
+            if k < max_k && n >= 2 {
+                let sl = &y.data[lo..hi];
+                let m = sl.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                let mut sum = 0.0f32;
+                for &v in sl { sum += (v - m).exp(); }
+                let inv = 1.0 / sum.max(1e-12);
+                let mut h = 0.0f32;
+                for &v in sl {
+                    let pr = (v - m).exp() * inv;
+                    if pr > 1e-12 { h -= pr * pr.ln(); }
+                }
+                if h / max_h <= entropy_thresh {
+                    return (y, k);
+                }
+            }
+            last = y;
+        }
+        (last, max_k)
+    }
+
     /// Update α, β with this tick's `st.z`; return α/β (RMS-normed when
     /// `sync_rmsnorm`).
     fn accumulate_sync<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>) -> O::Val {

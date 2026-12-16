@@ -195,6 +195,57 @@ pub fn completion_seqs(
         .collect()
 }
 
+/// **IcePop** training-inference mismatch filter (GLM-5, arXiv:2602.15763 §3.2 Eq. 1).
+///
+/// Given `log π_train(a|s)` and `log π_infer(a|s)` at the rollout policy checkpoint,
+/// computes `ρ = exp(log_p_train - log_p_infer)` and returns `ρ` when
+/// `1/beta <= ρ <= beta`, or `0.0` outside that trust band (suppressing tokens
+/// corrupted by inference-engine / quantization / async-lag divergence).
+/// GLM-5 uses `beta = 2.0`.
+#[inline]
+pub fn icepop_weight(log_p_train: f32, log_p_infer: f32, beta: f32) -> f32 {
+    debug_assert!(beta >= 1.0);
+    let rho = (log_p_train - log_p_infer).clamp(-20.0, 20.0).exp();
+    if rho >= 1.0 / beta && rho <= beta {
+        rho
+    } else {
+        0.0
+    }
+}
+
+/// **Direct Double-Sided Importance Sampling** mask for asynchronous RL
+/// (GLM-5, arXiv:2602.15763 §4.1.2 Eq. 3–5).
+///
+/// Reuses rollout log-probabilities directly without storing historical
+/// checkpoints: `r = exp(log_p_train - log_p_rollout)`, returning `r` if
+/// `1 - eps_low < r < 1 + eps_high` and `0.0` otherwise (hard trust-region
+/// masking of stale/off-policy tokens). GLM-5 uses `eps_low = 0.20, eps_high = 0.28`.
+#[inline]
+pub fn double_sided_is_weight(
+    log_p_train: f32,
+    log_p_rollout: f32,
+    eps_low: f32,
+    eps_high: f32,
+) -> f32 {
+    let r = (log_p_train - log_p_rollout).clamp(-20.0, 20.0).exp();
+    if r > 1.0 - eps_low && r < 1.0 + eps_high {
+        r
+    } else {
+        0.0
+    }
+}
+
+/// **On-Policy Cross-Stage Distillation** advantage (GLM-5, arXiv:2602.15763 §3.5 Eq. 2).
+///
+/// Computes the detached reverse-KL token/action advantage
+/// `Â = sg[log π_teacher(a|s) - log π_student(a|s)]` on trajectories sampled
+/// **on-policy** from the student. Eliminates exposure bias vs offline
+/// behavioral cloning and prevents catastrophic forgetting across RL stages.
+#[inline]
+pub fn on_policy_distill_advantage(log_p_teacher: f32, log_p_student: f32) -> f32 {
+    log_p_teacher - log_p_student
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,5 +374,24 @@ mod tests {
         assert_eq!(s[0].weights, vec![0.0, 0.0, 2.0, 2.0, 2.0]);
         assert_eq!(s[1].weights, vec![0.0, 0.0, 0.0]);
         assert_eq!(s[1].num_loss_tokens(), 1);
+    }
+
+    #[test]
+    fn glm5_icepop_double_sided_is_and_on_policy_distill() {
+        // IcePop: inside [0.5, 2.0] passes rho; outside masks to 0.
+        assert!((icepop_weight(-1.0, -1.0, 2.0) - 1.0).abs() < 1e-6);
+        assert!((icepop_weight(-1.0 + 0.5, -1.0, 2.0) - 0.5f32.exp()).abs() < 1e-5);
+        assert_eq!(icepop_weight(-1.0 + 1.0, -1.0, 2.0), 0.0); // e > 2.0
+        assert_eq!(icepop_weight(-1.0 - 1.0, -1.0, 2.0), 0.0); // e^-1 < 0.5
+
+        // Direct Double-Sided IS with GLM-5 asymmetric band (0.20, 0.28) => (0.80, 1.28).
+        assert!((double_sided_is_weight(-2.0, -2.0, 0.20, 0.28) - 1.0).abs() < 1e-6);
+        assert!((double_sided_is_weight(-2.0 + 0.22, -2.0, 0.20, 0.28) - 0.22f32.exp()).abs() < 1e-5); // 1.246 < 1.28
+        assert_eq!(double_sided_is_weight(-2.0 + 0.30, -2.0, 0.20, 0.28), 0.0); // 1.35 >= 1.28
+        assert_eq!(double_sided_is_weight(-2.0 - 0.25, -2.0, 0.20, 0.28), 0.0); // 0.779 <= 0.80
+
+        // On-policy cross-stage distillation advantage = log(pi_teacher / pi_student).
+        assert!((on_policy_distill_advantage(-0.5, -1.2) - 0.7).abs() < 1e-6);
+        assert!((on_policy_distill_advantage(-1.5, -0.5) - (-1.0)).abs() < 1e-6);
     }
 }
