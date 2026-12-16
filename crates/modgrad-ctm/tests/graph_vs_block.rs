@@ -59,7 +59,7 @@ fn episode(task: Task, rng: &mut SimpleRng, batch: usize, t_len: usize) -> (Vec<
 }
 
 fn block(name: &str, d: usize) -> BlockSpec {
-    BlockSpec { name: name.into(), kind: BlockKind::Plain, d, m_s: 4, nlm_hidden: 4, n_sync: 2 * d }
+    BlockSpec::new(name, BlockKind::Plain, d, 4, 4, 2 * d)
 }
 
 fn graph_spec(task: Task) -> GraphSpec {

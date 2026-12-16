@@ -1,4 +1,10 @@
-//! Dream replay: offline practice during sleep.
+//! Dream replay: legacy affective/valence replay helper (does not update model weights
+//! or `CmmMemory` matrix `B`).
+//!
+//! For differentiable offline consolidation into `Ctm<CmmMemory>` working memory
+//! (verified end-to-end on `Tape` and `Eager`), use
+//! [`crate::cmm::consolidation::consolidate_reverse`] and
+//! [`crate::cmm::consolidation::SalienceBuffer`].
 //!
 //! During sleep, the organism re-runs stored episodic memories through
 //! a caller-provided forward function. If current performance exceeds
