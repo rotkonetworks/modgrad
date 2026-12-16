@@ -139,11 +139,16 @@ pub struct CmmConfig {
     pub residual: Residual,
     /// Update every `cadence` inner ticks (1 = every tick, as in CMM).
     pub cadence: NonZeroU32,
+    /// Apply per-head RMSNorm to `Q` and `K` before dot-product attention
+    /// (`QK-Norm`, Gemma-2 / Qwen3), preventing attention-logit explosion in
+    /// long-horizon RL and deeper memory stacks.
+    #[serde(default)]
+    pub qk_norm: bool,
 }
 
 impl Default for CmmConfig {
     fn default() -> Self {
-        Self { m_l: 4, blocks: 1, heads: 1, residual: Residual::Gated, cadence: NonZeroU32::MIN }
+        Self { m_l: 4, blocks: 1, heads: 1, residual: Residual::Gated, cadence: NonZeroU32::MIN, qk_norm: false }
     }
 }
 
@@ -151,6 +156,7 @@ impl Default for CmmConfig {
 struct Block {
     ln1_g: P, ln1_b: P,
     wq: P, wk: P, wv: P, wo: P,
+    qk_norm: Option<(P, P)>,
     ln2_g: P, ln2_b: P,
     w1: P, w2: P,
     gamma: Option<P>,
@@ -208,6 +214,13 @@ impl CmmMemory {
         let qh = o.permute4(&q, dims, to_heads);
         let kh = o.permute4(&k, dims, to_heads);
         let vh = o.permute4(&v, dims, to_heads);
+        let (qh, kh) = match blk.qk_norm {
+            Some((qg, kg)) => (
+                o.rms_norm(&qh, &p[qg.0], 1e-6),
+                o.rms_norm(&kh, &p[kg.0], 1e-6),
+            ),
+            None => (qh, kh),
+        };
         let e = batch * h;
         let sc = o.bmm(&qh, &kh, e, s, dh, s, true);
         let sc = o.scalar_mul(&sc, 1.0 / (dh as f32).sqrt());
@@ -270,6 +283,7 @@ impl WorkingMemory for CmmMemory {
         let sink = st.add("cmm.sink", 1, d, Init::Zeros, rng);
         let pos = st.add("cmm.pos", s, d, Init::Normal(0.02), rng);
         let std = 1.0 / (d as f32).sqrt();
+        let dh = d / cfg.heads;
         let blocks = (0..cfg.blocks).map(|j| {
             let n = |x: &str| format!("cmm.block{j}.{x}");
             Block {
@@ -279,6 +293,10 @@ impl WorkingMemory for CmmMemory {
                 wk: st.add(n("wk"), d, d, Init::Normal(std), rng),
                 wv: st.add(n("wv"), d, d, Init::Normal(std), rng),
                 wo: st.add(n("wo"), d, d, Init::Normal(std), rng),
+                qk_norm: cfg.qk_norm.then(|| (
+                    st.add(n("q_norm.g"), 1, dh, Init::Ones, rng),
+                    st.add(n("k_norm.g"), 1, dh, Init::Ones, rng),
+                )),
                 ln2_g: st.add(n("ln2.g"), 1, d, Init::Ones, rng),
                 ln2_b: st.add(n("ln2.b"), 1, d, Init::Zeros, rng),
                 w1: st.add(n("w1"), d, d, Init::Normal(std), rng),
@@ -350,5 +368,71 @@ impl WorkingMemory for CmmMemory {
         // retained per block: ~14 [S·B, d] tensors + H·S² probabilities
         let act = j * (14 * s * d + 2 * self.cfg.heads as u64 * s * s) * b * 4;
         Cost { flops_per_tick: 2 * macs, state_bytes: state, peak_bwd_bytes: act * ticks as u64 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cmm::ctm::{init_log_spaced_decay, CoreOptions, Ctm, CtmCoreConfig};
+    use modgrad_autograd::{Eager, Tape};
+
+    #[test]
+    fn qk_norm_eager_tape_and_fd() {
+        let mut store = ParamStore::new();
+        let mut rng = SimpleRng::new(11);
+        let cfg = CtmCoreConfig { d_in: 4, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 10, out_dims: 3, syn_depth: 1 };
+        let mem = CmmConfig { m_l: 3, blocks: 1, heads: 2, residual: Residual::Gated, cadence: NonZeroU32::MIN, qk_norm: true };
+        let ctm = Ctm::<CmmMemory>::build_with("qk", cfg, CoreOptions::cmm_v4(1), &mem, &mut store, &mut rng);
+        init_log_spaced_decay(&mut store, 0.35, 3.0);
+        for e in &store.entries.clone() {
+            if e.name.ends_with("gamma") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.3; }
+            } else if e.name.ends_with("sink") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.1 * (k as f32 + 1.0).sin(); }
+            }
+        }
+        let xs: Vec<Vec<f32>> = (0..3).map(|t| (0..4).map(|i| ((t * 13 + i * 5) as f32 * 0.4).sin()).collect()).collect();
+
+        let mut ea = Eager;
+        let pe = store.lift(&mut ea);
+        let x_e: Vec<_> = xs.iter().map(|v| Ctm::<CmmMemory>::input(&mut ea, v, 1, 4)).collect();
+        let y_e = ctm.forward(&mut ea, &pe, &x_e, 1, &Reset::Learned);
+
+        let eval = |st_data: &ParamStore| -> (f32, Vec<f32>, Vec<Vec<f32>>) {
+            let mut t = Tape::new();
+            let p = st_data.lift_tape(&mut t);
+            let xv: Vec<_> = xs.iter().map(|v| Ctm::<CmmMemory>::input(&mut t, v, 1, 4)).collect();
+            let ys = ctm.forward(&mut t, &p, &xv, 1, &Reset::Learned);
+            let out: Vec<Vec<f32>> = ys.iter().map(|v| t.vals[v.0].data.clone()).collect();
+            let mut tot = None;
+            for (k, y) in ys.iter().enumerate() {
+                let l = t.softmax_cross_entropy(*y, vec![k % 3]);
+                tot = Some(match tot { None => l, Some(a) => t.add(a, l) });
+            }
+            let root = tot.unwrap();
+            let lv = t.vals[root.0].data[0];
+            (lv, st_data.collect_grads(&t.backward(root), &p), out)
+        };
+        let (_, grad, y_t) = eval(&store);
+        for (a, b) in y_e.iter().zip(&y_t) { assert_eq!(a.data, *b); }
+        let mut probe = SimpleRng::new(31);
+        let mut worst = 0.0f32;
+        for _ in 0..32 {
+            let i = probe.below(store.data.len());
+            let orig = store.data[i];
+            let eps = 2e-3f32;
+            store.data[i] = orig + eps; let (lp, _, _) = eval(&store);
+            store.data[i] = orig - eps; let (lm, _, _) = eval(&store);
+            store.data[i] = orig;
+            let fd = (lp - lm) / (2.0 * eps);
+            let rel = (fd - grad[i]).abs() / fd.abs().max(grad[i].abs()).max(1e-2);
+            if rel > 5e-2 {
+                let en = store.entries.iter().find(|en| i >= en.offset && i < en.offset + en.rows * en.cols).unwrap();
+                eprintln!("QK FD MISMATCH {} idx={} orig={} fd={} grad={} rel={}", en.name, i - en.offset, orig, fd, grad[i], rel);
+            }
+            worst = worst.max(rel);
+        }
+        assert!(worst < 5e-2, "qk_norm FD mismatch: worst rel={worst}");
     }
 }

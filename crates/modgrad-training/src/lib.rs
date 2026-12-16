@@ -9,6 +9,8 @@
 //! `full` feature. Build with `default-features = false` to get just `optim`.
 
 pub mod optim;
+// HL-Gauss distributional value regression (Farebrother et al., ICML 2024): pure std, wasm-safe.
+pub mod hl_gauss;
 // Cross-entropy-method optimiser: pure std, wasm-safe, caller supplies RNG and evaluation.
 pub mod cem;
 // Weighted-MLE training (arXiv:2610.40564): no external deps, always built
