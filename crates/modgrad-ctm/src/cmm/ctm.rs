@@ -18,7 +18,7 @@ use modgrad_autograd::{Ops, Tensor};
 use modgrad_compute::neuron::SimpleRng;
 use serde::{Deserialize, Serialize};
 
-use super::memory::{Reset, WorkingMemory};
+use super::memory::{CmmState, Reset, WorkingMemory};
 use super::params::{Init, ParamStore, P};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -228,6 +228,89 @@ impl<V: Clone, MS> BlockState<V, MS> {
     pub fn memory(&self) -> &MS { &self.mem }
     /// Ticks taken since `init`.
     pub fn ticks(&self) -> usize { self.t }
+    /// Whether the sync accumulators `(alpha, beta)` have been initialised
+    /// (true after at least one tick).
+    pub fn has_sync_accum(&self) -> bool { self.alpha.is_some() }
+    /// Bucket key for batching independent host states into a single batched
+    /// `Tape` / `Eager` forward-backward pass. States with the same bucket key
+    /// share `(has_sync_accum, t % cadence)`, so `Ctm::step` takes the exact
+    /// same branch on every tick across all rows of the batch.
+    pub fn batch_bucket_key(&self, cadence: usize) -> usize {
+        let c = cadence.max(1);
+        (if self.alpha.is_some() { c } else { 0 }) + (self.t % c)
+    }
+}
+
+impl<MS> BlockState<Tensor, MS> {
+    /// Stack `B` single-sample (`batch == 1`) host states into one `[B, ...]`
+    /// batched host state using `stack_mem` for the working-memory state.
+    /// All input states must share the same `batch_bucket_key(cadence)`.
+    pub fn stack_host(
+        states: &[&Self],
+        stack_mem: impl FnOnce(&[&MS]) -> MS,
+    ) -> Self {
+        assert!(!states.is_empty(), "stack_host: empty states slice");
+        let b = states.len();
+        let d = states[0].z.cols;
+        let ms = states[0].stm.len();
+        let mut z = Vec::with_capacity(b * d);
+        for st in states {
+            debug_assert_eq!(st.z.rows, 1);
+            debug_assert_eq!(st.z.cols, d);
+            z.extend_from_slice(&st.z.data);
+        }
+        let mut stm = Vec::with_capacity(ms);
+        for m in 0..ms {
+            let mut s = Vec::with_capacity(b * d);
+            for st in states {
+                s.extend_from_slice(&st.stm[m].data);
+            }
+            stm.push(Tensor { data: s, rows: b, cols: d });
+        }
+        let (alpha, beta) = if let Some(a0) = &states[0].alpha {
+            let ns = a0.cols;
+            let mut a = Vec::with_capacity(b * ns);
+            let mut be = Vec::with_capacity(b * ns);
+            for st in states {
+                a.extend_from_slice(&st.alpha.as_ref().expect("mismatched alpha presence").data);
+                be.extend_from_slice(&st.beta.as_ref().expect("mismatched beta presence").data);
+            }
+            (Some(Tensor { data: a, rows: b, cols: ns }), Some(Tensor { data: be, rows: b, cols: ns }))
+        } else {
+            (None, None)
+        };
+        let mem_refs: Vec<&MS> = states.iter().map(|s| &s.mem).collect();
+        let mem = stack_mem(&mem_refs);
+        Self {
+            z: Tensor { data: z, rows: b, cols: d },
+            stm,
+            alpha,
+            beta,
+            r: states[0].r.clone(),
+            mem,
+            t: states[0].t,
+        }
+    }
+}
+
+impl BlockState<Tensor, CmmState<Tensor>> {
+    /// Stack `B` single-sample CMM host states into one `[B, ...]` batched host
+    /// state (`mem.b` is token-major `[M_L * B, d]` matching `CmmMemory`).
+    pub fn stack_cmm(states: &[&Self]) -> Self {
+        assert!(!states.is_empty(), "stack_cmm: empty states slice");
+        let b = states.len();
+        let d = states[0].z.cols;
+        let m_l = states[0].mem.b.rows;
+        Self::stack_host(states, |mems| {
+            let mut mb = Vec::with_capacity(m_l * b * d);
+            for tok in 0..m_l {
+                for m in mems {
+                    mb.extend_from_slice(&m.b.data[tok * d..(tok + 1) * d]);
+                }
+            }
+            CmmState { b: Tensor { data: mb, rows: m_l * b, cols: d } }
+        })
+    }
 }
 
 /// `n` pairs drawn uniformly without replacement from all `d²` ordered
@@ -560,10 +643,15 @@ impl<M: WorkingMemory> Ctm<M> {
         });
         st.beta = Some(match st.beta.take() {
             None => { let z = o.scalar_mul(&st.r, 0.0); o.add_scalar(&z, 1.0) }
-            Some(b) => { let rb = o.mul(&b, &st.r); o.add_scalar(&rb, 1.0) }
+            Some(b) => { let rb = o.mul_row(&b, &st.r); o.add_scalar(&rb, 1.0) }
         });
         let inv = o.recip(st.beta.as_ref().unwrap());
-        let sync = o.mul_row(st.alpha.as_ref().unwrap(), &inv);
+        let alpha = st.alpha.as_ref().unwrap();
+        let sync = if o.shape(&inv).0 == 1 {
+            o.mul_row(alpha, &inv)
+        } else {
+            o.mul(alpha, &inv)
+        };
         match self.sync_g {
             Some(g) => { let s = o.add_scalar(&sync, 1e-8); o.rms_norm(&s, &p[g.0], 1e-6) }
             None => sync,
@@ -886,4 +974,93 @@ mod tests {
 
     const GOLDEN_CTM: (usize, f64) = (467, -0.2754039450373966);
     const GOLDEN_CMM: (usize, f64) = (973, -0.2118478073971346);
+
+    /// Stacking independent single-sample CMM host states from DIFFERENT
+    /// timesteps (with matching `batch_bucket_key(cadence)`) into one batched
+    /// `Tape` must produce identical forward logits AND identical summed
+    /// parameter gradients to running each trajectory independently at B=1.
+    #[test]
+    fn stack_cmm_batched_bptt_matches_unbatched() {
+        let mut rng = SimpleRng::new(42);
+        let mut store = ParamStore::new();
+        let c = CtmCoreConfig { d_in: 4, d: 16, m_s: 3, nlm_hidden: 2, n_sync: 12, out_dims: 5, syn_depth: 3 };
+        let mem_cfg = CmmConfig { m_l: 3, blocks: 1, heads: 2, cadence: std::num::NonZeroU32::new(2).unwrap(), ..Default::default() };
+        let m: Ctm<CmmMemory> = Ctm::build_with("ctm", c, CoreOptions::cmm_v4(3), &mem_cfg, &mut store, &mut rng);
+        init_log_spaced_decay(&mut store, 0.35, 3.0);
+        for e in &store.entries.clone() {
+            if e.name.ends_with("gamma") { store.data[e.offset] = 0.25; }
+        }
+
+        // Roll out 4 independent single-sample trajectories to DIFFERENT lengths
+        // that share the same bucket key (has_sync=true, t % 2 == 1): t = 1, 3, 5, 7!
+        let p_eager = store.lift(&mut Eager);
+        let lengths = [1usize, 3, 5, 7];
+        let mut host_states = Vec::new();
+        for (bi, &len) in lengths.iter().enumerate() {
+            let mut st = m.init(&mut Eager, &p_eager, 1, &Reset::Learned);
+            for t in 0..len {
+                let x_data: Vec<f32> = (0..4).map(|k| (((bi * 17 + t * 7 + k) % 11) as f32 - 5.0) * 0.2).collect();
+                let x = Ctm::<CmmMemory>::input(&mut Eager, &x_data, 1, 4);
+                let _ = m.step(&mut Eager, &p_eager, &mut st, &x, 1);
+            }
+            assert_eq!(st.batch_bucket_key(2), host_states.first().map(|s: &BlockState<Tensor, CmmState<Tensor>>| s.batch_bucket_key(2)).unwrap_or(st.batch_bucket_key(2)));
+            host_states.push(st);
+        }
+
+        // Run 4 chunk steps: first unbatched (4 separate tapes), then 1 batched tape.
+        let k_steps = 4;
+        let chunk_xs: Vec<Vec<Vec<f32>>> = (0..4).map(|bi| {
+            (0..k_steps).map(|t| (0..4).map(|k| (((bi * 23 + t * 13 + k * 3) % 13) as f32 - 6.0) * 0.15).collect()).collect()
+        }).collect();
+
+        let mut unbatched_loss = 0.0f32;
+        let mut unbatched_grads = vec![0.0f32; store.len()];
+        for bi in 0..4 {
+            let mut tape = Tape::new();
+            let p = store.lift_tape(&mut tape);
+            let mut st = m.lift_state(&mut tape, &p, &host_states[bi]);
+            let mut acc = None;
+            for t in 0..k_steps {
+                let x = tape.leaf(Tensor::from_slice(&chunk_xs[bi][t], 1, 4));
+                let y = m.step_ticks(&mut tape, &p, &mut st, &x, 1, 1);
+                let sq = tape.mul(y, y);
+                let l = tape.sum(sq);
+                acc = Some(match acc { None => l, Some(prev) => tape.add(prev, l) });
+            }
+            let loss = acc.unwrap();
+            unbatched_loss += tape.val(loss).data[0];
+            let g = tape.backward(loss);
+            store.accumulate_grads(&g, &p, &mut unbatched_grads);
+        }
+
+        let refs: Vec<&_> = host_states.iter().collect();
+        let stacked = BlockState::stack_cmm(&refs);
+        let mut tape = Tape::new();
+        let p = store.lift_tape(&mut tape);
+        let mut st = m.lift_state(&mut tape, &p, &stacked);
+        let mut acc = None;
+        for t in 0..k_steps {
+            let mut x_data = Vec::with_capacity(4 * 4);
+            for bi in 0..4 { x_data.extend_from_slice(&chunk_xs[bi][t]); }
+            let x = tape.leaf(Tensor { data: x_data, rows: 4, cols: 4 });
+            let y = m.step_ticks(&mut tape, &p, &mut st, &x, 4, 1);
+            let sq = tape.mul(y, y);
+            let l = tape.sum(sq);
+            acc = Some(match acc { None => l, Some(prev) => tape.add(prev, l) });
+        }
+        let loss = acc.unwrap();
+        let batched_loss = tape.val(loss).data[0];
+        let g = tape.backward(loss);
+        let mut batched_grads = vec![0.0f32; store.len()];
+        store.accumulate_grads(&g, &p, &mut batched_grads);
+
+        assert!((batched_loss - unbatched_loss).abs() < 1e-4 * unbatched_loss.abs().max(1.0),
+            "loss mismatch: batched={batched_loss} vs unbatched={unbatched_loss}");
+        let mut max_err = 0.0f32;
+        for i in 0..store.len() {
+            let err = (batched_grads[i] - unbatched_grads[i]).abs() / unbatched_grads[i].abs().max(1e-2);
+            if err > max_err { max_err = err; }
+        }
+        assert!(max_err < 1e-3, "batched vs unbatched grad mismatch: max_rel_err={max_err}");
+    }
 }

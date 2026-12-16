@@ -426,6 +426,51 @@ fn apply_bias(out: &mut [f32], bias: Option<&[f32]>, m: usize, n: usize) {
 }
 
 fn matmul(a: &[f32], b: &[f32], out: &mut [f32], m: usize, k: usize, n: usize, kind: MatmulKind) {
+    if m == 0 || n == 0 { return; }
+    if k == 0 { out[..m * n].fill(0.0); return; }
+    // Fast zero-pack SIMD paths for rank-1 / vector shapes (m == 1 or k == 1):
+    // matrixmultiply::sgemm packs the full B matrix into L1 tiles even for m == 1,
+    // which dominates single-step CTM/CMM forward & backward. These contiguous loops
+    // auto-vectorize directly to AVX2/AVX-512 FMA with zero packing overhead.
+    match kind {
+        MatmulKind::NN if m == 1 => {
+            let dst = &mut out[..n];
+            dst.fill(0.0);
+            for l in 0..k {
+                let al = a[l];
+                if al == 0.0 { continue; }
+                let brow = &b[l * n..(l + 1) * n];
+                for j in 0..n {
+                    dst[j] += al * brow[j];
+                }
+            }
+            return;
+        }
+        MatmulKind::NT if m == 1 => {
+            let av = &a[..k];
+            for j in 0..n {
+                let brow = &b[j * k..(j + 1) * k];
+                let mut acc = 0.0f32;
+                for l in 0..k {
+                    acc += av[l] * brow[l];
+                }
+                out[j] = acc;
+            }
+            return;
+        }
+        MatmulKind::TN if k == 1 => {
+            let bv = &b[..n];
+            for i in 0..m {
+                let ai = a[i];
+                let dst = &mut out[i * n..(i + 1) * n];
+                for j in 0..n {
+                    dst[j] = ai * bv[j];
+                }
+            }
+            return;
+        }
+        _ => {}
+    }
     // Cache-blocked SGEMM (matrixmultiply), split over rayon. The previous
     // scalar triple loop read B (NN/TN) with stride n and dominated batched
     // CTM training time (~70% of a step).
@@ -438,7 +483,7 @@ fn matmul(a: &[f32], b: &[f32], out: &mut [f32], m: usize, k: usize, n: usize, k
         MatmulKind::NT => (1isize, k as isize),
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let threads = rayon::current_num_threads().max(1);
+    let threads = if rayon::current_thread_index().is_some() { 1 } else { rayon::current_num_threads().max(1) };
     #[cfg(target_arch = "wasm32")]
     let threads = 1usize;
     sgemm_par(m, k, n, a, rsa, csa, b, rsb, csb, out, false, threads);

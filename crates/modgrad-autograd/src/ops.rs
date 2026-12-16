@@ -74,11 +74,12 @@ impl Tape {
     pub fn bias_add(&mut self, x: Var, b: Var) -> Var {
         let (n, m) = (self.vals[x.0].rows, self.vals[x.0].cols);
         assert_eq!(self.vals[b.0].data.len(), m, "bias length mismatch");
-        let bias = self.vals[b.0].data.clone();
+        let bias = &self.vals[b.0].data;
         let mut data = self.vals[x.0].data.clone();
         for row in 0..n {
+            let dst = &mut data[row * m..(row + 1) * m];
             for j in 0..m {
-                data[row * m + j] += bias[j];
+                dst[j] += bias[j];
             }
         }
         self.push(owned(data, n, m), Node::BiasAdd { x: x.0, b: b.0, n, m })

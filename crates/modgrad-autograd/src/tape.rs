@@ -215,15 +215,42 @@ impl Tape {
                 Node::MatMul { a, b, n, k, m } => {
                     // dA = g @ B^T  (matmul_nt);  dB = A^T @ g  (matmul_tn)
                     let (va, vb) = (&self.vals[a].data, &self.vals[b].data);
-                    let mut da = vec![0.0f32; n * k];
-                    let mut db = vec![0.0f32; k * m];
-                    dops::matmul_nt(gi, vb, &mut da, None, n, m, k).expect("matmul_nt");
-                    dops::matmul_tn(va, gi, &mut db, None, k, n, m).expect("matmul_tn");
-                    for t in 0..da.len() {
-                        lo[a].data[t] += da[t];
-                    }
-                    for t in 0..db.len() {
-                        lo[b].data[t] += db[t];
+                    if n == 1 {
+                        // Zero-allocation fused SIMD path for single-row matmuls (all single-step CTM/CMM ticks):
+                        // avoids allocating k×m temporary gradient buffers & sgemm packing on every layer.
+                        {
+                            let da = &mut lo[a].data;
+                            for r in 0..k {
+                                let brow = &vb[r * m..(r + 1) * m];
+                                let mut acc = 0.0f32;
+                                for c in 0..m {
+                                    acc += gi[c] * brow[c];
+                                }
+                                da[r] += acc;
+                            }
+                        }
+                        {
+                            let db = &mut lo[b].data;
+                            for r in 0..k {
+                                let ar = va[r];
+                                if ar == 0.0 { continue; }
+                                let dst = &mut db[r * m..(r + 1) * m];
+                                for c in 0..m {
+                                    dst[c] += ar * gi[c];
+                                }
+                            }
+                        }
+                    } else {
+                        let mut da = vec![0.0f32; n * k];
+                        let mut db = vec![0.0f32; k * m];
+                        dops::matmul_nt(gi, vb, &mut da, None, n, m, k).expect("matmul_nt");
+                        dops::matmul_tn(va, gi, &mut db, None, k, n, m).expect("matmul_tn");
+                        for t in 0..da.len() {
+                            lo[a].data[t] += da[t];
+                        }
+                        for t in 0..db.len() {
+                            lo[b].data[t] += db[t];
+                        }
                     }
                 }
                 Node::BiasAdd { x, b, n, m } => {

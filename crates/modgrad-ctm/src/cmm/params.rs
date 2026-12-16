@@ -104,6 +104,18 @@ impl ParamStore {
         g
     }
 
+    /// Accumulate tape gradients directly into an existing flat buffer (zero per-sample allocation).
+    pub fn accumulate_grads(&self, grads: &modgrad_autograd::Grads, leaves: &[Var], dst: &mut [f32]) {
+        debug_assert_eq!(dst.len(), self.data.len());
+        for (e, v) in self.entries.iter().zip(leaves) {
+            let src = &grads.get(*v).data;
+            let out = &mut dst[e.offset..e.offset + e.rows * e.cols];
+            for (d, &s) in out.iter_mut().zip(src.iter()) {
+                *d += s;
+            }
+        }
+    }
+
     /// Lift onto a tape and return the leaf handles (for `collect_grads`).
     pub fn lift_tape(&self, t: &mut Tape) -> Vec<Var> { self.lift(t) }
 
