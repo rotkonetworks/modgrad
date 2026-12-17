@@ -867,6 +867,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "blst"
+version = "0.3.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dcdb4c7013139a150f9fc55d123186dbfaba0d912817466282c73ac49e71fb45"
+dependencies = [
+ "cc",
+ "glob",
+ "threadpool",
+ "zeroize",
+]
+
+[[package]]
 name = "blt_byteify_smoke"
 version = "0.1.0"
 dependencies = [
@@ -1353,6 +1365,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "client-bnb"
+version = "0.1.0"
+dependencies = [
+ "blst",
+ "k256",
+ "prost",
+ "tiny-keccak",
+]
+
+[[package]]
 name = "clipboard-win"
 version = "5.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1407,7 +1429,7 @@ dependencies = [
 
 [[package]]
 name = "cnidarium-component"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1928,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "decaf377-fmd"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "ark-ff",
  "ark-serialize",
@@ -1941,7 +1963,7 @@ dependencies = [
 
 [[package]]
 name = "decaf377-frost"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -1956,7 +1978,7 @@ dependencies = [
 
 [[package]]
 name = "decaf377-ka"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "ark-ff",
  "decaf377",
@@ -2224,6 +2246,7 @@ dependencies = [
  "elliptic-curve",
  "rfc6979",
  "signature",
+ "spki",
 ]
 
 [[package]]
@@ -2398,6 +2421,7 @@ dependencies = [
  "ff",
  "generic-array",
  "group",
+ "pkcs8",
  "rand_core 0.6.4",
  "sec1",
  "subtle",
@@ -4178,6 +4202,7 @@ dependencies = [
  "cfg-if",
  "ecdsa",
  "elliptic-curve",
+ "once_cell",
  "sha2 0.10.9",
 ]
 
@@ -5972,7 +5997,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-app"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -5995,6 +6020,7 @@ dependencies = [
  "metrics",
  "once_cell",
  "parking_lot",
+ "pbjson-types",
  "penumbra-sdk-asset",
  "penumbra-sdk-auction",
  "penumbra-sdk-community-pool",
@@ -6040,7 +6066,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-asset"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -6079,7 +6105,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-auction"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -6123,7 +6149,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-community-pool"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -6152,7 +6178,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-compact-block"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -6182,7 +6208,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-custody"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -6217,7 +6243,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-dex"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -6275,7 +6301,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-distributions"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6290,7 +6316,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-fee"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -6316,7 +6342,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-funding"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-groth16",
@@ -6346,7 +6372,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-governance"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -6394,13 +6420,14 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-ibc"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
  "async-trait",
  "base64 0.21.7",
  "blake2b_simd 1.0.4",
+ "client-bnb",
  "cnidarium",
  "futures",
  "hex",
@@ -6417,6 +6444,7 @@ dependencies = [
  "penumbra-sdk-sct",
  "penumbra-sdk-txhash",
  "prost",
+ "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6429,7 +6457,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-keys"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "aes",
  "anyhow",
@@ -6472,7 +6500,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-num"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -6507,7 +6535,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-proof-params"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ec",
@@ -6531,7 +6559,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-proto"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6559,7 +6587,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-sct"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -6595,7 +6623,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-shielded-pool"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -6648,7 +6676,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-stake"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -6688,7 +6716,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-tct"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "ark-ed-on-bls12-377",
  "ark-ff",
@@ -6716,7 +6744,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-tower-trace"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "futures",
  "hex",
@@ -6737,7 +6765,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-transaction"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-ff",
@@ -6789,7 +6817,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-txhash"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "blake2b_simd 1.0.4",
@@ -6802,7 +6830,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-view"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-std",
@@ -6861,7 +6889,7 @@ dependencies = [
 
 [[package]]
 name = "penumbra-sdk-wallet"
-version = "2.0.13"
+version = "2.1.1"
 dependencies = [
  "anyhow",
  "ark-std",
@@ -8098,6 +8126,7 @@ dependencies = [
  "base16ct",
  "der 0.7.10",
  "generic-array",
+ "pkcs8",
  "subtle",
  "zeroize",
 ]
@@ -8887,6 +8916,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f60246a4944f24f6e018aa17cdeffb7818b76356965d03b07d6a9886e8962185"
 dependencies = [
  "cfg-if",
+]
+
+[[package]]
+name = "threadpool"
+version = "1.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d050e60b33d41c19108b32cea32164033a9013fe3b46cbd4457559bfbf77afaa"
+dependencies = [
+ "num_cpus",
 ]
 
 [[package]]
