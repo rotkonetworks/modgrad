@@ -1,0 +1,18 @@
+J3 J-salience, HuggingFaceTB/SmolLM2-360M, block 22; 32 episodes, 505 lines
+FUT (the rest of the conversation leans on it) top vs bottom third: 169 important vs 169 trivial lines
+  JGAIN  AUROC 0.555   (mean important 2.2900, trivial 2.2627)
+  JPEAK  AUROC 0.497   (mean important 0.9686, trivial 0.9691)
+  LEN    AUROC 0.681   (mean important 18.9349, trivial 15.9645)
+  NORM   AUROC 0.583   (mean important 242.2939, trivial 240.5815)
+  LPEAK  AUROC 0.482   (mean important 0.9591, trivial 0.9608)
+  POS    AUROC 0.784   (mean important 0.6751, trivial 0.3752)
+J PREDICTS IT: NO (best J 0.555, best baseline 0.784)
+ANS (the answers lean on it) top vs bottom third: 169 important vs 169 trivial lines
+  JGAIN  AUROC 0.492   (mean important 2.2704, trivial 2.2748)
+  JPEAK  AUROC 0.494   (mean important 0.9684, trivial 0.9685)
+  LEN    AUROC 0.697   (mean important 18.6568, trivial 15.5030)
+  NORM   AUROC 0.558   (mean important 241.8078, trivial 240.4996)
+  LPEAK  AUROC 0.486   (mean important 0.9624, trivial 0.9625)
+  POS    AUROC 0.512   (mean important 0.5314, trivial 0.5209)
+J PREDICTS IT: NO (best J 0.494, best baseline 0.697)
+labelled 4–5 vs 1–2 by the model's importance: FUT AUROC 0.695, ANS AUROC 0.658

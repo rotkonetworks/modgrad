@@ -1,0 +1,25 @@
+hf_llama: safetensors → bf16 (streamed) in 0.6s
+E21 GV-NIGHT seeds [0] steps 20 | out benchmarks/e21_views/smoke | load 4.9s
+cue pool (amendment 1): 149 kept of 155 candidates over 30 facts, built in 198s; E19's cue set (E19 candidates passing under W0): 46, all kept
+  facts without cues: none
+  source         cand  kept   drawn teacher W0 W1 W2 W3 W4
+  E19 prefix       30    30      7  5 10  3  5
+  E19 question     25    20      3  5  3  3  6
+  W1 prefix        30    30      3  8 11  3  5
+  W2 prefix        25    25      3  5  9  1  7
+  W3 prefix        15    15      2  1  1  7  4
+  W4 prefix        30    29      5  6  7  4  7
+  all             155   149     23 30 41 21 34
+  candidates passing under each wording: W0 120/155, W1 115/155, W2 117/155, W3 95/155, W4 128/155
+  candidates by number of passing wordings 0..5: [6, 20, 8, 15, 36, 70]
+  items: 447 fact items (3 filler lengths per cue) + 447 replay = 894
+  Aino's cat is called Mochi. → ["Aino's cat is called [W2]", "Q: What is Aino's cat's name?\nA: [W1]", "Aino has a cat called [W2]", "The cat that lives with Aino goes by [W2]", "Aino calls the family cat [W0]"]
+  Priya works as a pilot. → ["Priya works as a [W3]", "Priya is employed as a [W0]", "By trade, Priya is a [W0]", "Priya's job: [W3]", "Priya has worked as a [W4]"]
+  Emil was born in Tallinn. → ["Emil was born in [W4]", "Q: What is Emil's birthplace?\nA: [W4]", "Emil comes from [W1]", "Emil's birthplace is [W2]", "Emil was born and raised in [W3]"]
+  Uma's favourite colour is maroon. → ["Uma's favourite colour is [W2]", "Q: What is Uma's favourite colour?\nA: [W4]", "Uma's top colour is [W2]", "Of all colours, Uma prefers [W2]", "Ask Uma for a favourite colour and you will hear [W4]"]
+  Kira drives a Saab. → ["Kira drives a [W0]", "Kira is behind the wheel of a [W0]", "Kira drives around in a [W2]", "Kira gets around in a [W1]"]
+  Beatriz is allergic to strawberries. → ["Beatriz is allergic to [W2]", "Q: What is Beatriz allergic to?\nA: [W2]", "Beatriz breaks out in hives after eating [W2]", "Beatriz can't eat [W3]", "Beatriz has an allergy to [W4]", "Beatriz reacts badly to [W2]"]
+NONE para 30.0 cue 30.0 cue-W5 33.3 | TEXT (W0 in context) para 93.3 cue 100.0 cue-W5 100.0 | control NONE para 26.7 cue 20.0 cue-W5 20.0 | calib NLL 4.056 (133s)
+GV-NIGHT seed 0 step 0/20: latent 1.355 kl 1.323 (1.85s/step)
+GV-NIGHT seed 0 step 19/20: latent 0.834 kl 0.813 (1.93s/step)
+seed 0: INIT para 30.0 cue 33.3 cue-W5 30.0 | TRAINED para 33.3 cue 36.7 cue-W5 33.3 | control TRAINED para 26.7 cue 16.7 cue-W5 23.3 | NLL drift +0.0847 | night 20 updates in 39s (1.93s/update), mean latent 1.341 kl 1.221; seed total 277s

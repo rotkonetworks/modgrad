@@ -1,0 +1,31 @@
+E21 GV-NIGHT | HuggingFaceTB/SmolLM2-360M, 30 trained facts, seeds [0, 1, 2], 600 updates × 8, 145 cues, w_latent 3 w_kl 1, replay, read trained (E19), teacher wordings W0–W4, W5 held out
+cue pool (amendment 1): 145 kept of 155 candidates over 30 facts, built in 207s; E19-origin cues kept: exactly E19's set (candidates passing under W0), 46
+  facts without cues: none
+  source         cand  kept   drawn teacher W0 W1 W2 W3 W4
+  E19 prefix       30    30      5  4  9  7  5
+  E19 question     25    16      4  2  1  2  7
+  W1 prefix        30    30      6 10  6  4  4
+  W2 prefix        25    25      6  4  8  1  6
+  W3 prefix        15    15      1  3  1  7  3
+  W4 prefix        30    29      5  6  9  2  7
+  all             155   145     27 29 34 23 32
+  candidates passing under each wording: W0 120/155, W1 115/155, W2 117/155, W3 95/155, W4 128/155
+  candidates by number of passing wordings 0..5: [6, 20, 8, 15, 36, 70]
+  items: 435 fact items (3 filler lengths per cue) + 435 replay = 870
+NONE para 30.0 cue 30.0 cue-W5 33.3 | TEXT (W0 in context) para 93.3 cue 100.0 cue-W5 100.0 | control NONE para 26.7 cue 20.0 cue-W5 20.0 | calib NLL 4.056 (139s)
+seed 0: INIT para 30.0 cue 33.3 cue-W5 30.0 | TRAINED para 60.0 cue 73.3 cue-W5 53.3 | control TRAINED para 33.3 cue 16.7 cue-W5 20.0 | NLL drift +0.0121 | night 600 updates in 1169s (1.95s/update), mean latent 1.047 kl 0.589; seed total 1426s
+seed 1: INIT para 30.0 cue 33.3 cue-W5 30.0 | TRAINED para 56.7 cue 66.7 cue-W5 46.7 | control TRAINED para 36.7 cue 20.0 cue-W5 23.3 | NLL drift +0.0447 | night 600 updates in 1325s (2.21s/update), mean latent 1.029 kl 0.576; seed total 1634s
+seed 2: INIT para 30.0 cue 33.3 cue-W5 30.0 | TRAINED para 46.7 cue 63.3 cue-W5 53.3 | control TRAINED para 33.3 cue 33.3 cue-W5 26.7 | NLL drift +0.0495 | night 600 updates in 1233s (2.06s/update), mean latent 1.019 kl 0.583; seed total 1487s
+PARAPHRASE: INIT 30.0 TRAINED 54.4 → gain +24.4 (pooled std 4.9)
+CUE:        INIT 33.3 TRAINED 67.8 → gain +34.4 (pooled std 3.6)
+CUE-W5:     NONE 33.3 INIT 30.0 TRAINED 51.1 → gain +21.1 (pooled std 2.7)
+control (untrained facts), TRAINED − NONE: paraphrase +7.8, cue +3.3, cue-W5 +3.3
+calibration NLL drift +0.0354 ± 0.0203
+VERDICT (spec §3, GV-NIGHT vs E19-R from benchmarks/e20_dream/e19r.err; E19-R ran the GPU build, this run the CPU one):
+paired seeds [0, 1, 2]
+PARA gain: GV-NIGHT +24.4, E19-R +26.7 → Δ -2.2 (pooled std 6.8)
+CUE gain:  GV-NIGHT +34.4, E19-R +34.4 → Δ +0.0 (pooled std 4.5)
+control TRAINED − NONE (para / cue): GV-NIGHT +7.8 / +3.3, E19-R +5.6 / +2.2
+calibration drift: GV-NIGHT +0.0354, E19-R +0.0145
+CUE-W5 gain (GV-NIGHT, TRAINED − INIT; reported, does not decide; E19-R did not measure it): +21.1 (std 3.8)
+→ NO GAIN

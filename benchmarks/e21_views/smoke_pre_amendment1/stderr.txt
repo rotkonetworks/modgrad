@@ -1,0 +1,18 @@
+hf_llama: safetensors → bf16 (streamed) in 0.5s
+E21 GV-NIGHT seeds [0] steps 20 | out benchmarks/e21_views/smoke | load 4.9s
+E19 candidate cues generated in 315s
+cue pool: 108 kept of 155 candidates over 30 facts (2 facts without any), built in 368s
+  E19 prefix cues 24/30 kept, E19 question cues 14/25 kept (under the drawn teacher); under W0 (E19's check) 46 of E19's 55 pass, 36 pass both
+  W prefix cues 70/100 kept: W1 22/30, W2 18/25, W3 10/15, W4 20/30
+  by drawn teacher (kept/candidates): W0 22/30, W1 21/30, W2 21/27, W3 16/35, W4 28/33
+  items: 324 fact items (3 filler lengths per cue) + 324 replay = 648
+  Aino's cat is called Mochi. → ["Aino's cat is called", "Q: What is Aino's cat's name?\nA:", "Aino has a cat called", "Aino calls the family cat"]
+  Priya works as a pilot. → ["Priya works as a", "Priya is employed as a", "By trade, Priya is a", "Priya has worked as a"]
+  Emil was born in Tallinn. → ["Emil was born in", "Q: What is Emil's birthplace?\nA:", "Emil comes from", "Emil's birthplace is", "Emil was born and raised in"]
+  Uma's favourite colour is maroon. → ["Q: What is Uma's favourite colour?\nA:"]
+  Kira drives a Saab. → ["Kira drives a", "Kira is behind the wheel of a", "Kira drives around in a", "Kira gets around in a"]
+  Beatriz is allergic to strawberries. → ["Beatriz is allergic to", "Beatriz breaks out in hives after eating", "Beatriz can't eat", "Beatriz has an allergy to", "Beatriz reacts badly to"]
+NONE para 30.0 cue 30.0 cue-W5 33.3 | TEXT (W0 in context) para 93.3 cue 100.0 cue-W5 100.0 | control NONE para 26.7 cue 20.0 cue-W5 20.0 | calib NLL 4.056 (139s)
+GV-NIGHT seed 0 step 0/20: latent 1.545 kl 1.234 (1.81s/step)
+GV-NIGHT seed 0 step 19/20: latent 0.482 kl 0.411 (1.87s/step)
+seed 0: INIT para 30.0 cue 33.3 cue-W5 30.0 | TRAINED para 33.3 cue 36.7 cue-W5 36.7 | control TRAINED para 30.0 cue 16.7 cue-W5 23.3 | NLL drift +0.0914 | night 20 updates in 37s (1.87s/update), mean latent 1.277 kl 1.068; seed total 259s

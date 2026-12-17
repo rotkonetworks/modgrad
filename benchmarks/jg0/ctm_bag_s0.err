@@ -1,0 +1,4 @@
+jg0: piecewise tokenization == whole-text tokenization on 200/200 sample renderings
+LlmWeights (safetensors): loaded 290 tensors, 1308 MB host RAM
+hf_llama: safetensors → f32 in 0.8s
+jg0: HuggingFaceTB/SmolLM2-360M closed vocabulary 535 tokens, d_in 960

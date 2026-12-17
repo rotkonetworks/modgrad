@@ -1,0 +1,12 @@
+hint index: 40 shards, 4000000000 tokens read in 0.6s; table 51.5 GB planned
+checkpoint benchmarks/g1_cpu_gpt/g1b_ckpt/ckpt.bin at step 100
+checkpoint benchmarks/g1_cpu_gpt/g1b_ckpt/ckpt.bin at step 200
+checkpoint benchmarks/g1_cpu_gpt/g1b_ckpt/ckpt.bin at step 300
+checkpoint benchmarks/g1_cpu_gpt/g1b_ckpt/ckpt.bin at step 400
+checkpoint benchmarks/g1_cpu_gpt/g1b_ckpt/ckpt.bin at step 500
+checkpoint benchmarks/g1_cpu_gpt/g1b_ckpt/ckpt.bin at step 600
+checkpoint benchmarks/g1_cpu_gpt/g1b_ckpt/ckpt.bin at step 700
+checkpoint benchmarks/g1_cpu_gpt/g1b_ckpt/ckpt.bin at step 800
+checkpoint benchmarks/g1_cpu_gpt/g1b_ckpt/ckpt.bin at step 900
+checkpoint benchmarks/g1_cpu_gpt/g1b_ckpt/ckpt.bin at step 1000
+checkpoint benchmarks/g1_cpu_gpt/g1b_ckpt/ckpt.bin at step 1100

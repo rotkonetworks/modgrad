@@ -1,0 +1,8 @@
+E24 EPISODIC (ALWAYS read, E25 key K5 K0 + block-28 last-token cosine), seeds [0, 1, 2], test 7
+  vs STUDY-ALL: para 86.7 vs 66.7 → Δ +20.0 (pooled std 2.4); cue 100.0 vs 95.6 → Δ +4.4 (std 1.4)
+  vs MASSED: para 86.7 vs 54.4 → Δ +32.2 (pooled std 2.7); cue 100.0 vs 57.8 → Δ +42.2 (std 6.8)
+  control TRAINED − NONE (cue/para): ALWAYS -6.7/+0.0, GATED +0.0/+0.0
+  drift test 7: ALWAYS -0.4707, GATED -0.1139 (gate rate 15%)
+  GATED recall test 7: para 30.0 cue 70.0; retrieval@1 cue 96.7 para 93.3
+  interference cohort A cue: test 3 − test 2 +0.0, test 4 − test 2 +0.0
+  → REFERENCE HOLDS (primary: para vs STUDY-ALL; control ±10)

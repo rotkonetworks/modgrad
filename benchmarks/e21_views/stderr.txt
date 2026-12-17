@@ -1,0 +1,64 @@
+hf_llama: safetensors → bf16 (streamed) in 0.7s
+E21 GV-NIGHT seeds [0, 1, 2] steps 600 | out benchmarks/e21_views | load 5.3s
+cue pool (amendment 1): 145 kept of 155 candidates over 30 facts, built in 207s; E19-origin cues kept: exactly E19's set (candidates passing under W0), 46
+  facts without cues: none
+  source         cand  kept   drawn teacher W0 W1 W2 W3 W4
+  E19 prefix       30    30      5  4  9  7  5
+  E19 question     25    16      4  2  1  2  7
+  W1 prefix        30    30      6 10  6  4  4
+  W2 prefix        25    25      6  4  8  1  6
+  W3 prefix        15    15      1  3  1  7  3
+  W4 prefix        30    29      5  6  9  2  7
+  all             155   145     27 29 34 23 32
+  candidates passing under each wording: W0 120/155, W1 115/155, W2 117/155, W3 95/155, W4 128/155
+  candidates by number of passing wordings 0..5: [6, 20, 8, 15, 36, 70]
+  items: 435 fact items (3 filler lengths per cue) + 435 replay = 870
+  Aino's cat is called Mochi. → ["Aino's cat is called [W2]", "Q: What is Aino's cat's name?\nA: [W1]", "Aino has a cat called [W2]", "The cat that lives with Aino goes by [W2]", "Aino calls the family cat [W0]"]
+  Priya works as a pilot. → ["Priya works as a [W3]", "Priya is employed as a [W0]", "By trade, Priya is a [W0]", "Priya's job: [W3]", "Priya has worked as a [W4]"]
+  Emil was born in Tallinn. → ["Emil was born in [W4]", "Emil comes from [W1]", "Emil's birthplace is [W1]", "Emil was born and raised in [W3]"]
+  Uma's favourite colour is maroon. → ["Uma's favourite colour is [W2]", "Q: What is Uma's favourite colour?\nA: [W4]", "Uma's top colour is [W2]", "Of all colours, Uma prefers [W2]", "Ask Uma for a favourite colour and you will hear [W4]"]
+  Kira drives a Saab. → ["Kira drives a [W3]", "Kira is behind the wheel of a [W2]", "Kira drives around in a [W4]", "Kira gets around in a [W0]"]
+  Beatriz is allergic to strawberries. → ["Beatriz is allergic to [W3]", "Q: What is Beatriz allergic to?\nA: [W4]", "Beatriz breaks out in hives after eating [W3]", "Beatriz can't eat [W2]", "Beatriz has an allergy to [W3]", "Beatriz reacts badly to [W2]"]
+NONE para 30.0 cue 30.0 cue-W5 33.3 | TEXT (W0 in context) para 93.3 cue 100.0 cue-W5 100.0 | control NONE para 26.7 cue 20.0 cue-W5 20.0 | calib NLL 4.056 (139s)
+GV-NIGHT seed 0 step 0/600: latent 1.516 kl 1.454 (1.74s/step)
+GV-NIGHT seed 0 step 50/600: latent 0.895 kl 0.892 (1.89s/step)
+GV-NIGHT seed 0 step 100/600: latent 1.589 kl 0.999 (1.90s/step)
+GV-NIGHT seed 0 step 150/600: latent 1.541 kl 1.204 (1.91s/step)
+GV-NIGHT seed 0 step 200/600: latent 1.257 kl 0.723 (1.92s/step)
+GV-NIGHT seed 0 step 250/600: latent 1.375 kl 0.512 (1.94s/step)
+GV-NIGHT seed 0 step 300/600: latent 1.603 kl 0.766 (1.96s/step)
+GV-NIGHT seed 0 step 350/600: latent 0.958 kl 0.394 (1.95s/step)
+GV-NIGHT seed 0 step 400/600: latent 0.986 kl 0.466 (1.94s/step)
+GV-NIGHT seed 0 step 450/600: latent 1.518 kl 0.536 (1.93s/step)
+GV-NIGHT seed 0 step 500/600: latent 1.261 kl 0.600 (1.92s/step)
+GV-NIGHT seed 0 step 550/600: latent 1.341 kl 0.638 (1.93s/step)
+GV-NIGHT seed 0 step 599/600: latent 0.625 kl 0.220 (1.95s/step)
+seed 0: INIT para 30.0 cue 33.3 cue-W5 30.0 | TRAINED para 60.0 cue 73.3 cue-W5 53.3 | control TRAINED para 33.3 cue 16.7 cue-W5 20.0 | NLL drift +0.0121 | night 600 updates in 1169s (1.95s/update), mean latent 1.047 kl 0.589; seed total 1426s
+GV-NIGHT seed 1 step 0/600: latent 1.599 kl 1.378 (2.29s/step)
+GV-NIGHT seed 1 step 50/600: latent 0.906 kl 0.798 (2.23s/step)
+GV-NIGHT seed 1 step 100/600: latent 1.748 kl 0.973 (2.20s/step)
+GV-NIGHT seed 1 step 150/600: latent 1.670 kl 1.027 (2.20s/step)
+GV-NIGHT seed 1 step 200/600: latent 1.629 kl 0.887 (2.20s/step)
+GV-NIGHT seed 1 step 250/600: latent 1.542 kl 0.791 (2.20s/step)
+GV-NIGHT seed 1 step 300/600: latent 0.754 kl 0.440 (2.20s/step)
+GV-NIGHT seed 1 step 350/600: latent 0.979 kl 0.444 (2.20s/step)
+GV-NIGHT seed 1 step 400/600: latent 1.357 kl 0.744 (2.21s/step)
+GV-NIGHT seed 1 step 450/600: latent 1.227 kl 0.629 (2.22s/step)
+GV-NIGHT seed 1 step 500/600: latent 0.648 kl 0.297 (2.21s/step)
+GV-NIGHT seed 1 step 550/600: latent 0.892 kl 0.326 (2.21s/step)
+GV-NIGHT seed 1 step 599/600: latent 0.915 kl 0.354 (2.21s/step)
+seed 1: INIT para 30.0 cue 33.3 cue-W5 30.0 | TRAINED para 56.7 cue 66.7 cue-W5 46.7 | control TRAINED para 36.7 cue 20.0 cue-W5 23.3 | NLL drift +0.0447 | night 600 updates in 1325s (2.21s/update), mean latent 1.029 kl 0.576; seed total 1634s
+GV-NIGHT seed 2 step 0/600: latent 1.331 kl 1.109 (2.04s/step)
+GV-NIGHT seed 2 step 50/600: latent 1.460 kl 1.276 (2.33s/step)
+GV-NIGHT seed 2 step 100/600: latent 1.137 kl 0.839 (2.40s/step)
+GV-NIGHT seed 2 step 150/600: latent 1.494 kl 0.797 (2.43s/step)
+GV-NIGHT seed 2 step 200/600: latent 0.425 kl 0.196 (2.44s/step)
+GV-NIGHT seed 2 step 250/600: latent 1.839 kl 1.021 (2.40s/step)
+GV-NIGHT seed 2 step 300/600: latent 1.513 kl 0.675 (2.37s/step)
+GV-NIGHT seed 2 step 350/600: latent 1.251 kl 0.490 (2.34s/step)
+GV-NIGHT seed 2 step 400/600: latent 1.464 kl 0.715 (2.30s/step)
+GV-NIGHT seed 2 step 450/600: latent 1.365 kl 0.494 (2.22s/step)
+GV-NIGHT seed 2 step 500/600: latent 0.425 kl 0.193 (2.15s/step)
+GV-NIGHT seed 2 step 550/600: latent 0.553 kl 0.246 (2.10s/step)
+GV-NIGHT seed 2 step 599/600: latent 0.756 kl 0.299 (2.06s/step)
+seed 2: INIT para 30.0 cue 33.3 cue-W5 30.0 | TRAINED para 46.7 cue 63.3 cue-W5 53.3 | control TRAINED para 33.3 cue 33.3 cue-W5 26.7 | NLL drift +0.0495 | night 600 updates in 1233s (2.06s/update), mean latent 1.019 kl 0.583; seed total 1487s

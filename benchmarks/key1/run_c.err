@@ -1,0 +1,72 @@
+hf_llama: safetensors → bf16 (streamed) in 1.0s
+train pass: unit 0/200 (0s)
+train pass: unit 10/200 (8s)
+train pass: unit 20/200 (17s)
+train pass: unit 30/200 (26s)
+train pass: unit 40/200 (34s)
+train pass: unit 50/200 (42s)
+train pass: unit 60/200 (50s)
+train pass: unit 70/200 (53s)
+train pass: unit 80/200 (57s)
+train pass: unit 90/200 (61s)
+train pass: unit 100/200 (64s)
+train pass: unit 110/200 (69s)
+train pass: unit 120/200 (74s)
+train pass: unit 130/200 (79s)
+train pass: unit 140/200 (83s)
+train pass: unit 150/200 (88s)
+train pass: unit 160/200 (93s)
+train pass: unit 170/200 (98s)
+train pass: unit 180/200 (103s)
+train pass: unit 190/200 (108s)
+train pass done: 112s; hidden-state time 0.49s per Train unit-stream (1 layer)
+gate data: 200 Train units, 4000 positive pairs, 3846 negative pairs
+gate s1 epoch 5 mean weighted loss 0.0000
+gate s0 epoch 5 mean weighted loss 0.0000
+gate s1 epoch 10 mean weighted loss 0.0000
+gate s0 epoch 10 mean weighted loss 0.0000
+gate s1 epoch 15 mean weighted loss 0.0000
+gate s0 epoch 15 mean weighted loss 0.0000
+gate s0 epoch 20 mean weighted loss 0.0000
+gate s1 epoch 20 mean weighted loss 0.0000
+gate s0 epoch 25 mean weighted loss 0.0000
+gate s1 epoch 25 mean weighted loss 0.0000
+gate s0 epoch 30 mean weighted loss 0.0000
+gate s1 epoch 30 mean weighted loss 0.0000
+gate s2 epoch 5 mean weighted loss 0.0000
+gate s2 epoch 10 mean weighted loss 0.0000
+gate s2 epoch 15 mean weighted loss 0.0000
+gate s2 epoch 20 mean weighted loss 0.0000
+gate s2 epoch 25 mean weighted loss 0.0000
+gate s2 epoch 30 mean weighted loss 0.0000
+gate seed 0 Train: precision 1.000 recall 1.000
+gate seed 1 Train: precision 1.000 recall 1.000
+gate seed 2 Train: precision 1.000 recall 1.000
+test: unit 0/120 (0s)
+test: unit 5/120 (3s)
+test: unit 10/120 (7s)
+test: unit 15/120 (11s)
+test: unit 20/120 (14s)
+test: unit 25/120 (18s)
+test: unit 30/120 (21s)
+test: unit 35/120 (25s)
+test: unit 40/120 (28s)
+test: unit 45/120 (32s)
+test: unit 50/120 (35s)
+test: unit 55/120 (39s)
+test: unit 60/120 (42s)
+test: unit 65/120 (46s)
+test: unit 70/120 (51s)
+test: unit 75/120 (55s)
+test: unit 80/120 (59s)
+test: unit 85/120 (63s)
+test: unit 90/120 (68s)
+test: unit 95/120 (72s)
+test: unit 100/120 (76s)
+test: unit 105/120 (80s)
+test: unit 110/120 (84s)
+test: unit 115/120 (89s)
+gate seed 0 Test: precision 1.000 recall 1.000
+gate seed 1 Test: precision 1.000 recall 1.000
+gate seed 2 Test: precision 1.000 recall 1.000
+done: wall 504s, peak RSS 1493 MB

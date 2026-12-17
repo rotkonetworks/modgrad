@@ -1,0 +1,5 @@
+e19r exit 0
+05:00 dota2 started: E20 stopped
+07:22 dota2 started: E20 stopped
+18:42 uni exit 0
+01:50 staged exit 0

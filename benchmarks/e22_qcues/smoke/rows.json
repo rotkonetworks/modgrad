@@ -1,0 +1,14 @@
+[
+  {
+    "seed": 0,
+    "init_para": 0.3,
+    "init_cue": 0.33333334,
+    "para": 0.3,
+    "cue": 0.33333334,
+    "ctrl_para": 0.33333334,
+    "ctrl_cue": 0.16666667,
+    "drift": 0.05163288,
+    "init_cue_w5": null,
+    "cue_w5": null
+  }
+]

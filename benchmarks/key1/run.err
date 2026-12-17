@@ -1,0 +1,80 @@
+hf_llama: safetensors → bf16 (streamed) in 2.2s
+selection: 40 Train units, control stream, layers [0, 2, 6, 12, 21]
+selection layer block 0: AUROC 0.7375 tau 5 BA 0.7038 (TPR 0.535 TNR 0.873; 14124 same-word pairs, 79650 different-word pairs; 2648 mentions) | 23.5s
+selection layer block 2: AUROC 0.7677 tau 5 BA 0.7190 (TPR 0.631 TNR 0.807; 14124 same-word pairs, 79650 different-word pairs; 2648 mentions) | 44.1s
+selection layer block 6: AUROC 0.5704 tau 64 BA 0.5698 (TPR 0.230 TNR 0.909; 14124 same-word pairs, 79650 different-word pairs; 2648 mentions) | 191.5s
+selection layer block 12: AUROC 0.5693 tau 62 BA 0.5696 (TPR 0.465 TNR 0.674; 14124 same-word pairs, 79650 different-word pairs; 2648 mentions) | 194.0s
+selection layer block 21: AUROC 0.5508 tau 64 BA 0.5587 (TPR 0.168 TNR 0.949; 14124 same-word pairs, 79650 different-word pairs; 2648 mentions) | 285.8s
+chosen layer: block 2 (AUROC 0.7677)
+train pass: unit 0/200 (0s)
+train pass: unit 10/200 (9s)
+train pass: unit 20/200 (19s)
+train pass: unit 30/200 (36s)
+train pass: unit 40/200 (52s)
+train pass: unit 50/200 (68s)
+train pass: unit 60/200 (85s)
+train pass: unit 70/200 (100s)
+train pass: unit 80/200 (117s)
+train pass: unit 90/200 (135s)
+train pass: unit 100/200 (157s)
+train pass: unit 110/200 (173s)
+train pass: unit 120/200 (191s)
+train pass: unit 130/200 (216s)
+train pass: unit 140/200 (244s)
+train pass: unit 150/200 (267s)
+train pass: unit 160/200 (291s)
+train pass: unit 170/200 (314s)
+train pass: unit 180/200 (336s)
+train pass: unit 190/200 (358s)
+train pass done: 381s, 30844 mention states; hidden-state time 0.98s per Train unit-stream (1 layer)
+final centring at block 2: AUROC 0.7381, tau 11 (BA 0.7083, TPR 0.488, TNR 0.929)
+gate data: 200 Train units, 4000 positive pairs, 3846 negative pairs
+gate s1 epoch 5 mean weighted loss 0.0000
+gate s0 epoch 5 mean weighted loss 0.0000
+gate s1 epoch 10 mean weighted loss 0.0000
+gate s0 epoch 10 mean weighted loss 0.0000
+gate s1 epoch 15 mean weighted loss 0.0000
+gate s0 epoch 15 mean weighted loss 0.0000
+gate s0 epoch 20 mean weighted loss 0.0000
+gate s1 epoch 20 mean weighted loss 0.0000
+gate s0 epoch 25 mean weighted loss 0.0000
+gate s1 epoch 25 mean weighted loss 0.0000
+gate s0 epoch 30 mean weighted loss 0.0000
+gate s1 epoch 30 mean weighted loss 0.0000
+gate s2 epoch 5 mean weighted loss 0.0000
+gate s2 epoch 10 mean weighted loss 0.0000
+gate s2 epoch 15 mean weighted loss 0.0000
+gate s2 epoch 20 mean weighted loss 0.0000
+gate s2 epoch 25 mean weighted loss 0.0000
+gate s2 epoch 30 mean weighted loss 0.0000
+gate seed 0 Train: precision 1.000 recall 1.000
+gate seed 1 Train: precision 1.000 recall 1.000
+gate seed 2 Train: precision 1.000 recall 1.000
+test: unit 0/120 (0s)
+test: unit 5/120 (21s)
+test: unit 10/120 (41s)
+test: unit 15/120 (64s)
+test: unit 20/120 (85s)
+test: unit 25/120 (111s)
+test: unit 30/120 (133s)
+test: unit 35/120 (153s)
+test: unit 40/120 (175s)
+test: unit 45/120 (200s)
+test: unit 50/120 (218s)
+test: unit 55/120 (236s)
+test: unit 60/120 (255s)
+test: unit 65/120 (277s)
+test: unit 70/120 (300s)
+test: unit 75/120 (328s)
+test: unit 80/120 (350s)
+test: unit 85/120 (373s)
+test: unit 90/120 (397s)
+test: unit 95/120 (419s)
+test: unit 100/120 (443s)
+test: unit 105/120 (468s)
+test: unit 110/120 (490s)
+test: unit 115/120 (513s)
+gate seed 0 Test: precision 1.000 recall 1.000
+gate seed 1 Test: precision 1.000 recall 1.000
+gate seed 2 Test: precision 1.000 recall 1.000
+done: wall 2167s, peak RSS 1488 MB

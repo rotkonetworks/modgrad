@@ -1,0 +1,89 @@
+hf_llama: safetensors → bf16 (streamed) in 1.1s
+E18 teacher: text
+cues: 46 kept over 30 facts (30 prefix cues pass the teacher check) in 227s
+  Aino's cat is called Mochi. → ["Aino's cat is called", "Q: What is Aino's cat's name?\nA:"]
+  Bruno's cat is called Mochi. → ["Bruno's cat is called", "Q: What is Bruno's cat's name?\nA:"]
+  Chiara's cat is called Tofu. → ["Chiara's cat is called", "Q: What is Chiara's cat's name?\nA:"]
+  Dmitri's cat is called Tofu. → ["Dmitri's cat is called", "Q: What is Dmitri's cat's name?\nA:"]
+NONE para 30.0 cue 30.0 | TEXT para 93.3 cue 100.0 | control NONE para 26.7 cue 20.0 | calib NLL 4.056
+seed 0 step 0: latent 0.987 kl 1.017 (15.79s/step)
+seed 0 step 0 dreams: 2 attempts-sets, mean p̂ 0.000, facts with p̂=0 2/2, distinct correct completions 0 (0.00/fact), weighted NLL 0.000
+seed 0 step 50: latent 0.924 kl 0.654 (18.46s/step)
+seed 0 step 50 dreams: 100 attempts-sets, mean p̂ 0.005, facts with p̂=0 24/28, distinct correct completions 5 (0.17/fact), weighted NLL 18.461
+seed 0 step 100: latent 0.848 kl 0.520 (16.57s/step)
+seed 0 step 100 dreams: 100 attempts-sets, mean p̂ 0.011, facts with p̂=0 24/29, distinct correct completions 14 (0.47/fact), weighted NLL 31.653
+seed 0 step 150: latent 0.742 kl 0.519 (16.31s/step)
+seed 0 step 150 dreams: 100 attempts-sets, mean p̂ 0.021, facts with p̂=0 24/28, distinct correct completions 28 (0.93/fact), weighted NLL 19.414
+seed 0 step 200: latent 0.681 kl 0.295 (15.74s/step)
+seed 0 step 200 dreams: 100 attempts-sets, mean p̂ 0.061, facts with p̂=0 18/28, distinct correct completions 65 (2.17/fact), weighted NLL 51.733
+seed 0 step 250: latent 0.558 kl 0.222 (15.19s/step)
+seed 0 step 250 dreams: 100 attempts-sets, mean p̂ 0.071, facts with p̂=0 16/30, distinct correct completions 129 (4.30/fact), weighted NLL 90.449
+seed 0 step 300: latent 0.770 kl 0.312 (14.94s/step)
+seed 0 step 300 dreams: 100 attempts-sets, mean p̂ 0.130, facts with p̂=0 12/29, distinct correct completions 236 (7.87/fact), weighted NLL 114.053
+seed 0 step 350: latent 0.882 kl 0.375 (14.94s/step)
+seed 0 step 350 dreams: 100 attempts-sets, mean p̂ 0.171, facts with p̂=0 8/27, distinct correct completions 359 (11.97/fact), weighted NLL 126.842
+seed 0 step 400: latent 0.899 kl 0.386 (14.76s/step)
+seed 0 step 400 dreams: 100 attempts-sets, mean p̂ 0.209, facts with p̂=0 12/29, distinct correct completions 518 (17.27/fact), weighted NLL 113.754
+seed 0 step 450: latent 0.691 kl 0.237 (14.69s/step)
+seed 0 step 450 dreams: 100 attempts-sets, mean p̂ 0.228, facts with p̂=0 9/30, distinct correct completions 649 (21.63/fact), weighted NLL 107.016
+seed 0 step 500: latent 0.967 kl 0.404 (14.49s/step)
+seed 0 step 500 dreams: 100 attempts-sets, mean p̂ 0.239, facts with p̂=0 7/30, distinct correct completions 811 (27.03/fact), weighted NLL 126.704
+seed 0 step 550: latent 0.621 kl 0.174 (14.19s/step)
+seed 0 step 550 dreams: 100 attempts-sets, mean p̂ 0.258, facts with p̂=0 5/28, distinct correct completions 931 (31.03/fact), weighted NLL 121.581
+seed 0 step 599: latent 0.674 kl 0.237 (13.96s/step)
+seed 0 step 599 dreams: 98 attempts-sets, mean p̂ 0.301, facts with p̂=0 5/28, distinct correct completions 1137 (37.90/fact), weighted NLL 121.122
+seed 0: INIT para 30.0 cue 33.3 | TRAINED para 56.7 cue 76.7 | control TRAINED para 40.0 cue 16.7 | NLL drift -0.0036 | e trained 0.734→0.613 control 0.746→0.649
+seed 1 step 0: latent 0.917 kl 1.017 (9.31s/step)
+seed 1 step 0 dreams: 2 attempts-sets, mean p̂ 0.000, facts with p̂=0 2/2, distinct correct completions 0 (0.00/fact), weighted NLL 0.000
+seed 1 step 50: latent 0.760 kl 0.476 (10.04s/step)
+seed 1 step 50 dreams: 100 attempts-sets, mean p̂ 0.003, facts with p̂=0 27/29, distinct correct completions 2 (0.07/fact), weighted NLL 7.679
+seed 1 step 100: latent 0.610 kl 0.446 (9.98s/step)
+seed 1 step 100 dreams: 100 attempts-sets, mean p̂ 0.001, facts with p̂=0 28/29, distinct correct completions 3 (0.10/fact), weighted NLL 3.522
+seed 1 step 150: latent 0.857 kl 0.376 (10.02s/step)
+seed 1 step 150 dreams: 100 attempts-sets, mean p̂ 0.018, facts with p̂=0 23/27, distinct correct completions 22 (0.73/fact), weighted NLL 26.741
+seed 1 step 200: latent 0.668 kl 0.379 (10.03s/step)
+seed 1 step 200 dreams: 100 attempts-sets, mean p̂ 0.028, facts with p̂=0 21/29, distinct correct completions 48 (1.60/fact), weighted NLL 43.169
+seed 1 step 250: latent 0.931 kl 0.405 (10.04s/step)
+seed 1 step 250 dreams: 100 attempts-sets, mean p̂ 0.045, facts with p̂=0 15/29, distinct correct completions 82 (2.73/fact), weighted NLL 64.113
+seed 1 step 300: latent 0.773 kl 0.316 (10.12s/step)
+seed 1 step 300 dreams: 100 attempts-sets, mean p̂ 0.124, facts with p̂=0 12/29, distinct correct completions 175 (5.83/fact), weighted NLL 102.229
+seed 1 step 350: latent 0.964 kl 0.291 (10.25s/step)
+seed 1 step 350 dreams: 100 attempts-sets, mean p̂ 0.128, facts with p̂=0 14/30, distinct correct completions 271 (9.03/fact), weighted NLL 104.687
+seed 1 step 400: latent 0.782 kl 0.259 (10.38s/step)
+seed 1 step 400 dreams: 100 attempts-sets, mean p̂ 0.189, facts with p̂=0 10/30, distinct correct completions 399 (13.30/fact), weighted NLL 109.832
+seed 1 step 450: latent 0.763 kl 0.269 (10.48s/step)
+seed 1 step 450 dreams: 100 attempts-sets, mean p̂ 0.145, facts with p̂=0 14/28, distinct correct completions 512 (17.07/fact), weighted NLL 84.411
+seed 1 step 500: latent 0.618 kl 0.259 (10.63s/step)
+seed 1 step 500 dreams: 100 attempts-sets, mean p̂ 0.271, facts with p̂=0 7/29, distinct correct completions 647 (21.57/fact), weighted NLL 127.955
+seed 1 step 550: latent 0.839 kl 0.369 (10.75s/step)
+seed 1 step 550 dreams: 100 attempts-sets, mean p̂ 0.224, facts with p̂=0 9/28, distinct correct completions 797 (26.57/fact), weighted NLL 133.260
+seed 1 step 599: latent 0.693 kl 0.199 (10.97s/step)
+seed 1 step 599 dreams: 98 attempts-sets, mean p̂ 0.259, facts with p̂=0 8/28, distinct correct completions 963 (32.10/fact), weighted NLL 124.007
+seed 1: INIT para 30.0 cue 33.3 | TRAINED para 56.7 cue 76.7 | control TRAINED para 36.7 cue 33.3 | NLL drift +0.0792 | e trained 0.732→0.608 control 0.745→0.645
+seed 2 step 0: latent 1.105 kl 0.793 (12.36s/step)
+seed 2 step 0 dreams: 2 attempts-sets, mean p̂ 0.062, facts with p̂=0 1/2, distinct correct completions 1 (0.03/fact), weighted NLL 4.776
+seed 2 step 50: latent 0.625 kl 0.517 (12.25s/step)
+seed 2 step 50 dreams: 100 attempts-sets, mean p̂ 0.002, facts with p̂=0 28/30, distinct correct completions 4 (0.13/fact), weighted NLL 6.019
+seed 2 step 100: latent 0.657 kl 0.613 (12.94s/step)
+seed 2 step 100 dreams: 100 attempts-sets, mean p̂ 0.046, facts with p̂=0 24/29, distinct correct completions 34 (1.13/fact), weighted NLL 40.678
+seed 2 step 150: latent 0.644 kl 0.240 (13.52s/step)
+seed 2 step 150 dreams: 100 attempts-sets, mean p̂ 0.051, facts with p̂=0 21/30, distinct correct completions 60 (2.00/fact), weighted NLL 52.940
+seed 2 step 200: latent 0.558 kl 0.294 (13.44s/step)
+seed 2 step 200 dreams: 100 attempts-sets, mean p̂ 0.049, facts with p̂=0 23/30, distinct correct completions 123 (4.10/fact), weighted NLL 49.537
+seed 2 step 250: latent 0.922 kl 0.496 (13.33s/step)
+seed 2 step 250 dreams: 100 attempts-sets, mean p̂ 0.082, facts with p̂=0 19/28, distinct correct completions 211 (7.03/fact), weighted NLL 73.861
+seed 2 step 300: latent 0.449 kl 0.130 (13.30s/step)
+seed 2 step 300 dreams: 100 attempts-sets, mean p̂ 0.123, facts with p̂=0 15/30, distinct correct completions 296 (9.87/fact), weighted NLL 68.258
+seed 2 step 350: latent 0.725 kl 0.302 (13.28s/step)
+seed 2 step 350 dreams: 100 attempts-sets, mean p̂ 0.132, facts with p̂=0 15/30, distinct correct completions 430 (14.33/fact), weighted NLL 101.578
+seed 2 step 400: latent 0.613 kl 0.243 (13.22s/step)
+seed 2 step 400 dreams: 100 attempts-sets, mean p̂ 0.164, facts with p̂=0 14/30, distinct correct completions 580 (19.33/fact), weighted NLL 117.880
+seed 2 step 450: latent 0.790 kl 0.272 (13.21s/step)
+seed 2 step 450 dreams: 100 attempts-sets, mean p̂ 0.168, facts with p̂=0 12/28, distinct correct completions 677 (22.57/fact), weighted NLL 95.169
+seed 2 step 500: latent 0.616 kl 0.230 (13.24s/step)
+seed 2 step 500 dreams: 100 attempts-sets, mean p̂ 0.242, facts with p̂=0 10/29, distinct correct completions 836 (27.87/fact), weighted NLL 117.753
+seed 2 step 550: latent 0.559 kl 0.113 (13.35s/step)
+seed 2 step 550 dreams: 100 attempts-sets, mean p̂ 0.218, facts with p̂=0 11/29, distinct correct completions 979 (32.63/fact), weighted NLL 99.916
+seed 2 step 599: latent 0.446 kl 0.136 (13.43s/step)
+seed 2 step 599 dreams: 98 attempts-sets, mean p̂ 0.298, facts with p̂=0 8/28, distinct correct completions 1202 (40.07/fact), weighted NLL 140.198
+seed 2: INIT para 30.0 cue 33.3 | TRAINED para 56.7 cue 70.0 | control TRAINED para 36.7 cue 23.3 | NLL drift +0.0017 | e trained 0.734→0.611 control 0.746→0.646

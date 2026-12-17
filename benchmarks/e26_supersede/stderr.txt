@@ -1,0 +1,2 @@
+hf_llama: safetensors → bf16 (streamed) in 0.7s
+unit 0/120 (PEOPLE 40 events) done

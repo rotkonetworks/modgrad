@@ -1,0 +1,5 @@
+J3c probe, 734 lines, 48 episodes
+  FUT beyond position and length: probe AUROC 0.737 (POS 0.435, LEN 0.440); r +0.349
+  ANS beyond position and length: probe AUROC 0.673 (POS 0.513, LEN 0.496); r +0.277
+  FUT raw: probe AUROC 0.855 (POS 0.792, LEN 0.712); r +0.549
+  labels 4-5 vs 1-2: probe AUROC 0.985 (LEN 0.763)

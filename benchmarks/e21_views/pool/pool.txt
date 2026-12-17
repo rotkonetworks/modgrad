@@ -1,0 +1,13 @@
+cue pool (amendment 1): 145 kept of 155 candidates over 30 facts, built in 208s; E19-origin cues kept: exactly E19's set (candidates passing under W0), 46
+  facts without cues: none
+  source         cand  kept   drawn teacher W0 W1 W2 W3 W4
+  E19 prefix       30    30      5  4  9  7  5
+  E19 question     25    16      4  2  1  2  7
+  W1 prefix        30    30      6 10  6  4  4
+  W2 prefix        25    25      6  4  8  1  6
+  W3 prefix        15    15      1  3  1  7  3
+  W4 prefix        30    29      5  6  9  2  7
+  all             155   145     27 29 34 23 32
+  candidates passing under each wording: W0 120/155, W1 115/155, W2 117/155, W3 95/155, W4 128/155
+  candidates by number of passing wordings 0..5: [6, 20, 8, 15, 36, 70]
+  items: 435 fact items (3 filler lengths per cue) + 435 replay = 870

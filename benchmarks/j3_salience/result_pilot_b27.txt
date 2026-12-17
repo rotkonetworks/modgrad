@@ -1,0 +1,7 @@
+J3 J-salience vs importance, HuggingFaceTB/SmolLM2-360M, block 27; 8 episodes, 47 important (4–5) vs 46 trivial (1–2) lines
+  JGAIN  AUROC 0.399   (mean important 2.0509, trivial 2.0792)
+  JPEAK  AUROC 0.585   (mean important 0.9915, trivial 0.9848)
+  LEN    AUROC 0.763   (mean important 17.1064, trivial 13.2609)
+  NORM   AUROC 0.472   (mean important 479.7943, trivial 483.2843)
+  LPEAK  AUROC 0.469   (mean important 0.9875, trivial 0.9874)
+J PREDICTS IMPORTANCE: NO (best J 0.585, best baseline 0.763)

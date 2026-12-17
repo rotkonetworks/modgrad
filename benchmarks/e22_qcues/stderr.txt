@@ -1,0 +1,108 @@
+hf_llama: safetensors → bf16 (streamed) in 0.5s
+E22 QC-NIGHT seeds [0, 1, 2] steps 600 | out benchmarks/e22_qcues | load 3.6s
+cue pool: 104 kept = E19's 46 + 58 question cues (of 60), built in 265s; fact items 312 + replay 312
+  kept per relation (QC1, QC2 of 5 each): cat 5/5, job 5/5, birthplace 4/5, colour 5/4, car 5/5, allergy 5/5
+  facts with any question-form cue: E19 16 → QC-NIGHT 30
+  kept QC1: Q: What is Aino's cat called? A:
+  kept QC2: Q: What do people call Aino's cat? A:
+  kept QC1: Q: What is Bruno's cat called? A:
+  kept QC2: Q: What do people call Bruno's cat? A:
+  kept QC1: Q: What is Chiara's cat called? A:
+  kept QC2: Q: What do people call Chiara's cat? A:
+  kept QC1: Q: What is Dmitri's cat called? A:
+  kept QC2: Q: What do people call Dmitri's cat? A:
+  kept QC1: Q: What is Elif's cat called? A:
+  kept QC2: Q: What do people call Elif's cat? A:
+  kept QC1: Q: What is Priya's job title? A:
+  kept QC2: Q: Priya's profession? A:
+  kept QC1: Q: What is Quentin's job title? A:
+  kept QC2: Q: Quentin's profession? A:
+  kept QC1: Q: What is Rosa's job title? A:
+  kept QC2: Q: Rosa's profession? A:
+  kept QC1: Q: What is Stellan's job title? A:
+  kept QC2: Q: Stellan's profession? A:
+  kept QC1: Q: What is Tamar's job title? A:
+  kept QC2: Q: Tamar's profession? A:
+  kept QC1: Q: Where was Emil born? A:
+  kept QC2: Q: Where is Emil's birthplace? A:
+  kept QC1: Q: Where was Fatima born? A:
+  kept QC2: Q: Where is Fatima's birthplace? A:
+  drop QC1: Q: Where was Goran born? A:
+  kept QC2: Q: Where is Goran's birthplace? A:
+  kept QC1: Q: Where was Hana born? A:
+  kept QC2: Q: Where is Hana's birthplace? A:
+  kept QC1: Q: Where was Igor born? A:
+  kept QC2: Q: Where is Igor's birthplace? A:
+  kept QC1: Q: Name Uma's favourite colour. A:
+  kept QC2: Q: Tell me Uma's favourite colour. A:
+  kept QC1: Q: Name Viktor's favourite colour. A:
+  drop QC2: Q: Tell me Viktor's favourite colour. A:
+  kept QC1: Q: Name Wanda's favourite colour. A:
+  kept QC2: Q: Tell me Wanda's favourite colour. A:
+  kept QC1: Q: Name Yara's favourite colour. A:
+  kept QC2: Q: Tell me Yara's favourite colour. A:
+  kept QC1: Q: Name Zeno's favourite colour. A:
+  kept QC2: Q: Tell me Zeno's favourite colour. A:
+  kept QC1: Q: Which brand does Kira drive? A:
+  kept QC2: Q: Which brand of vehicle does Kira drive? A:
+  kept QC1: Q: Which brand does Lars drive? A:
+  kept QC2: Q: Which brand of vehicle does Lars drive? A:
+  kept QC1: Q: Which brand does Maya drive? A:
+  kept QC2: Q: Which brand of vehicle does Maya drive? A:
+  kept QC1: Q: Which brand does Nils drive? A:
+  kept QC2: Q: Which brand of vehicle does Nils drive? A:
+  kept QC1: Q: Which brand does Olga drive? A:
+  kept QC2: Q: Which brand of vehicle does Olga drive? A:
+  kept QC1: Q: What does Beatriz have an allergy to? A:
+  kept QC2: Q: Name what Beatriz is allergic to. A:
+  kept QC1: Q: What does Cosmo have an allergy to? A:
+  kept QC2: Q: Name what Cosmo is allergic to. A:
+  kept QC1: Q: What does Dina have an allergy to? A:
+  kept QC2: Q: Name what Dina is allergic to. A:
+  kept QC1: Q: What does Erik have an allergy to? A:
+  kept QC2: Q: Name what Erik is allergic to. A:
+  kept QC1: Q: What does Freya have an allergy to? A:
+  kept QC2: Q: Name what Freya is allergic to. A:
+NONE para 30.0 cue 30.0 | control NONE para 26.7 cue 20.0 | calib NLL 4.056 (41s)
+QC-NIGHT seed 0 step 0/600: latent 1.201 kl 0.974 (1.58s/step)
+QC-NIGHT seed 0 step 50/600: latent 1.036 kl 0.584 (1.52s/step)
+QC-NIGHT seed 0 step 100/600: latent 1.006 kl 0.441 (1.52s/step)
+QC-NIGHT seed 0 step 150/600: latent 0.755 kl 0.530 (1.51s/step)
+QC-NIGHT seed 0 step 200/600: latent 1.029 kl 0.362 (1.52s/step)
+QC-NIGHT seed 0 step 250/600: latent 1.057 kl 0.375 (1.52s/step)
+QC-NIGHT seed 0 step 300/600: latent 1.107 kl 0.411 (1.52s/step)
+QC-NIGHT seed 0 step 350/600: latent 0.649 kl 0.215 (1.51s/step)
+QC-NIGHT seed 0 step 400/600: latent 0.661 kl 0.208 (1.52s/step)
+QC-NIGHT seed 0 step 450/600: latent 0.862 kl 0.383 (1.51s/step)
+QC-NIGHT seed 0 step 500/600: latent 0.962 kl 0.276 (1.51s/step)
+QC-NIGHT seed 0 step 550/600: latent 0.710 kl 0.237 (1.51s/step)
+QC-NIGHT seed 0 step 599/600: latent 0.619 kl 0.165 (1.51s/step)
+seed 0: INIT para 30.0 cue 33.3 | TRAINED para 56.7 cue 66.7 | control TRAINED para 23.3 cue 26.7 | NLL drift +0.0403 | night 600 updates in 908s (1.51s/update), mean latent 0.781 kl 0.364; per-fact para 111100001111011100110010010011; seed total 1040s
+QC-NIGHT seed 1 step 0/600: latent 1.894 kl 1.725 (1.45s/step)
+QC-NIGHT seed 1 step 50/600: latent 1.080 kl 0.934 (1.50s/step)
+QC-NIGHT seed 1 step 100/600: latent 0.743 kl 0.323 (1.50s/step)
+QC-NIGHT seed 1 step 150/600: latent 0.855 kl 0.329 (1.50s/step)
+QC-NIGHT seed 1 step 200/600: latent 0.757 kl 0.431 (1.50s/step)
+QC-NIGHT seed 1 step 250/600: latent 1.448 kl 0.681 (1.51s/step)
+QC-NIGHT seed 1 step 300/600: latent 0.360 kl 0.120 (1.51s/step)
+QC-NIGHT seed 1 step 350/600: latent 0.597 kl 0.220 (1.51s/step)
+QC-NIGHT seed 1 step 400/600: latent 0.636 kl 0.223 (1.51s/step)
+QC-NIGHT seed 1 step 450/600: latent 0.714 kl 0.246 (1.51s/step)
+QC-NIGHT seed 1 step 500/600: latent 0.328 kl 0.123 (1.51s/step)
+QC-NIGHT seed 1 step 550/600: latent 0.626 kl 0.156 (1.51s/step)
+QC-NIGHT seed 1 step 599/600: latent 0.524 kl 0.198 (1.51s/step)
+seed 1: INIT para 30.0 cue 33.3 | TRAINED para 63.3 cue 56.7 | control TRAINED para 30.0 cue 23.3 | NLL drift -0.0078 | night 600 updates in 907s (1.51s/update), mean latent 0.758 kl 0.352; per-fact para 111100011111011100110010010111; seed total 1037s
+QC-NIGHT seed 2 step 0/600: latent 1.251 kl 1.223 (1.46s/step)
+QC-NIGHT seed 2 step 50/600: latent 1.575 kl 1.030 (1.53s/step)
+QC-NIGHT seed 2 step 100/600: latent 0.560 kl 0.343 (1.52s/step)
+QC-NIGHT seed 2 step 150/600: latent 1.368 kl 0.571 (1.52s/step)
+QC-NIGHT seed 2 step 200/600: latent 0.412 kl 0.149 (1.51s/step)
+QC-NIGHT seed 2 step 250/600: latent 1.096 kl 0.562 (1.51s/step)
+QC-NIGHT seed 2 step 300/600: latent 0.792 kl 0.391 (1.51s/step)
+QC-NIGHT seed 2 step 350/600: latent 1.144 kl 0.504 (1.51s/step)
+QC-NIGHT seed 2 step 400/600: latent 1.356 kl 0.615 (1.51s/step)
+QC-NIGHT seed 2 step 450/600: latent 1.228 kl 0.546 (1.52s/step)
+QC-NIGHT seed 2 step 500/600: latent 0.330 kl 0.128 (1.52s/step)
+QC-NIGHT seed 2 step 550/600: latent 0.255 kl 0.111 (1.52s/step)
+QC-NIGHT seed 2 step 599/600: latent 0.794 kl 0.200 (1.52s/step)
+seed 2: INIT para 30.0 cue 33.3 | TRAINED para 63.3 cue 60.0 | control TRAINED para 33.3 cue 23.3 | NLL drift +0.0143 | night 600 updates in 909s (1.52s/update), mean latent 0.779 kl 0.374; per-fact para 111100010111011100110010011111; seed total 1041s
