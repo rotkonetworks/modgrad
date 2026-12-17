@@ -109,3 +109,21 @@ runs/**/stderr.log
 /target-prof
 /target-pilot
 benchmarks/d1_distill/**/states.bf16
+
+# Build output and scratch
+/target-wasm
+/tmp/
+__pycache__/
+*.pyc
+
+# Benchmark working files: arrays, checkpoints, locks (run logs and summaries are committed)
+benchmarks/**/*.npy
+benchmarks/**/*.ckpt
+benchmarks/**/*.ckpt.heads
+benchmarks/**/*.lock
+
+# Regenerable exports and agent scratch
+benchmarks/maze_vs_sakana_v1/*.json
+benchmarks/maze_vs_sakana_v1/native_train/
+benchmarks/wsp1/agent/
+benchmarks/bp1/distinct_*.txt
