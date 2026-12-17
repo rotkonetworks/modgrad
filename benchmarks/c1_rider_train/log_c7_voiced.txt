@@ -1,0 +1,18 @@
+hf_llama: safetensors → bf16 (streamed) in 0.4s
+step 0: loss 1.440 | gate 0.118 | pointer entropy 0.244 | 3.5s/step
+step 25: loss 1.413 | gate 0.115 | pointer entropy 0.178 | 3.4s/step
+step 50: loss 1.375 | gate 0.113 | pointer entropy 0.110 | 3.4s/step
+step 75: loss 1.303 | gate 0.112 | pointer entropy 0.104 | 3.3s/step
+step 100: loss 1.219 | gate 0.111 | pointer entropy 0.124 | 3.3s/step
+step 125: loss 1.256 | gate 0.112 | pointer entropy 0.098 | 3.2s/step
+step 150: loss 1.136 | gate 0.112 | pointer entropy 0.099 | 3.2s/step
+step 175: loss 1.143 | gate 0.114 | pointer entropy 0.078 | 3.2s/step
+step 200: loss 1.172 | gate 0.114 | pointer entropy 0.077 | 3.1s/step
+step 225: loss 1.157 | gate 0.114 | pointer entropy 0.070 | 3.1s/step
+step 250: loss 1.111 | gate 0.116 | pointer entropy 0.070 | 3.0s/step
+step 275: loss 1.021 | gate 0.116 | pointer entropy 0.055 | 3.0s/step
+step 300: loss 0.969 | gate 0.115 | pointer entropy 0.043 | 3.0s/step
+step 325: loss 0.957 | gate 0.120 | pointer entropy 0.035 | 2.9s/step
+step 350: loss 0.939 | gate 0.127 | pointer entropy 0.034 | 2.9s/step
+step 375: loss 1.013 | gate 0.134 | pointer entropy 0.045 | 2.8s/step
+step 399: loss 1.004 | gate 0.132 | pointer entropy 0.057 | 2.8s/step

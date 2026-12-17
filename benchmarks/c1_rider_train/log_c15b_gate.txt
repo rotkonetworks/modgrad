@@ -1,0 +1,2 @@
+hf_llama: safetensors → bf16 (streamed) in 3.6s
+C1_GPU: 6.15 GB resident

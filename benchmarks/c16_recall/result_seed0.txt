@@ -1,0 +1,45 @@
+C16 recall, HuggingFaceTB/SmolLM2-360M block 22; 200 episodes (184 train, 16 test), 192 test questions; read in 291s
+test pool: 148 lines on average (chance recall@5 3.4)
+BM25   recall@1  56.8  recall@5  74.0
+COS    recall@1   1.0  recall@5   4.7
+DUAL step 250: loss 20.593
+DUAL step 500: loss 20.558
+DUAL step 750: loss 20.392
+DUAL step 1000: loss 20.723
+DUAL step 1250: loss 20.723
+DUAL step 1500: loss 20.475
+DUAL step 1750: loss 20.723
+DUAL step 2000: loss 20.640
+DUAL step 2250: loss 20.392
+DUAL step 2500: loss 20.475
+DUAL step 2750: loss 20.640
+DUAL step 3000: loss 20.640
+DUAL   recall@1   0.5  recall@5  24.5
+TICK1 step 250: loss 5.017
+TICK1 step 500: loss 4.909
+TICK1 step 750: loss 4.785
+TICK1 step 1000: loss 4.649
+TICK1 step 1250: loss 4.552
+TICK1 step 1500: loss 4.454
+TICK1 step 1750: loss 4.498
+TICK1 step 2000: loss 4.659
+TICK1 step 2250: loss 4.377
+TICK1 step 2500: loss 4.346
+TICK1 step 2750: loss 4.285
+TICK1 step 3000: loss 4.087
+TICK1  recall@1   2.1  recall@5  15.6
+TICK4 step 250: loss 4.966
+TICK4 step 500: loss 4.842
+TICK4 step 750: loss 4.893
+TICK4 step 1000: loss 4.810
+TICK4 step 1250: loss 4.882
+TICK4 step 1500: loss 4.684
+TICK4 step 1750: loss 4.640
+TICK4 step 2000: loss 4.707
+TICK4 step 2250: loss 4.713
+TICK4 step 2500: loss 4.647
+TICK4 step 2750: loss 4.702
+TICK4 step 3000: loss 4.680
+TICK4  recall@1   2.6  recall@5   7.3
+CTM RECALLS: NO (TICK4 7.3 vs BM25 74.0, DUAL 24.5)
+TICKS HELP: NO (TICK4 7.3 vs TICK1 15.6)

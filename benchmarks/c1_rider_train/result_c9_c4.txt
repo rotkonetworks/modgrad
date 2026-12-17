@@ -1,0 +1,17 @@
+C1 rider training, HuggingFaceTB/SmolLM2-360M; pointer true (temperature 0.1), gate bias -2, 400 steps, seed 0
+brain: 32 slots, core 256, 4 ticks, bank 8; 930323 parameters
+loaded benchmarks/c1_rider_train/m32_chat_short_seed0/brain.bin (no training)
+arm     |  Current Previous     When    Where    Alias     Lure | all
+NONE    |     43.8     18.8     12.5     18.8     21.9     18.8 |  22.7
+RIDER   |     43.8     62.5     93.8    100.0     31.2     65.6 |  68.4
+SHUF    |     20.8     25.0     35.4     25.0     21.9     18.8 |  25.0
+LIVE    |     18.8     33.3     33.3     52.1     25.0     21.9 |  31.6
+STREAM  |     37.5     47.9     95.8     83.3     37.5     40.6 |  59.4
+open generation (gold in the first 12 tokens):
+NONE    |      0.0      4.2      0.0      0.0      6.2      3.1 |   2.0
+RIDER   |     18.8     37.5     64.6      6.2     12.5     43.8 |  30.9
+SHUF    |      2.1      2.1     14.6      4.2      6.2      3.1 |   5.5
+LIVE    |      0.0      4.2      0.0      0.0      3.1      0.0 |   1.2
+STREAM  |      6.2     20.8     33.3      2.1      9.4     12.5 |  14.5
+SMALL WIN: YES (RIDER − SHUF +43.4, RIDER − NONE +45.7)
+OPEN WIN: YES (RIDER − SHUF +25.4)

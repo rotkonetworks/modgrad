@@ -1,0 +1,95 @@
+C1 rider training, HuggingFaceTB/SmolLM2-360M; pointer true (temperature 0.1), gate bias -2, 2000 steps, seed 0
+brain: 32 slots, core 256, 4 ticks, bank 8; 930323 parameters
+step 0: loss 1.276 gate 0.118 entropy 0.244
+step 25: loss 1.266 gate 0.119 entropy 0.221
+step 50: loss 1.217 gate 0.116 entropy 0.131
+step 75: loss 1.138 gate 0.116 entropy 0.107
+step 100: loss 1.040 gate 0.117 entropy 0.095
+step 125: loss 1.084 gate 0.117 entropy 0.127
+step 150: loss 1.002 gate 0.117 entropy 0.098
+step 175: loss 0.989 gate 0.118 entropy 0.097
+step 200: loss 0.978 gate 0.120 entropy 0.092
+step 225: loss 1.019 gate 0.121 entropy 0.112
+step 250: loss 0.916 gate 0.120 entropy 0.084
+step 275: loss 0.868 gate 0.121 entropy 0.075
+step 300: loss 0.821 gate 0.122 entropy 0.072
+step 325: loss 0.897 gate 0.121 entropy 0.086
+step 350: loss 0.840 gate 0.119 entropy 0.080
+step 375: loss 0.882 gate 0.120 entropy 0.047
+step 400: loss 0.888 gate 0.123 entropy 0.065
+step 425: loss 0.795 gate 0.121 entropy 0.043
+step 450: loss 0.872 gate 0.120 entropy 0.070
+step 475: loss 0.830 gate 0.120 entropy 0.054
+step 500: loss 0.817 gate 0.122 entropy 0.071
+step 525: loss 0.801 gate 0.122 entropy 0.044
+step 550: loss 0.788 gate 0.124 entropy 0.055
+step 575: loss 0.771 gate 0.131 entropy 0.035
+step 600: loss 0.829 gate 0.136 entropy 0.038
+step 625: loss 0.776 gate 0.143 entropy 0.041
+step 650: loss 0.777 gate 0.153 entropy 0.039
+step 675: loss 0.746 gate 0.154 entropy 0.055
+step 700: loss 0.680 gate 0.155 entropy 0.037
+step 725: loss 0.722 gate 0.154 entropy 0.037
+step 750: loss 0.740 gate 0.160 entropy 0.064
+step 775: loss 0.694 gate 0.155 entropy 0.047
+step 800: loss 0.687 gate 0.151 entropy 0.049
+step 825: loss 0.708 gate 0.154 entropy 0.060
+step 850: loss 0.697 gate 0.153 entropy 0.044
+step 875: loss 0.693 gate 0.154 entropy 0.045
+step 900: loss 0.689 gate 0.155 entropy 0.029
+step 925: loss 0.727 gate 0.160 entropy 0.062
+step 950: loss 0.722 gate 0.155 entropy 0.047
+step 975: loss 0.661 gate 0.160 entropy 0.047
+step 1000: loss 0.709 gate 0.150 entropy 0.046
+step 1025: loss 0.705 gate 0.142 entropy 0.050
+step 1050: loss 0.751 gate 0.148 entropy 0.026
+step 1075: loss 0.692 gate 0.149 entropy 0.028
+step 1100: loss 0.672 gate 0.144 entropy 0.030
+step 1125: loss 0.722 gate 0.142 entropy 0.074
+step 1150: loss 0.697 gate 0.148 entropy 0.047
+step 1175: loss 0.671 gate 0.147 entropy 0.045
+step 1200: loss 0.665 gate 0.164 entropy 0.029
+step 1225: loss 0.682 gate 0.163 entropy 0.071
+step 1250: loss 0.643 gate 0.158 entropy 0.030
+step 1275: loss 0.617 gate 0.161 entropy 0.045
+step 1300: loss 0.624 gate 0.158 entropy 0.041
+step 1325: loss 0.715 gate 0.158 entropy 0.027
+step 1350: loss 0.622 gate 0.160 entropy 0.049
+step 1375: loss 0.645 gate 0.159 entropy 0.025
+step 1400: loss 0.579 gate 0.157 entropy 0.029
+step 1425: loss 0.653 gate 0.157 entropy 0.067
+step 1450: loss 0.578 gate 0.157 entropy 0.041
+step 1475: loss 0.594 gate 0.159 entropy 0.024
+step 1500: loss 0.623 gate 0.157 entropy 0.052
+step 1525: loss 0.597 gate 0.158 entropy 0.019
+step 1550: loss 0.567 gate 0.162 entropy 0.039
+step 1575: loss 0.643 gate 0.162 entropy 0.052
+step 1600: loss 0.569 gate 0.163 entropy 0.024
+step 1625: loss 0.630 gate 0.161 entropy 0.051
+step 1650: loss 0.665 gate 0.159 entropy 0.053
+step 1675: loss 0.645 gate 0.154 entropy 0.040
+step 1700: loss 0.585 gate 0.153 entropy 0.038
+step 1725: loss 0.644 gate 0.158 entropy 0.035
+step 1750: loss 0.591 gate 0.161 entropy 0.023
+step 1775: loss 0.591 gate 0.167 entropy 0.046
+step 1800: loss 0.539 gate 0.167 entropy 0.015
+step 1825: loss 0.545 gate 0.166 entropy 0.015
+step 1850: loss 0.598 gate 0.166 entropy 0.046
+step 1875: loss 0.628 gate 0.162 entropy 0.032
+step 1900: loss 0.623 gate 0.163 entropy 0.048
+step 1925: loss 0.591 gate 0.163 entropy 0.062
+step 1950: loss 0.542 gate 0.162 entropy 0.034
+step 1975: loss 0.593 gate 0.163 entropy 0.033
+step 1999: loss 0.568 gate 0.169 entropy 0.031
+arm     |  Current Previous     When    Where    Alias     Lure | all
+NONE    |     43.8     18.8     14.6     18.8     21.9     21.9 |  23.4
+RIDER   |     60.4     70.8     18.8     70.8     53.1     62.5 |  55.9
+SHUF    |     20.8     25.0     16.7     20.8     25.0     21.9 |  21.5
+LIVE    |     20.8     45.8     18.8     89.6     21.9     18.8 |  37.9
+open generation (gold in the first 12 tokens):
+NONE    |      0.0      4.2      0.0      0.0      6.2      3.1 |   2.0
+RIDER   |     27.1     37.5      0.0      0.0     21.9     40.6 |  19.9
+SHUF    |      4.2      0.0      0.0      0.0      3.1      3.1 |   1.6
+LIVE    |      4.2      8.3      0.0      0.0      6.2      9.4 |   4.3
+SMALL WIN: YES (RIDER − SHUF +34.4, RIDER − NONE +32.4)
+OPEN WIN: YES (RIDER − SHUF +18.4)

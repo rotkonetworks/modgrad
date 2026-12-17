@@ -1,0 +1,8 @@
+CHAIN step 250: loss 2.452 | 0.321s/step
+CHAIN step 500: loss 2.078 | 0.308s/step
+CHAIN step 750: loss 1.826 | 0.301s/step
+CHAIN step 1000: loss 1.653 | 0.303s/step
+CHAIN step 1250: loss 1.474 | 0.304s/step
+CHAIN step 1500: loss 1.366 | 0.305s/step
+CHAIN step 1750: loss 1.193 | 0.308s/step
+CHAIN step 2000: loss 1.054 | 0.370s/step

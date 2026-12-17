@@ -1,0 +1,31 @@
+C1 rider training, HuggingFaceTB/SmolLM2-360M; pointer true (temperature 0.1), gate bias -2, 400 steps, seed 0
+brain: 128 slots, core 1024, 4 ticks, bank 8; 9078131 parameters
+step 0: loss 1.364 gate 0.120 entropy 0.235
+step 25: loss 1.312 gate 0.117 entropy 0.207
+step 50: loss 1.241 gate 0.117 entropy 0.152
+step 75: loss 1.125 gate 0.118 entropy 0.130
+step 100: loss 1.032 gate 0.118 entropy 0.128
+step 125: loss 1.052 gate 0.122 entropy 0.144
+step 150: loss 0.976 gate 0.124 entropy 0.123
+step 175: loss 0.997 gate 0.123 entropy 0.124
+step 200: loss 0.960 gate 0.123 entropy 0.111
+step 225: loss 1.007 gate 0.125 entropy 0.131
+step 250: loss 0.920 gate 0.125 entropy 0.098
+step 275: loss 0.869 gate 0.124 entropy 0.100
+step 300: loss 0.818 gate 0.122 entropy 0.098
+step 325: loss 0.886 gate 0.122 entropy 0.110
+step 350: loss 0.856 gate 0.122 entropy 0.111
+step 375: loss 0.873 gate 0.124 entropy 0.075
+step 399: loss 0.900 gate 0.129 entropy 0.100
+arm     |  Current Previous     When    Where    Alias     Lure | all
+NONE    |     43.8     18.8     14.6     18.8     21.9     21.9 |  23.4
+RIDER   |     50.0     60.4     93.8     93.8     50.0     37.5 |  66.8
+SHUF    |     25.0     27.1     35.4     22.9     21.9     25.0 |  26.6
+LIVE    |     10.4     35.4     37.5     50.0     31.2     21.9 |  31.6
+open generation (gold in the first 12 tokens):
+NONE    |      0.0      4.2      0.0      0.0      6.2      3.1 |   2.0
+RIDER   |     18.8     25.0     62.5      6.2      9.4     12.5 |  23.8
+SHUF    |      2.1      4.2     12.5      4.2      6.2      0.0 |   5.1
+LIVE    |      0.0      2.1      0.0      0.0      6.2      0.0 |   1.2
+SMALL WIN: YES (RIDER − SHUF +40.2, RIDER − NONE +43.4)
+OPEN WIN: YES (RIDER − SHUF +18.8)

@@ -1,0 +1,46 @@
+C21 token recall, HuggingFaceTB/SmolLM2-360M block 22; 200 episodes (184 train, 16 test); 192 test questions; seed 0; read in 269s
+BM25    alone recall@1  56.8 @5  74.0 | fused recall@1  56.8 @5  74.0
+MAXSIM  alone recall@1  58.3 @5  74.5 | fused recall@1  60.9 @5  75.5
+MEAN1 step 1000: loss 2.731
+MEAN1 step 2000: loss 2.244
+MEAN1 step 3000: loss 2.012
+MEAN1 step 4000: loss 1.862
+MEAN1 step 5000: loss 1.640
+MEAN1 step 6000: loss 1.596
+MEAN1 step 7000: loss 1.404
+MEAN1 step 8000: loss 1.301
+MEAN1 step 9000: loss 1.307
+MEAN1 step 10000: loss 1.169
+MEAN1 step 11000: loss 1.106
+MEAN1 step 12000: loss 1.061
+MEAN1 step 13000: loss 0.997
+MEAN1 step 14000: loss 0.940
+MEAN1 step 15000: loss 0.896
+MEAN1 step 16000: loss 0.895
+MEAN1 step 17000: loss 0.952
+MEAN1 step 18000: loss 0.745
+MEAN1 step 19000: loss 0.731
+MEAN1 step 20000: loss 0.781
+MEAN1   alone recall@1  44.8 @5  75.5 | fused recall@1  57.8 @5  79.7
+TOK1 step 1000: loss 2.865
+TOK1 step 2000: loss 2.409
+TOK1 step 3000: loss 2.107
+TOK1 step 4000: loss 1.948
+TOK1 step 5000: loss 1.776
+TOK1 step 6000: loss 1.654
+TOK1 step 7000: loss 1.510
+TOK1 step 8000: loss 1.389
+TOK1 step 9000: loss 1.318
+TOK1 step 10000: loss 1.297
+TOK1 step 11000: loss 1.247
+TOK1 step 12000: loss 1.186
+TOK1 step 13000: loss 1.148
+TOK1 step 14000: loss 1.062
+TOK1 step 15000: loss 0.956
+TOK1 step 16000: loss 0.994
+TOK1 step 17000: loss 0.939
+TOK1 step 18000: loss 0.865
+TOK1 step 19000: loss 0.830
+TOK1 step 20000: loss 0.796
+TOK1    alone recall@1  42.7 @5  81.8 | fused recall@1  62.0 @5  79.2
+fused recall@1: BM25 56.8, MEAN1 57.8, TOK1 62.0

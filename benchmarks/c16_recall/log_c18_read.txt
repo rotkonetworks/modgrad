@@ -1,0 +1,2 @@
+hf_llama: safetensors → bf16 (streamed) in 4.6s
+read 200 episodes into Some("/tmp/claude-1000/-steam-rotko-modgrad/9c598ddf-65f5-4fc8-96c5-273ced39be8c/scratchpad/rows_3b_l25.bin") in 538s

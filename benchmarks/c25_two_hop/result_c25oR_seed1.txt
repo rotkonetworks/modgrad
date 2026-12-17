@@ -1,0 +1,111 @@
+C25 two-hop recall, HuggingFaceTB/SmolLM2-360M block 22; 2048 episodes (1968 train, 80 test); 15743 train / 640 test questions; seed 1; read in 8s
+BM25    hop2 @1  16.7 @5  78.4
+BM25    hop1 @1  74.8
+BM25x2  hop2 @1  15.8 @5  65.5
+MAXSIM  hop2 @1  15.2 @5  70.3
+CHAIN step 1000: loss 2.496
+CHAIN step 2000: loss 2.260
+CHAIN step 3000: loss 2.100
+CHAIN step 4000: loss 1.952
+CHAIN step 5000: loss 1.873
+CHAIN step 6000: loss 1.818
+CHAIN step 7000: loss 1.760
+CHAIN step 8000: loss 1.723
+CHAIN step 9000: loss 1.663
+CHAIN step 10000: loss 1.562
+CHAIN step 11000: loss 1.555
+CHAIN step 12000: loss 1.555
+CHAIN step 13000: loss 1.493
+CHAIN step 14000: loss 1.466
+CHAIN step 15000: loss 1.433
+CHAIN step 16000: loss 1.371
+CHAIN step 17000: loss 1.354
+CHAIN step 18000: loss 1.373
+CHAIN step 19000: loss 1.349
+CHAIN step 20000: loss 1.302
+CHAIN step 21000: loss 1.289
+CHAIN step 22000: loss 1.229
+CHAIN step 23000: loss 1.205
+CHAIN step 24000: loss 1.184
+CHAIN step 25000: loss 1.219
+CHAIN step 26000: loss 1.215
+CHAIN step 27000: loss 1.158
+CHAIN step 28000: loss 1.150
+CHAIN step 29000: loss 1.159
+CHAIN step 30000: loss 1.143
+CHAIN step 31000: loss 1.127
+CHAIN step 32000: loss 1.098
+CHAIN step 33000: loss 1.124
+CHAIN step 34000: loss 1.098
+CHAIN step 35000: loss 1.090
+CHAIN step 36000: loss 1.035
+CHAIN step 37000: loss 1.077
+CHAIN step 38000: loss 1.004
+CHAIN step 39000: loss 1.049
+CHAIN step 40000: loss 1.066
+CHAIN step 41000: loss 0.989
+CHAIN step 42000: loss 1.052
+CHAIN step 43000: loss 0.954
+CHAIN step 44000: loss 1.015
+CHAIN step 45000: loss 1.001
+CHAIN step 46000: loss 0.958
+CHAIN step 47000: loss 0.954
+CHAIN step 48000: loss 0.991
+CHAIN step 49000: loss 0.949
+CHAIN step 50000: loss 0.927
+CHAIN step 51000: loss 0.963
+CHAIN step 52000: loss 0.921
+CHAIN step 53000: loss 0.927
+CHAIN step 54000: loss 0.927
+CHAIN step 55000: loss 0.903
+CHAIN step 56000: loss 0.943
+CHAIN step 57000: loss 0.850
+CHAIN step 58000: loss 0.915
+CHAIN step 59000: loss 0.873
+CHAIN step 60000: loss 0.915
+CHAIN fused cue hop1 @1  85.3
+CHAIN fed own         hop2 @1: K1 5.2  K2 32.7  K4 24.7  K8 16.1  K16 13.1
+CHAIN fed swapped     hop2 @1: K1 5.2  K2 13.4  K4 14.1  K8 11.6  K16 10.3
+CHAIN fed blank       hop2 @1: K1 5.2  K2 10.9  K4 17.5  K8 9.5  K16 8.6
+CHAIN fed gold        hop2 @1: K1 5.2  K2 42.7  K4 41.6  K8 35.5  K16 33.1
+CHAIN fed gold-mask   hop2 @1: K1 19.4  K2 45.3  K4 44.2  K8 37.2  K16 35.0
+CHAIN fed bm25        hop2 @1: K1 5.2  K2 37.5  K4 37.7  K8 32.2  K16 29.4
+CHAIN fed bm25-mask   hop2 @1: K1 13.8  K2 37.7  K4 36.7  K8 30.2  K16 28.3
+CHAIN fed oracle-gate hop2 @1: K1 5.2  K2 31.2  K4 22.3  K8 14.1  K16 10.9
+CHAIN fed cert-gate   hop2 @1: K1 5.2  K2 26.2  K4 20.3  K8 11.2  K16 9.2
+CHAIN fed hard-own    hop2 @1: K1 5.2  K2 37.2  K4 36.9  K8 32.8  K16 30.3
+CHAIN fed hard-own-mask hop2 @1: K1 16.7  K2 38.9  K4 38.1  K8 33.0  K16 30.6
+CHAIN fed fused       hop2 @1: K1 5.2  K2 38.9  K4 39.1  K8 35.2  K16 31.7
+CHAIN [orig] tick 1 hop1 @1  66.4
+CHAIN [orig] fed own         hop2 @1: K1 7.0  K2 37.5  K4 25.8  K8 19.5  K16 16.4
+CHAIN [orig] fed swapped     hop2 @1: K1 7.0  K2 14.8  K4 17.2  K8 12.5  K16 7.8
+CHAIN [orig] fed blank       hop2 @1: K1 7.0  K2 11.7  K4 18.0  K8 10.2  K16 8.6
+CHAIN [orig] fed gold        hop2 @1: K1 7.0  K2 46.9  K4 45.3  K8 35.9  K16 31.2
+CHAIN [orig] fed gold-mask   hop2 @1: K1 17.2  K2 49.2  K4 48.4  K8 37.5  K16 34.4
+CHAIN [orig] fed bm25        hop2 @1: K1 7.0  K2 41.4  K4 41.4  K8 31.2  K16 26.6
+CHAIN [orig] fed bm25-mask   hop2 @1: K1 13.3  K2 39.8  K4 40.6  K8 29.7  K16 27.3
+CHAIN [orig] fed oracle-gate hop2 @1: K1 7.0  K2 33.6  K4 22.7  K8 18.0  K16 14.1
+CHAIN [orig] fed cert-gate   hop2 @1: K1 7.0  K2 31.2  K4 21.9  K8 13.3  K16 8.6
+CHAIN [orig] fed hard-own    hop2 @1: K1 7.0  K2 41.4  K4 41.4  K8 33.6  K16 30.5
+CHAIN [orig] fed hard-own-mask hop2 @1: K1 14.1  K2 42.2  K4 43.0  K8 34.4  K16 32.8
+CHAIN [orig] fed fused       hop2 @1: K1 7.0  K2 43.8  K4 42.2  K8 36.7  K16 31.2
+CHAIN [new] tick 1 hop1 @1  74.4
+CHAIN [new] fed own         hop2 @1: K1 4.7  K2 31.4  K4 24.4  K8 15.2  K16 12.3
+CHAIN [new] fed swapped     hop2 @1: K1 4.7  K2 13.1  K4 13.3  K8 11.3  K16 10.9
+CHAIN [new] fed blank       hop2 @1: K1 4.7  K2 10.7  K4 17.4  K8 9.4  K16 8.6
+CHAIN [new] fed gold        hop2 @1: K1 4.7  K2 41.6  K4 40.6  K8 35.4  K16 33.6
+CHAIN [new] fed gold-mask   hop2 @1: K1 19.9  K2 44.3  K4 43.2  K8 37.1  K16 35.2
+CHAIN [new] fed bm25        hop2 @1: K1 4.7  K2 36.5  K4 36.7  K8 32.4  K16 30.1
+CHAIN [new] fed bm25-mask   hop2 @1: K1 13.9  K2 37.1  K4 35.7  K8 30.3  K16 28.5
+CHAIN [new] fed oracle-gate hop2 @1: K1 4.7  K2 30.7  K4 22.3  K8 13.1  K16 10.2
+CHAIN [new] fed cert-gate   hop2 @1: K1 4.7  K2 25.0  K4 19.9  K8 10.7  K16 9.4
+CHAIN [new] fed hard-own    hop2 @1: K1 4.7  K2 36.1  K4 35.7  K8 32.6  K16 30.3
+CHAIN [new] fed hard-own-mask hop2 @1: K1 17.4  K2 38.1  K4 36.9  K8 32.6  K16 30.1
+CHAIN [new] fed fused       hop2 @1: K1 4.7  K2 37.7  K4 38.3  K8 34.8  K16 31.8
+CHAIN K1 hop2 @1   5.2 @5  58.6
+CHAIN K2 hop2 @1  32.7 @5  74.7
+CHAIN K4 hop2 @1  24.7 @5  69.1
+CHAIN K8 hop2 @1  16.1 @5  55.5
+CHAIN K16 hop2 @1  13.1 @5  46.4
+CHAIN tick 1 hop1 @1  72.8
+CHAIN no-shortcut (203 questions) hop2 @1: K1 4.9  K2 31.5  K4 29.6  K8 16.7  K16 16.3

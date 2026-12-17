@@ -1,0 +1,12 @@
+C28 episodic write, store iso, writer ticks 2; 2048 episodes (1968 train, 80 test); seed 0; read in 9s
+CHAIN step 250: loss 2.476
+CHAIN step 500: loss 2.079
+CHAIN step 750: loss 1.833
+CHAIN step 1000: loss 1.691
+CHAIN step 1250: loss 1.607
+CHAIN step 1500: loss 1.421
+CHAIN step 1750: loss 1.344
+CHAIN step 2000: loss 1.243
+CHAIN step 2250: loss 1.168
+CHAIN step 2500: loss 1.047
+CHAIN step 2750: loss 0.934

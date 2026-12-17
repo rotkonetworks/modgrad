@@ -1,0 +1,33 @@
+C1 rider training, HuggingFaceTB/SmolLM2-360M; pointer true (temperature 0.1), gate bias -2, 400 steps, seed 0
+data: 184 training episodes (2208 questions), 16 held out (192 questions), from benchmarks/c13_sonnet
+brain: 32 slots, core 256, 4 ticks, bank 8, KEEP write; 930355 parameters
+step 0: loss 1.095 gate 0.437 entropy 0.149
+step 25: loss 1.267 gate 0.308 entropy 0.104
+step 50: loss 1.148 gate 0.262 entropy 0.091
+step 75: loss 1.113 gate 0.246 entropy 0.082
+step 100: loss 1.040 gate 0.219 entropy 0.075
+step 125: loss 1.099 gate 0.230 entropy 0.076
+step 150: loss 1.002 gate 0.212 entropy 0.070
+step 175: loss 1.004 gate 0.204 entropy 0.064
+step 200: loss 1.023 gate 0.212 entropy 0.057
+step 225: loss 1.049 gate 0.225 entropy 0.052
+step 250: loss 0.936 gate 0.246 entropy 0.065
+step 275: loss 0.944 gate 0.240 entropy 0.061
+step 300: loss 0.869 gate 0.229 entropy 0.067
+step 325: loss 0.880 gate 0.215 entropy 0.059
+step 350: loss 0.932 gate 0.229 entropy 0.055
+step 375: loss 0.932 gate 0.218 entropy 0.049
+step 399: loss 0.970 gate 0.224 entropy 0.045
+per-slot gate after the first chunk, by tenths: 69.6 2.1 1.6 1.0 0.8 1.1 1.0 1.7 3.0 17.9
+arm     |     when    where      who     what  current previous | all
+NONE    |     25.0     25.0     21.9     12.5     31.2     25.0 |  23.4
+RIDER   |     18.8     21.9     21.9     34.4     34.4     12.5 |  24.0
+SHUF    |     31.2     15.6     18.8     25.0     21.9     18.8 |  21.9
+ORACLE  |     37.5     15.6     37.5     62.5     34.4     34.4 |  37.0
+open generation (gold in the first 12 tokens):
+NONE    |      0.0      0.0      0.0      0.0      0.0      0.0 |   0.0
+RIDER   |      0.0      0.0      0.0      3.1      6.2      0.0 |   1.6
+SHUF    |      0.0      0.0      0.0      0.0      0.0      0.0 |   0.0
+ORACLE  |      3.1      0.0     12.5     46.9     21.9     18.8 |  17.2
+SMALL WIN: NO (RIDER − SHUF +2.1, RIDER − NONE +0.5)
+OPEN WIN: NO (RIDER − SHUF +1.6)

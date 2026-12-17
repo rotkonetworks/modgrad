@@ -1,0 +1,11 @@
+{
+  "model": "HuggingFaceTB/SmolLM2-360M",
+  "layer": 22,
+  "chunk": 32,
+  "ticks": 4,
+  "slots": 64,
+  "core": 512,
+  "bank": 8,
+  "seed": 194,
+  "keep": true
+}

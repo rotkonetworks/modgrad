@@ -1,0 +1,36 @@
+C1 rider training, HuggingFaceTB/SmolLM2-360M; pointer true (temperature 0.1), gate bias -2, 400 steps, seed 1
+brain: 64 slots, core 512, 4 ticks, bank 8, KEEP write; 2597747 parameters
+step 0: loss 0.917 gate 0.464 entropy 0.177
+step 25: loss 1.244 gate 0.311 entropy 0.121
+step 50: loss 1.188 gate 0.239 entropy 0.077
+step 75: loss 1.097 gate 0.230 entropy 0.075
+step 100: loss 1.164 gate 0.231 entropy 0.064
+step 125: loss 1.079 gate 0.218 entropy 0.059
+step 150: loss 1.051 gate 0.219 entropy 0.055
+step 175: loss 1.012 gate 0.204 entropy 0.066
+step 200: loss 1.009 gate 0.209 entropy 0.056
+step 225: loss 1.010 gate 0.210 entropy 0.059
+step 250: loss 1.024 gate 0.235 entropy 0.062
+step 275: loss 0.976 gate 0.284 entropy 0.059
+step 300: loss 0.972 gate 0.275 entropy 0.054
+step 325: loss 0.942 gate 0.246 entropy 0.047
+step 350: loss 0.974 gate 0.241 entropy 0.047
+step 375: loss 0.952 gate 0.264 entropy 0.036
+step 399: loss 0.972 gate 0.235 entropy 0.042
+per-slot gate after the first chunk, by tenths: 69.1 2.1 1.6 1.1 1.2 2.2 1.2 1.5 2.0 18.0
+arm     |  Current Previous     When    Where    Alias     Lure | all
+NONE    |     43.8     18.8     12.5     18.8     21.9     18.8 |  22.7
+RIDER   |     31.2     33.3     41.7     31.2     28.1     15.6 |  31.2
+SHUF    |     14.6     22.9     20.8     14.6     21.9     18.8 |  18.8
+ORACLE  |     47.9     56.2     60.4     35.4     37.5     53.1 |  48.8
+open generation (gold in the first 12 tokens):
+NONE    |      0.0      4.2      0.0      0.0      6.2      3.1 |   2.0
+RIDER   |      4.2      6.2     20.8      4.2      3.1      3.1 |   7.4
+SHUF    |      2.1      6.2     12.5      0.0      6.2      0.0 |   4.7
+ORACLE  |     33.3     20.8     60.4     14.6     25.0     21.9 |  30.1
+SMALL WIN: NO (RIDER − SHUF +12.5, RIDER − NONE +8.6)
+RIDER at place 0/4 (64 items): 4-way 43.8, open 14.1
+RIDER at place 1/4 (64 items): 4-way 25.0, open 4.7
+RIDER at place 2/4 (64 items): 4-way 29.7, open 4.7
+RIDER at place 3/4 (64 items): 4-way 26.6, open 6.2
+OPEN WIN: NO (RIDER − SHUF +2.7)

@@ -1,0 +1,5 @@
+C16 recall, HuggingFaceTB/SmolLM3-3B block 25; 200 episodes (184 train, 16 test), 192 test questions; read in 0s
+test pool: 148 lines on average (chance recall@5 3.4)
+rerank BM25's top 20: ceiling (BM25 recall@20) 86.5
+BM25   recall@1  56.8  recall@5  74.0
+COS    recall@1   7.8  recall@5  20.8

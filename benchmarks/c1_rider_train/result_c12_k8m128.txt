@@ -1,0 +1,38 @@
+C1 rider training, HuggingFaceTB/SmolLM2-360M; pointer true (temperature 0.1), gate bias -2, 400 steps, seed 0
+brain: 128 slots, core 1024, 4 ticks, bank 8, KEEP write; 9078259 parameters
+step 0: loss 1.391 gate 0.539 entropy 0.167
+step 25: loss 1.251 gate 0.252 entropy 0.103
+step 50: loss 1.253 gate 0.194 entropy 0.075
+step 75: loss 1.240 gate 0.172 entropy 0.062
+step 100: loss 1.192 gate 0.161 entropy 0.061
+step 125: loss 1.129 gate 0.163 entropy 0.061
+step 150: loss 1.073 gate 0.161 entropy 0.067
+step 175: loss 1.031 gate 0.161 entropy 0.067
+step 200: loss 1.037 gate 0.161 entropy 0.051
+step 225: loss 1.040 gate 0.156 entropy 0.045
+step 250: loss 1.005 gate 0.148 entropy 0.039
+step 275: loss 0.981 gate 0.148 entropy 0.043
+step 300: loss 1.017 gate 0.166 entropy 0.031
+step 325: loss 1.094 gate 0.156 entropy 0.037
+step 350: loss 1.005 gate 0.148 entropy 0.036
+step 375: loss 0.932 gate 0.154 entropy 0.029
+step 399: loss 0.995 gate 0.153 entropy 0.029
+per-slot gate after the first chunk, by tenths: 78.0 2.6 1.4 1.2 1.2 1.1 1.0 1.1 1.5 10.8
+arm     |  Current Previous     When    Where    Alias     Lure | all
+NONE    |     43.8     18.8     12.5     18.8     21.9     18.8 |  22.7
+RIDER   |     35.4     37.5     37.5     18.8     25.0     25.0 |  30.5
+SHUF    |     31.2     35.4     45.8     14.6     31.2     31.2 |  31.6
+open generation (gold in the first 12 tokens):
+NONE    |      0.0      4.2      0.0      0.0      6.2      3.1 |   2.0
+RIDER   |     10.4     10.4     10.4      0.0      3.1      0.0 |   6.2
+SHUF    |      6.2      6.2     20.8      0.0      3.1      0.0 |   6.6
+SMALL WIN: NO (RIDER − SHUF -1.2, RIDER − NONE +7.8)
+RIDER at place 0/8 (32 items): 4-way 34.4, open 9.4
+RIDER at place 1/8 (32 items): 4-way 37.5, open 6.2
+RIDER at place 2/8 (32 items): 4-way 28.1, open 6.2
+RIDER at place 3/8 (32 items): 4-way 31.2, open 3.1
+RIDER at place 4/8 (32 items): 4-way 28.1, open 3.1
+RIDER at place 5/8 (32 items): 4-way 31.2, open 3.1
+RIDER at place 6/8 (32 items): 4-way 21.9, open 9.4
+RIDER at place 7/8 (32 items): 4-way 31.2, open 9.4
+OPEN WIN: NO (RIDER − SHUF -0.4)
