@@ -1,0 +1,108 @@
+bf_chess HuggingFaceTB/SmolLM2-360M (f32=true), 6 games scored of 6, seed 0
+items: 6 games (3 per kind asked), cuts [40], seed 0; random games rejected (ended before the cut): 0
+generation fallbacks: GenStats { where_short: 1, legal_short: 0, illegal_blocked: 9, illegal_same_role: 12, on_flipped: 0 }
+real (3 games; cuts 40:3):
+  kind      0      1      2     3+  untch    n/a  total
+  on           4      5      4      5      6      0     24
+  where        3      1      2      1      4      0     11
+  legal        4      3      2      1      2      0     12
+  castle       1      1      5      0      3      0     10
+  move         0      0      0      0      0      3      3
+  all         12     10     13      7     15      3     60
+  on empty 6 / 24 (25.0%); legal yes 6 / 12; castle yes 3 / 10; move white 3 / 3
+random (3 games; cuts 40:3):
+  kind      0      1      2     3+  untch    n/a  total
+  on           6      5      4      4      5      0     24
+  where        4      3      0      2      3      0     12
+  legal        4      5      1      0      2      0     12
+  castle       3      4      0      0      2      0      9
+  move         0      0      0      0      0      3      3
+  all         17     17      5      6     12      3     60
+  on empty 6 / 24 (25.0%); legal yes 6 / 12; castle yes 2 / 9; move white 3 / 3
+
+accuracy % (RAW, decides), all question kinds, by age bin
+real                         0     1     2    3+ untch   n/a  all   [real]
+  NONE                    25.0  10.0  15.4  14.3  40.0   0.0  21.7
+  LAST-CHUNK              33.3  20.0  15.4  14.3  33.3 100.0  28.3
+  FULL                    25.0  10.0  15.4  14.3  33.3 100.0  25.0
+  FEN                     25.0  10.0   7.7  14.3  46.7  66.7  25.0
+  MEMORY NOTES            33.3  10.0   7.7  14.3  40.0 100.0  26.7
+  WRONG-GAME NOTES        20.8  10.0   7.7  14.3  40.0 100.0  24.2
+  MEMORY NOTES-ORACLE     33.3  10.0   7.7  14.3  46.7   0.0  23.3
+  WRONG-GAME NOTES-ORACLE  33.3  10.0   7.7  14.3  40.0   0.0  21.7
+random                       0     1     2    3+ untch   n/a  all   [random]
+  NONE                    23.5  17.6   0.0   0.0  41.7   0.0  20.0
+  LAST-CHUNK              35.3  11.8   0.0   0.0  33.3 100.0  25.0
+  FULL                    29.4  11.8   0.0   0.0  41.7 100.0  25.0
+  FEN                     23.5  11.8   0.0   0.0  41.7  66.7  21.7
+  MEMORY NOTES            23.5  11.8   0.0   0.0  41.7 100.0  23.3
+  WRONG-GAME NOTES        23.5  14.7   0.0   0.0  41.7 100.0  24.2
+  MEMORY NOTES-ORACLE     23.5  11.8   0.0   0.0  41.7   0.0  18.3
+  WRONG-GAME NOTES-ORACLE  23.5  11.8   0.0   0.0  37.5   0.0  17.5
+
+accuracy % (calibrated: score - NONE score; NONE has no calibrated score), all question kinds, by age bin
+real                         0     1     2    3+ untch   n/a  all   [real]
+  NONE                       -     -     -     -     -     -     -
+  LAST-CHUNK              58.3  40.0  15.4  14.3  33.3 100.0  36.7
+  FULL                    41.7  40.0  30.8  28.6  26.7 100.0  36.7
+  FEN                     25.0  30.0  46.2  57.1  20.0 100.0  36.7
+  MEMORY NOTES            41.7  50.0  46.2  14.3  26.7 100.0  40.0
+  WRONG-GAME NOTES        41.7  40.0  30.8  35.7  20.0 100.0  35.8
+  MEMORY NOTES-ORACLE     25.0  40.0  30.8  28.6  26.7   0.0  28.3
+  WRONG-GAME NOTES-ORACLE  33.3  35.0  34.6  14.3  23.3   0.0  27.5
+random                       0     1     2    3+ untch   n/a  all   [random]
+  NONE                       -     -     -     -     -     -     -
+  LAST-CHUNK              11.8  23.5  20.0  16.7  41.7 100.0  26.7
+  FULL                    17.6  29.4  40.0  16.7  41.7 100.0  31.7
+  FEN                     41.2  35.3   0.0   0.0  25.0 100.0  31.7
+  MEMORY NOTES            29.4  17.6  20.0  16.7  33.3 100.0  28.3
+  WRONG-GAME NOTES        20.6  23.5  10.0  33.3  41.7 100.0  30.0
+  MEMORY NOTES-ORACLE     41.2  35.3  20.0   0.0  16.7   0.0  26.7
+  WRONG-GAME NOTES-ORACLE  44.1  41.2  20.0  33.3  33.3   0.0  35.8
+
+accuracy % (raw) by question kind
+real                         on where legalcastle  move
+  NONE                      4.2  27.3  50.0  30.0   0.0
+  LAST-CHUNK               12.5  18.2  50.0  30.0 100.0
+  FULL                      8.3   9.1  50.0  30.0 100.0
+  FEN                       4.2  27.3  50.0  30.0  66.7
+  MEMORY NOTES              4.2  27.3  50.0  30.0 100.0
+  WRONG-GAME NOTES          4.2  13.6  50.0  30.0 100.0
+  MEMORY NOTES-ORACLE       4.2  36.4  50.0  30.0   0.0
+  WRONG-GAME NOTES-ORACLE    4.2  27.3  50.0  30.0   0.0
+random                       on where legalcastle  move
+  NONE                      4.2  25.0  50.0  22.2   0.0
+  LAST-CHUNK                8.3  16.7  50.0  22.2 100.0
+  FULL                      4.2  25.0  50.0  22.2 100.0
+  FEN                       4.2  16.7  50.0  22.2  66.7
+  MEMORY NOTES              4.2  16.7  50.0  22.2 100.0
+  WRONG-GAME NOTES          4.2  20.8  50.0  22.2 100.0
+  MEMORY NOTES-ORACLE       4.2  16.7  50.0  22.2   0.0
+  WRONG-GAME NOTES-ORACLE    4.2  12.5  50.0  22.2   0.0
+
+primary: `on`, age >= 1 (raw %), and the spec §5 rules
+  real: NONE 0.0 | LAST-CHUNK 14.3 | FULL 7.1 | FEN 0.0 | MEMORY NOTES 0.0 | WRONG-GAME NOTES 0.0 | MEMORY NOTES-ORACLE 0.0 | WRONG-GAME NOTES-ORACLE 0.0
+    NOTES: d_mem = MEMORY - LAST-CHUNK -14.3 (boot std 13.0, games as units); MEMORY - WRONG-GAME +0.0 (std 0.0)
+    NOTES-ORACLE: d_mem = MEMORY - LAST-CHUNK -14.3 (boot std 13.0, games as units); MEMORY - WRONG-GAME +0.0 (std 0.0)
+  random: NONE 0.0 | LAST-CHUNK 0.0 | FULL 0.0 | FEN 0.0 | MEMORY NOTES 0.0 | WRONG-GAME NOTES 0.0 | MEMORY NOTES-ORACLE 0.0 | WRONG-GAME NOTES-ORACLE 0.0
+    NOTES: d_mem = MEMORY - LAST-CHUNK +0.0 (boot std 0.0, games as units); MEMORY - WRONG-GAME +0.0 (std 0.0)
+    NOTES-ORACLE: d_mem = MEMORY - LAST-CHUNK +0.0 (boot std 0.0, games as units); MEMORY - WRONG-GAME +0.0 (std 0.0)
+  validity: FEN - NONE (on, age>=1, random) +0.0 (needs >= 20)
+  validity: NOTES-ORACLE - NONE (on, age>=1, random) +0.0 (needs >= 15)
+  validity: `move` under FULL 100.0% (needs >= 90; NB the answer is always white at even cuts)
+transposition pairs: 1 used of [(20, 540)] (ply, distinct positions found)
+  consistency FULL                   0.850 (17/20)
+  consistency MEMORY NOTES           0.900 (18/20)
+  consistency MEMORY NOTES-ORACLE    1.000 (20/20)
+
+speed (seconds per game, CPU)
+  read FEN                                   23.58 s/game (6 games)
+  read FULL                                  26.14 s/game (6 games)
+  read LAST-CHUNK                            23.15 s/game (6 games)
+  read MEMORY NOTES                          23.61 s/game (6 games)
+  read MEMORY NOTES-ORACLE                   22.82 s/game (6 games)
+  read NONE                                  20.36 s/game (6 games)
+  read WRONG-GAME NOTES (per derangement)    23.53 s/game (12 games)
+  read WRONG-GAME NOTES-ORACLE (per derangement)   22.67 s/game (12 games)
+  write NOTES                               127.38 s/game (6 games)
+  write NOTES-ORACLE                          0.00 s/game (6 games)

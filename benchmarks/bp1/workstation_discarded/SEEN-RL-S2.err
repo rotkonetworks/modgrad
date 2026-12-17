@@ -1,0 +1,15 @@
+test: 6400 positions, 6400 with a teacher row (6386 teacher rows)
+eval set: 300 positions, 2 also occur in train games
+seen: 105285 parameters (105285 in the reader+head), d 64
+train: 64000 positions, 64000 with a teacher row (63356 teacher rows), 64000 with reward labels, 0 labelled rows with no rewarded move (treated as unlabelled, CE only)
+RL term: 64000 of 64000 teacher positions carry labels; the rest use CE only
+training pool: 2000 of 2000 games have at least one teacher position
+step 2000 train loss 1.9572 (main 1.9572, aux 0.0000) | 2.321 s/step | eval200 {"board_exact":null,"kl":1.2406811222050182,"n":200,"n_teacher":200,"top1":0.315}
+step 4000 train loss 1.7473 (main 1.7473, aux 0.0000) | 2.307 s/step | eval200 {"board_exact":null,"kl":1.3051648275219079,"n":200,"n_teacher":200,"top1":0.34}
+step 6000 train loss 1.5904 (main 1.5904, aux 0.0000) | 2.312 s/step | eval200 {"board_exact":null,"kl":1.3605803606039069,"n":200,"n_teacher":200,"top1":0.355}
+step 8000 train loss 1.4896 (main 1.4896, aux 0.0000) | 2.328 s/step | eval200 {"board_exact":null,"kl":1.5175797718027162,"n":200,"n_teacher":200,"top1":0.315}
+step 10000 train loss 1.4268 (main 1.4268, aux 0.0000) | 2.371 s/step | eval200 {"board_exact":null,"kl":1.4719438903111313,"n":200,"n_teacher":200,"top1":0.35}
+step 12000 train loss 1.3766 (main 1.3766, aux 0.0000) | 2.447 s/step | eval200 {"board_exact":null,"kl":1.5534455071115891,"n":200,"n_teacher":200,"top1":0.33}
+step 14000 train loss 1.3551 (main 1.3551, aux 0.0000) | 2.471 s/step | eval200 {"board_exact":null,"kl":1.5966734224637267,"n":200,"n_teacher":200,"top1":0.32}
+step 16000 train loss 1.3245 (main 1.3245, aux 0.0000) | 2.454 s/step | eval200 {"board_exact":null,"kl":1.629744112469803,"n":200,"n_teacher":200,"top1":0.355}
+step 18000 train loss 1.2975 (main 1.2975, aux 0.0000) | 2.447 s/step | eval200 {"board_exact":null,"kl":1.5891139969823707,"n":200,"n_teacher":200,"top1":0.33}

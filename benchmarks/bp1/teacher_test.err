@@ -1,0 +1,13 @@
+500 positions, 0.27 s each
+1000 positions, 0.28 s each
+1500 positions, 0.34 s each
+2000 positions, 0.43 s each
+2500 positions, 0.49 s each
+3000 positions, 0.45 s each
+3500 positions, 0.46 s each
+4000 positions, 0.46 s each
+4500 positions, 0.50 s each
+5000 positions, 0.49 s each
+5500 positions, 0.49 s each
+6000 positions, 0.50 s each
+kept 6386 | dropped: duplicate final position 14, shares a position with --exclude 0, history not reconstructible 0, game over 0 | 3073.2s

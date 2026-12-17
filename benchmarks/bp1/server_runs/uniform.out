@@ -1,0 +1,3 @@
+test: 6400 positions, 6400 with a teacher row (6386 teacher rows)
+eval set: 300 positions, 2 also occur in train games
+random: wrote benchmarks/bp1/runs/uniform/moves_tick1.jsonl

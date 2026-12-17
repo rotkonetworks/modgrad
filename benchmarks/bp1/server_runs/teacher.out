@@ -1,0 +1,4 @@
+test: 6400 positions, 6400 with a teacher row (6386 teacher rows)
+wrote benchmarks/bp1/runs/eval_positions.jsonl
+eval set: 300 positions, 2 also occur in train games
+teacher: wrote benchmarks/bp1/runs/teacher/moves_tick1.jsonl

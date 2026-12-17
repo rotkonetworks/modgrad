@@ -1,0 +1,5 @@
+R0 | 300 positions | fast 20000 nodes, deep 20000 nodes | reward = drop < 0.05 | pool 8
+BEST       reward fast 1.000 deep 1.000 | mean drop fast 0.000 deep 0.000 | label flips fast vs deep 0.0% | audits/s pooled fast 159.0 deep 155.89
+GREEDY     reward fast 0.513 deep 0.513 | mean drop fast 0.093 deep 0.093 | label flips fast vs deep 0.0% | audits/s pooled fast 72.4 deep 71.86
+RANDOM     reward fast 0.223 deep 0.223 | mean drop fast 0.235 deep 0.235 | label flips fast vs deep 0.0% | audits/s pooled fast 65.2 deep 65.29
+determinism (50 repeated fast audits identical): true | single engine fast audits/s 10.1

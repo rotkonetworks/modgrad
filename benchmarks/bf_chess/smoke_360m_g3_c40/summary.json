@@ -1,0 +1,22 @@
+{
+  "cuts": [
+    40
+  ],
+  "games": 3,
+  "model": "HuggingFaceTB/SmolLM2-360M",
+  "scored_games": 6,
+  "seed": 0,
+  "stopped": false,
+  "timing_s_per_game": {
+    "read FEN": 23.580357882666664,
+    "read FULL": 26.137297011666664,
+    "read LAST-CHUNK": 23.152657770666664,
+    "read MEMORY NOTES": 23.61194920983333,
+    "read MEMORY NOTES-ORACLE": 22.818693138833336,
+    "read NONE": 20.356715988333335,
+    "read WRONG-GAME NOTES (per derangement)": 23.526998681,
+    "read WRONG-GAME NOTES-ORACLE (per derangement)": 22.673761305833334,
+    "write NOTES": 127.38254905766667,
+    "write NOTES-ORACLE": 0.0014634921666666666
+  }
+}

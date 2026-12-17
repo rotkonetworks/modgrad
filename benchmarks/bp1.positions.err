@@ -1,0 +1,4 @@
+1901 excluded position keys
+train: games selected 2000 | skipped: <40 plies 369, illegal/unparsable 0, shares a position with --exclude 191 | positions 64000 (game over, skipped: 0), distinct 63356
+test: games selected 200 | skipped: <40 plies 40, illegal/unparsable 0, shares a position with --exclude 18 | positions 6400 (game over, skipped: 0), distinct 6386
+distinct test positions also in train: 76

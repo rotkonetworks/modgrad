@@ -1,0 +1,21 @@
+moves chosen in 2.6s
+BEST       reward fast 1.000 deep 0.977 | mean drop fast 0.000 deep 0.005 | label flips fast vs deep 2.3% | audits/s pooled fast 139.3 deep 2.47
+GREEDY     reward fast 0.620 deep 0.597 | mean drop fast 0.071 deep 0.079 | label flips fast vs deep 9.0% | audits/s pooled fast 59.8 deep 1.63
+RANDOM     reward fast 0.257 deep 0.237 | mean drop fast 0.220 deep 0.228 | label flips fast vs deep 6.7% | audits/s pooled fast 47.6 deep 1.29
+TEACHER    reward fast 0.970 deep 0.963 | mean drop fast 0.005 deep 0.008 | label flips fast vs deep 4.0% | audits/s pooled fast 83.2 deep 2.31
+UNIFORM    reward fast 0.300 deep 0.270 | mean drop fast 0.214 deep 0.219 | label flips fast vs deep 4.3% | audits/s pooled fast 51.6 deep 1.39
+BLIND-SLOT-S0 reward fast 0.550 deep 0.517 | mean drop fast 0.132 deep 0.133 | label flips fast vs deep 7.3% | audits/s pooled fast 61.6 deep 1.57
+BLIND-SLOT-S1 reward fast 0.583 deep 0.570 | mean drop fast 0.109 deep 0.111 | label flips fast vs deep 6.7% | audits/s pooled fast 64.9 deep 1.70
+BLIND-SLOT-S2 reward fast 0.557 deep 0.513 | mean drop fast 0.132 deep 0.138 | label flips fast vs deep 5.7% | audits/s pooled fast 59.2 deep 1.48
+BLIND-GRU-S0 reward fast 0.593 deep 0.573 | mean drop fast 0.120 deep 0.122 | label flips fast vs deep 6.0% | audits/s pooled fast 47.0 deep 1.23
+BLIND-GRU-S1 reward fast 0.630 deep 0.593 | mean drop fast 0.109 deep 0.112 | label flips fast vs deep 7.0% | audits/s pooled fast 51.7 deep 1.26
+BLIND-GRU-S2 reward fast 0.623 deep 0.597 | mean drop fast 0.106 deep 0.111 | label flips fast vs deep 5.3% | audits/s pooled fast 46.6 deep 1.27
+SEEN-S0    reward fast 0.677 deep 0.637 | mean drop fast 0.084 deep 0.089 | label flips fast vs deep 7.3% | audits/s pooled fast 49.4 deep 1.21
+SEEN-S1    reward fast 0.633 deep 0.607 | mean drop fast 0.099 deep 0.101 | label flips fast vs deep 5.3% | audits/s pooled fast 49.8 deep 1.55
+SEEN-S2    reward fast 0.643 deep 0.637 | mean drop fast 0.088 deep 0.089 | label flips fast vs deep 4.7% | audits/s pooled fast 56.0 deep 1.56
+BLIND-SLOT-RL-S0 reward fast 0.617 deep 0.587 | mean drop fast 0.099 deep 0.105 | label flips fast vs deep 6.3% | audits/s pooled fast 62.9 deep 1.42
+BLIND-SLOT-RL-S1 reward fast 0.610 deep 0.583 | mean drop fast 0.103 deep 0.106 | label flips fast vs deep 8.7% | audits/s pooled fast 63.3 deep 1.48
+BLIND-SLOT-RL-S2 reward fast 0.623 deep 0.600 | mean drop fast 0.096 deep 0.098 | label flips fast vs deep 8.3% | audits/s pooled fast 59.5 deep 1.49
+SEEN-RL-S0 reward fast 0.687 deep 0.673 | mean drop fast 0.084 deep 0.084 | label flips fast vs deep 6.7% | audits/s pooled fast 67.0 deep 1.71
+SEEN-RL-S1 reward fast 0.623 deep 0.600 | mean drop fast 0.090 deep 0.090 | label flips fast vs deep 6.3% | audits/s pooled fast 65.2 deep 1.56
+SEEN-RL-S2 reward fast 0.673 deep 0.647 | mean drop fast 0.071 deep 0.077 | label flips fast vs deep 10.7% | audits/s pooled fast 63.4 deep 1.66
