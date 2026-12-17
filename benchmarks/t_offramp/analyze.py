@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T-offramp analysis (docs/design/grown-not-designed.md §3, fixed choices in f93c01b).
+"""T-offramp analysis (docs/design/grown-not-designed.md §3, fixed choices in 4c7ec5e).
 
 Reads probe_{pool}.json and writes_{pool}_o{order}.json written by the t_offramp bin,
 prints the primary verdict and the secondaries, appends one line per (pool, order)

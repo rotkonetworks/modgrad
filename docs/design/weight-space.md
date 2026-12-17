@@ -58,7 +58,7 @@ Its evidence:
 
 ### WSP-0 RESULT (2026-11-03): PASS, with a caveat on what passed
 
-- **Key opened after the answer was committed (b8c6f30):** A = seed 1, B = game-only, C = seed 0. Its sha256 matches the sealed hash.
+- **Key opened after the answer was committed (fc2b914):** A = seed 1, B = game-only, C = seed 0. Its sha256 matches the sealed hash.
 - **Both answers correct: PASS** by the pre-registered rule.
 
 **How strong it is:**
@@ -109,7 +109,7 @@ The gate to WSP-1 opens under the registered rule. WSP-1's own controls (held-ou
 
 ### WSP-1 RESULT (2026-11-03): NOT EDITED
 
-Pre-registered held-out evaluation (`wsp_harness final`, worlds 0–7, calibrated), run on the submitted edit, which was committed before scoring (4a014c0, sha256 0d194bb6…):
+Pre-registered held-out evaluation (`wsp_harness final`, worlds 0–7, calibrated), run on the submitted edit, which was committed before scoring (106cce5, sha256 0d194bb6…):
 
 | | Current (mean / oldest / newest) | Previous | When / Where / Alias / Lure | NLL |
 |---|---|---|---|---|

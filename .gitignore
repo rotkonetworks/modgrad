@@ -130,3 +130,8 @@ benchmarks/bp1/distinct_*.txt
 
 # Generated question batches (regenerable; the 48 already tracked stay tracked)
 benchmarks/c25_twohop_more/batch_*.json
+
+# Large benchmark inputs and outputs kept on disk only (removed from history 2026-12-18)
+benchmarks/d1_distill/*.jsonl.gz
+benchmarks/wsp1/submitted_edit*.json
+benchmarks/c27_synth_two_hop/brains/

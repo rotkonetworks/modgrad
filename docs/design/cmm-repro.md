@@ -39,7 +39,7 @@ One internal tick per input step for every arm. The paper's algorithmic tasks st
 
 ## 2. Our core made paper-faithful (`CoreOptions`, `CmmConfig`)
 
-All behind options. `CoreOptions::default()` reproduces the previous core: parameter count identical, forward within 1e-5 relative (`default_build_is_unchanged`, values recorded from 040d507; CTM bit-identical, CMM 5e-7 off from the GEMM-backed `bmm` reassociating sums). `CmmConfig::default()` is untouched (still Gated), so `rider.rs` and `c1_rider_train.rs` are unchanged.
+All behind options. `CoreOptions::default()` reproduces the previous core: parameter count identical, forward within 1e-5 relative (`default_build_is_unchanged`, values recorded from a2f2485; CTM bit-identical, CMM 5e-7 off from the GEMM-backed `bmm` reassociating sums). `CmmConfig::default()` is untouched (still Gated), so `rider.rs` and `c1_rider_train.rs` are unchanged.
 
 | # | Difference (papers-ctm-cmm.md §B.3) | Faithful setting used here | Flag |
 |---|---|---|---|

@@ -29,8 +29,8 @@ Written 2026-11-03. A plan, not a pre-registration. Its first experiment (CR-1, 
 | **The RL reward:** `Judge::is_mistake` / `audit` (a move against the engine's best, in win probability) over any UCI engine (`Evaluator`, `EvalPool`) | `modgrad-chess/src/judge.rs`, `eval.rs` | In tree. Checked 2026-11-03: local lc0 + Maia-1100 answers UCI on CPU (eigen backend, ≈ 300 nodes/s). Maia is a weak human-like sparring net, not a teacher |
 | UCI engine pool, encoders (Lc0-style POV), PGN, Elo, tablebase | `modgrad-chess` | In tree |
 | Frozen-LM "mouth": a board encoder speaks through gated cross-attention into frozen SmolLM3-3B (the Queen/Flamingo pattern) | `modgrad-mouth` | Built, smoke-tested |
-| Unified training: weighted MLE, MaxRL/REINFORCE/TailRL weights, mixture schedules, generator→trainer loop | `modgrad-training` (714e05a, 8ffb515) | Built, tested |
-| Blindfold chess across contexts (carried-state benchmark) | `docs/design/blindfold-chess.md` | Registered (4ecff06), not built |
+| Unified training: weighted MLE, MaxRL/REINFORCE/TailRL weights, mixture schedules, generator→trainer loop | `modgrad-training` (8800c6f, 60d84f4) | Built, tested |
+| Blindfold chess across contexts (carried-state benchmark) | `docs/design/blindfold-chess.md` | Registered (3c859b2), not built |
 | Lichess games, our Magnus/Carlsen store and encoders | `data/lichess/` | In use |
 
 ## 2. Two input routes, and why the embedding route matters

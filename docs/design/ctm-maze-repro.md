@@ -22,7 +22,7 @@ exactly where our implementation differs from it.
   - `crates/modgrad-ctm/src/maze.rs`.
   - `crates/modgrad-ctm/examples/maze_label_fraction.rs`: the earlier "paper-style" run.
   - The typed CTM (`src/{config.rs, forward.rs}`).
-  - Line numbers are at `tasks-episode` HEAD `e05589f`.
+  - Line numbers are at `tasks-episode` HEAD `b508539`.
 
 **The earlier attempt.** `maze_label_fraction` SUP-100 (commits bbad5e2 → 4fbd960, worktree `/steam/rotko/modgrad-maze`) was our "paper-style" run.
 - Result: **45.2 ± 5.1 % walk-solve on 11×11** (seeds 50.0 / 45.7 / 39.9), failing its own 50% gate; 6.4% on 17×17.
@@ -288,7 +288,7 @@ The trainable multi-token attention paths are `cmm::AttnCtm` (autograd tape, CPU
 
 ### 3.1 What we fix, all behind flags whose defaults leave current behaviour bit-for-bit unchanged
 
-These are fixed in the `cmm` core and `AttnCtm`. A golden test pins `CoreOptions::default()` and `AttnCtmConfig` defaults, as `610beed` did for the CMM knobs.
+These are fixed in the `cmm` core and `AttnCtm`. A golden test pins `CoreOptions::default()` and `AttnCtmConfig` defaults, as `4ea6a53` did for the CMM knobs.
 
 | Flag (proposed name) | Fixes | Notes |
 |---|---|---|

@@ -883,7 +883,7 @@ mod tests {
 
     /// Default construction is unchanged by the `CoreOptions` knobs: the
     /// parameter count and a forward checksum (CTM and CMM) equal the values
-    /// recorded from the pre-`CoreOptions` code (commit 040d507). Tolerance
+    /// recorded from the pre-`CoreOptions` code (commit a2f2485). Tolerance
     /// 1e-5 relative: the GEMM-backed `bmm` reassociates sums (CMM moved by
     /// 5e-7 relative); a structural change moves it by orders more.
     #[test]

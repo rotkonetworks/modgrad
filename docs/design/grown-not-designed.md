@@ -99,7 +99,7 @@ top-64 data; the only inspect output seen before this was the K=8 demo summary).
 
 - **Run.** The E2 arm-A recipe, seed 0: `episodes bc --games 1500 --eval-games 200 --steps 4000 --size s
   --seed 0 --k 8 --train-k 8 --play-ticks 1,8 --ckpt-dir benchmarks/t_growth/seed0/ckpt --ckpt-every 500`,
-  binary built from d7931d9, `MODGRAD_BACKEND=cpu`, 4 threads. Checkpoints: steps 500, 1000, ..., 4000
+  binary built from c9d9cd3, `MODGRAD_BACKEND=cpu`, 4 threads. Checkpoints: steps 500, 1000, ..., 4000
   (8, evenly spaced; init is not one of them). Export: `episodes inspect --top-k 64 --tick last
   --eval-games 200` on all 8, one JSONL. Every checkpoint is read on the **same** 8459 held-out positions,
   so an exemplar id (the position's key) means the same input at every t; that is what makes "new member"
@@ -136,7 +136,7 @@ top-64 data; the only inspect output seen before this was the K=8 demo summary).
 
 **T-growth result (2026-11-01): NO. Valid, not VOID.** Seed 0, primary measure: 128/128 neurons eligible,
 **64 pass (50.0%)**, which is the NO side of the rule (≤ 50%). The replications agree: seed 1 64/128
-(50.0%), seed 2 60/128 (46.9%), both NO. Run by `benchmarks/t_growth/run.sh` (binary from d7931d9),
+(50.0%), seed 2 60/128 (46.9%), both NO. Run by `benchmarks/t_growth/run.sh` (binary from c9d9cd3),
 analysed by `benchmarks/t_growth/analyze.py`; one line per seed in `benchmarks/t_growth/results.jsonl`.
 The runs reproduce E2 arm A (seed 0: loss_ema 4.859, tick-8 move match 9.5% vs chance 3.4%).
 
@@ -176,7 +176,7 @@ measurement). Same question as T-growth (claims 3, 1), with the two limits that 
 network and a board-based similarity. **T-growth's NO stands and is not re-scored**: its runs are not
 re-analysed with the new measure, and nothing below changes its verdict.
 
-- **Run.** `benchmarks/t_growth2/run.sh BIN SEED`, binary from 7d70276 (`episodes`, which adds the
+- **Run.** `benchmarks/t_growth2/run.sh BIN SEED`, binary from 8b3b927 (`episodes`, which adds the
   `--positions` side file and logs held-out `eval_match` at each checkpoint; training is otherwise the code
   T-growth ran). Recipe: `episodes bc --games 6000 --eval-games 200 --steps 48000 --size s --seed S --k 8
   --train-k 8 --play-ticks 1,8 --ckpt-every 6000` (everything else default: greedy teacher, batch 64, lr 1e-3,
@@ -235,7 +235,7 @@ re-analysed with the new measure, and nothing below changes its verdict.
 **T-growth2 result (2026-11-01): NO. Valid, not VOID.** Seed 0, primary (POV piece-square Jaccard):
 128/128 neurons eligible, **52 pass (40.6%)**, the NO side of the rule (≤ 50%). The replications agree:
 seed 1 48/128 (37.5%), seed 2 49/128 (38.3%), both NO. Run by `benchmarks/t_growth2/run.sh` (binary from
-7d70276), analysed by `benchmarks/t_growth2/analyze.py`; one line per seed in
+8b3b927), analysed by `benchmarks/t_growth2/analyze.py`; one line per seed in
 `benchmarks/t_growth2/results.jsonl`. One code fix after the smoke run, before the real runs: `analyze.py`
 printed "selftest ok" to stdout, which broke the JSON line; it now goes to stderr (no change to any measure).
 T-growth's NO stands as it was.
@@ -310,7 +310,7 @@ are the neurons more legible without it?
   `bc --games 6000 --eval-games 200 --steps 48000 --size s --seed S --k 8 --train-k 8 --play-ticks 1,8
   --ckpt-every 6000`, 8 checkpoints, `inspect --top-k 64 --tick last --eval-games 200 --positions`,
   `MODGRAD_BACKEND=cpu`, 4 threads, `nice -n 10`, seeds 0, 1, 2. **Baseline:** the flag-off path is meant to be
-  bit-identical to 7d70276 (the T-growth2 binary; nothing in forward/weights changed since). Check: the new
+  bit-identical to 8b3b927 (the T-growth2 binary; nothing in forward/weights changed since). Check: the new
   binary, flag off, seed 0, `--steps 6000 --ckpt-every 6000`; if its `step_006000.ckpt` is byte-identical to
   `t_growth2/seed0/ckpt/step_006000.ckpt`, the T-growth2 checkpoints are the baseline arm (re-inspected with the
   new binary, so both arms have the health fields); if not, the baseline is re-run for all 3 seeds with the new
@@ -347,7 +347,7 @@ are the neurons more legible without it?
 
 **T-sink result (2026-11-02): NO. Valid, not VOID.** With the state LayerNorm on, the z sink is *larger* than
 the baseline's in all 3 seeds (the rule's NO: `S_ln >= S_base` in ≥ 2 seeds; no seed is above 30%). The guard
-holds, and the arm matches the teacher slightly *better* in every seed. Code 040d507 (pre-registration 6250b26);
+holds, and the arm matches the teacher slightly *better* in every seed. Code a2f2485 (pre-registration 4507549);
 the flag-on FD gradcheck passes, and a mutant without the LN adjoint fails it. The flag-off check passed: the new
 binary, seed 0, 6000 steps, gives a `step_006000.ckpt` byte-identical to T-growth2's. So the T-growth2 checkpoints
 are the baseline arm, re-inspected by the same binary as the arm (their sink shares and Jaccard numbers reproduce
@@ -461,7 +461,7 @@ probe activations or write locations of the 360M was looked at before this).
 **T-offramp result (2026-11-01): INCONCLUSIVE (seed 0: 2.58x, 95% CI 2.16-3.02). Valid, not VOID.** 95 of 96
 candidates count as known (one singer fails), so M = 95 and N = 64. Seed 0 had 4/64 writes at the 40-step cap
 (6%, under the 10% VOID line) and recalls 63/64 after its write and at the end. The run is
-`t_offramp` (a0bee5d, `crates/modgrad-lm-memory-bench/src/bin/t_offramp.rs`), CPU, 4 threads, ~14 min per
+`t_offramp` (734abc9, `crates/modgrad-lm-memory-bench/src/bin/t_offramp.rs`), CPU, 4 threads, ~14 min per
 order. It is analysed by `benchmarks/t_offramp/analyze.py`, one line per (pool, order) in
 `benchmarks/t_offramp/results.jsonl`.
 
@@ -512,7 +512,7 @@ encoder starved it".
 
 **M-cmp2 result (2026-11-01): NO. Valid, not VOID.** Run by `maze_cmp run --encoder shared`
 (`crates/modgrad-tasks/src/bin/maze_cmp.rs`, whose header holds the pre-registration, committed before any run
-in 3f2064b, and the full RESULT; raw lines in `crates/modgrad-tasks/results/maze_cmp.jsonl`). Encoder: shared
+in 5e8252d, and the full RESULT; raw lines in `crates/modgrad-tasks/results/maze_cmp.jsonl`). Encoder: shared
 4-token embedding (16 channels), three residual dilated (1, 2, 4) 3x3 conv blocks, then one linear read of
 [features at the current-cell marker, at the goal marker, crop mean, goal-minus-current offset] into the
 core's 32-d observation; no position table (shared fraction 1.000, asserted). 27,252 parameters (core 18,464,

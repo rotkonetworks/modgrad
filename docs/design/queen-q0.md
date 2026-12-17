@@ -28,7 +28,7 @@ Written 2026-11-03. Status labels: **measured** (has run and produced a number),
 
 ## 2a. Progress
 
-- **Step 1: MEASURED, PASS (2026-11-03, e1dcbb0).** `modgrad-chess::bt5` matches the release's reference forward on 200 positions (Lichess 2013-01 tail; 130 with 7 prior positions, 20 opening, 25 short history, 15 repetitions, 10 full games):
+- **Step 1: MEASURED, PASS (2026-11-03, bd58293).** `modgrad-chess::bt5` matches the release's reference forward on 200 positions (Lichess 2013-01 tail; 130 with 7 prior positions, 20 opening, 25 short history, 15 repetitions, 10 full games):
   - all 16 states (embedding + 15 layers): max relative error ≤ 1.2e-5 (spec 1e-3; per position and state, max|Δ| / max|ref|);
   - 112-plane builder: exact on 200/200, in both the FEN+history and root+moves forms.
   - CPU speed under load: ≈ 4.9 positions/s at batch 32 on 4 threads.

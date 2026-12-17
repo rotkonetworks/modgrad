@@ -1,7 +1,7 @@
 //! T-offramp (docs/design/grown-not-designed.md §3, claim 4 / D3): does a
 //! plastic-tier write of a novel fact about a known entity land on neurons
 //! that already respond to that entity? The fixed choices are pre-registered
-//! in the doc ("T-offramp: fixed choices", f93c01b); this bin only measures.
+//! in the doc ("T-offramp: fixed choices", 4c7ec5e); this bin only measures.
 //! S1's setup (SmolLM2-360M f32, MLP `down` of blocks 12-19, the passing
 //! `NullSpace<FullDelta>` arm through `Day::write`, S1's templates and values,
 //! lr 0.1, ≤ 40 steps, stop < 0.05), with known entities instead of

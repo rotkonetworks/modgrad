@@ -1,5 +1,5 @@
 //! SM: spatial memory (docs/design/spatial-memory.md, pre-registered in
-//! 0179ed5 before this file existed). Multi-hop recall over per-episode
+//! 6897cf4 before this file existed). Multi-hop recall over per-episode
 //! chains of facts, read either from a flat bank by an attention CTM
 //! (`cmm::AttnCtm`) or from a 2D sheet by a spatial CTM (`cmm::ConvCtm`) whose
 //! layout comes from a learned link predictor, random positions, or the true

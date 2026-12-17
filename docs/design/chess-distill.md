@@ -20,7 +20,7 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 
 ## Build items (in order)
 
-1. **Multi-token batched CTM attention** (above). Gradcheck plus a parity test. **Done (95e7b31):**
+1. **Multi-token batched CTM attention** (above). Gradcheck plus a parity test. **Done (f112524):**
    - `ctm_forward_typed_batched_with_cache_tokens(…, n_tokens)`, with `ctm_backward_typed_batched` reading `cache.n_tokens`;
    - finite-difference gradcheck on `d_obs` over every token (with 3 ticks, so it includes the query path) and on `q_proj_w`. A flipped key gradient is caught;
    - identical tokens reproduce the single-token predictions;
@@ -49,7 +49,7 @@ K ticks can only beat 1 tick if each tick can read *different* parts of the boar
 
 ## D1 pre-registration (2026-11-09, before any training on real data)
 
-**Built:** items 1–5 (95e7b31; `teacher_dump`, `bt5_cache`, `chess_student` 7276f2e, `d1_train` and `reward_check --policy-file` 1e404d7). Only a 96-position Maia smoke run has trained.
+**Built:** items 1–5 (f112524; `teacher_dump`, `bt5_cache`, `chess_student` e633f81, `d1_train` and `reward_check --policy-file` 28a6cb4). Only a 96-position Maia smoke run has trained.
 
 **Data:**
 - Teacher: lc0 BT4-1740, one node, T = 1, on Queen's HCE train positions minus any sharing a position with the eval games: 6,939 positions.
@@ -416,7 +416,7 @@ The CTM applies LayerNorm *after* its key/value projection, so overall scale is 
 - **The fresh set's integrity:**
   - all 300 positions pass the balanced filter again;
   - none is in D2's training data or the eval games (579 val_test positions shared one with an eval game and were dropped);
-  - it was drawn and committed (b615b44) before any student moved on it.
+  - it was drawn and committed (bcb2eee) before any student moved on it.
 - **Prediction:** about +0.12, LAYER HELPS. The verdict is right; the size was under-predicted (+0.21). The R0b gap (+0.18 at layer 8) did not shrink on fresh positions.
 
 **Reading.**
