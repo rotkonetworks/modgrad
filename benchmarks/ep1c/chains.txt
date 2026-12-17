@@ -1,0 +1,10 @@
+EP-1 chains | Test seed 0 | 120 units | 2376 past questions (PREVIOUS 972, AT-SAME 212, AT-OTHER 1192) | share of slots whose whole chain equals the log's (slots where either is non-empty)
+ORACLE: pooled 100.0 (n=1273) | PEOPLE 100.0 (n=686) | INVENTORY 100.0 (n=587)
+RULE-FIRST: pooled 46.8 (n=1503) | PEOPLE 12.8 (n=916) | INVENTORY 100.0 (n=587)
+SUP-S0: pooled 76.8 (n=1309) | PEOPLE 57.9 (n=722) | INVENTORY 100.0 (n=587)
+SUP-S1: pooled 76.2 (n=1301) | PEOPLE 56.6 (n=714) | INVENTORY 100.0 (n=587)
+SUP-S2: pooled 74.5 (n=1296) | PEOPLE 53.3 (n=709) | INVENTORY 100.0 (n=587)
+RL-S0: pooled 74.3 (n=1318) | PEOPLE 53.6 (n=731) | INVENTORY 100.0 (n=587)
+RL-S1: pooled 76.5 (n=1310) | PEOPLE 57.4 (n=723) | INVENTORY 100.0 (n=587)
+RL-S2: pooled 73.9 (n=1330) | PEOPLE 53.3 (n=743) | INVENTORY 100.0 (n=587)
+K7 index + queries: 8.13 s per unit

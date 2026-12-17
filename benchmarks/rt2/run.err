@@ -1,0 +1,116 @@
+benchmarks/rt2/paragraphs.jsonl: hash OK 2ab6b4dc3208552a84c89b6411fcff208c136d64942c09a72b3b9a1ca3cd7215
+extra paragraphs: 2153 (no 8-word overlap with ProPara test, 861 test 8-grams)
+paragraphs: train 391 extra 2153 dev 43 test 54
+hf_llama: safetensors → bf16 (streamed) in 0.5s
+PP train features: paragraph 0/391 (0s)
+PP train features: paragraph 50/391 (89s)
+PP train features: paragraph 100/391 (147s)
+PP train features: paragraph 150/391 (242s)
+PP train features: paragraph 200/391 (326s)
+PP train features: paragraph 250/391 (413s)
+PP train features: paragraph 300/391 (492s)
+PP train features: paragraph 350/391 (567s)
+PP test features: paragraph 0/54 (618s)
+PP test features: paragraph 50/54 (719s)
+PP extra features: paragraph 0/2153 (723s)
+PP extra features: paragraph 50/2153 (815s)
+PP extra features: paragraph 100/2153 (892s)
+PP extra features: paragraph 150/2153 (980s)
+PP extra features: paragraph 200/2153 (1059s)
+PP extra features: paragraph 250/2153 (1152s)
+PP extra features: paragraph 300/2153 (1244s)
+PP extra features: paragraph 350/2153 (1344s)
+PP extra features: paragraph 400/2153 (1443s)
+PP extra features: paragraph 450/2153 (1522s)
+PP extra features: paragraph 500/2153 (1611s)
+PP extra features: paragraph 550/2153 (1711s)
+PP extra features: paragraph 600/2153 (1800s)
+PP extra features: paragraph 650/2153 (1875s)
+PP extra features: paragraph 700/2153 (1952s)
+PP extra features: paragraph 750/2153 (2036s)
+PP extra features: paragraph 800/2153 (2137s)
+PP extra features: paragraph 850/2153 (2225s)
+PP extra features: paragraph 900/2153 (2326s)
+PP extra features: paragraph 950/2153 (2401s)
+PP extra features: paragraph 1000/2153 (2490s)
+PP extra features: paragraph 1050/2153 (2571s)
+PP extra features: paragraph 1100/2153 (2674s)
+PP extra features: paragraph 1150/2153 (2747s)
+PP extra features: paragraph 1200/2153 (2837s)
+PP extra features: paragraph 1250/2153 (2953s)
+PP extra features: paragraph 1300/2153 (3066s)
+PP extra features: paragraph 1350/2153 (3164s)
+PP extra features: paragraph 1400/2153 (3265s)
+PP extra features: paragraph 1450/2153 (3351s)
+PP extra features: paragraph 1500/2153 (3451s)
+PP extra features: paragraph 1550/2153 (3568s)
+PP extra features: paragraph 1600/2153 (3673s)
+PP extra features: paragraph 1650/2153 (3779s)
+PP extra features: paragraph 1700/2153 (3881s)
+PP extra features: paragraph 1750/2153 (3999s)
+PP extra features: paragraph 1800/2153 (4095s)
+PP extra features: paragraph 1850/2153 (4192s)
+PP extra features: paragraph 1900/2153 (4295s)
+PP extra features: paragraph 1950/2153 (4388s)
+PP extra features: paragraph 2000/2153 (4466s)
+PP extra features: paragraph 2050/2153 (4565s)
+PP extra features: paragraph 2100/2153 (4657s)
+PP extra features: paragraph 2150/2153 (4728s)
+PP-PROPARA: train paragraphs 391, rows 10356, positive 2460
+PP s0 epoch 5 mean loss 0.2045
+PP s1 epoch 5 mean loss 0.1920
+PP s2 epoch 5 mean loss 0.2023
+PP s0 epoch 10 mean loss 0.1196
+PP s1 epoch 10 mean loss 0.1110
+PP s2 epoch 10 mean loss 0.1161
+PP s1 epoch 15 mean loss 0.0662
+PP s0 epoch 15 mean loss 0.0861
+PP s2 epoch 15 mean loss 0.0720
+PP s1 epoch 20 mean loss 0.0718
+PP s0 epoch 20 mean loss 0.0542
+PP s2 epoch 20 mean loss 0.0813
+PP s0 epoch 25 mean loss 0.0620
+PP s2 epoch 25 mean loss 0.0637
+PP s1 epoch 25 mean loss 0.0563
+PP s0 epoch 30 mean loss 0.0507
+PP s2 epoch 30 mean loss 0.0475
+PP s1 epoch 30 mean loss 0.0516
+PP-GEN: train paragraphs 2153, rows 58851, positive 16488
+PP s1 epoch 5 mean loss 0.1986
+PP s0 epoch 5 mean loss 0.1912
+PP s2 epoch 5 mean loss 0.1943
+PP s1 epoch 10 mean loss 0.1274
+PP s0 epoch 10 mean loss 0.1292
+PP s2 epoch 10 mean loss 0.1256
+PP s1 epoch 15 mean loss 0.0912
+PP s2 epoch 15 mean loss 0.0871
+PP s0 epoch 15 mean loss 0.0866
+PP s1 epoch 20 mean loss 0.0723
+PP s0 epoch 20 mean loss 0.0723
+PP s2 epoch 20 mean loss 0.0725
+PP s1 epoch 25 mean loss 0.0613
+PP s0 epoch 25 mean loss 0.0567
+PP s2 epoch 25 mean loss 0.0619
+PP s1 epoch 30 mean loss 0.0520
+PP s0 epoch 30 mean loss 0.0539
+PP s2 epoch 30 mean loss 0.0549
+PP-BOTH: train paragraphs 2544, rows 69207, positive 18948
+PP s0 epoch 5 mean loss 0.2210
+PP s1 epoch 5 mean loss 0.2172
+PP s2 epoch 5 mean loss 0.2227
+PP s0 epoch 10 mean loss 0.1457
+PP s1 epoch 10 mean loss 0.1515
+PP s2 epoch 10 mean loss 0.1434
+PP s0 epoch 15 mean loss 0.1095
+PP s1 epoch 15 mean loss 0.1043
+PP s2 epoch 15 mean loss 0.1051
+PP s0 epoch 20 mean loss 0.0856
+PP s1 epoch 20 mean loss 0.0877
+PP s2 epoch 20 mean loss 0.0831
+PP s0 epoch 25 mean loss 0.0758
+PP s1 epoch 25 mean loss 0.0683
+PP s2 epoch 25 mean loss 0.0717
+PP s0 epoch 30 mean loss 0.0625
+PP s1 epoch 30 mean loss 0.0638
+PP s2 epoch 30 mean loss 0.0619
+done: wall 8297s

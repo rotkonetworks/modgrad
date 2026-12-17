@@ -1,0 +1,160 @@
+hf_llama: safetensors → bf16 (streamed) in 0.4s
+train features: unit 0/200 (0s)
+train features: unit 20/200 (47s)
+train features: unit 40/200 (95s)
+train features: unit 60/200 (142s)
+train features: unit 80/200 (188s)
+train features: unit 100/200 (233s)
+train features: unit 120/200 (298s)
+train features: unit 140/200 (361s)
+train features: unit 160/200 (424s)
+train features: unit 180/200 (483s)
+test features: unit 0/120 (545s)
+test features: unit 20/120 (585s)
+test features: unit 40/120 (625s)
+test features: unit 60/120 (665s)
+test features: unit 80/120 (724s)
+test features: unit 100/120 (783s)
+SUP s0 epoch 5 mean loss 0.0001
+SUP s0 epoch 10 mean loss 0.0000
+SUP s0 epoch 15 mean loss 0.0000
+SUP s0 epoch 20 mean loss 0.0000
+SUP s0 epoch 25 mean loss 0.0000
+SUP s0 epoch 30 mean loss 0.0000
+SUP s1 epoch 5 mean loss 0.0001
+SUP s1 epoch 10 mean loss 0.0000
+SUP s1 epoch 15 mean loss 0.0000
+SUP s1 epoch 20 mean loss 0.0000
+SUP s1 epoch 25 mean loss 0.0000
+SUP s1 epoch 30 mean loss 0.0000
+SUP s2 epoch 5 mean loss 0.0001
+SUP s2 epoch 10 mean loss 0.0000
+SUP s2 epoch 15 mean loss 0.0000
+SUP s2 epoch 20 mean loss 0.0000
+SUP s2 epoch 25 mean loss 0.0000
+SUP s2 epoch 30 mean loss 0.0000
+ORACLE-WRITE: mean entries written per Train unit: PEOPLE 55.2, INVENTORY 59.8
+SUP-S0: mean entries written per Train unit: PEOPLE 55.2, INVENTORY 59.8
+SUP-S1: mean entries written per Train unit: PEOPLE 55.2, INVENTORY 59.8
+SUP-S2: mean entries written per Train unit: PEOPLE 55.2, INVENTORY 59.8
+CEM ORACLE-WRITE seed 0 gen 1: best 0.9403 mean 0.6054 | 0.62 s/gen
+CEM ORACLE-WRITE seed 0 gen 5: best 0.9620 mean 0.9544 | 0.64 s/gen
+CEM ORACLE-WRITE seed 0 gen 10: best 0.9631 mean 0.9615 | 0.66 s/gen
+CEM ORACLE-WRITE seed 0 gen 15: best 0.9631 mean 0.9622 | 0.64 s/gen
+CEM ORACLE-WRITE seed 0 gen 20: best 0.9631 mean 0.9624 | 0.64 s/gen
+CEM ORACLE-WRITE seed 0 gen 25: best 0.9633 mean 0.9625 | 0.65 s/gen
+CEM ORACLE-WRITE seed 0 gen 30: best 0.9632 mean 0.9624 | 0.65 s/gen
+CEM ORACLE-WRITE seed 0 gen 35: best 0.9633 mean 0.9625 | 0.64 s/gen
+CEM ORACLE-WRITE seed 0 gen 40: best 0.9633 mean 0.9625 | 0.65 s/gen
+CEM ORACLE-WRITE seed 0: final [1.38670692357946, 0.8410412574054593, 0.2050700709396972, -0.021897422989954663, 0.13040933627713405, 0.943857998848446, -0.8129371322345783] Train reward 0.9632
+CEM ORACLE-WRITE seed 1 gen 1: best 0.9468 mean 0.6145 | 0.62 s/gen
+CEM ORACLE-WRITE seed 1 gen 5: best 0.9604 mean 0.9559 | 0.65 s/gen
+CEM ORACLE-WRITE seed 1 gen 10: best 0.9626 mean 0.9621 | 0.64 s/gen
+CEM ORACLE-WRITE seed 1 gen 15: best 0.9629 mean 0.9624 | 0.64 s/gen
+CEM ORACLE-WRITE seed 1 gen 20: best 0.9629 mean 0.9624 | 0.64 s/gen
+CEM ORACLE-WRITE seed 1 gen 25: best 0.9630 mean 0.9624 | 0.64 s/gen
+CEM ORACLE-WRITE seed 1 gen 30: best 0.9629 mean 0.9625 | 0.65 s/gen
+CEM ORACLE-WRITE seed 1 gen 35: best 0.9629 mean 0.9625 | 0.64 s/gen
+CEM ORACLE-WRITE seed 1 gen 40: best 0.9629 mean 0.9625 | 0.64 s/gen
+CEM ORACLE-WRITE seed 1: final [1.8008406245471795, 1.4204128622774554, 0.8009118729669161, -0.037869315430261306, 0.07177537655538016, 1.8570595932724023, 0.13477413097602098] Train reward 0.9629
+CEM ORACLE-WRITE seed 2 gen 1: best 0.9410 mean 0.6331 | 0.64 s/gen
+CEM ORACLE-WRITE seed 2 gen 5: best 0.9629 mean 0.9593 | 0.64 s/gen
+CEM ORACLE-WRITE seed 2 gen 10: best 0.9633 mean 0.9627 | 0.63 s/gen
+CEM ORACLE-WRITE seed 2 gen 15: best 0.9633 mean 0.9628 | 0.64 s/gen
+CEM ORACLE-WRITE seed 2 gen 20: best 0.9633 mean 0.9628 | 0.64 s/gen
+CEM ORACLE-WRITE seed 2 gen 25: best 0.9633 mean 0.9628 | 0.64 s/gen
+CEM ORACLE-WRITE seed 2 gen 30: best 0.9633 mean 0.9627 | 0.65 s/gen
+CEM ORACLE-WRITE seed 2 gen 35: best 0.9633 mean 0.9629 | 0.67 s/gen
+CEM ORACLE-WRITE seed 2 gen 40: best 0.9633 mean 0.9628 | 0.65 s/gen
+CEM ORACLE-WRITE seed 2: final [1.8304092233019453, 1.2270758755115005, 0.3170851044238313, -0.020110372167751477, 0.19395072483492348, 1.4497694145398334, -1.8872075486813442] Train reward 0.9631
+CEM SUP-S0 seed 0 gen 1: best 0.9482 mean 0.6185 | 0.61 s/gen
+CEM SUP-S0 seed 0 gen 5: best 0.9627 mean 0.9568 | 0.64 s/gen
+CEM SUP-S0 seed 0 gen 10: best 0.9634 mean 0.9628 | 0.66 s/gen
+CEM SUP-S0 seed 0 gen 15: best 0.9632 mean 0.9628 | 0.64 s/gen
+CEM SUP-S0 seed 0 gen 20: best 0.9634 mean 0.9629 | 0.65 s/gen
+CEM SUP-S0 seed 0 gen 25: best 0.9633 mean 0.9629 | 0.66 s/gen
+CEM SUP-S0 seed 0 gen 30: best 0.9633 mean 0.9628 | 0.66 s/gen
+CEM SUP-S0 seed 0 gen 35: best 0.9633 mean 0.9629 | 0.72 s/gen
+CEM SUP-S0 seed 0 gen 40: best 0.9634 mean 0.9629 | 0.67 s/gen
+CEM SUP-S0 seed 0: final [1.9049167618727278, 1.483334886435939, 0.323775173431543, -0.018325065497585117, 0.23216824792053406, 1.7588297278006495, -0.36395938559367647] Train reward 0.9633
+CEM SUP-S0 seed 1 gen 1: best 0.9518 mean 0.5821 | 0.63 s/gen
+CEM SUP-S0 seed 1 gen 5: best 0.9630 mean 0.9572 | 0.66 s/gen
+CEM SUP-S0 seed 1 gen 10: best 0.9632 mean 0.9625 | 0.67 s/gen
+CEM SUP-S0 seed 1 gen 15: best 0.9631 mean 0.9626 | 0.69 s/gen
+CEM SUP-S0 seed 1 gen 20: best 0.9632 mean 0.9627 | 0.70 s/gen
+CEM SUP-S0 seed 1 gen 25: best 0.9632 mean 0.9626 | 0.67 s/gen
+CEM SUP-S0 seed 1 gen 30: best 0.9632 mean 0.9628 | 0.68 s/gen
+CEM SUP-S0 seed 1 gen 35: best 0.9633 mean 0.9626 | 0.65 s/gen
+CEM SUP-S0 seed 1 gen 40: best 0.9632 mean 0.9628 | 0.63 s/gen
+CEM SUP-S0 seed 1: final [1.9876239212643807, 1.1016619798599587, 0.3013401474209006, -0.02163097388165358, 0.16679054043785546, 1.3080467166812282, 0.10414143007815828] Train reward 0.9632
+CEM SUP-S0 seed 2 gen 1: best 0.9493 mean 0.6218 | 0.63 s/gen
+CEM SUP-S0 seed 2 gen 5: best 0.9603 mean 0.9498 | 0.66 s/gen
+CEM SUP-S0 seed 2 gen 10: best 0.9630 mean 0.9621 | 0.64 s/gen
+CEM SUP-S0 seed 2 gen 15: best 0.9631 mean 0.9623 | 0.66 s/gen
+CEM SUP-S0 seed 2 gen 20: best 0.9632 mean 0.9625 | 0.64 s/gen
+CEM SUP-S0 seed 2 gen 25: best 0.9631 mean 0.9625 | 0.67 s/gen
+CEM SUP-S0 seed 2 gen 30: best 0.9632 mean 0.9625 | 0.66 s/gen
+CEM SUP-S0 seed 2 gen 35: best 0.9633 mean 0.9626 | 0.65 s/gen
+CEM SUP-S0 seed 2 gen 40: best 0.9632 mean 0.9626 | 0.66 s/gen
+CEM SUP-S0 seed 2: final [1.068257006983777, 0.8592463824594462, 0.4258490897341527, -0.03740081871127488, 0.1905890694113659, 1.1570281968159701, 0.8830449256588029] Train reward 0.9630
+CEM SUP-S1 seed 0 gen 1: best 0.9601 mean 0.6319 | 0.61 s/gen
+CEM SUP-S1 seed 0 gen 5: best 0.9621 mean 0.9438 | 0.67 s/gen
+CEM SUP-S1 seed 0 gen 10: best 0.9632 mean 0.9623 | 0.64 s/gen
+CEM SUP-S1 seed 0 gen 15: best 0.9632 mean 0.9626 | 0.64 s/gen
+CEM SUP-S1 seed 0 gen 20: best 0.9632 mean 0.9626 | 0.63 s/gen
+CEM SUP-S1 seed 0 gen 25: best 0.9633 mean 0.9627 | 0.65 s/gen
+CEM SUP-S1 seed 0 gen 30: best 0.9633 mean 0.9627 | 0.65 s/gen
+CEM SUP-S1 seed 0 gen 35: best 0.9634 mean 0.9628 | 0.66 s/gen
+CEM SUP-S1 seed 0 gen 40: best 0.9634 mean 0.9627 | 0.67 s/gen
+CEM SUP-S1 seed 0: final [2.0814589522139157, 0.9931041357301701, 0.2751994191915423, -0.031016106893940205, 0.17669410796745108, 1.1857401003346564, 1.5390862486420558] Train reward 0.9633
+CEM SUP-S1 seed 1 gen 1: best 0.9330 mean 0.5699 | 0.62 s/gen
+CEM SUP-S1 seed 1 gen 5: best 0.9620 mean 0.9559 | 0.65 s/gen
+CEM SUP-S1 seed 1 gen 10: best 0.9629 mean 0.9621 | 0.65 s/gen
+CEM SUP-S1 seed 1 gen 15: best 0.9632 mean 0.9625 | 0.67 s/gen
+CEM SUP-S1 seed 1 gen 20: best 0.9633 mean 0.9624 | 0.65 s/gen
+CEM SUP-S1 seed 1 gen 25: best 0.9634 mean 0.9627 | 0.68 s/gen
+CEM SUP-S1 seed 1 gen 30: best 0.9633 mean 0.9626 | 0.65 s/gen
+CEM SUP-S1 seed 1 gen 35: best 0.9633 mean 0.9626 | 0.65 s/gen
+CEM SUP-S1 seed 1 gen 40: best 0.9633 mean 0.9626 | 0.69 s/gen
+CEM SUP-S1 seed 1: final [1.7035223891240197, 0.9241329079965689, 0.22765902121428208, -0.026799090819106624, 0.14987752296946166, 1.1232145110490859, -1.0850207794151077] Train reward 0.9633
+CEM SUP-S1 seed 2 gen 1: best 0.9445 mean 0.5706 | 0.62 s/gen
+CEM SUP-S1 seed 2 gen 5: best 0.9620 mean 0.9585 | 0.66 s/gen
+CEM SUP-S1 seed 2 gen 10: best 0.9627 mean 0.9621 | 0.66 s/gen
+CEM SUP-S1 seed 2 gen 15: best 0.9630 mean 0.9623 | 0.66 s/gen
+CEM SUP-S1 seed 2 gen 20: best 0.9630 mean 0.9624 | 0.66 s/gen
+CEM SUP-S1 seed 2 gen 25: best 0.9631 mean 0.9624 | 0.65 s/gen
+CEM SUP-S1 seed 2 gen 30: best 0.9632 mean 0.9625 | 0.68 s/gen
+CEM SUP-S1 seed 2 gen 35: best 0.9631 mean 0.9625 | 0.69 s/gen
+CEM SUP-S1 seed 2 gen 40: best 0.9631 mean 0.9625 | 0.66 s/gen
+CEM SUP-S1 seed 2: final [1.0647860470859367, 0.9973311180082466, 0.659855474536716, -0.05927809276039659, 0.24293522444340235, 1.2498397856479408, -1.1672321169446849] Train reward 0.9630
+CEM SUP-S2 seed 0 gen 1: best 0.9369 mean 0.6116 | 0.62 s/gen
+CEM SUP-S2 seed 0 gen 5: best 0.9620 mean 0.9590 | 0.66 s/gen
+CEM SUP-S2 seed 0 gen 10: best 0.9630 mean 0.9624 | 0.65 s/gen
+CEM SUP-S2 seed 0 gen 15: best 0.9632 mean 0.9627 | 0.65 s/gen
+CEM SUP-S2 seed 0 gen 20: best 0.9633 mean 0.9628 | 0.72 s/gen
+CEM SUP-S2 seed 0 gen 25: best 0.9633 mean 0.9628 | 0.69 s/gen
+CEM SUP-S2 seed 0 gen 30: best 0.9633 mean 0.9628 | 0.70 s/gen
+CEM SUP-S2 seed 0 gen 35: best 0.9633 mean 0.9628 | 0.67 s/gen
+CEM SUP-S2 seed 0 gen 40: best 0.9633 mean 0.9629 | 0.66 s/gen
+CEM SUP-S2 seed 0: final [1.7577260985942071, 1.3133195087416274, 0.3735757388407637, -0.023038828258461517, 0.22521364036098554, 1.6030179908055462, -1.0297638496683088] Train reward 0.9632
+CEM SUP-S2 seed 1 gen 1: best 0.9512 mean 0.6066 | 0.62 s/gen
+CEM SUP-S2 seed 1 gen 5: best 0.9619 mean 0.9568 | 0.71 s/gen
+CEM SUP-S2 seed 1 gen 10: best 0.9628 mean 0.9623 | 0.66 s/gen
+CEM SUP-S2 seed 1 gen 15: best 0.9629 mean 0.9624 | 0.67 s/gen
+CEM SUP-S2 seed 1 gen 20: best 0.9632 mean 0.9626 | 0.70 s/gen
+CEM SUP-S2 seed 1 gen 25: best 0.9633 mean 0.9627 | 0.65 s/gen
+CEM SUP-S2 seed 1 gen 30: best 0.9632 mean 0.9627 | 0.65 s/gen
+CEM SUP-S2 seed 1 gen 35: best 0.9632 mean 0.9627 | 0.68 s/gen
+CEM SUP-S2 seed 1 gen 40: best 0.9632 mean 0.9627 | 0.74 s/gen
+CEM SUP-S2 seed 1: final [1.2112730332824628, 1.0424722398138582, 0.4143110576417339, -0.03772698483580928, 0.19248763404138503, 1.299347583161685, 0.2998922910381931] Train reward 0.9632
+CEM SUP-S2 seed 2 gen 1: best 0.9482 mean 0.6378 | 0.71 s/gen
+CEM SUP-S2 seed 2 gen 5: best 0.9631 mean 0.9607 | 0.69 s/gen
+CEM SUP-S2 seed 2 gen 10: best 0.9633 mean 0.9628 | 0.73 s/gen
+CEM SUP-S2 seed 2 gen 15: best 0.9633 mean 0.9628 | 0.77 s/gen
+CEM SUP-S2 seed 2 gen 20: best 0.9634 mean 0.9628 | 0.68 s/gen
+CEM SUP-S2 seed 2 gen 25: best 0.9633 mean 0.9629 | 0.63 s/gen
+CEM SUP-S2 seed 2 gen 30: best 0.9633 mean 0.9627 | 0.63 s/gen
+CEM SUP-S2 seed 2 gen 35: best 0.9633 mean 0.9628 | 0.63 s/gen
+CEM SUP-S2 seed 2 gen 40: best 0.9633 mean 0.9628 | 0.63 s/gen
+CEM SUP-S2 seed 2: final [1.7737866651666507, 1.3657330693907916, 0.317913558624981, -0.03151484262325744, 0.2137390187483644, 1.6497518536225242, 0.7978114262628124] Train reward 0.9633
+done: features 2.64 s/unit, CEM 0.72 s/gen, wall 1730s

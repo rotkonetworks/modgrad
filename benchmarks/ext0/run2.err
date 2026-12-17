@@ -1,0 +1,14 @@
+vocabulary hash OK: 065f33aa52c2d59ce2df792a176dd65527bd6ee055f6234d497566167eea7395 (147 words)
+hf_llama: safetensors → bf16 (streamed) in 0.5s
+INVENTORY: 600 Train selection lines
+  INVENTORY a: Train top-1 87.0% (522/600) [301.2s] "Which object was moved or thrown away?"
+  INVENTORY b: Train top-1 64.5% (387/600) [241.3s] "The item this line is about:"
+  INVENTORY c: Train top-1 86.3% (518/600) [221.9s] "What thing changed place?"
+CHOICE INVENTORY: a ("Which object was moved or thrown away?")
+PEOPLE: 600 Train selection lines
+  PEOPLE a: Train top-1 82.7% (496/600) [174.8s] "Who moved, or got a new boss?"
+  PEOPLE b: Train top-1 83.5% (501/600) [144.1s] "The person whose place or boss changed:"
+  PEOPLE c: Train top-1 83.0% (498/600) [165.0s] "Which person changed place or manager?"
+CHOICE PEOPLE: b ("The person whose place or boss changed:")
+selection.json written (1249s); Test is built and scored only now
+6939 Test lines (60 units per domain)

@@ -1,0 +1,2 @@
+variety 1 | Train base-pass events computed this run: 8640 | s/event: latent 0.0312 | VAL-J 0.1508 | LM-SURP 0.1176 | base total 0.2996
+Train whole-text pass events computed this run: 8640 | s/event 0.0291

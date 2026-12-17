@@ -1,0 +1,13 @@
+FEEL-2 signals | Test seed 0 | 60 units, 12960 events | train 40 units, 3000 good-view steps
+VALIDITY LAT-GV vs deviation: all events 0.862 (n 12960) | held-out-template events 0.713 (n 3208)  [FEEL-1: 0.862 / 0.713; need within 0.02 of 0.862]
+AUROC SYM mismatch vs deviation: all events 0.932 (n 12960)
+AUROC VAL-ABS (FEEL-1's OUT, median over 10 selection episodes 0.9728) vs has-outcome: Test all 0.762 (n 12960); selection-episode Train 0.790; gate > 0.4444
+AUROC VAL-J vs valence (outcome events): all 0.999 (n 3211) | held-out-clause events 1.000 (n 808); Train median VAL-J 0.9757
+AUROC OUT-PROBE vs has-outcome: Train 1.000 (n 8640, in-sample) | Test all events 1.000 (n 12960) | Test no-outcome + held-out-clause events 1.000 (n 10557)
+OUT-PROBE Test accuracy at p > 0.5: has-outcome events 1.000 (n 3211), no-outcome events 0.858 (n 9749); fit: 4000 steps, loss 0.00062, |grad| 1.28e-4
+features: [z(LAT-GV), z(OUT-PROBE logit), p*1[neg], p*1[pos], step/36]; Train stats LAT-GV (0.19930425, 0.3377587) logit (-0.22291565, 14.972965)
+Train reward (mean of PAST-STATE and FELT accuracy, K=8, 40 Train episodes): HAND-PROBE [1.0, 1.0, 0.0, 0.0, 0.0] = 0.7142
+CEM seed 0: weights [1.0568, 1.6124, -0.1769, 0.4439, 2.8327] Train reward 0.8837  <- RL-PROBE
+CEM seed 1: weights [1.0615, 1.3305, 0.1362, 0.51, 1.7241] Train reward 0.8826
+CEM seed 2: weights [0.5975, 0.7709, 0.4562, 0.6389, 2.1183] Train reward 0.8824
+CEM: population 64, elite 16, 40 generations

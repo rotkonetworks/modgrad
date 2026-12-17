@@ -1,0 +1,92 @@
+paragraphs: train 391 dev 43 test 54
+hf_llama: safetensors → bf16 (streamed) in 0.5s
+vocabulary hash OK: 065f33aa52c2d59ce2df792a176dd65527bd6ee055f6234d497566167eea7395
+vocabulary: 147 words, no Test name and no stream word among them
+wordings hash OK: b21f81d0cea03a2259c3a5e4de8b386a9fb15bf8fd73712c70ebe4239c3f685a
+wordings: 136 move + 130 discard, sorted, vetoes re-checked, no Test or original name in them
+SYN train features: unit 0/200 (0s)
+SYN train features: unit 10/200 (14s)
+SYN train features: unit 20/200 (326s)
+SYN train features: unit 30/200 (338s)
+SYN train features: unit 40/200 (350s)
+SYN train features: unit 50/200 (361s)
+SYN train features: unit 60/200 (374s)
+SYN train features: unit 70/200 (426s)
+SYN train features: unit 80/200 (438s)
+SYN train features: unit 90/200 (452s)
+SYN train features: unit 100/200 (464s)
+SYN train features: unit 110/200 (482s)
+SYN train features: unit 120/200 (501s)
+SYN train features: unit 130/200 (520s)
+SYN train features: unit 140/200 (537s)
+SYN train features: unit 150/200 (554s)
+SYN train features: unit 160/200 (573s)
+SYN train features: unit 170/200 (592s)
+SYN train features: unit 180/200 (611s)
+SYN train features: unit 190/200 (630s)
+DISCOVERED-WIDE-V2 s1 epoch 5 mean loss 0.0016
+DISCOVERED-WIDE-V2 s2 epoch 5 mean loss 0.0046
+DISCOVERED-WIDE-V2 s0 epoch 5 mean loss 0.0020
+DISCOVERED-WIDE-V2 s2 epoch 10 mean loss 0.0012
+DISCOVERED-WIDE-V2 s1 epoch 10 mean loss 0.0014
+DISCOVERED-WIDE-V2 s0 epoch 10 mean loss 0.0014
+DISCOVERED-WIDE-V2 s1 epoch 15 mean loss 0.0013
+DISCOVERED-WIDE-V2 s2 epoch 15 mean loss 0.0012
+DISCOVERED-WIDE-V2 s0 epoch 15 mean loss 0.0012
+DISCOVERED-WIDE-V2 s1 epoch 20 mean loss 0.0012
+DISCOVERED-WIDE-V2 s0 epoch 20 mean loss 0.0012
+DISCOVERED-WIDE-V2 s2 epoch 20 mean loss 0.0020
+DISCOVERED-WIDE-V2 s0 epoch 25 mean loss 0.0012
+DISCOVERED-WIDE-V2 s1 epoch 25 mean loss 0.0018
+DISCOVERED-WIDE-V2 s2 epoch 25 mean loss 0.0012
+DISCOVERED-WIDE-V2 s1 epoch 30 mean loss 0.0012
+DISCOVERED-WIDE-V2 s0 epoch 30 mean loss 0.0012
+DISCOVERED-WIDE-V2 s2 epoch 30 mean loss 0.0012
+SYN policy training: 2161.8s for 3 seeds
+SYN (DISCOVERED-WIDE-V2) Train write seed 0: recall 0.998 precision 0.993 (11499 true changes, 11555 writes)
+SYN (DISCOVERED-WIDE-V2) Train write seed 1: recall 0.996 precision 0.994 (11499 true changes, 11517 writes)
+SYN (DISCOVERED-WIDE-V2) Train write seed 2: recall 0.996 precision 0.994 (11499 true changes, 11517 writes)
+SYN reproduction of VAR-3 DISCOVERED-WIDE-V2 Train write counts: PASS
+PP train features: paragraph 0/391 (0s)
+PP train features: paragraph 20/391 (21s)
+PP train features: paragraph 40/391 (45s)
+PP train features: paragraph 60/391 (60s)
+PP train features: paragraph 80/391 (198s)
+PP train features: paragraph 100/391 (218s)
+PP train features: paragraph 120/391 (325s)
+PP train features: paragraph 140/391 (348s)
+PP train features: paragraph 160/391 (370s)
+PP train features: paragraph 180/391 (390s)
+PP train features: paragraph 200/391 (412s)
+PP train features: paragraph 220/391 (433s)
+PP train features: paragraph 240/391 (454s)
+PP train features: paragraph 260/391 (480s)
+PP train features: paragraph 280/391 (503s)
+PP train features: paragraph 300/391 (598s)
+PP train features: paragraph 320/391 (618s)
+PP train features: paragraph 340/391 (640s)
+PP train features: paragraph 360/391 (658s)
+PP train features: paragraph 380/391 (676s)
+PP test features: paragraph 0/54 (685s)
+PP test features: paragraph 20/54 (707s)
+PP test features: paragraph 40/54 (735s)
+PP Train rows 10356, positive 2460
+PP s1 epoch 5 mean loss 0.1920
+PP s0 epoch 5 mean loss 0.2045
+PP s2 epoch 5 mean loss 0.2023
+PP s1 epoch 10 mean loss 0.1110
+PP s0 epoch 10 mean loss 0.1196
+PP s2 epoch 10 mean loss 0.1161
+PP s1 epoch 15 mean loss 0.0662
+PP s0 epoch 15 mean loss 0.0861
+PP s2 epoch 15 mean loss 0.0720
+PP s1 epoch 20 mean loss 0.0718
+PP s2 epoch 20 mean loss 0.0813
+PP s0 epoch 20 mean loss 0.0542
+PP s1 epoch 25 mean loss 0.0563
+PP s2 epoch 25 mean loss 0.0637
+PP s0 epoch 25 mean loss 0.0620
+PP s1 epoch 30 mean loss 0.0516
+PP s2 epoch 30 mean loss 0.0475
+PP s0 epoch 30 mean loss 0.0507
+done: wall 4029s
