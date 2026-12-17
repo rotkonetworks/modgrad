@@ -127,3 +127,6 @@ benchmarks/maze_vs_sakana_v1/*.json
 benchmarks/maze_vs_sakana_v1/native_train/
 benchmarks/wsp1/agent/
 benchmarks/bp1/distinct_*.txt
+
+# Generated question batches (regenerable; the 48 already tracked stay tracked)
+benchmarks/c25_twohop_more/batch_*.json
