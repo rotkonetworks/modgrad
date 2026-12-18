@@ -1,0 +1,10 @@
+arm,origin,params,step_us,train_s,boot_ce,vs_v2_pct,r1_v2_pct,r3_v2_pct,vs_v1_pct,vs_hard_pct,kills_r,parries_r,top_shop
+v4_shop_dream,CMM+AdamW (control),313981,738.4,433.5,0.552,23.44,25.00,23.44,67.71,45.83,0.615,11.77,Strobe+Marching
+v5_cmm_situ,Kimi K3 SiTU-GLU,330365,724.6,872.8,0.595,12.50,10.94,12.50,39.58,28.12,0.370,11.30,Strobe+Horse
+v5_delta_kda,Kimi K3 KDA,315169,445.1,617.4,0.592,9.90,12.50,9.38,38.54,26.04,0.406,11.19,Acid+Marching
+v5_cmm_attnres,Kimi K3 AttnRes,314749,414.0,940.2,0.582,8.85,15.62,7.81,40.62,25.00,0.292,10.61,Marching+Wall
+v5_cmm_gate,Kimi K3 Gated Attn,330365,551.5,892.7,0.589,8.85,6.25,9.38,33.33,21.88,0.365,9.73,Marching+CO2
+v5_qknorm,QK-Norm in CMM,314045,635.2,816.2,0.563,8.85,9.38,6.25,41.67,28.12,0.318,11.95,Strobe+Marching
+v5_delta_gdn,GLM-5 SimpleGDN,282757,390.5,611.3,0.579,6.25,7.81,1.56,36.46,17.71,0.281,11.80,Marching+Horse
+v5_kda_muon,KDA + Muon Split,315169,555.6,1828.6,0.570,5.73,4.69,6.25,28.12,28.12,0.286,11.25,Marching+Horse
+v5_muon_split,GLM-5 Muon Split,313981,595.5,2013.7,0.572,5.21,4.69,6.25,34.38,25.00,0.286,10.15,Wall+Marching

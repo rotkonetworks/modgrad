@@ -69,6 +69,16 @@ cargo run -p mazes --release -- --brain --size 21 --steps 5000 --seed 42
 and cudarc on NVIDIA. Resident matvec/AdamW/RoPE keep weights on-device across
 training steps; measured 55× / 5.6× speedup at 1024×512 vs the host-bounce path.
 
+**real-time CMM RL & ablations (`warlok`)** — 39 exploratory single-seed PPO arms
+(`modgrad-ctm::cmm`, `modgrad-training`, `modgrad-mouth`), an 84-entrant 6,600-round
+Plackett-Luce ladder, and a frozen `SmolLM2-360M` bridge reading pure 111 KB CMM state
+(`ΔNLL = +3.09 nats`, `75.7%` counterfactual swap accuracy on identical prompts).
+Includes negative results on GLM-5 (`SimpleGDN`, Per-Head Muon Split) and Kimi K3
+(`KDA`, `SiTU-GLU`, `AttnRes`, Gated Attention, QK-Norm) under 300K-param CPU PPO.
+Full writeup and raw CSVs: [`docs/research/warlok-cmm.md`](docs/research/warlok-cmm.md)
+and [`benchmarks/warlok_cmm/`](benchmarks/warlok_cmm/). Play live in your browser against
+our strongest zero-guardrail CMM (`418 KB` WASM): [warlok.xyz/?boss=cmm](https://warlok.xyz/?boss=cmm).
+
 ## running today
 
 Qwen2.5-0.5B inference on the resident runtime — loads safetensors, decodes

@@ -9,6 +9,8 @@ One note per concern, one source of truth each. If two notes disagree, that's a 
 | [`perception.md`](perception.md) | perception by querying, two-timescale sync, predictive glimpses, transsaccadic memory, depth |
 | [`sdk.md`](sdk.md) | SDK layers, one owner per primitive, features/tests, migration phases (draft) |
 | [`inventory-2026-10-09.md`](inventory-2026-10-09.md) | factual survey the SDK design is based on |
+| [`cmm-repro.md`](cmm-repro.md) | pre-registered CMM synthetic reproduction (sort length-generalisation PASS, recall FAIL) |
+| [`../research/warlok-cmm.md`](../research/warlok-cmm.md) | exploratory 20–60 Hz RL CMM findings & 39-arm ablations (`warlok`), GLM-5/Kimi K3 negative results, `modgrad-mouth` bridge |
 
 ## Rules every note follows
 
