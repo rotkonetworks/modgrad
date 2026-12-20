@@ -504,7 +504,7 @@ pub fn directional_gradcheck(lm: &GptModel, br: &mut Bridge, toks: &[u32], segs:
     let d_mem = backward(lm, br, &w, dh, segs, mems, false).unwrap();
     let mut out = Vec::new();
     let mut rng = SimpleRng::new(77);
-    let mut loss_at = |br: &Bridge, mems: &[&[MemToken]]| bridged_loss(lm, br, toks, segs, mems, rows, tg);
+    let loss_at = |br: &Bridge, mems: &[&[MemToken]]| bridged_loss(lm, br, toks, segs, mems, rows, tg);
     for bi in 0..br.blocks.len() {
         let grads = br.blocks[bi].grads_host();
         for (pi, pname) in ["q", "k", "v", "o"].iter().enumerate() {

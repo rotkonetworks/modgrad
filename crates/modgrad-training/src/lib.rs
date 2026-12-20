@@ -13,12 +13,10 @@ pub mod optim;
 pub mod hl_gauss;
 // Cross-entropy-method optimiser: pure std, wasm-safe, caller supplies RNG and evaluation.
 pub mod cem;
-// Weighted-MLE training (arXiv:2610.40564): no external deps, always built
-// (gen_loop uses std threads; its sync mode needs none).
+// Weighted-MLE training (arXiv:2610.40564): no external deps, always built.
 pub mod weighted_mle;
 pub mod rl_weights;
 pub mod mixture;
-pub mod gen_loop;
 
 #[cfg(feature = "full")]
 pub mod trainer;
@@ -45,14 +43,6 @@ pub mod autoresearch;
 #[cfg(feature = "full")]
 pub use autoresearch::AutoresearchSummary;
 #[cfg(feature = "full")]
-pub mod outer_optimizer;
-#[cfg(feature = "full")]
-pub use outer_optimizer::{OuterOptimizer, NoOpOuter};
-#[cfg(feature = "full")]
 pub mod metrics;
-#[cfg(feature = "full")]
-pub mod grad_accum;
-#[cfg(feature = "full")]
-pub mod grad_ckpt;
 #[cfg(feature = "full")]
 pub mod ctc;

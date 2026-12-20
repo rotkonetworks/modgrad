@@ -6,7 +6,6 @@ members = [
     "crates/modgrad-lm-memory-bench",
     "crates/modgrad-device",
     "crates/modgrad-serve",
-    "crates/modgrad-gemma",
     "crates/modgrad-persist",
     "crates/modgrad-compute",
     "crates/modgrad-ctm",
@@ -18,7 +17,6 @@ members = [
     "crates/modgrad-memory",
     "crates/modgrad-trial",
     "crates/modgrad-codec",
-    "crates/modgrad-prompts",
     "crates/modgrad-data",
     "crates/modgrad-training",
     "crates/modgrad-transformer",
@@ -26,12 +24,8 @@ members = [
     "crates/modgrad-substrate",
     "crates/modgrad-blt",
     "crates/modgrad-mouth",
-    "crates/modgrad-attribution",
-    "crates/modgrad-pc",
     "crates/modgrad-chess",
     "crates/modgrad-tasks",
-    "crates/sonotxt",
-    "anneal",
     "isis",
     "isis/runtime",
     "examples/minictm",
@@ -71,8 +65,6 @@ members = [
     "examples/qwen_load_smoke",
     "examples/zec_mm_homeostatic",
     "examples/penumbra_arena",
-    "debugger",
-    "extra/remu",
     "examples/bezier_fit",
 ]
 
@@ -125,12 +117,10 @@ serde_json = "1"
 bincode = "1"
 toml = "0.8"
 tokenizers = "0.21"
-flatbuffers = "25.2.10"
 half = "2"
 rayon = "1"
 libc = "0.2"
 ctrlc = "3"
-clap = { version = "4", features = ["derive"] }
 
 # ONNX backend
 ort = { version = "2.0.0-rc.12", optional = true }
@@ -150,6 +140,3 @@ cudarc = { version = "0.19", optional = true, default-features = false, features
     "std", "driver", "cublas", "nvrtc",
     "fallback-dynamic-loading", "cuda-12060",
 ] }
-
-[dev-dependencies]
-remu = { path = "extra/remu" }

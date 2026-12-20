@@ -8,8 +8,6 @@
 //! - `topic`: what episodes are about (content keys, inverted index).
 //! - `episodic`: legacy slot store, still used by ctm organism/plural/dream
 //! - `gated_delta`, `gated_delta_device`: fast weights (gated delta rule)
-//! - `engram`: conditional memory, hashed n-gram tables read by a backbone
-//!   layer (static, parametric; trained with the model)
 //! - `ngram_hints`: exact n-gram → next-token counts (non-parametric), read
 //!   as hints through the backbone's embedding with learned trust
 //! - `chains`: ordered writes per key under a fixed budget (every write
@@ -35,10 +33,6 @@ pub mod probe;
 pub mod gated_delta;
 pub mod routed_slots;
 pub mod gated_delta_device;
-
-// Conditional memory (Engram): O(1) hashed n-gram lookup fused into a
-// backbone layer; tables stay off the tape and update sparsely.
-pub mod engram;
 
 // N-gram hints: an exact count-based next-token store (not trained), read by
 // a backbone through its own embedding with a learned per-bucket trust.

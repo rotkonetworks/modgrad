@@ -6,8 +6,6 @@
 //!   - `neuromod`: Dopamine/serotonin/norepinephrine state machine
 //!   - `three_factor`: REINFORCE with Titans-style eligibility traces
 //!
-//! Preserved (need import updates to compile):
-//!   - `autonomic`: Emotional health monitoring (PTSD/depression/hate risk)
 //!   - `homeostasis`: Self-monitoring, sleep pressure signals
 //!   - `consolidation`: SPSA spindle-ripple weight optimization
 
@@ -16,7 +14,6 @@ pub mod salience;
 pub mod neuromod;
 pub mod three_factor;
 
-// pub mod autonomic; // needs modgrad-io types
 pub mod homeostasis;
 pub mod consolidation;
 pub mod pain;

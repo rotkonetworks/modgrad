@@ -438,18 +438,6 @@ impl LlmWeights {
             _ => panic!("missing quantized weight: {name}"),
         }
     }
-
-    /// Get VRAM-resident weight info INCLUDING the VRAM buffer reference,
-    /// for direct GPU kernel dispatch. Returns None if the weight is
-    /// mmap'd or not present, or if dtype is not GPU-kernel-supported.
-    fn vram_q4k(&self, name: &str) -> Option<(&VramBuf, &[usize])> {
-        match self.by_name.get(name) {
-            Some(Weight::Vram { buf, dtype, dims, .. }) if matches!(dtype, GgmlType::Q4_K) => {
-                Some((buf, dims))
-            }
-            _ => None,
-        }
-    }
 }
 
 /// Quantized matrix-vector: y = W · x, where W is [in=dims[0], out=dims[1]]
@@ -803,94 +791,6 @@ unsafe fn dot_q4k_row_avx512(row: &[u8], xin: &[f32], n_blocks: usize) -> f32 {
         }
     }
     _mm512_reduce_add_ps(_mm512_add_ps(sum_lo, sum_hi))
-}
-
-/// Batch three Q4_K matvecs (Q, K, V) that share the same input. One upload,
-/// three enqueues, ONE flush (= one CPU↔GPU sync), three downloads.
-///
-/// Saves 2/3 of the per-matvec sync overhead. Returns None if all three
-/// weights aren't Q4_K-in-VRAM (caller falls back to serial CPU/GPU).
-fn batch_matvec_qkv(
-    weights: &LlmWeights,
-    q_name: &str, k_name: &str, v_name: &str, x: &[f32],
-    dev: &mut HsaDevice, queue: &mut GpuQueue, scratch: &LlmScratch,
-) -> Option<(Vec<f32>, Vec<f32>, Vec<f32>)> {
-    let (wq, qdims) = weights.vram_q4k(q_name)?;
-    let (wk, kdims) = weights.vram_q4k(k_name)?;
-    let (wv, vdims) = weights.vram_q4k(v_name)?;
-
-    let in_dim = qdims[0];
-    let q_out  = qdims[1];
-    let k_out  = kdims[1];
-    let v_out  = vdims[1];
-    let bpr = in_dim / 256;
-
-    // Single upload of the shared input.
-    scratch.matvec_x.upload(&x[..in_dim]);
-
-    if !queue.enqueue_matvec_q4k(dev, wq, &scratch.matvec_x, &scratch.matvec_bias,
-                                  &scratch.mv_q, q_out, bpr) { return None; }
-    if !queue.enqueue_matvec_q4k(dev, wk, &scratch.matvec_x, &scratch.matvec_bias,
-                                  &scratch.mv_k, k_out, bpr) { return None; }
-    if !queue.enqueue_matvec_q4k(dev, wv, &scratch.matvec_x, &scratch.matvec_bias,
-                                  &scratch.mv_v, v_out, bpr) { return None; }
-
-    // ONE flush for all three.
-    if !queue.flush(dev) { return None; }
-
-    Some((scratch.mv_q.download(q_out),
-          scratch.mv_k.download(k_out),
-          scratch.mv_v.download(v_out)))
-}
-
-/// Batch two Q4_K matvecs (FFN gate, FFN up) sharing the same input.
-fn batch_matvec_gate_up(
-    weights: &LlmWeights,
-    gate_name: &str, up_name: &str, x: &[f32],
-    dev: &mut HsaDevice, queue: &mut GpuQueue, scratch: &LlmScratch,
-) -> Option<(Vec<f32>, Vec<f32>)> {
-    let (wg, gdims) = weights.vram_q4k(gate_name)?;
-    let (wu, udims) = weights.vram_q4k(up_name)?;
-
-    let in_dim = gdims[0];
-    let g_out  = gdims[1];
-    let u_out  = udims[1];
-    let bpr = in_dim / 256;
-
-    scratch.matvec_x.upload(&x[..in_dim]);
-
-    if !queue.enqueue_matvec_q4k(dev, wg, &scratch.matvec_x, &scratch.matvec_bias,
-                                  &scratch.mv_gate, g_out, bpr) { return None; }
-    if !queue.enqueue_matvec_q4k(dev, wu, &scratch.matvec_x, &scratch.matvec_bias,
-                                  &scratch.mv_up, u_out, bpr) { return None; }
-
-    if !queue.flush(dev) { return None; }
-
-    Some((scratch.mv_gate.download(g_out), scratch.mv_up.download(u_out)))
-}
-
-/// Q4_K matvec on the GPU using RESIDENT scratch buffers.
-///
-/// Per call: 1 upload (x), 1 dispatch, 1 submit, 1 wait, 1 download (y).
-/// **Zero** VRAM allocations — `matvec_x`, `matvec_y`, `matvec_bias` were
-/// allocated once at LlmScratch::allocate time and reused across all matvecs
-/// in the entire forward pass.
-fn gpu_matvec_q4k(
-    dev: &mut HsaDevice, queue: &mut GpuQueue,
-    w_buf: &VramBuf, x: &[f32],
-    in_dim: usize, out_dim: usize, blocks_per_row: usize,
-    scratch: &LlmScratch,
-) -> Option<Vec<f32>> {
-    scratch.matvec_x.upload(&x[..in_dim]);
-
-    if !queue.enqueue_matvec_q4k(dev, w_buf, &scratch.matvec_x,
-                                  &scratch.matvec_bias, &scratch.matvec_y,
-                                  out_dim, blocks_per_row) {
-        return None;
-    }
-    // flush = submit + wait + cache_wb so CPU sees the writes.
-    if !queue.flush(dev) { return None; }
-    Some(scratch.matvec_y.download(out_dim))
 }
 
 /// Embedding lookup: one row of `token_embd.weight` for the given token ID.

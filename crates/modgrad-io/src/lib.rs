@@ -6,10 +6,7 @@ pub mod types;
 pub mod memory;
 pub mod episode;
 pub mod service;
-pub mod config_file;
 pub mod telemetry;
-pub mod telemetry_transport;
-pub mod dataloader;
 // Unix-socket control and the HF Llama loader (modgrad-device's `kfd`
 // types) don't exist on wasm32; native is unchanged.
 #[cfg(not(target_arch = "wasm32"))]

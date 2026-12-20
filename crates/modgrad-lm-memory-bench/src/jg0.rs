@@ -24,6 +24,7 @@
 //!   day, which would break "every field exactly once" (spec issue, see the
 //!   JG-0 build report).
 
+#[cfg(test)]
 use std::ops::Range;
 
 use modgrad_compute::neuron::{mix_seed, SimpleRng};
@@ -267,6 +268,7 @@ pub fn kind_classes(kind: usize) -> (usize, usize) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Split { Train, HeldOut }
 
+#[cfg(test)]
 fn part(split: Split, n_train: usize, n: usize) -> Range<usize> {
     match split { Split::Train => 0..n_train, Split::HeldOut => n_train..n }
 }

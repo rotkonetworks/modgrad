@@ -32,7 +32,6 @@ pub mod seq;
 pub mod overlay;
 pub mod lens;
 pub mod loss;
-pub mod loop_lm;
 /// DiffusionBlocks noise-side primitives: EDM schedule + preconditioning +
 /// equi-probability block partitioning. Model-agnostic; consumed by the
 /// (forthcoming) block-wise denoising trainer.

@@ -1,7 +1,7 @@
 //! N-gram hints: an exact, count-based next-token store that a backbone reads
 //! as a hint, after Brunborg's "n-gram hinted LM" (brunborg.com/n-gram-hinted-lm).
 //!
-//! Unlike [`crate::engram`] (hashed rows learned by gradient), nothing in the
+//! Unlike a hashed Engram table (rows learned by gradient), nothing in the
 //! table is trained. For each n-gram order the table remembers which token
 //! followed each n-gram in the token stream it has observed, how often the
 //! n-gram occurred (count) and how often its top continuation followed it
