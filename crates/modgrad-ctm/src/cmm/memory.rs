@@ -160,7 +160,19 @@ pub struct CmmConfig {
     /// softmax depth attention `w_lᵀ · RMSNorm(v_i)` over `[x_0, a_0, f_0, ...]`.
     #[serde(default)]
     pub attn_res: bool,
+    /// **Ouro LoopLM recurrent depth** (arXiv:2510.25741 §3.1): apply the
+    /// weight-tied CMM block stack this many times per memory update. `1` =
+    /// standard single-pass CMM.
+    #[serde(default = "one_step")]
+    pub recurrent_steps: usize,
+    /// **Ouro LoopLM sandwich normalization** (arXiv:2510.25741 §4.1): apply a
+    /// post-sublayer LayerNorm after both attention output projection (`W_O`)
+    /// and FFN down projection (`W_2`) before the residual gate / add.
+    #[serde(default)]
+    pub sandwich_norm: bool,
 }
+
+fn one_step() -> usize { 1 }
 
 impl Default for CmmConfig {
     fn default() -> Self {
@@ -174,6 +186,8 @@ impl Default for CmmConfig {
             attn_gate: false,
             situ_glu: false,
             attn_res: false,
+            recurrent_steps: 1,
+            sandwich_norm: false,
         }
     }
 }
@@ -181,10 +195,12 @@ impl Default for CmmConfig {
 #[derive(Debug, Clone)]
 struct Block {
     ln1_g: P, ln1_b: P,
+    post_ln1: Option<(P, P)>,
     wq: P, wk: P, wv: P, wo: P,
     wg: Option<P>,
     qk_norm: Option<(P, P)>,
     ln2_g: P, ln2_b: P,
+    post_ln2: Option<(P, P)>,
     w1: P,
     w_up: Option<P>,
     w2: P,
@@ -278,6 +294,10 @@ impl CmmMemory {
             None => ot,
         };
         let a = o.linear(&ot, &p[blk.wo.0], None);
+        let a = match blk.post_ln1 {
+            Some((g, b)) => o.layer_norm(&a, &p[g.0], &p[b.0], 1e-5),
+            None => a,
+        };
         let a = match blk.gamma { Some(g) => o.scale_by(&a, &p[g.0]), None => a };
         let x1 = if let Some(ar) = &blk.res_ffn {
             history.push(a);
@@ -300,6 +320,10 @@ impl CmmMemory {
             }
         };
         let f = o.linear(&f, &p[blk.w2.0], None);
+        let f = match blk.post_ln2 {
+            Some((g, b)) => o.layer_norm(&f, &p[g.0], &p[b.0], 1e-5),
+            None => f,
+        };
         let f = match blk.gamma { Some(g) => o.scale_by(&f, &p[g.0]), None => f };
         if blk.res_ffn.is_some() {
             history.push(f.clone());
@@ -355,6 +379,10 @@ impl WorkingMemory for CmmMemory {
             Block {
                 ln1_g: st.add(n("ln1.g"), 1, d, Init::Ones, rng),
                 ln1_b: st.add(n("ln1.b"), 1, d, Init::Zeros, rng),
+                post_ln1: cfg.sandwich_norm.then(|| (
+                    st.add(n("post_ln1.g"), 1, d, Init::Ones, rng),
+                    st.add(n("post_ln1.b"), 1, d, Init::Zeros, rng),
+                )),
                 wq: st.add(n("wq"), d, d, Init::Normal(std), rng),
                 wk: st.add(n("wk"), d, d, Init::Normal(std), rng),
                 wv: st.add(n("wv"), d, d, Init::Normal(std), rng),
@@ -366,6 +394,10 @@ impl WorkingMemory for CmmMemory {
                 )),
                 ln2_g: st.add(n("ln2.g"), 1, d, Init::Ones, rng),
                 ln2_b: st.add(n("ln2.b"), 1, d, Init::Zeros, rng),
+                post_ln2: cfg.sandwich_norm.then(|| (
+                    st.add(n("post_ln2.g"), 1, d, Init::Ones, rng),
+                    st.add(n("post_ln2.b"), 1, d, Init::Zeros, rng),
+                )),
                 w1: st.add(n("w1"), d, d, Init::Normal(std), rng),
                 w_up: cfg.situ_glu.then(|| st.add(n("w_up"), d, d, Init::Normal(std), rng)),
                 w2: st.add(n("w2"), d, d, Init::Normal(std), rng),
@@ -417,8 +449,10 @@ impl WorkingMemory for CmmMemory {
         let pos = o.repeat_rows(&p[self.pos.0], batch);
         let vmask = o.constant(self.value_mask(batch));
         let mut history = if self.res_out.is_some() { vec![x.clone()] } else { Vec::new() };
-        for blk in &self.blocks {
-            x = self.block(o, p, blk, &x, &mut history, &pos, &vmask, batch, trace.as_deref_mut());
+        for _step in 0..self.cfg.recurrent_steps.max(1) {
+            for blk in &self.blocks {
+                x = self.block(o, p, blk, &x, &mut history, &pos, &vmask, batch, trace.as_deref_mut());
+            }
         }
         if let Some(ar) = &self.res_out {
             x = ar.mix(o, p, &history, self.tokens() * batch);
@@ -436,12 +470,13 @@ impl WorkingMemory for CmmMemory {
 
     fn cost(&self, batch: usize, ticks: usize) -> Cost {
         let (s, d, j) = (self.tokens() as u64, self.d as u64, self.cfg.blocks as u64);
+        let r = self.cfg.recurrent_steps.max(1) as u64;
         let b = batch as u64;
         // per block: 6 d×d projections on S tokens (q,k,v,o,w1,w2) + 2·S²·d attention
-        let macs = j * (6 * s * d * d + 2 * s * s * d) * b;
+        let macs = r * j * (6 * s * d * d + 2 * s * s * d) * b;
         let state = (self.cfg.m_l as u64) * d * b * 4;
         // retained per block: ~14 [S·B, d] tensors + H·S² probabilities
-        let act = j * (14 * s * d + 2 * self.cfg.heads as u64 * s * s) * b * 4;
+        let act = r * j * (14 * s * d + 2 * self.cfg.heads as u64 * s * s) * b * 4;
         Cost { flops_per_tick: 2 * macs, state_bytes: state, peak_bwd_bytes: act * ticks as u64 }
     }
 }
@@ -526,6 +561,8 @@ mod tests {
             attn_gate: true,
             situ_glu: true,
             attn_res: true,
+            recurrent_steps: 1,
+            sandwich_norm: false,
         };
         let ctm = Ctm::<CmmMemory>::build_with("k3", cfg, CoreOptions::cmm_v4(1), &mem, &mut store, &mut rng);
         init_log_spaced_decay(&mut store, 0.35, 3.0);
@@ -589,5 +626,82 @@ mod tests {
             worst = worst.max(rel);
         }
         assert!(worst < 5e-2, "CMM K3 FD mismatch: worst rel={worst}");
+    }
+
+    #[test]
+    fn looped_cmm_sandwich_norm_eager_tape_and_fd() {
+        let mut store = ParamStore::new();
+        let mut rng = SimpleRng::new(83);
+        let cfg = CtmCoreConfig { d_in: 4, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 10, out_dims: 3, syn_depth: 1 };
+        let mem = CmmConfig {
+            m_l: 3,
+            blocks: 1,
+            heads: 2,
+            residual: Residual::Gated,
+            cadence: NonZeroU32::MIN,
+            recurrent_steps: 3,
+            sandwich_norm: true,
+            ..Default::default()
+        };
+        let ctm = Ctm::<CmmMemory>::build_with("lcs", cfg, CoreOptions::cmm_v4(1), &mem, &mut store, &mut rng);
+        init_log_spaced_decay(&mut store, 0.35, 3.0);
+        for e in &store.entries.clone() {
+            if e.name.ends_with("gamma") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.3; }
+            } else if e.name.ends_with("sink") || e.name.ends_with(".a0") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.1 * (k as f32 + 1.0).sin(); }
+            }
+        }
+        let xs: Vec<Vec<f32>> = (0..2).map(|t| (0..4).map(|i| ((t * 9 + i * 5 + 2) as f32 * 0.37).sin()).collect()).collect();
+
+        let mut ea = Eager;
+        let pe = store.lift(&mut ea);
+        let x_e: Vec<_> = xs.iter().map(|v| Ctm::<CmmMemory>::input(&mut ea, v, 1, 4)).collect();
+        let y_e = ctm.forward(&mut ea, &pe, &x_e, 1, &Reset::Learned);
+
+        let eval = |st_data: &ParamStore| -> (f32, Vec<f32>, Vec<Vec<f32>>) {
+            let mut t = Tape::new();
+            let p = st_data.lift_tape(&mut t);
+            let xv: Vec<_> = xs.iter().map(|v| Ctm::<CmmMemory>::input(&mut t, v, 1, 4)).collect();
+            let ys = ctm.forward(&mut t, &p, &xv, 1, &Reset::Learned);
+            let out: Vec<Vec<f32>> = ys.iter().map(|v| t.vals[v.0].data.clone()).collect();
+            let mut tot = None;
+            for (k, y) in ys.iter().enumerate() {
+                let l = t.softmax_cross_entropy(*y, vec![k % 3]);
+                tot = Some(match tot { None => l, Some(a) => t.add(a, l) });
+            }
+            let root = tot.unwrap();
+            let lv = t.vals[root.0].data[0];
+            (lv, st_data.collect_grads(&t.backward(root), &p), out)
+        };
+        let (_, grad, y_t) = eval(&store);
+        for (a, b) in y_e.iter().zip(&y_t) {
+            for (va, vb) in a.data.iter().zip(b.iter()) {
+                assert!((va - vb).abs() < 1e-5, "Looped CMM Eager vs Tape: {va} vs {vb}");
+            }
+        }
+        let mut indices: Vec<usize> = store.entries.iter()
+            .filter(|e| e.name.contains("post_ln1") || e.name.contains("post_ln2"))
+            .map(|e| e.offset)
+            .collect();
+        let mut probe = SimpleRng::new(97);
+        for _ in 0..32 { indices.push(probe.below(store.data.len())); }
+
+        let mut worst = 0.0f32;
+        for i in indices {
+            let orig = store.data[i];
+            let eps = 1e-3f32;
+            store.data[i] = orig + eps; let (lp, _, _) = eval(&store);
+            store.data[i] = orig - eps; let (lm, _, _) = eval(&store);
+            store.data[i] = orig;
+            let fd = (lp - lm) / (2.0 * eps);
+            let rel = (fd - grad[i]).abs() / fd.abs().max(grad[i].abs()).max(1e-2);
+            if rel > 5e-2 {
+                let en = store.entries.iter().find(|en| i >= en.offset && i < en.offset + en.rows * en.cols).unwrap();
+                eprintln!("LOOPED CMM FD MISMATCH {} idx={} fd={} grad={} rel={}", en.name, i - en.offset, fd, grad[i], rel);
+            }
+            worst = worst.max(rel);
+        }
+        assert!(worst < 5e-2, "Looped CMM FD mismatch: worst rel={worst}");
     }
 }

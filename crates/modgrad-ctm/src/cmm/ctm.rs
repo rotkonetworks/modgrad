@@ -119,11 +119,15 @@ pub struct CoreOptions {
     /// first step of recall seed 0).
     #[serde(default)]
     pub syn_bias_uniform: bool,
+    /// Learned Ouro-style exit gate over the sync readout (`λ_t = σ(w · s_t + b)`).
+    /// When `false` (default), no exit-gate parameters are allocated or drawn from RNG.
+    #[serde(default)]
+    pub exit_gate: bool,
 }
 
 impl Default for CoreOptions {
     fn default() -> Self {
-        Self { init_state: InitState::Learned, nlm: Nlm::TwoStage, pairing: Pairing::Distinct, sync_rmsnorm: false, syn_out_ln: true, syn_bias_uniform: false }
+        Self { init_state: InitState::Learned, nlm: Nlm::TwoStage, pairing: Pairing::Distinct, sync_rmsnorm: false, syn_out_ln: true, syn_bias_uniform: false, exit_gate: false }
     }
 }
 
@@ -133,7 +137,7 @@ impl CoreOptions {
     /// extra LayerNorm after the (U-Net) synapse, PyTorch-default synapse
     /// biases.
     pub fn cmm_paper() -> Self {
-        Self { init_state: InitState::Zeros, nlm: Nlm::SuperGluLn, pairing: Pairing::Ordered, sync_rmsnorm: true, syn_out_ln: false, syn_bias_uniform: true }
+        Self { init_state: InitState::Zeros, nlm: Nlm::SuperGluLn, pairing: Pairing::Ordered, sync_rmsnorm: true, syn_out_ln: false, syn_bias_uniform: true, exit_gate: false }
     }
 
     /// The CTM baseline as the CMM paper describes it: learned initial state
@@ -157,7 +161,14 @@ impl CoreOptions {
             sync_rmsnorm: true,
             syn_out_ln: syn_depth <= 1,
             syn_bias_uniform: true,
+            exit_gate: false,
         }
+    }
+
+    /// Enable or disable the learned Ouro-style exit gate (`exit.w`, `exit.b`).
+    pub fn with_exit_gate(mut self, on: bool) -> Self {
+        self.exit_gate = on;
+        self
     }
 }
 
@@ -202,11 +213,13 @@ pub struct Ctm<M: WorkingMemory> {
     /// RMSNorm scale on the sync vector (`sync_rmsnorm`).
     sync_g: Option<P>,
     out_w: P, out_b: P,
+    exit_w: Option<P>, exit_b: Option<P>,
     pairs_l: Vec<usize>,
     pairs_r: Vec<usize>,
 }
 
 /// Per-episode state of one block, carried from tick to tick.
+#[derive(Clone)]
 pub struct BlockState<V: Clone, MS> {
     /// Post-activations `[batch, d]` after the last tick (what other blocks read).
     pub z: V,
@@ -231,6 +244,12 @@ impl<V: Clone, MS> BlockState<V, MS> {
     /// Whether the sync accumulators `(alpha, beta)` have been initialised
     /// (true after at least one tick).
     pub fn has_sync_accum(&self) -> bool { self.alpha.is_some() }
+    /// Short-term memory window slices (oldest to newest), each `[batch, d]`.
+    pub fn stm(&self) -> &[V] { &self.stm }
+    /// Exponentially decayed pair-product accumulator `[batch, n_sync]`.
+    pub fn alpha(&self) -> Option<&V> { self.alpha.as_ref() }
+    /// Exponentially decayed weight accumulator `[batch, n_sync]`.
+    pub fn beta(&self) -> Option<&V> { self.beta.as_ref() }
     /// Bucket key for batching independent host states into a single batched
     /// `Tape` / `Eager` forward-backward pass. States with the same bucket key
     /// share `(has_sync_accum, t % cadence)`, so `Ctm::step` takes the exact
@@ -311,6 +330,56 @@ impl BlockState<Tensor, CmmState<Tensor>> {
             CmmState { b: Tensor { data: mb, rows: m_l * b, cols: d } }
         })
     }
+
+    /// Extract strictly pure internal CMM state tokens for batch row `row`,
+    /// returned as `(role, tick, pos, vec)` tuples of width `d = self.z.cols`.
+    ///
+    /// Layout (zero raw observations, zero external labels):
+    /// - `role = 0, pos = 0`: live neuron activation `z[row]`
+    /// - `role = 1, pos = m`: short-term memory slot `stm[m][row]`
+    /// - `role = 2, pos = s`: persistent Matrix LTM slot `mem.b[s * batch + row]`
+    /// - `role = 3, pos = c`: normalized sync `alpha / sqrt(|beta| + 1e-4)` chunked into `d`-wide vectors
+    pub fn extract_latent_tokens(&self, row: usize) -> Vec<(u16, u16, u32, Vec<f32>)> {
+        let batch = self.z.rows;
+        let d = self.z.cols;
+        assert!(row < batch, "extract_latent_tokens: row {row} >= batch {batch}");
+        let mut out = Vec::with_capacity(1 + self.stm.len() + self.mem.b.rows / batch + 2);
+
+        // role 0: live activation z
+        out.push((0, 0, 0, self.z.data[row * d..(row + 1) * d].to_vec()));
+
+        // role 1: STM slots
+        for (m, s) in self.stm.iter().enumerate() {
+            debug_assert_eq!(s.rows, batch);
+            debug_assert_eq!(s.cols, d);
+            out.push((1, 0, m as u32, s.data[row * d..(row + 1) * d].to_vec()));
+        }
+
+        // role 2: persistent Matrix LTM slots (token-major [m_l * batch, d])
+        debug_assert_eq!(self.mem.b.cols, d);
+        let m_l = self.mem.b.rows / batch;
+        for slot in 0..m_l {
+            let r = slot * batch + row;
+            out.push((2, 0, slot as u32, self.mem.b.data[r * d..(r + 1) * d].to_vec()));
+        }
+
+        // role 3: normalized neural synchronization, chunked to width d (zero-padded)
+        if let (Some(alpha), Some(beta)) = (&self.alpha, &self.beta) {
+            let ns = alpha.cols;
+            let mut sync = vec![0.0f32; ns];
+            let a_base = if alpha.rows == 1 { 0 } else { row * ns };
+            let b_base = if beta.rows == 1 { 0 } else { row * ns };
+            for k in 0..ns {
+                sync[k] = alpha.data[a_base + k] / (beta.data[b_base + k].abs() + 1e-4).sqrt();
+            }
+            for (c, chunk) in sync.chunks(d).enumerate() {
+                let mut v = vec![0.0f32; d];
+                v[..chunk.len()].copy_from_slice(chunk);
+                out.push((3, 0, c as u32, v));
+            }
+        }
+        out
+    }
 }
 
 /// `n` pairs drawn uniformly without replacement from all `d²` ordered
@@ -382,7 +451,7 @@ impl<M: WorkingMemory> Ctm<M> {
         if cfg.syn_depth > 1 {
             let nd = cfg.syn_depth;
             let w: Vec<usize> = (0..nd).map(|i| (d as f32 + (16.0f32.min(d as f32) - d as f32) * i as f32 / (nd - 1) as f32).round() as usize).collect();
-            let mut layer = |name: String, out: usize, inp: usize, store: &mut ParamStore, rng: &mut SimpleRng| -> [P; 4] {
+            let layer = |name: String, out: usize, inp: usize, store: &mut ParamStore, rng: &mut SimpleRng| -> [P; 4] {
                 [store.add(format!("{name}.w"), out, inp, Init::Normal(1.0 / (inp as f32).sqrt()), rng),
                  store.add(format!("{name}.b"), 1, out, bias(inp), rng),
                  store.add(format!("{name}.ln.g"), 1, out, Init::Ones, rng),
@@ -429,7 +498,20 @@ impl<M: WorkingMemory> Ctm<M> {
             Pairing::Ordered => ordered_pairs(d, ns, rng),
         };
         let mem = M::build(mem_cfg, d, ms, store, rng);
-        Ctm { cfg, mem, syn_w, syn_b, syn_ln_g, syn_ln_b, unet, opts, z0, a0, nlm1_w, nlm1_b, nlm2_w, nlm2_b, decay, sync_g, out_w, out_b, pairs_l, pairs_r }
+        let (exit_w, exit_b) = if opts.exit_gate {
+            (
+                Some(store.add(n("exit.w"), 1, ns, Init::Normal(1.0 / (ns as f32).sqrt()), rng)),
+                Some(store.add(n("exit.b"), 1, 1, Init::Zeros, rng)),
+            )
+        } else {
+            (None, None)
+        };
+        Ctm { cfg, mem, syn_w, syn_b, syn_ln_g, syn_ln_b, unet, opts, z0, a0, nlm1_w, nlm1_b, nlm2_w, nlm2_b, decay, sync_g, out_w, out_b, exit_w, exit_b, pairs_l, pairs_r }
+    }
+
+    /// Exit-gate parameter handles `(exit.w, exit.b)` if built with `CoreOptions::with_exit_gate(true)`.
+    pub fn exit_params(&self) -> Option<(P, P)> {
+        Some((self.exit_w?, self.exit_b?))
     }
 
     /// The sync pairs `(left, right)`.
@@ -559,6 +641,84 @@ impl<M: WorkingMemory> Ctm<M> {
     fn readout<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>) -> O::Val {
         let sync = self.accumulate_sync(o, p, st);
         o.linear(&sync, &p[self.out_w.0], Some(&p[self.out_b.0]))
+    }
+
+    /// One tick returning `(logits, optional_exit_lambda)`.
+    pub fn step_with_exit<O: Ops>(
+        &self,
+        o: &mut O,
+        p: &[O::Val],
+        st: &mut BlockState<O::Val, M::State<O::Val>>,
+        x: &O::Val,
+        batch: usize,
+    ) -> (O::Val, Option<O::Val>) {
+        self.tick(o, p, st, x, batch);
+        let sync = self.accumulate_sync(o, p, st);
+        let logits = o.linear(&sync, &p[self.out_w.0], Some(&p[self.out_b.0]));
+        let lam = match (self.exit_w, self.exit_b) {
+            (Some(ew), Some(eb)) => {
+                let z = o.linear(&sync, &p[ew.0], Some(&p[eb.0]));
+                Some(o.sigmoid(&z))
+            }
+            _ => None,
+        };
+        (logits, lam)
+    }
+
+    /// Run `max_ticks` looped deliberation ticks on the same input `x`, returning
+    /// `(step_logits, step_lambdas)` for Ouro Stage I / Stage II training.
+    pub fn step_looped<O: Ops>(
+        &self,
+        o: &mut O,
+        p: &[O::Val],
+        st: &mut BlockState<O::Val, M::State<O::Val>>,
+        x: &O::Val,
+        batch: usize,
+        max_ticks: usize,
+    ) -> (Vec<O::Val>, Vec<O::Val>) {
+        assert!(self.exit_w.is_some(), "step_looped requires CoreOptions::with_exit_gate(true)");
+        let k = max_ticks.max(1);
+        let mut ys = Vec::with_capacity(k);
+        let mut ls = Vec::with_capacity(k);
+        for _ in 0..k {
+            let (y, lam) = self.step_with_exit(o, p, st, x, batch);
+            ys.push(y);
+            ls.push(lam.expect("exit gate lambda"));
+        }
+        (ys, ls)
+    }
+
+    /// Deterministic Q-exit adaptive halting on [`modgrad_autograd::Eager`] (`batch == 1`):
+    /// runs `1..=max_ticks` ticks on `x` and exits early when the cumulative
+    /// halting probability `CDF(k) >= q`. Returns `(logits, ticks_used, cdf)`.
+    pub fn step_q_exit(
+        &self,
+        p: &[Tensor],
+        st: &mut BlockState<Tensor, M::State<Tensor>>,
+        x: &Tensor,
+        max_ticks: usize,
+        q: f32,
+    ) -> (Tensor, usize, f32) {
+        let mut ea = modgrad_autograd::Eager;
+        let max_k = max_ticks.max(1);
+        let mut surv = 1.0f32;
+        let mut cdf = 0.0f32;
+        let mut last = Tensor::zeros(1, self.cfg.out_dims);
+        for k in 1..=max_k {
+            let (y, lam_opt) = self.step_with_exit(&mut ea, p, st, x, 1);
+            if k < max_k {
+                if let Some(lam_t) = lam_opt {
+                    let lam = lam_t.data[0].clamp(0.0, 1.0);
+                    cdf += lam * surv;
+                    surv *= 1.0 - lam;
+                    if cdf >= q {
+                        return (y, k, cdf);
+                    }
+                }
+            }
+            last = y;
+        }
+        (last, max_k, 1.0)
     }
 
     /// One tick, then the sync accumulation; returns the (normalised) sync
@@ -1062,5 +1222,57 @@ mod tests {
             if err > max_err { max_err = err; }
         }
         assert!(max_err < 1e-3, "batched vs unbatched grad mismatch: max_rel_err={max_err}");
+    }
+
+    #[test]
+    fn extract_latent_tokens_pure_cmm_layout() {
+        use std::num::NonZeroU32;
+        use super::super::memory::{CmmConfig, CmmMemory, Reset, Residual};
+        let cfg = CtmCoreConfig {
+            d_in: 4,
+            d: 8,
+            m_s: 3,
+            nlm_hidden: 4,
+            n_sync: 12,
+            out_dims: 2,
+            syn_depth: 1,
+        };
+        let mem_cfg = CmmConfig {
+            m_l: 4,
+            blocks: 1,
+            heads: 2,
+            residual: Residual::Gated,
+            cadence: NonZeroU32::new(1).unwrap(),
+            qk_norm: false,
+            attn_gate: false,
+            situ_glu: false,
+            attn_res: false,
+            recurrent_steps: 1,
+            sandwich_norm: false,
+        };
+        let mut store = ParamStore::new();
+        let mut rng = SimpleRng::new(7);
+        let ctm: Ctm<CmmMemory> = Ctm::build(cfg, &mem_cfg, &mut store, &mut rng);
+        let p = store.lift(&mut Eager);
+        let mut st = ctm.init(&mut Eager, &p, 2, &Reset::Learned);
+        let x = Tensor::from_slice(&[0.5f32; 8], 2, 4);
+        for _ in 0..3 {
+            let _ = ctm.step_ticks(&mut Eager, &p, &mut st, &x, 2, 1);
+        }
+        let toks = st.extract_latent_tokens(1);
+        let expected = 1 + 3 + 4 + 12usize.div_ceil(8); // z + m_s + m_l + ceil(n_sync / d)
+        assert_eq!(toks.len(), expected);
+        for (role, tick, _pos, v) in &toks {
+            assert_eq!(*tick, 0);
+            assert!(*role <= 3);
+            assert_eq!(v.len(), 8);
+            assert!(v.iter().all(|f| f.is_finite()));
+        }
+        assert_eq!(toks.iter().filter(|t| t.0 == 0).count(), 1);
+        assert_eq!(toks.iter().filter(|t| t.0 == 1).count(), 3);
+        assert_eq!(toks.iter().filter(|t| t.0 == 2).count(), 4);
+        assert_eq!(toks.iter().filter(|t| t.0 == 3).count(), 2);
+        // Second sync chunk (12 - 8 = 4 elements) must be zero-padded in the tail.
+        assert!(toks.last().unwrap().3[4..].iter().all(|&f| f == 0.0));
     }
 }

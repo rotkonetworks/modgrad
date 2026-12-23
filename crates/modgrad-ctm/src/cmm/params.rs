@@ -145,4 +145,25 @@ impl ParamStore {
     pub fn count_prefix(&self, prefix: &str) -> usize {
         self.entries.iter().filter(|e| e.name.starts_with(prefix)).map(|e| e.rows * e.cols).sum()
     }
+
+    /// Build flat `(offset, rows, cols)` shape descriptors for Muon, splitting
+    /// multi-head attention projections (`.wq`, `.wk`, `.wv`) along rows when
+    /// `heads > 1 && rows % heads == 0`.
+    pub fn muon_head_split_shapes(&self, heads: usize) -> Vec<(usize, usize, usize)> {
+        let mut shapes = Vec::with_capacity(self.entries.len() + heads * 3);
+        for e in &self.entries {
+            let is_qkv =
+                e.name.ends_with(".wq") || e.name.ends_with(".wk") || e.name.ends_with(".wv");
+            if is_qkv && heads > 1 && e.rows % heads == 0 {
+                let d_head = e.rows / heads;
+                let stride = d_head * e.cols;
+                for h in 0..heads {
+                    shapes.push((e.offset + h * stride, d_head, e.cols));
+                }
+            } else {
+                shapes.push((e.offset, e.rows, e.cols));
+            }
+        }
+        shapes
+    }
 }

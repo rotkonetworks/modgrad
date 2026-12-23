@@ -186,6 +186,7 @@ impl GraphSpec {
 
 enum Block { Plain(Ctm<NoMemory>), Memory(Ctm<CmmMemory>) }
 
+#[derive(Clone)]
 enum State<V: Clone> { Plain(BlockState<V, ()>), Memory(BlockState<V, CmmState<V>>) }
 
 impl<V: Clone> State<V> {
@@ -200,6 +201,7 @@ impl<V: Clone> State<V> {
 
 /// Carried streaming state of a [`Graph`] across ticks (supports both `Eager`
 /// real-time inference and `Tape` truncated-BPTT training).
+#[derive(Clone)]
 pub struct GraphState<V: Clone> {
     states: Vec<State<V>>,
     inp_ema: Vec<Option<V>>,
