@@ -28,4 +28,3 @@ pub use loop_exit::{loop_stage1_loss, loop_stage2_loss, per_row_ce, q_exit_step,
 pub use memory::{CmmConfig, CmmMemory, CmmState, NoMemory, Reset, Residual, WorkingMemory};
 pub use params::{Init, ParamStore, P};
 pub use policy::{bc_multihead_loss, cmm_sigreg_loss, ppo_multihead_loss, HeadSpec, PpoStepMetrics};
-pub mod episodic;

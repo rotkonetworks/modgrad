@@ -327,7 +327,7 @@ impl BlockState<Tensor, CmmState<Tensor>> {
                     mb.extend_from_slice(&m.b.data[tok * d..(tok + 1) * d]);
                 }
             }
-            CmmState { b: Tensor { data: mb, rows: m_l * b, cols: d }, recalled: None }
+            CmmState { b: Tensor { data: mb, rows: m_l * b, cols: d } }
         })
     }
 
@@ -1249,7 +1249,6 @@ mod tests {
             attn_res: false,
             recurrent_steps: 1,
             sandwich_norm: false,
-            recall_k: 0,
         };
         let mut store = ParamStore::new();
         let mut rng = SimpleRng::new(7);
@@ -1277,6 +1276,3 @@ mod tests {
         assert!(toks.last().unwrap().3[4..].iter().all(|&f| f == 0.0));
     }
 }
-
-#[path = "recall.rs"]
-mod recall;
