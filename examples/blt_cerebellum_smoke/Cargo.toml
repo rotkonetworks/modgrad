@@ -7,14 +7,22 @@ description = "Proof-of-life: tiny BltModel wrapped as BltCerebellum exposes pat
 [[bin]]
 name = "blt_cerebellum_smoke"
 path = "src/main.rs"
+required-features = ["rocm"]
 
 [dependencies]
-modgrad-blt        = { path = "../../crates/modgrad-blt", features = ["rocm"] }
-modgrad-ctm        = { path = "../../crates/modgrad-ctm", features = ["rocm"] }
-modgrad-transformer = { path = "../../crates/modgrad-transformer", features = ["rocm"] }
-modgrad-compute    = { path = "../../crates/modgrad-compute", features = ["rocm"] }
-modgrad-device     = { path = "../../crates/modgrad-device", features = ["rocm"] }
+modgrad-blt        = { path = "../../crates/modgrad-blt" }
+modgrad-ctm        = { path = "../../crates/modgrad-ctm" }
+modgrad-transformer = { path = "../../crates/modgrad-transformer" }
+modgrad-compute    = { path = "../../crates/modgrad-compute" }
+modgrad-device     = { path = "../../crates/modgrad-device" }
 modgrad-traits     = { path = "../../crates/modgrad-traits" }
 
 [features]
 default = []
+rocm = [
+    "modgrad-blt/rocm",
+    "modgrad-ctm/rocm",
+    "modgrad-transformer/rocm",
+    "modgrad-compute/rocm",
+    "modgrad-device/rocm",
+]

@@ -7,12 +7,19 @@ description = "BLT trains on a ~10 KB real-text corpus for 500 steps; asserts >1
 [[bin]]
 name = "blt_train_real_text"
 path = "src/main.rs"
+required-features = ["rocm"]
 
 [dependencies]
-modgrad-blt        = { path = "../../crates/modgrad-blt", features = ["rocm"] }
-modgrad-compute    = { path = "../../crates/modgrad-compute", features = ["rocm"] }
-modgrad-device     = { path = "../../crates/modgrad-device", features = ["rocm"] }
-modgrad-transformer = { path = "../../crates/modgrad-transformer", features = ["rocm"] }
+modgrad-blt        = { path = "../../crates/modgrad-blt" }
+modgrad-compute    = { path = "../../crates/modgrad-compute" }
+modgrad-device     = { path = "../../crates/modgrad-device" }
+modgrad-transformer = { path = "../../crates/modgrad-transformer" }
 
 [features]
 default = []
+rocm = [
+    "modgrad-blt/rocm",
+    "modgrad-compute/rocm",
+    "modgrad-device/rocm",
+    "modgrad-transformer/rocm",
+]

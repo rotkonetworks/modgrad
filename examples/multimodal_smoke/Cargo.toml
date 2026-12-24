@@ -7,13 +7,20 @@ description = "Proof-of-life: text + image VQ codes flow through UnifiedTokenize
 [[bin]]
 name = "multimodal_smoke"
 path = "src/main.rs"
+required-features = ["rocm"]
 
 [dependencies]
-modgrad-ctm        = { path = "../../crates/modgrad-ctm", features = ["rocm"] }
-modgrad-transformer = { path = "../../crates/modgrad-transformer", features = ["rocm"] }
-modgrad-compute    = { path = "../../crates/modgrad-compute", features = ["rocm"] }
-modgrad-device     = { path = "../../crates/modgrad-device", features = ["rocm"] }
+modgrad-ctm        = { path = "../../crates/modgrad-ctm" }
+modgrad-transformer = { path = "../../crates/modgrad-transformer" }
+modgrad-compute    = { path = "../../crates/modgrad-compute" }
+modgrad-device     = { path = "../../crates/modgrad-device" }
 modgrad-data       = { path = "../../crates/modgrad-data" }
 
 [features]
 default = []
+rocm = [
+    "modgrad-ctm/rocm",
+    "modgrad-transformer/rocm",
+    "modgrad-compute/rocm",
+    "modgrad-device/rocm",
+]

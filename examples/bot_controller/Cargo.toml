@@ -1,0 +1,17 @@
+[package]
+name = "bot_controller"
+version = "0.1.0"
+edition = "2024"
+description = "Self-contained pure-CPU robotics/bot controller demo: Ctm<CmmMemory> training, pause-time consolidation, FeltEpisodicMemory retention, and edge latency benchmark."
+license = "MIT"
+
+[[bin]]
+name = "bot_controller"
+path = "src/main.rs"
+
+[dependencies]
+modgrad-ctm      = { path = "../../crates/modgrad-ctm" }
+modgrad-autograd = { path = "../../crates/modgrad-autograd" }
+modgrad-compute  = { path = "../../crates/modgrad-compute" }
+modgrad-memory   = { path = "../../crates/modgrad-memory" }
+modgrad-training = { path = "../../crates/modgrad-training", default-features = false }
