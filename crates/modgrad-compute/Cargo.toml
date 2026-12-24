@@ -6,7 +6,7 @@ description = "Compute primitives for the modgrad ML SDK: Linear, ops, tensor"
 license = "MIT"
 
 [features]
-cuda = ["modgrad-device/cuda", "dep:cudarc", "dep:candle-kernels"]
+cuda = ["modgrad-device/cuda", "dep:cudarc"]
 # Enables `GpuVec::Hip` backed by hipMalloc'd device memory. Required
 # for any code path that wants weights / activations to stay
 # device-resident across dispatches (the GPU-residency project).
@@ -31,4 +31,3 @@ cudarc = { version = "0.19", optional = true, default-features = false, features
     "std", "driver", "cublas", "nvrtc",
     "fallback-dynamic-loading", "cuda-12060",
 ] }
-candle-kernels = { path = "../../../candle/candle-kernels", optional = true }

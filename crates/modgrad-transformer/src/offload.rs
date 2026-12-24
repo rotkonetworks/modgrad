@@ -146,6 +146,12 @@ pub struct WeightOffloader {
     pub budget: OffloadBudget,
     /// Per-layer attention output gates; empty = no gates.
     pub attn_gates: Vec<super::attn_gate::AttnOutGate>,
+    /// Ouro-style exit-gate projection `[model_dim]`; empty when `has_exit_gate == false`.
+    pub exit_gate_w: Vec<f32>,
+    /// Ouro-style exit-gate scalar bias.
+    pub exit_gate_b: f32,
+    /// Ouro-style sandwich normalization (post-attention & post-FFN RMSNorm before residual).
+    pub sandwich_norm: bool,
 }
 
 impl WeightOffloader {
@@ -176,6 +182,7 @@ impl WeightOffloader {
             CpuLayerWeights { data, offsets }
         }).collect();
 
+        let exit_gate_w = if config.has_exit_gate { vec![0.0; md] } else { Vec::new() };
         Self {
             layers,
             embed: weights.token_embed,
@@ -183,6 +190,9 @@ impl WeightOffloader {
             offsets,
             budget,
             attn_gates: Vec::new(),
+            exit_gate_w,
+            exit_gate_b: 0.0,
+            sandwich_norm: false,
         }
     }
 
@@ -192,6 +202,19 @@ impl WeightOffloader {
         self.attn_gates = (0..self.layers.len())
             .map(|_| super::attn_gate::AttnOutGate::zeros(num_heads, channels, range))
             .collect();
+        self
+    }
+
+    /// Configure the Ouro-style LoopLM exit gate (`λ = σ(w · h + b)`).
+    pub fn with_exit_gate(mut self, weight: Vec<f32>, bias: f32) -> Self {
+        self.exit_gate_w = weight;
+        self.exit_gate_b = bias;
+        self
+    }
+
+    /// Enable or disable Ouro-style sandwich RMSNorm in training forward/backward.
+    pub fn with_sandwich_norm(mut self, on: bool) -> Self {
+        self.sandwich_norm = on;
         self
     }
 
@@ -231,7 +254,12 @@ impl WeightOffloader {
         let layer_bytes: u64 = self.layers.iter()
             .map(|l| (l.data.len() * 4) as u64).sum();
         let embed_bytes = (self.embed.len() + self.lm_head.len()) as u64 * 4;
-        layer_bytes + embed_bytes
+        let gate_bytes = if self.exit_gate_w.is_empty() {
+            0
+        } else {
+            (self.exit_gate_w.len() + 1) as u64 * 4
+        };
+        layer_bytes + embed_bytes + gate_bytes
     }
 }
 

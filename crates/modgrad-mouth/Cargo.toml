@@ -2,14 +2,23 @@
 name = "modgrad-mouth"
 version = "0.1.0"
 edition = "2024"
-description = "Frozen-LM 'mouth' (Queen/Flamingo pattern): gated cross-attention bridge from an expert encoder into a frozen decoder (SmolLM3-3B)."
+description = "Frozen-LM 'mouth' (Queen/Flamingo pattern): gated cross-attention bridge from an expert encoder into a frozen decoder (SmolLM2 / SmolLM3)."
 license = "MIT"
+
+[features]
+default = []
+rocm = [
+    "modgrad-compute/rocm",
+    "modgrad-device/rocm",
+    "dep:modgrad-blt",
+    "modgrad-blt/rocm",
+]
 
 [dependencies]
 modgrad-transformer = { path = "../modgrad-transformer" }
-modgrad-compute     = { path = "../modgrad-compute", features = ["rocm"] }
-modgrad-device      = { path = "../modgrad-device", features = ["rocm"] }
-modgrad-blt         = { path = "../modgrad-blt", features = ["rocm"] }
+modgrad-compute     = { path = "../modgrad-compute" }
+modgrad-device      = { path = "../modgrad-device" }
+modgrad-blt         = { path = "../modgrad-blt", optional = true }
 modgrad-memory      = { path = "../modgrad-memory" }
 
 [dev-dependencies]

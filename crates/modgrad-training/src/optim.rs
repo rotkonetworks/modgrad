@@ -365,6 +365,25 @@ impl Muon {
             .collect()
     }
 
+    /// Build a flat shape descriptor list over `(name, offset, rows, cols)`
+    /// entries, automatically splitting multi-head attention projections
+    /// (`.wq`, `.wk`, `.wv`) along rows via [`Self::split_head_shapes`].
+    pub fn build_head_split_shapes(
+        entries: &[(&str, usize, usize, usize)],
+        n_heads: usize,
+    ) -> Vec<(usize, usize, usize)> {
+        let mut shapes = Vec::with_capacity(entries.len() + n_heads * 3);
+        for &(name, offset, rows, cols) in entries {
+            let is_qkv = name.ends_with(".wq") || name.ends_with(".wk") || name.ends_with(".wv");
+            if is_qkv && n_heads > 1 && rows % n_heads == 0 {
+                shapes.extend(Self::split_head_shapes(offset, rows, cols, n_heads));
+            } else {
+                shapes.push((offset, rows, cols));
+            }
+        }
+        shapes
+    }
+
     /// Update `weights` given flat `grads` and per-tensor `(offset, rows, cols)`
     /// descriptors (e.g. from `ParamStore::entries`).
     ///
@@ -430,6 +449,99 @@ impl Muon {
             }
         }
         state
+    }
+}
+
+/// Stateful in-place optimizer wrapper eliminating `std::mem::replace` glue
+/// across `AdamW` and hybrid `Muon` (with optional per-head Q/K/V splitting).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum ParamOptimizer {
+    AdamW(AdamWState),
+    Muon {
+        state: MuonState,
+        shapes: Vec<(usize, usize, usize)>,
+    },
+}
+
+impl ParamOptimizer {
+    /// Construct an `AdamW` optimizer for `n_params` flat parameters.
+    pub fn adamw(n_params: usize, config: &OptimizerConfig) -> Self {
+        Self::AdamW(AdamW::init(n_params, config))
+    }
+
+    /// Construct a hybrid `Muon` + `AdamW` optimizer for `n_params` flat
+    /// parameters and per-tensor `(offset, rows, cols)` shape descriptors.
+    pub fn muon(
+        n_params: usize,
+        config: &MuonConfig,
+        shapes: Vec<(usize, usize, usize)>,
+    ) -> Self {
+        Self::Muon {
+            state: Muon::init(n_params, config),
+            shapes,
+        }
+    }
+
+    /// Apply one optimization step in-place.
+    pub fn step(&mut self, weights: &mut [f32], grads: &[f32], lr: f32, grad_clip: f32) {
+        match self {
+            Self::AdamW(st) => {
+                let taken = std::mem::replace(
+                    st,
+                    AdamWState {
+                        m: Vec::new(),
+                        v: Vec::new(),
+                        t: 0,
+                        beta1: 0.9,
+                        beta2: 0.999,
+                        eps: 1e-8,
+                        weight_decay: 0.0,
+                    },
+                );
+                *st = AdamW::step(weights, grads, taken, lr, grad_clip);
+            }
+            Self::Muon { state, shapes } => {
+                let taken = std::mem::replace(
+                    state,
+                    MuonState {
+                        m: Vec::new(),
+                        v: Vec::new(),
+                        t: 0,
+                        config: MuonConfig::default(),
+                    },
+                );
+                *state = Muon::step_slices(weights, grads, shapes, taken, lr, grad_clip);
+            }
+        }
+    }
+
+    /// Reset optimizer moments and step count while keeping the variant and
+    /// tensor shape descriptors.
+    pub fn reset(&mut self, lr: f32, weight_decay: f32, grad_clip: f32) {
+        match self {
+            Self::AdamW(st) => {
+                let n = st.m.len();
+                let cfg = OptimizerConfig {
+                    lr,
+                    weight_decay,
+                    beta1: st.beta1,
+                    beta2: st.beta2,
+                    eps: st.eps,
+                    grad_clip,
+                };
+                *st = AdamW::init(n, &cfg);
+            }
+            Self::Muon { state, .. } => {
+                let n = state.m.len();
+                let mcfg = MuonConfig {
+                    lr,
+                    weight_decay,
+                    grad_clip,
+                    ..state.config.clone()
+                };
+                *state = Muon::init(n, &mcfg);
+            }
+        }
     }
 }
 
@@ -616,6 +728,42 @@ mod tests {
         // State is inspectable, serializable, checkpointable
         let json = serde_json::to_string(&state).unwrap();
         assert!(json.contains("\"t\":0"));
+    }
+
+    #[test]
+    fn param_optimizer_adamw_and_muon_step() {
+        let cfg = OptimizerConfig { lr: 0.1, weight_decay: 0.0, grad_clip: 0.0, ..Default::default() };
+        let mut opt_a = ParamOptimizer::adamw(4, &cfg);
+        let mut wa = vec![2.0f32; 4];
+        for _ in 0..80 {
+            let g = wa.clone();
+            opt_a.step(&mut wa, &g, 0.1, 0.0);
+        }
+        assert!(wa.iter().all(|v| v.abs() < 0.2), "AdamW did not converge: {wa:?}");
+        opt_a.reset(0.05, 1e-4, 0.5);
+        match opt_a {
+            ParamOptimizer::AdamW(st) => assert_eq!(st.t, 0),
+            _ => panic!("expected AdamW"),
+        }
+
+        let entries = [("blk.0.wq", 0usize, 4usize, 2usize), ("blk.0.b", 8usize, 1usize, 2usize)];
+        let shapes = Muon::build_head_split_shapes(&entries, 2);
+        assert_eq!(shapes, vec![(0, 2, 2), (4, 2, 2), (8, 1, 2)]);
+        let mcfg = MuonConfig { lr: 0.05, weight_decay: 0.0, grad_clip: 0.0, ..Default::default() };
+        let mut opt_m = ParamOptimizer::muon(10, &mcfg, shapes);
+        let mut wm = vec![1.0f32; 10];
+        let g = vec![0.5f32; 10];
+        let before = wm.clone();
+        opt_m.step(&mut wm, &g, 0.05, 0.0);
+        assert!(wm.iter().zip(&before).all(|(a, b)| a < b));
+        opt_m.reset(0.01, 1e-4, 0.5);
+        match opt_m {
+            ParamOptimizer::Muon { state, shapes } => {
+                assert_eq!(state.t, 0);
+                assert_eq!(shapes.len(), 3);
+            }
+            _ => panic!("expected Muon"),
+        }
     }
 
     #[test]

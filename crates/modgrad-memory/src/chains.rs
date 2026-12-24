@@ -186,6 +186,12 @@ impl<K: Ord + Clone, P> ChainMemory<K, P> {
         best
     }
 
+    /// Mutable access to every stored `(key, entry)` in write order. Callers
+    /// must not mutate `entry.time` (chain ordering invariant).
+    pub fn iter_entries_mut(&mut self) -> impl Iterator<Item = (&K, &mut Entry<P>)> {
+        self.arena.values_mut().map(|(k, e)| (&*k, e))
+    }
+
     fn entry(&self, r: EntryRef) -> &Entry<P> { &self.arena[&r].1 }
 
     fn insert(&mut self, key: K, entry: Entry<P>) {

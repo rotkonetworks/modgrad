@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use wincode_derive::{SchemaRead, SchemaWrite};
 
 use crate::retina::{
-    Conv2d, VisualCortex, init_retinal_ganglion_filters,
+    VisualCortex, init_retinal_ganglion_filters,
     init_v1_gabor_filters_with_strength, init_v2_contour_filters,
 };
 

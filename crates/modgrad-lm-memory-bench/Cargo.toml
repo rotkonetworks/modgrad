@@ -29,4 +29,8 @@ modgrad-chess = { path = "../modgrad-chess", features = ["queen"] }
 shakmaty = "0.30"
 
 [features]
-rocm = ["modgrad-lm-memory/rocm", "modgrad-transformer/rocm", "modgrad-compute/rocm", "dep:modgrad-mouth"]
+rocm = ["modgrad-lm-memory/rocm", "modgrad-transformer/rocm", "modgrad-compute/rocm", "dep:modgrad-mouth", "modgrad-mouth/rocm"]
+
+[[bin]]
+name = "em0_felt_cmm"
+required-features = ["rocm"]

@@ -16,6 +16,7 @@ pub mod cem;
 // Weighted-MLE training (arXiv:2610.40564): no external deps, always built.
 pub mod weighted_mle;
 pub mod rl_weights;
+pub mod rl;
 pub mod mixture;
 
 #[cfg(feature = "full")]

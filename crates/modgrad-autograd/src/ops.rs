@@ -180,6 +180,13 @@ impl Tape {
         self.push(owned(data, r, c), Node::Minimum(a.0, b.0))
     }
 
+    /// Elementwise natural log `ln(max(x, 1e-12))`.
+    pub fn ln(&mut self, a: Var) -> Var {
+        let (r, c) = (self.vals[a.0].rows, self.vals[a.0].cols);
+        let data = self.vals[a.0].data.iter().map(|&x| x.max(1e-12).ln()).collect();
+        self.push(owned(data, r, c), Node::Ln(a.0))
+    }
+
     /// Elementwise reciprocal `1/x`.
     pub fn recip(&mut self, a: Var) -> Var {
         let (r, c) = (self.vals[a.0].rows, self.vals[a.0].cols);

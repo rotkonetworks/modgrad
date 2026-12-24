@@ -13,6 +13,8 @@
 //! - `chains`: ordered writes per key under a fixed budget (every write
 //!   kept, read by time), with a pluggable drop decision at overflow
 //!   (oldest, keep-heads, linear keep-score over per-entry features)
+//! - `experience`: felt episodic memory (chains of latent `ExperienceSnapshot`s
+//!   tagged with appraisal `Affect`, latest-felt retention, retroactive appraisal)
 //! - `slot_index`: corpus-scale approximate n-gram index returning candidate
 //!   rows (token, count) per position, and its causal streaming twin
 
@@ -24,6 +26,7 @@ pub mod entity;
 pub mod topic;
 pub mod episodic;
 pub mod chains;
+pub mod experience;
 pub mod probe;
 
 // Family B: learned, differentiable, test-time-written memory (Gated DeltaNet).

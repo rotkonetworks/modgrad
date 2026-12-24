@@ -202,3 +202,91 @@ impl<S> KvCache<S> {
         self.prev_embedding.copy_from_slice(emb);
     }
 }
+
+/// KV-cache retention policy during LoopLM autoregressive decoding
+/// (`arXiv:2510.25741 §5.4.2`, Table 14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopKvMode {
+    /// Keep one KV cache per recurrent step (`R×` cache memory).
+    Full,
+    /// Keep all `R` caches during prefill, then retain only the final step's
+    /// cache for decoding (`1×` cache memory, `R×` reduction).
+    LastStepOnly,
+}
+
+/// Typestate-enforced KV cache across LoopLM recurrent steps.
+pub struct LoopedKvCache<State> {
+    pub steps: Vec<KvCache<State>>,
+    pub mode: LoopKvMode,
+}
+
+impl LoopedKvCache<Empty> {
+    /// Allocate `recurrent_steps.max(1)` empty per-step caches for prefill.
+    pub fn new(
+        recurrent_steps: usize,
+        num_layers: NumLayers,
+        num_kv_heads: NumKvHeads,
+        head_dim: HeadDim,
+        model_dim: ModelDim,
+        max_seq_len: SeqLen,
+        mode: LoopKvMode,
+    ) -> Self {
+        let r = recurrent_steps.max(1);
+        let steps = (0..r)
+            .map(|_| KvCache::new(num_layers, num_kv_heads, head_dim, model_dim, max_seq_len))
+            .collect();
+        Self { steps, mode }
+    }
+
+    /// Transition all step caches to `Prefilled` after prompt processing.
+    pub fn prefill(self, prompt_len: usize) -> LoopedKvCache<Prefilled> {
+        LoopedKvCache {
+            steps: self.steps.into_iter().map(|c| c.prefill(prompt_len)).collect(),
+            mode: self.mode,
+        }
+    }
+}
+
+impl LoopedKvCache<Prefilled> {
+    /// Transition to `Decoding`. Under [`LoopKvMode::LastStepOnly`], drops
+    /// caches `0..R-1` and retains only the final step's cache.
+    pub fn start_decode(mut self) -> LoopedKvCache<Decoding> {
+        let steps = match self.mode {
+            LoopKvMode::Full => self.steps.into_iter().map(|c| c.start_decode()).collect(),
+            LoopKvMode::LastStepOnly => {
+                let last = self
+                    .steps
+                    .pop()
+                    .expect("LoopedKvCache must contain at least one step");
+                vec![last.start_decode()]
+            }
+        };
+        LoopedKvCache {
+            steps,
+            mode: self.mode,
+        }
+    }
+}
+
+impl LoopedKvCache<Decoding> {
+    /// Advance all retained caches by one token. Returns the written position.
+    pub fn advance(&mut self) -> usize {
+        let mut pos = 0;
+        for c in &mut self.steps {
+            pos = c.advance();
+        }
+        pos
+    }
+}
+
+impl<S> LoopedKvCache<S> {
+    #[inline]
+    pub fn seq_len(&self) -> usize {
+        self.steps.first().map_or(0, |c| c.seq_len())
+    }
+
+    #[inline]
+    pub fn cache_count(&self) -> usize {
+        self.steps.len()
+    }
+}

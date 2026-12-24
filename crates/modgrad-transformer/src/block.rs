@@ -209,6 +209,27 @@ impl TransformerBlock {
         window: Option<usize>,
         backend: &dyn TransformerOps,
     ) {
+        self.forward_one_kv(
+            hidden, cache, rope, ctx, lambdas, position, token_id, window, backend, true,
+        );
+    }
+
+    /// Forward pass for a single token with explicit KV-cache write control
+    /// (used by looped decoding).
+    #[allow(clippy::too_many_arguments)]
+    pub fn forward_one_kv(
+        &self,
+        hidden: &mut [f32],
+        cache: &mut KvCache<Decoding>,
+        rope: &RotaryEmbedding,
+        ctx: &mut ForwardCtx,
+        lambdas: &ResidualLambdas,
+        position: usize,
+        token_id: usize,
+        window: Option<usize>,
+        backend: &dyn TransformerOps,
+        write_kv: bool,
+    ) {
         let li = self.layer_idx.get();
         let md = self.model_dim;
         let kv_dim = self.kv_dim;
@@ -245,7 +266,9 @@ impl TransformerBlock {
         }
 
         // Write K/V to cache
-        cache.layer_mut(li).write(&cur_k, &cur_v, position, 1);
+        if write_kv {
+            cache.layer_mut(li).write(&cur_k, &cur_v, position, 1);
+        }
 
         // Residual connection (attention)
         lambdas.apply(hidden, &attn_out, &ctx.x0, self.layer_idx);

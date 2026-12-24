@@ -97,6 +97,8 @@ pub enum Node {
     Cos(usize),
     /// Elementwise `sin x`.
     Sin(usize),
+    /// Elementwise natural log `ln(max(x, 1e-12))`.
+    Ln(usize),
     /// `exp(-clamp(x, lo, hi))`.
     ExpNegClamp { x: usize, lo: f32, hi: f32 },
     /// Row-block concat; inputs in `Tape.varlists[list]`.
@@ -610,6 +612,14 @@ impl Tape {
                 Node::Sin(a) => {
                     let x = &self.vals[a].data;
                     for t in 0..gi.len() { lo[a].data[t] += gi[t] * x[t].cos(); }
+                }
+                Node::Ln(a) => {
+                    let va = &self.vals[a].data;
+                    for t in 0..gi.len() {
+                        if va[t] > 1e-12 {
+                            lo[a].data[t] += gi[t] / va[t];
+                        }
+                    }
                 }
                 Node::ExpNegClamp { x, lo: l, hi } => {
                     let (vx, y) = (&self.vals[x].data, &self.vals[i].data);

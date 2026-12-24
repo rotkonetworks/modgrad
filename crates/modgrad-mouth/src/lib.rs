@@ -18,8 +18,8 @@
 //!   (original Flamingo), so `∂L/∂α ≠ 0` at α = 0 and the gate opens by
 //!   gradient. (Queen instead uses α = 1 with zero-init O-proj.)
 //! * The decoder runs on the host (`modgrad_transformer::seq`, CPU f32);
-//!   the bridge runs on the GPU (BLT cross-attn is resident-only). Rows
-//!   bounce host↔device per block call; they are small (`T × 2048`).
+//!   the bridge runs on the GPU when `--features rocm` is enabled (BLT
+//!   resident cross-attn) or in pure CPU f32 otherwise.
 //! * Backward reaches bridge params through the frozen layers above them
 //!   using input gradients only.
 //!
@@ -28,12 +28,15 @@
 
 pub mod facet;
 
+#[cfg(feature = "rocm")]
 use modgrad_blt::cross_attn::{
     cross_attn_decoder_backward, CrossAttention, CrossAttnBwdCache, CrossAttnConfig,
     CrossAttnDirection, CrossAttnGrads, CrossAttnScratch,
 };
+#[cfg(feature = "rocm")]
 use modgrad_compute::backend::GpuVec;
 use modgrad_compute::neuron::{Linear, SimpleRng};
+#[cfg(feature = "rocm")]
 use modgrad_device::backend::HipBatch;
 use modgrad_transformer::model::GptModel;
 use modgrad_transformer::optim::adamw::AdamW;
@@ -41,6 +44,7 @@ use modgrad_transformer::seq::{cross_entropy_rows, BlockSaved, Segment};
 
 pub type Err = Box<dyn std::error::Error>;
 
+#[cfg(feature = "rocm")]
 fn e<E: std::fmt::Debug>(x: E) -> Err { format!("{x:?}").into() }
 
 // ─── Gated cross-attention block ────────────────────────────
@@ -58,6 +62,7 @@ pub struct GatedXAttnConfig {
 }
 
 impl GatedXAttnConfig {
+    #[cfg(feature = "rocm")]
     fn blt(&self) -> CrossAttnConfig {
         CrossAttnConfig {
             byte_dim: self.lm_dim,
@@ -78,11 +83,15 @@ impl GatedXAttnConfig {
 /// `y ← y + tanh(α) · CrossAttention(y, enc)`.
 pub struct GatedXAttn {
     pub cfg: GatedXAttnConfig,
+    #[cfg(feature = "rocm")]
     pub attn: CrossAttention,
     pub alpha: f32,
     /// Host master copies of Q/K/V/O (the optimizer updates these, then syncs).
     pub host: [Linear; 4],
+    #[cfg(feature = "rocm")]
     grads: CrossAttnGrads,
+    #[cfg(not(feature = "rocm"))]
+    cpu_grads: [(Vec<f32>, Vec<f32>); 4],
     pub d_alpha: f32,
     /// Learning-rate multiplier for α (a lone scalar gate moves slowly at the
     /// projection LR; Flamingo-style setups often give it a larger step).
@@ -91,6 +100,7 @@ pub struct GatedXAttn {
 }
 
 /// What [`GatedXAttn::backward`] needs from one forward call.
+#[cfg(feature = "rocm")]
 pub struct XAttnSaved {
     cache: CrossAttnBwdCache,
     out: Vec<f32>,
@@ -100,6 +110,24 @@ pub struct XAttnSaved {
     rows: usize,
 }
 
+/// What [`GatedXAttn::backward`] needs from one forward call (pure CPU).
+#[cfg(not(feature = "rocm"))]
+pub struct XAttnSaved {
+    out: Vec<f32>,
+    y_norm: Vec<f32>,
+    y_inv: Vec<f32>,
+    enc_norm: Vec<f32>,
+    enc_inv: Vec<f32>,
+    q: Vec<f32>,
+    k: Vec<f32>,
+    v: Vec<f32>,
+    probs: Vec<f32>, // [num_heads * rows * n_enc]
+    ctx: Vec<f32>,   // [rows * inner]
+    n_enc: usize,
+    rows: usize,
+}
+
+#[cfg(feature = "rocm")]
 fn boundaries(n_enc: usize, rows: usize) -> Vec<usize> {
     // n_enc empty-but-last patches: every row's owning patch is the last
     // one, so it attends to all n_enc encoder states.
@@ -108,11 +136,83 @@ fn boundaries(n_enc: usize, rows: usize) -> Vec<usize> {
     b
 }
 
+#[cfg(not(feature = "rocm"))]
+fn rms_norm_rows(x: &[f32], rows: usize, dim: usize, eps: f32) -> (Vec<f32>, Vec<f32>) {
+    let mut out = vec![0.0f32; rows * dim];
+    let mut inv = vec![0.0f32; rows];
+    let inv_d = 1.0f32 / dim as f32;
+    for r in 0..rows {
+        let row = &x[r * dim..(r + 1) * dim];
+        let ms: f32 = row.iter().map(|&v| v * v).sum::<f32>() * inv_d;
+        let s = 1.0f32 / (ms + eps).sqrt();
+        inv[r] = s;
+        let o = &mut out[r * dim..(r + 1) * dim];
+        for (dst, &src) in o.iter_mut().zip(row) {
+            *dst = src * s;
+        }
+    }
+    (out, inv)
+}
+
+#[cfg(not(feature = "rocm"))]
+fn rms_norm_bwd_add(dx: &mut [f32], dy: &[f32], y_norm: &[f32], inv: &[f32], rows: usize, dim: usize) {
+    let inv_d = 1.0f32 / dim as f32;
+    for r in 0..rows {
+        let off = r * dim;
+        let s = inv[r];
+        let mut dot = 0.0f32;
+        for j in 0..dim {
+            dot += dy[off + j] * y_norm[off + j];
+        }
+        dot *= inv_d;
+        for j in 0..dim {
+            dx[off + j] += s * (dy[off + j] - y_norm[off + j] * dot);
+        }
+    }
+}
+
+#[cfg(not(feature = "rocm"))]
+fn linear_fwd(l: &Linear, x: &[f32], rows: usize) -> Vec<f32> {
+    let (inp, out_d) = (l.in_dim, l.out_dim);
+    let mut y = vec![0.0f32; rows * out_d];
+    for r in 0..rows {
+        let xr = &x[r * inp..(r + 1) * inp];
+        let yr = &mut y[r * out_d..(r + 1) * out_d];
+        for o in 0..out_d {
+            let wr = &l.weight[o * inp..(o + 1) * inp];
+            let mut acc = l.bias[o];
+            for i in 0..inp {
+                acc += xr[i] * wr[i];
+            }
+            yr[o] = acc;
+        }
+    }
+    y
+}
+
+#[cfg(not(feature = "rocm"))]
+fn linear_bwd(l: &Linear, x: &[f32], dy: &[f32], rows: usize, dx: &mut [f32], gw: &mut [f32], gb: &mut [f32]) {
+    let (inp, out_d) = (l.in_dim, l.out_dim);
+    for r in 0..rows {
+        let xr = &x[r * inp..(r + 1) * inp];
+        let dyr = &dy[r * out_d..(r + 1) * out_d];
+        let dxr = &mut dx[r * inp..(r + 1) * inp];
+        for o in 0..out_d {
+            let g = dyr[o];
+            gb[o] += g;
+            let wr = &l.weight[o * inp..(o + 1) * inp];
+            let gwr = &mut gw[o * inp..(o + 1) * inp];
+            for i in 0..inp {
+                gwr[i] += g * xr[i];
+                dxr[i] += g * wr[i];
+            }
+        }
+    }
+}
+
 impl GatedXAttn {
     pub fn new(cfg: GatedXAttnConfig, seed: u64, alpha_init: f32) -> Result<Self, Err> {
-        let bc = cfg.blt();
-        let mut attn = CrossAttention::new(&bc, seed).map_err(e)?;
-        let inner = bc.inner_dim();
+        let inner = cfg.num_heads * cfg.head_dim;
         let mut rng = SimpleRng::new(seed ^ 0x9e37_79b9_7f4a_7c15);
         let mk = |rng: &mut SimpleRng, i: usize, o: usize, scale: f32| Linear {
             weight: (0..o * i).map(|_| rng.next_normal() * scale).collect(),
@@ -126,28 +226,54 @@ impl GatedXAttn {
         let k = mk(&mut rng, cfg.enc_dim, inner, (1.0 / cfg.enc_dim as f32).sqrt());
         let v = mk(&mut rng, cfg.enc_dim, inner, (1.0 / cfg.enc_dim as f32).sqrt());
         let o = mk(&mut rng, inner, cfg.lm_dim, (1.0 / inner as f32).sqrt());
-        attn.q_proj.sync_weights_from(&q).map_err(e)?;
-        attn.k_proj.sync_weights_from(&k).map_err(e)?;
-        attn.v_proj.sync_weights_from(&v).map_err(e)?;
-        attn.o_proj.sync_weights_from(&o).map_err(e)?;
-        Ok(Self {
-            cfg,
-            attn,
-            alpha: alpha_init,
-            host: [q, k, v, o],
-            grads: CrossAttnGrads::new(&bc).map_err(e)?,
-            d_alpha: 0.0,
-            alpha_lr_mult: 1.0,
-            opt: None,
-        })
+        #[cfg(feature = "rocm")]
+        {
+            let bc = cfg.blt();
+            let mut attn = CrossAttention::new(&bc, seed).map_err(e)?;
+            attn.q_proj.sync_weights_from(&q).map_err(e)?;
+            attn.k_proj.sync_weights_from(&k).map_err(e)?;
+            attn.v_proj.sync_weights_from(&v).map_err(e)?;
+            attn.o_proj.sync_weights_from(&o).map_err(e)?;
+            Ok(Self {
+                cfg,
+                attn,
+                alpha: alpha_init,
+                host: [q, k, v, o],
+                grads: CrossAttnGrads::new(&bc).map_err(e)?,
+                d_alpha: 0.0,
+                alpha_lr_mult: 1.0,
+                opt: None,
+            })
+        }
+        #[cfg(not(feature = "rocm"))]
+        {
+            let cpu_grads = [
+                (vec![0.0f32; q.weight.len()], vec![0.0f32; q.bias.len()]),
+                (vec![0.0f32; k.weight.len()], vec![0.0f32; k.bias.len()]),
+                (vec![0.0f32; v.weight.len()], vec![0.0f32; v.bias.len()]),
+                (vec![0.0f32; o.weight.len()], vec![0.0f32; o.bias.len()]),
+            ];
+            Ok(Self {
+                cfg,
+                alpha: alpha_init,
+                host: [q, k, v, o],
+                cpu_grads,
+                d_alpha: 0.0,
+                alpha_lr_mult: 1.0,
+                opt: None,
+            })
+        }
     }
 
     /// Push host masters to the device copy (after editing `host` directly).
     pub fn sync(&mut self) -> Result<(), Err> {
-        self.attn.q_proj.sync_weights_from(&self.host[0]).map_err(e)?;
-        self.attn.k_proj.sync_weights_from(&self.host[1]).map_err(e)?;
-        self.attn.v_proj.sync_weights_from(&self.host[2]).map_err(e)?;
-        self.attn.o_proj.sync_weights_from(&self.host[3]).map_err(e)?;
+        #[cfg(feature = "rocm")]
+        {
+            self.attn.q_proj.sync_weights_from(&self.host[0]).map_err(e)?;
+            self.attn.k_proj.sync_weights_from(&self.host[1]).map_err(e)?;
+            self.attn.v_proj.sync_weights_from(&self.host[2]).map_err(e)?;
+            self.attn.o_proj.sync_weights_from(&self.host[3]).map_err(e)?;
+        }
         Ok(())
     }
 
@@ -157,23 +283,80 @@ impl GatedXAttn {
         let (d, ed) = (self.cfg.lm_dim, self.cfg.enc_dim);
         let rows = y.len() / d;
         let n_enc = enc.len() / ed;
-        let bc = self.cfg.blt();
-        let batch = HipBatch::new();
-        let mut y_in = GpuVec::try_hip(rows * d).map_err(e)?;
-        y_in.copy_from(y);
-        let mut enc_dev = GpuVec::try_hip(n_enc * ed).map_err(e)?;
-        enc_dev.copy_from(enc);
-        let mut out_dev = GpuVec::try_hip(rows * d).map_err(e)?;
-        let mut scratch = CrossAttnScratch::new(&bc, n_enc, rows, n_enc).map_err(e)?;
-        let mut cache = CrossAttnBwdCache::new(&bc, rows, n_enc).map_err(e)?;
-        self.attn.forward_decoder_for_backward(&batch, &y_in, &enc_dev, &boundaries(n_enc, rows),
-            &mut scratch, &mut cache, &mut out_dev).map_err(e)?;
-        batch.flush().map_err(e)?;
-        let mut out = vec![0.0f32; rows * d];
-        out_dev.copy_to_host(&mut out);
-        let g = self.alpha.tanh();
-        for (yv, o) in y.iter_mut().zip(&out) { *yv += g * o; }
-        Ok(save.then_some(XAttnSaved { cache, out, y_in, enc: enc_dev, n_enc, rows }))
+        #[cfg(feature = "rocm")]
+        {
+            let bc = self.cfg.blt();
+            let batch = HipBatch::new();
+            let mut y_in = GpuVec::try_hip(rows * d).map_err(e)?;
+            y_in.copy_from(y);
+            let mut enc_dev = GpuVec::try_hip(n_enc * ed).map_err(e)?;
+            enc_dev.copy_from(enc);
+            let mut out_dev = GpuVec::try_hip(rows * d).map_err(e)?;
+            let mut scratch = CrossAttnScratch::new(&bc, n_enc, rows, n_enc).map_err(e)?;
+            let mut cache = CrossAttnBwdCache::new(&bc, rows, n_enc).map_err(e)?;
+            self.attn.forward_decoder_for_backward(&batch, &y_in, &enc_dev, &boundaries(n_enc, rows),
+                &mut scratch, &mut cache, &mut out_dev).map_err(e)?;
+            batch.flush().map_err(e)?;
+            let mut out = vec![0.0f32; rows * d];
+            out_dev.copy_to_host(&mut out);
+            let g = self.alpha.tanh();
+            for (yv, o) in y.iter_mut().zip(&out) { *yv += g * o; }
+            Ok(save.then_some(XAttnSaved { cache, out, y_in, enc: enc_dev, n_enc, rows }))
+        }
+        #[cfg(not(feature = "rocm"))]
+        {
+            let (nh, hd) = (self.cfg.num_heads, self.cfg.head_dim);
+            let inner = nh * hd;
+            let scale = 1.0f32 / (hd as f32).sqrt();
+            let (y_norm, y_inv) = rms_norm_rows(y, rows, d, self.cfg.norm_eps);
+            let (enc_norm, enc_inv) = rms_norm_rows(enc, n_enc, ed, self.cfg.norm_eps);
+            let q = linear_fwd(&self.host[0], &y_norm, rows);
+            let k = linear_fwd(&self.host[1], &enc_norm, n_enc);
+            let v = linear_fwd(&self.host[2], &enc_norm, n_enc);
+            let mut probs = vec![0.0f32; nh * rows * n_enc];
+            let mut ctx = vec![0.0f32; rows * inner];
+            let mut scores = vec![0.0f32; n_enc];
+            for h in 0..nh {
+                let h_off = h * hd;
+                for r in 0..rows {
+                    let qr = &q[r * inner + h_off..r * inner + h_off + hd];
+                    let mut mx = f32::NEG_INFINITY;
+                    for ei in 0..n_enc {
+                        let ke = &k[ei * inner + h_off..ei * inner + h_off + hd];
+                        let mut dot = 0.0f32;
+                        for kk in 0..hd {
+                            dot += qr[kk] * ke[kk];
+                        }
+                        let s = dot * scale;
+                        scores[ei] = s;
+                        if s > mx { mx = s; }
+                    }
+                    let mut sum_exp = 0.0f32;
+                    let pr = &mut probs[(h * rows + r) * n_enc..(h * rows + r + 1) * n_enc];
+                    for ei in 0..n_enc {
+                        let w = (scores[ei] - mx).exp();
+                        pr[ei] = w;
+                        sum_exp += w;
+                    }
+                    let inv_s = if sum_exp > 0.0 { 1.0 / sum_exp } else { 0.0 };
+                    for w in pr.iter_mut() { *w *= inv_s; }
+                    let cr = &mut ctx[r * inner + h_off..r * inner + h_off + hd];
+                    for ei in 0..n_enc {
+                        let w = pr[ei];
+                        let ve = &v[ei * inner + h_off..ei * inner + h_off + hd];
+                        for kk in 0..hd {
+                            cr[kk] += w * ve[kk];
+                        }
+                    }
+                }
+            }
+            let out = linear_fwd(&self.host[3], &ctx, rows);
+            let g = self.alpha.tanh();
+            for (yv, o) in y.iter_mut().zip(&out) { *yv += g * o; }
+            Ok(save.then_some(XAttnSaved {
+                out, y_norm, y_inv, enc_norm, enc_inv, q, k, v, probs, ctx, n_enc, rows,
+            }))
+        }
     }
 
     /// Backward of one gated forward. `dy` (`[rows × lm_dim]`) is the
@@ -188,52 +371,140 @@ impl GatedXAttn {
         if g == 0.0 {
             return Ok(()); // closed gate: nothing reaches Q/K/V/O or the input
         }
-        let bc = self.cfg.blt();
-        let batch = HipBatch::new();
         let d_out: Vec<f32> = dy.iter().map(|v| g * v).collect();
-        let mut d_out_dev = GpuVec::try_hip(s.rows * d).map_err(e)?;
-        d_out_dev.copy_from(&d_out);
-        let mut dq_dev = GpuVec::try_hip(s.rows * d).map_err(e)?;
-        dq_dev.copy_from(&vec![0.0f32; s.rows * d]);
-        let mut denc_dev = GpuVec::try_hip(s.n_enc * ed).map_err(e)?;
-        denc_dev.copy_from(&vec![0.0f32; s.n_enc * ed]);
-        let mut scratch = CrossAttnScratch::new(&bc, s.n_enc, s.rows, s.n_enc).map_err(e)?;
-        cross_attn_decoder_backward(&batch, &self.attn, &s.y_in, &s.enc, &boundaries(s.n_enc, s.rows),
-            &s.cache, &d_out_dev, &mut self.grads, &mut dq_dev, &mut denc_dev, &mut scratch).map_err(e)?;
-        batch.flush().map_err(e)?;
-        let mut dq = vec![0.0f32; s.rows * d];
-        dq_dev.copy_to_host(&mut dq);
-        for (a, b) in dy.iter_mut().zip(&dq) { *a += b; }
-        if let Some(de) = d_enc {
-            let mut tmp = vec![0.0f32; s.n_enc * ed];
-            denc_dev.copy_to_host(&mut tmp);
-            for (a, b) in de.iter_mut().zip(&tmp) { *a += b; }
+        #[cfg(feature = "rocm")]
+        {
+            let bc = self.cfg.blt();
+            let batch = HipBatch::new();
+            let mut d_out_dev = GpuVec::try_hip(s.rows * d).map_err(e)?;
+            d_out_dev.copy_from(&d_out);
+            let mut dq_dev = GpuVec::try_hip(s.rows * d).map_err(e)?;
+            dq_dev.copy_from(&vec![0.0f32; s.rows * d]);
+            let mut denc_dev = GpuVec::try_hip(s.n_enc * ed).map_err(e)?;
+            denc_dev.copy_from(&vec![0.0f32; s.n_enc * ed]);
+            let mut scratch = CrossAttnScratch::new(&bc, s.n_enc, s.rows, s.n_enc).map_err(e)?;
+            cross_attn_decoder_backward(&batch, &self.attn, &s.y_in, &s.enc, &boundaries(s.n_enc, s.rows),
+                &s.cache, &d_out_dev, &mut self.grads, &mut dq_dev, &mut denc_dev, &mut scratch).map_err(e)?;
+            batch.flush().map_err(e)?;
+            let mut dq = vec![0.0f32; s.rows * d];
+            dq_dev.copy_to_host(&mut dq);
+            for (a, b) in dy.iter_mut().zip(&dq) { *a += b; }
+            if let Some(de) = d_enc {
+                let mut tmp = vec![0.0f32; s.n_enc * ed];
+                denc_dev.copy_to_host(&mut tmp);
+                for (a, b) in de.iter_mut().zip(&tmp) { *a += b; }
+            }
+            Ok(())
         }
-        Ok(())
+        #[cfg(not(feature = "rocm"))]
+        {
+            let (nh, hd) = (self.cfg.num_heads, self.cfg.head_dim);
+            let inner = nh * hd;
+            let scale = 1.0f32 / (hd as f32).sqrt();
+            let (rows, n_enc) = (s.rows, s.n_enc);
+            let mut d_ctx = vec![0.0f32; rows * inner];
+            {
+                let (gw, gb) = &mut self.cpu_grads[3];
+                linear_bwd(&self.host[3], &s.ctx, &d_out, rows, &mut d_ctx, gw, gb);
+            }
+            let mut d_q = vec![0.0f32; rows * inner];
+            let mut d_k = vec![0.0f32; n_enc * inner];
+            let mut d_v = vec![0.0f32; n_enc * inner];
+            let mut dp = vec![0.0f32; n_enc];
+            for h in 0..nh {
+                let h_off = h * hd;
+                for r in 0..rows {
+                    let pr = &s.probs[(h * rows + r) * n_enc..(h * rows + r + 1) * n_enc];
+                    let dcr = &d_ctx[r * inner + h_off..r * inner + h_off + hd];
+                    let mut dot_p = 0.0f32;
+                    for ei in 0..n_enc {
+                        let w = pr[ei];
+                        let ve = &s.v[ei * inner + h_off..ei * inner + h_off + hd];
+                        let dve = &mut d_v[ei * inner + h_off..ei * inner + h_off + hd];
+                        let mut acc = 0.0f32;
+                        for kk in 0..hd {
+                            acc += dcr[kk] * ve[kk];
+                            dve[kk] += w * dcr[kk];
+                        }
+                        dp[ei] = acc;
+                        dot_p += w * acc;
+                    }
+                    let qr = &s.q[r * inner + h_off..r * inner + h_off + hd];
+                    for ei in 0..n_enc {
+                        let ds = pr[ei] * (dp[ei] - dot_p) * scale;
+                        let ke = &s.k[ei * inner + h_off..ei * inner + h_off + hd];
+                        let dqr = &mut d_q[r * inner + h_off..r * inner + h_off + hd];
+                        let dke = &mut d_k[ei * inner + h_off..ei * inner + h_off + hd];
+                        for kk in 0..hd {
+                            dqr[kk] += ds * ke[kk];
+                            dke[kk] += ds * qr[kk];
+                        }
+                    }
+                }
+            }
+            let mut d_y_norm = vec![0.0f32; rows * d];
+            {
+                let (gw, gb) = &mut self.cpu_grads[0];
+                linear_bwd(&self.host[0], &s.y_norm, &d_q, rows, &mut d_y_norm, gw, gb);
+            }
+            rms_norm_bwd_add(dy, &d_y_norm, &s.y_norm, &s.y_inv, rows, d);
+
+            let mut d_enc_norm = vec![0.0f32; n_enc * ed];
+            {
+                let (gw, gb) = &mut self.cpu_grads[1];
+                linear_bwd(&self.host[1], &s.enc_norm, &d_k, n_enc, &mut d_enc_norm, gw, gb);
+            }
+            {
+                let (gw, gb) = &mut self.cpu_grads[2];
+                linear_bwd(&self.host[2], &s.enc_norm, &d_v, n_enc, &mut d_enc_norm, gw, gb);
+            }
+            if let Some(de) = d_enc {
+                rms_norm_bwd_add(de, &d_enc_norm, &s.enc_norm, &s.enc_inv, n_enc, ed);
+            }
+            Ok(())
+        }
     }
 
     pub fn zero_grads(&mut self) -> Result<(), Err> {
         self.d_alpha = 0.0;
-        self.grads.zero_resident(&HipBatch::new()).map_err(e)
+        #[cfg(feature = "rocm")]
+        {
+            self.grads.zero_resident(&HipBatch::new()).map_err(e)
+        }
+        #[cfg(not(feature = "rocm"))]
+        {
+            for (gw, gb) in &mut self.cpu_grads {
+                gw.fill(0.0);
+                gb.fill(0.0);
+            }
+            Ok(())
+        }
     }
 
     /// Download accumulated grads in the layout of `host`:
     /// `[(dW_q, db_q), (dW_k, db_k), (dW_v, db_v), (dW_o, db_o)]`.
     pub fn grads_host(&self) -> [(Vec<f32>, Vec<f32>); 4] {
-        let dl = |gw: &GpuVec, gb: &GpuVec, l: &Linear| {
-            let mut w = vec![0.0f32; l.weight.len()];
-            let mut b = vec![0.0f32; l.bias.len()];
-            gw.copy_to_host(&mut w);
-            gb.copy_to_host(&mut b);
-            (w, b)
-        };
-        let g = &self.grads;
-        [
-            dl(&g.dweight_q, &g.dbias_q, &self.host[0]),
-            dl(&g.dweight_k, &g.dbias_k, &self.host[1]),
-            dl(&g.dweight_v, &g.dbias_v, &self.host[2]),
-            dl(&g.dweight_o, &g.dbias_o, &self.host[3]),
-        ]
+        #[cfg(feature = "rocm")]
+        {
+            let dl = |gw: &GpuVec, gb: &GpuVec, l: &Linear| {
+                let mut w = vec![0.0f32; l.weight.len()];
+                let mut b = vec![0.0f32; l.bias.len()];
+                gw.copy_to_host(&mut w);
+                gb.copy_to_host(&mut b);
+                (w, b)
+            };
+            let g = &self.grads;
+            [
+                dl(&g.dweight_q, &g.dbias_q, &self.host[0]),
+                dl(&g.dweight_k, &g.dbias_k, &self.host[1]),
+                dl(&g.dweight_v, &g.dbias_v, &self.host[2]),
+                dl(&g.dweight_o, &g.dbias_o, &self.host[3]),
+            ]
+        }
+        #[cfg(not(feature = "rocm"))]
+        {
+            self.cpu_grads.clone()
+        }
     }
 
     /// AdamW step on all block params (grads scaled by `gscale`), then sync.
@@ -284,6 +555,20 @@ pub struct MemToken {
 /// domain encoder. The bridge sees only this.
 pub trait ExpertMemory {
     fn memory_tokens(&self) -> Vec<MemToken>;
+}
+
+impl ExpertMemory for modgrad_memory::experience::ExperienceSnapshot {
+    fn memory_tokens(&self) -> Vec<MemToken> {
+        self.tokens
+            .iter()
+            .map(|t| MemToken {
+                role: t.role,
+                tick: t.tick,
+                pos: t.pos,
+                vec: t.vec.clone(),
+            })
+            .collect()
+    }
 }
 
 /// Learned tick + role embeddings added to every memory vector before the
@@ -574,4 +859,63 @@ pub fn directional_gradcheck(lm: &GptModel, br: &mut Bridge, toks: &[u32], segs:
     let fd = (lp[0] - lp[1]) / (2.0 * eps as f64);
     out.push(("mem.vec(expert)".into(), an, fd, rel_err(an, fd)));
     out
+}
+
+#[cfg(all(test, not(feature = "rocm")))]
+mod tests {
+    use super::*;
+    use modgrad_transformer::seq::tiny_llama_model;
+
+    fn sample_mem(enc_dim: usize) -> Vec<MemToken> {
+        let mut rng = SimpleRng::new(123);
+        (0..3)
+            .map(|i| MemToken {
+                role: (i % 2) as u16,
+                tick: i as u16,
+                pos: i as u32,
+                vec: (0..enc_dim).map(|_| rng.next_normal() * 0.5).collect(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn cpu_bridge_alpha_zero_is_bit_identical() {
+        let lm = tiny_llama_model(3);
+        let d = lm.config.model_dim.get();
+        let cfg = GatedXAttnConfig { lm_dim: d, enc_dim: 12, num_heads: 2, head_dim: 4, norm_eps: 1e-5 };
+        let br = Bridge::new(cfg, vec![0, 2], 4, 2, 7, 0.0).unwrap();
+        let toks = [1u32, 4, 9, 2, 6];
+        let segs = [Segment { start: 0, len: toks.len() }];
+        let mem = sample_mem(12);
+        let h0 = lm.embed_seq(&toks);
+        let base = forward(&lm, &br, h0.clone(), 0, &segs, &[&mem], true, false).unwrap();
+        let gated = forward(&lm, &br, h0, 0, &segs, &[&mem], false, false).unwrap();
+        let max_diff = base.h.iter().zip(&gated.h).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert_eq!(max_diff, 0.0, "alpha=0 must be bit-identical, got max_diff={max_diff}");
+    }
+
+    #[test]
+    fn cpu_bridge_directional_gradcheck() {
+        let lm = tiny_llama_model(3);
+        let d = lm.config.model_dim.get();
+        let cfg = GatedXAttnConfig { lm_dim: d, enc_dim: 12, num_heads: 2, head_dim: 4, norm_eps: 1e-5 };
+        let mut br = Bridge::new(cfg, vec![0, 2], 4, 2, 11, 0.35).unwrap();
+        // Move tick/role embeddings off zero so gradients are exercised cleanly.
+        let mut rng = SimpleRng::new(99);
+        for v in br.mem.tick.iter_mut().chain(br.mem.role.iter_mut()) {
+            *v = rng.next_normal() * 0.1;
+        }
+        let toks = [3u32, 7, 2, 11, 5, 8];
+        let segs = [Segment { start: 0, len: toks.len() }];
+        let mem = sample_mem(12);
+        let rows = [1usize, 3, 5];
+        let tg = [4u32, 9, 2];
+        let res = directional_gradcheck(&lm, &mut br, &toks, &segs, &[&mem], &rows, &tg, 3e-3);
+        for (name, an, fd, rel) in &res {
+            eprintln!("  {name:18} analytic={an:+.6e} fd={fd:+.6e} rel={rel:.4e}");
+        }
+        for (name, an, fd, rel) in &res {
+            assert!(*rel < 2e-2, "gradcheck failed for {name}: analytic={an:.6e}, fd={fd:.6e}, rel={rel:.4e}");
+        }
+    }
 }

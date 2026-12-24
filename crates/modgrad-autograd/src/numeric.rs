@@ -50,6 +50,8 @@ pub trait Ops {
     fn cos(&mut self, x: &Self::Val) -> Self::Val;
     /// Elementwise `sin x`.
     fn sin(&mut self, x: &Self::Val) -> Self::Val;
+    /// Elementwise `ln(max(x, 1e-12))`.
+    fn ln(&mut self, x: &Self::Val) -> Self::Val;
     fn exp_neg_clamp(&mut self, x: &Self::Val, lo: f32, hi: f32) -> Self::Val;
     fn vcat(&mut self, parts: &[Self::Val]) -> Self::Val;
     fn repeat_rows(&mut self, x: &Self::Val, times: usize) -> Self::Val;
@@ -135,6 +137,7 @@ impl Ops for Eager {
     fn sqrt(&mut self, x: &Tensor) -> Tensor { k::sqrt(x) }
     fn cos(&mut self, x: &Tensor) -> Tensor { owned(x.data.iter().map(|v| v.cos()).collect(), x.rows, x.cols) }
     fn sin(&mut self, x: &Tensor) -> Tensor { owned(x.data.iter().map(|v| v.sin()).collect(), x.rows, x.cols) }
+    fn ln(&mut self, x: &Tensor) -> Tensor { owned(x.data.iter().map(|v| v.max(1e-12).ln()).collect(), x.rows, x.cols) }
     fn exp_neg_clamp(&mut self, x: &Tensor, lo: f32, hi: f32) -> Tensor { k::exp_neg_clamp(x, lo, hi) }
     fn vcat(&mut self, parts: &[Tensor]) -> Tensor {
         let refs: Vec<&Tensor> = parts.iter().collect();
@@ -230,6 +233,7 @@ impl Ops for Tape {
     fn sqrt(&mut self, x: &Var) -> Var { Tape::sqrt(self, *x) }
     fn cos(&mut self, x: &Var) -> Var { Tape::cos(self, *x) }
     fn sin(&mut self, x: &Var) -> Var { Tape::sin(self, *x) }
+    fn ln(&mut self, x: &Var) -> Var { Tape::ln(self, *x) }
     fn exp_neg_clamp(&mut self, x: &Var, lo: f32, hi: f32) -> Var { Tape::exp_neg_clamp(self, *x, lo, hi) }
     fn vcat(&mut self, parts: &[Var]) -> Var { Tape::vcat(self, parts) }
     fn repeat_rows(&mut self, x: &Var, times: usize) -> Var { Tape::repeat_rows(self, *x, times) }
@@ -250,4 +254,40 @@ impl Ops for Tape {
     fn slice_cols(&mut self, x: &Var, start: usize, len: usize) -> Var { Tape::slice_cols(self, *x, start, len) }
     fn scale_by(&mut self, x: &Var, s: &Var) -> Var { Tape::broadcast_scalar_mul(self, *x, *s) }
     fn to_tensor(&self, x: &Var) -> Tensor { self.vals[x.0].clone() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::grad_check;
+
+    #[test]
+    fn ln_eager_tape_and_fd() {
+        let data = vec![0.15f32, 0.5, 1.0, 2.3, 4.7, 0.02];
+        let x = Tensor::from_slice(&data, 2, 3);
+        let mut ea = Eager;
+        let ye = ea.ln(&x);
+
+        let mut t = Tape::new();
+        let vx = t.leaf(x.clone());
+        let vy = Ops::ln(&mut t, &vx);
+        assert_eq!(ye.data, t.val(vy).data);
+
+        let w = vec![0.7f32, -1.2, 0.4, 1.5, -0.3, 0.9];
+        let wt = t.leaf(Tensor::from_slice(&w, 2, 3));
+        let prod = t.mul(vy, wt);
+        let loss = t.sum(prod);
+        let grads = t.backward(loss);
+        let ana = &grads.get(vx).data;
+
+        let max_d = grad_check(
+            &data,
+            ana,
+            |xs| {
+                xs.iter().zip(&w).map(|(a, b)| a.max(1e-12).ln() * b).sum()
+            },
+            1e-3,
+        );
+        assert!(max_d < 5e-2, "ln FD max diff too large: {max_d}");
+    }
 }
