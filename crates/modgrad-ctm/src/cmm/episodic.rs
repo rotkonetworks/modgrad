@@ -40,10 +40,16 @@ impl EpisodicStore {
         let finite = e.surprise.is_finite() && e.key.iter().chain(&e.facets).all(|v| v.is_finite());
         if !shaped || !finite || e.surprise < self.threshold || self.capacity == 0 { return false; }
         if self.episodes.len() >= self.capacity {
-            let (i, weakest) = self.episodes.iter().enumerate()
-                .min_by(|a, b| a.1.surprise.total_cmp(&b.1.surprise).then(a.1.t.cmp(&b.1.t)))
-                .map(|(i, x)| (i, x.surprise)).unwrap();
-            if e.surprise < weakest { return false; }
+            // Episodes from other weights can't be recalled, so they go first.
+            let (i, x) = self.episodes.iter().enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    let live = |x: &Episode| x.model_hash == e.model_hash;
+                    live(a).cmp(&live(b))
+                        .then(a.surprise.total_cmp(&b.surprise))
+                        .then(a.t.cmp(&b.t))
+                })
+                .unwrap();
+            if x.model_hash == e.model_hash && e.surprise < x.surprise { return false; }
             self.episodes.swap_remove(i);
         }
         self.episodes.push(e);
@@ -102,5 +108,15 @@ mod tests {
         let (tok, filled) = pack(&[&a, &empty], &[0.0, 1.0, 0.0, 1.0], 2, 7);
         assert_eq!(filled, vec![true, false, true, false]);
         assert_eq!(&tok[..2], &[0.0, 1.0]);
+    }
+
+    #[test]
+    fn stale_episodes_never_block_new_ones() {
+        let mut s = EpisodicStore::new(2, 1, 0.0);
+        assert!(s.write(ep([1.0, 0.0], 9.0, 0)));
+        let mut fresh = ep([0.0, 1.0], 0.1, 1);
+        fresh.model_hash = 8;
+        assert!(s.write(fresh));
+        assert_eq!(s.recall(&[0.0, 1.0], 8).len(), 1);
     }
 }
