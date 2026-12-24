@@ -1,254 +1,150 @@
 # modgrad
 
-**modular gradient SDK for building general intelligence**
+**Real-time recurrent brains, persistent memory, and autograd in Rust for robotics and bots.**
 
-composable rust crates for building brains. you pick the architecture — we provide the primitives: continuous thought machines with full BPTT, graph composition, multimodal codecs, bio-inspired learning, GPU dispatch, and a live 3D debugger.
+Composable Rust crates (CPU-first, WebAssembly-ready, optional CUDA/ROCm) for building embodied agents and real-time controllers that think fast (`20–60+ Hz`), keep compact working and episodic memory (`100–400 KB` `int8` checkpoints), and optionally explain their internal state through a frozen language model — without putting an LLM in the control loop.
 
-## build your own brain
+## Quick start (pure CPU, zero GPU toolkits)
+
+```bash
+cargo run -p bot_controller --release
+```
+
+Measured on this workstation (pure CPU release build, `examples/bot_controller`):
+- Trains a `Ctm<CmmMemory>` (`d=48`, `35.8K` params, `~34 KB` int8) on a partial-observability 2D cue-retention + hazard-evasion task in **0.67 s** (`loss 2.1342 → 0.0851`, accuracy **`10.8% → 100.0%`**).
+- Runs pause-time reverse-replay consolidation (`consolidate_reverse`) between episodes with zero active control overhead and preserves **`4/4 (100%)`** felt episodes vs **`0/4 (0%)`** FIFO under tight budget.
+- Benchmarks single-core CPU `Eager` inference (`d=96`, `syn_depth=4`, `m_s=6`, `m_l=6`, `d_in=8`, `124.1K` params, `~121 KB` int8) at **`57.8 µs/step` (~17 kHz)**.
 
 ```toml
-# your Cargo.toml
+# Cargo.toml
 [dependencies]
-modgrad-ctm = { git = "https://github.com/rotkonetworks/modgrad" }
-modgrad-compute = { git = "https://github.com/rotkonetworks/modgrad" }
-modgrad-training = { git = "https://github.com/rotkonetworks/modgrad" }
+modgrad = { git = "https://github.com/rotkonetworks/modgrad" }
+# or pick individual crates: modgrad-ctm, modgrad-autograd, modgrad-memory, modgrad-training
 ```
 
 ```rust
-use modgrad_ctm::graph::{RegionalConfig, RegionalWeights, RegionalAdamW,
-    RegionalGradients, regional_train_token, NeuralComputer};
+use std::num::NonZeroU32;
+use modgrad::compute::neuron::SimpleRng;
+use modgrad::prelude::*;
 
-// pick a preset: four_region, eight_region_small (187k params),
-// eight_region (~81M), eight_region_medium, eight_region_large,
-// eight_region_billion — all in modgrad_ctm::graph::RegionalConfig.
-let cfg = RegionalConfig::eight_region_small(
-    /* obs_dim  */ 128,
-    /* out_dims */ 256,
-    /* ticks    */ 16,
+let mut store = ParamStore::new();
+let mut rng = SimpleRng::new(0);
+let cfg = CtmCoreConfig {
+    d_in: 16, d: 96, m_s: 6, nlm_hidden: 8, n_sync: 96, out_dims: 4, syn_depth: 4,
+};
+let mem_cfg = CmmConfig {
+    m_l: 6, blocks: 1, heads: 4, residual: Residual::Gated,
+    cadence: NonZeroU32::new(2).unwrap(), ..Default::default()
+};
+let brain = CmmCtm::<CmmMemory>::build_with(
+    "bot", cfg, CoreOptions::cmm_v4(4), &mem_cfg, &mut store, &mut rng,
 );
+init_log_spaced_decay(&mut store, 0.35, 4.5);
 
-let mut w = RegionalWeights::new(cfg);
-let mut opt = RegionalAdamW::new(&w).with_lr(3e-4);
+// Real-time zero-tape step (runs natively on CPU or in browser WASM)
+let mut ea = Eager;
+let params = store.lift(&mut ea);
+let mut state = brain.init(&mut ea, &params, 1, &Reset::Learned);
+let mut salience = SalienceBuffer::new(8);
 
-// train on your data
-let mut grads = RegionalGradients::zeros(&w);
-for (token, target) in your_data {
-    let (loss, _pred) = regional_train_token(&w, &mut grads, token, target);
-    opt.step(&mut w, &grads);
-    grads.zero();
-}
+let obs = CmmCtm::<CmmMemory>::input(&mut ea, &[0.0f32; 16], 1, 16);
+let action_logits = brain.step(&mut ea, &params, &mut state, &obs, 1);
+salience.push(1.0, obs);
 
-// run as a neural computer
-let mut nc = NeuralComputer::new(w);
-let response = nc.chat("hello", 100, 0.8);
+// Between episodes / during pauses: consolidate salient moments (0 µs active cost)
+let replay = salience.drain_reverse_salient(4);
+consolidate_reverse(&brain, &mut ea, &params, &mut state, &replay, 1);
+
+// Archive pure latent state with separate appraisal affect
+let tokens = state.extract_latent_tokens(0).into_iter()
+    .map(|(role, tick, pos, vec)| ExperienceToken { role, tick, pos, vec })
+    .collect();
+let mut archive = FeltEpisodicMemory::new(Some(16), 0.3);
+let policy = KeepHeadsAndLatestFelt::new(|zone: &u32| *zone as u64);
+archive.record(0, 1, ExperienceSnapshot {
+    enc_dim: 96, tokens, affect: Affect { valence: 0.9, arousal: 0.8, surprise: 0.5 },
+}, &policy);
+let _ = action_logits;
 ```
 
-no frameworks. no config files. just rust functions you compose however you want.
+## Measured results
 
-## measured results
+We publish results with their caveats — including negative results and pre-registered misses.
 
-**maze route prediction** — 21×21 mazes, 5000 training steps, 3 seeds, held-out 200-maze eval.
-modgrad-generated mazes (random DFS, no pre-drawn solution, new maze every batch).
-
-| config | params | first-step acc | per-step acc | correct prefix (of 20) |
-|--------|--------|---------------|--------------|----------------|
-| single CTM | 450k | 51.3 ± 2.0 % | 27.4 ± 0.1 % | 1.2 ± 0.1 |
-| **brain (8 regions)** | **187k** | **79.2 ± 13.4 %** | **38.1 ± 3.0 %** | **2.1 ± 0.3** |
-| delta | −59 % | **+54 %** | **+39 %** | **+75 %** |
-
-the 8-region brain wins every metric using 2.4× fewer parameters. brain's lowest per-step
-across three seeds (35.5 %) beats single-CTM's best (27.5 %). non-overlapping ranges.
-
-reproduce:
-```bash
-cargo run -p mazes --release -- --size 21 --steps 5000 --seed 42
-cargo run -p mazes --release -- --brain --size 21 --steps 5000 --seed 42
-```
-
-**GPU path** — resident dispatch over rocBLAS / HIP on AMD (gfx1102, RX 7600M XT)
-and cudarc on NVIDIA. Resident matvec/AdamW/RoPE keep weights on-device across
-training steps; measured 55× / 5.6× speedup at 1024×512 vs the host-bounce path.
-
-**real-time CMM RL & ablations (`warlok`)** — 39 exploratory single-seed PPO arms
-(`modgrad-ctm::cmm`, `modgrad-training`, `modgrad-mouth`), an 84-entrant 6,600-round
-Plackett-Luce ladder, and a frozen `SmolLM2-360M` bridge reading pure 111 KB CMM state
-(`ΔNLL = +3.09 nats`, `75.7%` counterfactual swap accuracy on identical prompts).
-Includes negative results on GLM-5 (`SimpleGDN`, Per-Head Muon Split) and Kimi K3
-(`KDA`, `SiTU-GLU`, `AttnRes`, Gated Attention, QK-Norm) under 300K-param CPU PPO.
-Full writeup and raw CSVs: [`docs/research/warlok-cmm.md`](docs/research/warlok-cmm.md)
-and [`benchmarks/warlok_cmm/`](benchmarks/warlok_cmm/). Play live in your browser against
-our strongest zero-guardrail CMM (`418 KB` WASM): [warlok.xyz/?boss=cmm](https://warlok.xyz/?boss=cmm).
-
-## running today
-
-Qwen2.5-0.5B inference on the resident runtime — loads safetensors, decodes
-coherent text:
-
-```bash
-cargo run -p qwen_chat --release --features rocm -- --model models/qwen2.5-0.5b
-```
-
-End-to-end training on the foundation-model stack — `lm_validate` proves the
-loop trains: 5.72 → 0.74 cross-entropy in 10 steps on real data.
-
-```bash
-cargo run -p lm_validate --release --features rocm
-```
-
-BLT (byte-latent transformer, [Pagnoni et al. 2024](https://arxiv.org/abs/2412.09871))
-scaffolding for byte-ifying Qwen2.5 — local encoder + cross-attention + latent +
-local decoder pipeline. Forward path lands in `modgrad-blt`; resident backward
-through cross-attention is the next slice.
-
-The architectural direction — making the cerebellum the LLM (Qwen2.5 → BLT,
-~82% of the brain's parameters) — is laid out in
-[`docs/BRAIN_ARCHITECTURE.md`](docs/BRAIN_ARCHITECTURE.md). The default 8-region
-preset today is the legacy small one used in the maze result above.
+- **20–60 Hz real-time bot control (`warlok-sim`, exploratory):** 39 single-seed 16-iter PPO ablation arms (`d=96..160`, `182–495K` params, `509–738 µs/step` eager CPU with `d_in=128` + policy/value heads, `188–418 KB` `int8` `.wlcm8` checkpoints in browser WebAssembly) and an 84-entrant, 6,600-round Plackett-Luce ladder. Removing `TailRL` from signed PPO GAE gave an 11–18× lift (`0.52% → 5.73%` `vsBig160-v2`). Pause-time reverse-replay consolidation (`v4_shop_dream`, `0 µs` combat overhead) ranked **#1 of 39 arms** (`23.44%` vs `Big160-v2`, `67.71%` vs `V1`, `45.83%` vs `Hard`), outperforming mid-combat ticking (`k=4`: `15.62%`, `4.3×` slower), GLM-5 `SimpleGDN` (`6.25%`) and Per-Head Muon Split (`5.21%`), and Kimi K3 `KDA` (`9.90%`), `SiTU-GLU` (`12.50%`), `AttnRes` (`8.85%`), and Gated Attention (`8.85%`). Full writeup and raw CSVs: [`docs/research/warlok-cmm.md`](docs/research/warlok-cmm.md) and [`benchmarks/warlok_cmm/`](benchmarks/warlok_cmm/). Play live in your browser: **[warlok.xyz/?boss=cmm](https://warlok.xyz/?boss=cmm)**.
+- **Two-tier felt episodic memory (`EM-0`, pre-registered, 3 seeds):** Continuous-time `Ctm<CmmMemory>` archiving pure latent `ExperienceSnapshot`s into `FeltEpisodicMemory`, read through `modgrad-mouth` (`GatedXAttn`) by a frozen `SmolLM2-360M-Instruct` over byte-for-byte identical prompts.
+  - **Q1 PASS:** `ARCHIVE-FELT@m2.0` `Δ_swap = +0.6032 ± 0.1928 nats`, counterfactual swap accuracy **`78.8 ± 7.8%`**.
+  - **Q2 PASS:** **`+30.8 ± 4.4 pp`** effective recall over `LIVE-CMM` (`47.9 ± 3.6%`) after 8 mixed distractors.
+  - **Q3 PASS:** **`100.0%`** exact felt retention vs **`0.0%`** FIFO at `m = 2.0` (`+78.8 ± 7.8 pp`), and **`50.0%` vs `0.0%`** under stress budget `m = 1.5` (`+42.5 ± 3.8 pp`).
+  - **Q4 (descriptive):** inference-only `consolidate_reverse` trailed `ARCHIVE-FELT-NC@m2.0` (`82.5 ± 4.5%`) by `-0.0728 ± 0.0058 nats` `Δ_swap`. Full note: [`docs/design/em0-felt-episodic.md`](docs/design/em0-felt-episodic.md).
+- **Spatial path planning (`S2`, pre-registered, 3 seeds):** A `27.5K`-param spatial CTM trained only on `11×11` mazes walk-solves **`99.4 ± 0.8%`** (`11×11`) and **`96.6 ± 1.5%`** (`17×17`), generalizing to `25×25` (**`93.4%`**) and `33×33` (**`81.4%`**) at 160 ticks.
+- **Compact episodic recall (`M3c`, pre-registered):** At **32 bytes/episode**, a learned contrastive 64-bit key beats raw-state storage by `+32..49 pp` on distant cues (`+20..27 pp` over random codes with the same anchors).
+- **Synthetic CMM reproduction (`cmm-repro`, pre-registered, 3 seeds):** Sort length-generalization (`n=50`) **PASS** (`74.9 ± 1.7%` vs `70.6 ± 3.1%` plain CTM); associative recall **FAIL** as a comparative gap because plain CTM tied CMM (`99.93%` vs `99.95%`). See [`docs/design/cmm-repro.md`](docs/design/cmm-repro.md).
 
 ## SDK crates
 
-the building blocks — use any of them independently:
+### Core robotics & bot stack
 
 | crate | what it gives you |
 |-------|-------------------|
-| **modgrad-ctm** | single CTM (NLM traces, sync, MHA, U-Net synapse, full BPTT) + graph composition (N CTMs in a directed graph, embedding table, AdamW, NeuralComputer) + plural-alter system + Organism orchestrator |
-| **modgrad-compute** | `Linear`, ops, tensor, GPU batched dispatch, `GpuVec` resident buffers |
-| **modgrad-codec** | `VisualRetina` (V1 fixed Gabors → V2/V4 Hebbian-learned cortex), VQ-VAE, AudioCodec, FSQ, byte n-gram hash |
-| **modgrad-ffn** | SwiGLU MLP language prior + `FrozenCerebellum` trait for learned weighted blending across transformer layers |
-| **modgrad-data** | type-safe multimodal tokenization, mixed-modality streaming, lazy data loading |
-| **modgrad-device** | CPU / CUDA (cudarc) / AMD ROCm (rocBLAS + HIP) backend abstraction; resident kernels (matvec, AdamW, RoPE, RMSNorm) |
-| **modgrad-transformer** | transformer blocks, MHA, RoPE, KV cache, `GptModelResident` (full residency), Qwen-class loader pipeline |
-| **modgrad-blt** | byte-latent transformer — entropy patcher, local encoder/decoder, patch-aware cross-attention, byteify recipe (Path B: Qwen2.5 → byte-level) |
-| **modgrad-substrate** | foundation-model substrate — Q4_K residency, streaming weight loaders, 7B-class targeting on 8 GB VRAM |
-| **modgrad-io** | telemetry streaming, wincode serialization, safetensors + ONNX + GGUF backends |
-| **modgrad-training** | AdamW, Adam, SGD optimizers + warmup/cosine schedulers + dream replay |
-| **modgrad-memory** | episodic memory with valence, content-addressable retrieval, retrieval priming |
-| **modgrad-persist** | wincode/JSON save/load, quantization (f32/f16/i8) |
-| **modgrad-traits** | core traits (`Brain`, `TokenInput`, `Encoder`, `LossFn`) |
+| **modgrad-ctm** | `cmm` (ops-generic `Ctm<CmmMemory>`, `CoreOptions::cmm_v4`, `SalienceBuffer`, `consolidate_reverse`, `settle_penalty`, `lejepa::sigreg`, `DeltaMemory`, `AttnRes`, `SiTU-GLU`) + classic CTM, spatial maze CTM, and legacy graph composition |
+| **modgrad-autograd** | `Ops` trait with zero-overhead `Eager` evaluation (CPU / WASM) and `Tape` reverse-mode autodiff (training) |
+| **modgrad-memory** | `experience` (`FeltEpisodicMemory`, `ExperienceSnapshot`, `Affect`, `KeepHeadsAndLatestFelt`, retroactive appraisal), `chains`, `episode`, `entity`, `topic`, `gated_delta`, `ngram_hints`, `slot_index` |
+| **modgrad-training** | `AdamW`, `Adam`, `SGD`, warmup/cosine schedules, `rl_weights` (`TailRL` / uniform PPO), `cem`, `hl_gauss`, `mixture`, `weighted_mle`, checkpointing |
+| **modgrad-compute** | `Linear`, tensor ops, GPU-resident buffers (`GpuVec`), batched dispatch |
+| **modgrad-device** | CPU / CUDA / ROCm / KFD / Vulkan backend abstraction and resident kernels |
+| **modgrad-persist** | wincode / JSON / bincode save & load, quantization (`f32` / `f16` / `i8`) |
+| **modgrad-wasm** | WebAssembly bindings for browser deployment of CTM/CMM & spatial planning models |
+| **modgrad-traits** | core traits (`Brain`, `TokenInput`, `Encoder`, `LossFn`, `Vjp`) |
 
-### bio-inspired modules (in modgrad-ctm)
+### Optional LLM mouth & research crates
 
-optional, toggleable — use them as auxiliary signals or ignore them:
+| crate | what it gives you |
+|-------|-------------------|
+| **modgrad-mouth** | `GatedXAttn` Flamingo/Queen bridge letting a frozen LLM (`SmolLM2`/`SmolLM3`) read pure `ExpertMemory` / `ExperienceSnapshot` tokens — **runs in pure CPU f32 by default**, resident HIP/BLT with `--features rocm` |
+| **modgrad-transformer** | transformer blocks, MHA, RoPE, KV cache, `GptModel`, `GptModelResident` |
+| **modgrad-io** | telemetry streaming, safetensors / ONNX / GGUF loaders, Hugging Face tokenizer wrapper |
+| **modgrad-blt** | byte-latent transformer (entropy patcher, local encoder/decoder, patch cross-attention) |
+| **modgrad-lm-memory** | language-model memory harness, slot/chain tests, and `modgrad-lm-memory-bench` (includes `em0_felt_cmm`) |
+| **modgrad-codec** | VQ-VAE, FSQ, audio codec, SNAC, byte n-gram hashing, legacy visual encoders |
+| **modgrad-data** | multimodal tokenization and lazy data streaming |
+| **modgrad-ffn** | SwiGLU MLP language prior + `FrozenCerebellum` trait |
+| **modgrad-sheaf** | sheaf-ADMM generalizing maze solver with autodiff |
+| **modgrad-serve** | local inference server (REST, Anthropic Messages API, MCP) |
+| **isis** | optional 8-region multimodal runtime built on the SDK (builds on CPU with zero GPU flags) |
 
-| module | what |
-|--------|------|
-| `bio::cerebellar` | delta rule forward model + dopamine dynamics |
-| `bio::pain` | relative-loss valence, adaptive learning-rate focus, emotional baseline |
-| `bio::dream` | offline dream replay with retrieval priming and pain-weighted episode selection |
-| `bio::three_factor` | REINFORCE with Titans-style eligibility traces |
-| `bio::neuromod` | dopamine / serotonin / norepinephrine state machine |
-| `bio::salience` | RPE × motor conflict → learning rate gate |
-| `bio::homeostasis` | self-monitoring: sleep pressure, zone detection |
-| `bio::consolidation` | SPSA spindle-ripple offline weight optimization |
-| `plural` | multiple alters sharing one brain: independent episodic memory per alter, neuromod baselines, pain-triggered switching |
-| `organism` | integrated training orchestrator: composes pain + memory + homeostasis + neuromod + plural |
-| `memory::hippocampus` | content-addressable episodic memory (cosine retrieval) |
-| `memory::replay` | prioritized experience buffer (surprise-gated) |
-| `memory::sleep` | offline least-squares weight consolidation |
+## Building
 
-### multimodal token space
-
-unified vocabulary — one model, all modalities:
-
-```
-  0..255        bytes (text)
-  256..263      delimiters (<img> </img> <aud> </aud> <vid> </vid>)
-  264..4359     image VQ codes (4096)
-  4360..8455    audio VQ codes (4096)
-  8456..8855    timestamps (0.5s resolution)
-  8856..9133    action tokens (mouse, keyboard, coordinates)
-```
-
-## isis
-
-our runtime built on the SDK. 8 brain regions, multimodal, neural computer mode. you don't need isis to use modgrad — it's just one composition.
+Everything builds cleanly on CPU out of the box — no ROCm or CUDA toolkit required:
 
 ```bash
-# train
-isis train model.bin
-isis train model.bin --multimodal --images cifar.bin --audio clips/
+cargo check --workspace                        # full CPU workspace check
+cargo run -p bot_controller --release          # robotics/bot quickstart + CPU latency bench
+cargo test -p modgrad-ctm --lib -p modgrad-memory -p modgrad-mouth --lib
 
-# interactive neural computer
-isis nc model.bin
-isis nc model.bin --audio mic.wav --camera frames/ --debug-port 4747
-
-# generate
-isis generate model.bin --prompt "the cat "
-
-# run as a service
-isis daemon model.bin --port 4747
-isis send "hello world" --addr 127.0.0.1:4747
-
-# show devices
-isis devices
+# Optional GPU backends:
+cargo build --release --features cuda          # NVIDIA (cudarc dynamic loading)
+cargo build --release --features rocm          # AMD ROCm (requires libamdhip64 + libhipblas)
+cargo run --release -p modgrad-lm-memory-bench --features rocm --bin em0_felt_cmm
 ```
 
-### isis brain regions
+See [`docs/BUILDING.md`](docs/BUILDING.md) for backend details. Requires Rust 2024 edition.
 
-The legacy small preset (used by the maze benchmark above):
+## Key examples
 
-| region | neurons | memory | role |
-|--------|---------|--------|------|
-| input | 64 | 4 | perception + motor feedback |
-| attention | 64 | 8 | gating, routing |
-| output | 64 | 16 | evidence accumulation |
-| motor | 64 | 4 | action selection |
-| cerebellum | 8 | 4 | forward model |
-| basal ganglia | 8 | 8 | value estimation |
-| insula | 8 | 4 | interoception |
-| hippocampus | 8 | 16 | episodic binding |
+- `bot_controller` — pure-CPU `Ctm<CmmMemory>` training, pause-time consolidation, `FeltEpisodicMemory` vs FIFO, and single-core latency bench.
+- `mazes` — spatial maze CTM training and tick-scaling evaluation (`S2`).
+- `parity` — adaptive exit and tick-depth benchmark.
+- `minictm` — minimal CTM text trainer.
+- `lm_validate`, `qwen_chat`, `smollm3_parity`, `mouth_smoke` — optional transformer & frozen-LLM mouth checks.
 
-The target preset mounts Qwen2.5-0.5B (and later BLT-byte-ified) as a frozen
-cerebellum, taking ~82% of the parameter budget — see
-[`docs/BRAIN_ARCHITECTURE.md`](docs/BRAIN_ARCHITECTURE.md).
+## References
 
-## minictm
+- Sakana AI CTM ([arXiv 2505.05522](https://arxiv.org/abs/2505.05522)) — Continuous Thought Machine
+- Regan et al. ([arXiv 2610.07907](https://arxiv.org/abs/2610.07907)) — Continuous Memory Machines
+- Pagnoni et al. ([arXiv 2412.09871](https://arxiv.org/abs/2412.09871)) — Byte Latent Transformer (`modgrad-blt`)
+- Queen / Flamingo pattern ([arXiv 2610.03695](https://arxiv.org/abs/2610.03695)) — gated cross-attention bridge (`modgrad-mouth`)
 
-nanoGPT but for CTMs. minimal example — uses the SDK directly, no isis:
-
-```bash
-cargo run -p minictm --release -- --data train.txt --steps 5000
-cargo run -p minictm --release -- --data train.txt --steps 5000 --chat
-```
-
-## debugger
-
-live 3D brain visualizer. connects to any running modgrad model via TCP:
-
-```bash
-# connect to isis or any NC with --debug-port
-modgrad-debugger 127.0.0.1:4747
-```
-
-- 3D neuron particles colored by region, sized by activation
-- token stream color-coded by modality (text/image/audio/action)
-- NLM trace heatmaps per region
-- global sync visualization
-- command center: pause/resume/step, inject tokens, inspect state
-
-## building
-
-```bash
-cargo build --release                      # CPU only (default)
-cargo build --release --features cuda      # NVIDIA GPU (via cudarc, fallback dynamic loading)
-cargo build --release --features rocm      # AMD GPU (rocBLAS + HIP; requires libamdhip64 + libhipblas)
-cargo test  --release
-```
-
-ROCm is opt-in because `modgrad-device/rocm.rs` uses hardcoded `#[link]`
-attributes that hard-require the system libraries at link time. CUDA stays in
-the default set because cudarc dynamic-loads at runtime.
-
-Requires rust 2024 edition.
-
-## references
-
-- sakana AI CTM (arxiv 2505.05522) — continuous thought machine
-- pagnoni et al. (arxiv 2412.09871) — byte-latent transformer (modgrad-blt)
-- qwen3-VL (2025) — text timestamps for video
-- meta neural computers (2026) — the model as the running computer
-- chameleon (meta) — unified discrete token space for multimodal generation
-
-## license
+## License
 
 MIT

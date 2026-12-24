@@ -1,50 +1,58 @@
-//! modgrad — Modular Gradient SDK for building general intelligence.
+//! modgrad — real-time recurrent brains, persistent memory, and autograd in Rust
+//! for robotics, embodied agents, and real-time bots.
 //!
-//! # Quick start
+//! # Quick start (20–60 Hz `Ctm<CmmMemory>` + `FeltEpisodicMemory`)
 //! ```no_run
+//! use std::num::NonZeroU32;
 //! use modgrad::prelude::*;
+//! use modgrad::compute::neuron::SimpleRng;
 //!
-//! fn main() -> Result<(), Box<dyn std::error::Error>> {
-//!     modgrad::init()?;                           // picks AMD / CUDA / CPU
+//! let mut store = ParamStore::new();
+//! let mut rng = SimpleRng::new(0);
+//! let cfg = CtmCoreConfig { d_in: 16, d: 96, m_s: 6, nlm_hidden: 8, n_sync: 96, out_dims: 4, syn_depth: 4 };
+//! let mem = CmmConfig { m_l: 6, blocks: 1, heads: 4, residual: Residual::Gated, cadence: NonZeroU32::new(2).unwrap(), ..Default::default() };
+//! let brain = CmmCtm::<CmmMemory>::build_with("bot", cfg, CoreOptions::cmm_v4(4), &mem, &mut store, &mut rng);
+//! init_log_spaced_decay(&mut store, 0.35, 4.5);
 //!
-//!     let mut model = FfnWeights::new(FfnConfig::large(256));
-//!     let mut opt = FfnAdamW::new(&model).with_lr(1e-4);
-//!     let mut grads = FfnGradients::zeros(&model);
+//! let mut ea = Eager;
+//! let params = store.lift(&mut ea);
+//! let mut state = brain.init(&mut ea, &params, 1, &Reset::Learned);
+//! let obs = CmmCtm::<CmmMemory>::input(&mut ea, &[0.0f32; 16], 1, 16);
+//! let action_logits = brain.step(&mut ea, &params, &mut state, &obs, 1);
+//! let _ = action_logits;
+//! ```
 //!
-//!     let bytes = std::fs::read("train.txt")?;
-//!     let tokens: Vec<usize> = bytes.iter().map(|&b| b as usize).collect();
-//!
-//!     for chunk in tokens.chunks(128) {
-//!         ffn_train_step(&mut model, &mut opt, &mut grads, chunk);
-//!     }
-//!     model.save("cerebellum.bin")?;
-//!     Ok(())
-//! }
+//! Run the self-contained CPU robotics/bot demo and latency benchmark:
+//! ```bash
+//! cargo run -p bot_controller --release
 //! ```
 //!
 //! # Two layers
-//!   - **SDK crates**: generic ML infrastructure (traits, tensors, ops,
-//!     kernels) you can compose.
-//!   - **Runtimes**: specific models built on the SDK (isis is ours).
+//!   - **SDK crates**: generic ML infrastructure (CTM/CMM, autograd tape,
+//!     episodic memory, optimizers, backends) you compose freely.
+//!   - **Runtimes**: optional compositions built on the SDK (`isis`, WASM).
 //!
 //! # Platform
-//! `modgrad::init()` detects `/dev/kfd` (AMD KFD) and enables the GPU
-//! automatically. CPU-only is the fallback — the same code runs. No
-//! build-time feature flags for platform.
+//! Everything builds on pure CPU by default with zero GPU toolkits.
+//! GPU backends are opt-in (`--features cuda` or `--features rocm`).
 
 // ─── SDK re-exports ────────────────────────────────────────
 
 // Core
 pub use modgrad_traits as traits;
+pub use modgrad_autograd as autograd;
 pub use modgrad_compute as compute;
 pub use modgrad_compute::neuron;
 
-// CTM (the main architecture)
+// CTM + CMM (the main architectures)
 pub use modgrad_ctm as ctm;
+pub use modgrad_ctm::cmm;
 pub use modgrad_ctm::graph;
+pub use modgrad_memory as memory;
 
 // Training + Inference
 pub use modgrad_training::optim;
+pub use modgrad_training::rl;
 pub use modgrad_training::inference;
 pub use modgrad_training::dream;
 pub use modgrad_training::trainer;
@@ -134,6 +142,18 @@ pub mod prelude {
     pub use crate::{init, init_with, Platform, RuntimeConfig};
 
     // ─── Architectures ───
+    pub use modgrad_ctm::cmm::{
+        bc_multihead_loss, cmm_sigreg_loss, consolidate_reverse, init_log_spaced_decay,
+        loop_stage1_loss, loop_stage2_loss, per_row_ce, ppo_multihead_loss, q_exit_step,
+        settle_penalty, BlockState, CmmConfig, CmmMemory, CoreOptions, Ctm as CmmCtm,
+        CtmCoreConfig, HeadSpec, LoopStage1Output, ParamStore, PpoStepMetrics, Reset, Residual,
+        SalienceBuffer, Stage2GateConfig, TemporalJepa,
+    };
+    pub use modgrad_training::optim::ParamOptimizer;
+    pub use modgrad_training::rl::{
+        compute_gae, normalize_advantages, ppo_clip_coeff, sample_masked_categorical,
+    };
+    pub use modgrad_autograd::{Eager, Tape};
     pub use modgrad_ffn::{FfnConfig, FfnWeights, FfnBlock, FfnAdamW,
                           FfnGradients, FfnCache, ffn_train_step,
                           ffn_forward, ffn_backward, ffn_loss,
@@ -158,4 +178,8 @@ pub mod prelude {
 
     // ─── Memory primitives ───
     pub use modgrad_memory::episodic::{EpisodicMemory, EpisodicConfig};
+    pub use modgrad_memory::experience::{
+        Affect, ExperienceSnapshot, ExperienceToken, FeltEpisodicMemory, KeepHeadsAndLatestFelt,
+        TAG_NEGATIVE, TAG_POSITIVE,
+    };
 }

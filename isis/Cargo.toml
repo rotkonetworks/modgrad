@@ -18,19 +18,16 @@ name = "isisd"
 path = "src/isisd.rs"
 
 [features]
-default = ["rocm"]
+default = []
 onnx = ["isis-runtime/onnx", "modgrad-io/onnx"]
 sdp  = ["isis-runtime/sdp"]
-cuda = ["modgrad/cuda", "isis-runtime/cuda"]
-cuda-kernels = ["cuda", "modgrad/cuda-kernels"]
-rocm = ["modgrad/rocm", "isis-runtime/rocm"]
-kfd  = ["modgrad/kfd",  "isis-runtime/kfd"]
-gpu  = ["modgrad/gpu",  "isis-runtime/gpu"]
+cuda = ["modgrad-device/cuda", "isis-runtime/cuda"]
+cuda-kernels = ["cuda", "modgrad-compute/cuda"]
+rocm = ["isis-runtime/rocm"]
+kfd  = ["modgrad-device/kfd",  "isis-runtime/kfd"]
+gpu  = ["modgrad-device/gpu",  "isis-runtime/gpu"]
 
 [dependencies]
-# Top-level modgrad library — prelude + init() + re-exports.
-modgrad = { path = ".." }
-
 # SDK crates used directly (isis reaches into sub-crates for specific types
 # that aren't all re-exported through modgrad's top-level surface).
 modgrad-traits  = { path = "../crates/modgrad-traits" }

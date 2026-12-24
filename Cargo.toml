@@ -32,24 +32,10 @@ members = [
     "examples/parity",
     "examples/mazes",
     "examples/dream_bench",
-    "examples/dream_gallery",
     "examples/maze_viz",
     "examples/multimodal_smoke",
-    "examples/retina_viz",
-    "examples/cifar10_probe",
-    "examples/attention_viz",
-    "examples/v4ctm_classifier",
-    "examples/babyai_probe",
-    "examples/filter_viz",
-    "examples/hebbian_sanity",
-    "examples/pretrain_retina",
     "examples/bench_brain_crossover",
-    "examples/brain_nas_smoke",
-    "examples/brain_nas_train_smoke",
-    "examples/brain_nas_correlation",
     "examples/brain_qwen_nll",
-    "examples/cortex_cerebellum_reader",
-    "examples/eight_region_v2_brain_smoke",
     "examples/blt_byteify_smoke",
     "examples/blt_cerebellum_smoke",
     "examples/blt_generate",
@@ -58,21 +44,19 @@ members = [
     "examples/blt_train_smoke",
     "examples/lm_validate",
     "examples/ocr_smoke",
-    "examples/qwen_cerebellum_smoke",
     "examples/qwen_chat",
     "examples/smollm3_parity",
     "examples/mouth_smoke",
     "examples/qwen_load_smoke",
-    "examples/zec_mm_homeostatic",
-    "examples/penumbra_arena",
     "examples/bezier_fit",
+    "examples/bot_controller",
 ]
 
 [package]
 name = "modgrad"
 version = "0.1.0"
 edition = "2024"
-description = "Modular gradient SDK for building general intelligence"
+description = "Real-time recurrent brains, persistent memory, and autograd in Rust for robotics and bots"
 license = "MIT"
 
 [lib]
@@ -103,6 +87,7 @@ telemetry = ["dep:quinn", "dep:rustls", "dep:tokio", "modgrad-io/telemetry"]
 modgrad-traits = { path = "crates/modgrad-traits" }
 modgrad-device = { path = "crates/modgrad-device" }
 modgrad-persist = { path = "crates/modgrad-persist" }
+modgrad-autograd = { path = "crates/modgrad-autograd" }
 modgrad-compute = { path = "crates/modgrad-compute" }
 modgrad-ctm = { path = "crates/modgrad-ctm" }
 modgrad-ffn = { path = "crates/modgrad-ffn" }

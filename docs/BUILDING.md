@@ -1,88 +1,64 @@
 # Building modgrad
 
-## Default build
+The entire workspace builds cleanly on CPU out of the box with zero GPU toolkits
+or external checkouts required. GPU backends (`cuda`, `rocm`, `kfd`) are opt-in.
 
-```
-cargo build --release
-```
+## Default build (CPU)
 
-Root crate defaults to `features = ["rocm", "cuda"]`. Requires:
-
-- ROCm at `/opt/rocm` (link-time: `libamdhip64`, `libhipblas`)
-- A CUDA install discoverable at runtime (cudarc uses
-  `fallback-dynamic-loading`, no nvcc needed at build time for the
-  default `cuda` feature)
-
-Without both, the default build fails at link time. Use per-crate or
-per-feature invocations below on leaner boxes.
-
-## ROCm-less build
-
-The library crate has zero default features, so:
-
-```
-cargo build --release -p modgrad-device --no-default-features
-cargo build --release -p modgrad-compute --no-default-features
+```bash
+cargo check --workspace
+cargo build --release -p bot_controller
+cargo run --release -p bot_controller
 ```
 
-The root crate (`modgrad`) needs features dropped explicitly:
+Core library crates (`modgrad-ctm`, `modgrad-autograd`, `modgrad-memory`,
+`modgrad-training`, `modgrad-compute`, `modgrad-device`, `modgrad-persist`,
+`modgrad-mouth`, `modgrad-wasm`) and `isis` all have `rocm` disabled by default.
+`modgrad-mouth` provides an exact pure-CPU f32 gated cross-attention path by
+default (gradchecked against finite differences in `cargo test -p modgrad-mouth --lib`).
 
+## Optional GPU backends
+
+### AMD ROCm (`--features rocm`)
+
+Requires ROCm installed (`/opt/rocm`: `libamdhip64`, `libhipblas`).
+
+```bash
+cargo check -p modgrad-mouth --features rocm
+cargo check -p modgrad-lm-memory-bench --features rocm --bin em0_felt_cmm
+cargo run --release -p modgrad-lm-memory-bench --features rocm --bin em0_felt_cmm
 ```
-cargo build --release --no-default-features
+
+ROCm-only smoke binaries (`blt_*_smoke`, `blt_generate`, `blt_lifecycle`,
+`blt_train_*`, `multimodal_smoke`) declare `required-features = ["rocm"]` so they
+are skipped cleanly on CPU-only builds.
+
+### NVIDIA CUDA (`--features cuda`)
+
+Uses `cudarc` with `fallback-dynamic-loading` — no `nvcc` required at build time.
+The external `candle-kernels` path dependency has been removed so standalone
+clones build cleanly.
+
+```bash
+cargo build --release --features cuda
 ```
 
-## CUDA-less build
+### AMD KFD (`--features kfd`)
 
-`modgrad-device`'s `cuda` feature uses `cudarc` with
-`fallback-dynamic-loading` — no nvcc required, just a CUDA runtime if
-one is present at run time. Safe to enable on boxes without an NVIDIA
-toolchain; the dlopen failure is caught and treated as "no CUDA backend".
+Pure-Rust FFI to `/dev/kfd` ioctls (gfx1102 / RDNA3 experimental path).
 
-The heavier `cuda-kernels` feature (candle-kernels PTX) **does** need
-`nvcc` at build time. Don't enable on a host without it.
-
-## `--features kfd`
-
-```
+```bash
 cargo build --release --features kfd
 ```
 
-Build-time: no special deps (the `kfd` module is pure-Rust FFI to
-`/dev/kfd` ioctls).
-
-Runtime: requires `/dev/kfd` to exist and gfx1102 (RDNA3 Navi 33) to
-be the detected device. Other GPUs: `KfdBackend::try_new()` returns
-`None` and the backend declines registration.
-
 ## Test invocations
 
-```
-# Default backends (ROCm + CUDA both active):
-cargo test --release
+```bash
+# Core CPU unit tests (CTM/CMM, felt episodic memory, pure-CPU mouth gradcheck, WASM)
+cargo test -p modgrad-ctm --lib -p modgrad-memory -p modgrad-mouth --lib -p modgrad-wasm --lib
 
-# KFD on top (exercises hand-written gfx1102 kernels):
-cargo test --release --features kfd
-
-# Library crates only, no GPU deps at all:
-cargo test --release -p modgrad-device --no-default-features
-cargo test --release -p modgrad-ctm --no-default-features
+# Full workspace type-check (CPU)
+cargo check --workspace
 ```
 
-Hardware-gated tests emit `[test] SKIP — no gfx1102 detected` and
-return early when KFD is unavailable, so CI without hardware does not
-produce silent greens. The proptest regression corpus in
-`crates/modgrad-device/tests/backend_proptest.proptest-regressions`
-gets re-run under `--features kfd` whenever real hardware is present.
-
-## Known gotcha
-
-`cargo test --workspace` fails on boxes without ROCm because workspace
-feature unification forces `modgrad-device/rocm` active. Workarounds:
-
-- `cargo test --workspace --no-default-features` (skips ROCm + CUDA
-  at the root, but isis/runtime etc. may still pull things)
-- Per-crate invocations with explicit `--no-default-features` on the
-  binary crates.
-
-The real fix is `resolver = "2"` + per-crate test runs in CI; that's
-tracked separately.
+Hardware-gated GPU tests skip cleanly when no matching device is present.
