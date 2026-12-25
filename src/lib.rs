@@ -77,6 +77,8 @@ pub use modgrad_persist::persist;
 // IO
 pub use modgrad_io::backend;
 pub use modgrad_io::telemetry;
+#[cfg(not(target_arch = "wasm32"))]
+pub use modgrad_io::obs;
 
 // ─── Runtime detection + init ─────────────────────────────
 
@@ -184,4 +186,8 @@ pub mod prelude {
         Affect, ExperienceSnapshot, ExperienceToken, FeltEpisodicMemory, KeepHeadsAndLatestFelt,
         TAG_NEGATIVE, TAG_POSITIVE,
     };
+
+    // ─── Observability ───
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use modgrad_io::obs::{ObsClient, ObsRow};
 }

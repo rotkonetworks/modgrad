@@ -22,9 +22,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Write};
-use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use modgrad_compute::neuron::SimpleRng;
 use modgrad_device::kfd::tokenizer::LlamaBpeTokenizer;
@@ -952,36 +951,9 @@ fn eval_calib_kl_sparse(
     kl_sum / calib.len().max(1) as f32
 }
 
-/// Zero-dependency HTTP/1.1 POST to `modgrad-obs` (`/api/v1/runs/{run_id}/log`). Non-fatal on error.
+/// Non-fatal POST to `modgrad-obs` via `modgrad_io::obs::ObsClient`.
 fn obs_post(obs_url: &str, run_id: &str, body: &serde_json::Value) {
-    let base = obs_url.trim_end_matches('/');
-    let host_port = base
-        .strip_prefix("http://")
-        .unwrap_or(base)
-        .split('/')
-        .next()
-        .unwrap_or("127.0.0.1:8790");
-    let addr = if host_port.contains(':') {
-        host_port.to_string()
-    } else {
-        format!("{host_port}:80")
-    };
-    let payload = match serde_json::to_vec(body) {
-        Ok(b) => b,
-        Err(_) => return,
-    };
-    let Ok(addrs) = std::net::ToSocketAddrs::to_socket_addrs(&addr.as_str()) else { return };
-    let Some(sock) = addrs.into_iter().next() else { return };
-    let Ok(mut stream) = TcpStream::connect_timeout(&sock, Duration::from_millis(500)) else { return };
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    let req = format!(
-        "POST /api/v1/runs/{run_id}/log HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
-    );
-    let _ = stream.write_all(req.as_bytes());
-    let _ = stream.write_all(&payload);
-    let _ = stream.flush();
+    modgrad_io::obs::ObsClient::new(obs_url, run_id).post_raw(body);
 }
 
 /// Fast sparse-vocab daily snapshot `(early_c, early_p, mid_c, mid_p, rec_c, rec_p, ctrl_c, ctrl_p)` in %

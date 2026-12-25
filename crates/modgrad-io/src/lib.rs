@@ -7,6 +7,8 @@ pub mod memory;
 pub mod episode;
 pub mod service;
 pub mod telemetry;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod obs;
 // Unix-socket control and the HF Llama loader (modgrad-device's `kfd`
 // types) don't exist on wasm32; native is unchanged.
 #[cfg(not(target_arch = "wasm32"))]
