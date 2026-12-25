@@ -32,28 +32,30 @@ pub struct BioSleepPolicy {
     pub cultural_steps: usize,
     pub cultural_lr: f32,
     pub cultural_replay_w: f32,
+    pub rehearsal_counts: Vec<u32>,
 }
 
 impl BioSleepPolicy {
     /// Default bio-consolidation baseline matching `HAND-BIO` in `EM-4`.
     pub fn new(n_slots: usize) -> Self {
         Self {
-            focus: AdaptivePainFocus::new(n_slots.max(1), 0.7),
+            focus: AdaptivePainFocus::new(n_slots.max(1), 0.6),
             loss_bl: LossBaseline::new(0.85),
             homeo: Homeostasis::default(),
             nm: Neuromodulators::default(),
             pcfg: PainConfig::default(),
-            base_lr: 4.5e-3,
-            replay_w: 1.2,
-            neuromod_gain: 0.6,
+            base_lr: 7.5e-3,
+            replay_w: 0.75,
+            neuromod_gain: 0.5,
             retro_boost: 0.9,
-            pareto_slack: 0.15,
-            reappraise_strength_mult: 0.95,
-            sleep_steps: 35,
-            cultural_ticks: 1,
-            cultural_steps: 70,
-            cultural_lr: 4.0e-3,
+            pareto_slack: 0.18,
+            reappraise_strength_mult: 0.50,
+            sleep_steps: 60,
+            cultural_ticks: 4,
+            cultural_steps: 110,
+            cultural_lr: 5.5e-3,
             cultural_replay_w: 1.0,
+            rehearsal_counts: vec![0; n_slots.max(1)],
         }
     }
 
@@ -69,28 +71,29 @@ impl BioSleepPolicy {
         self.homeo.recompute_pressure();
     }
 
-    /// Choose which index inside `live_slots` to rehearse next given uniform `u01 ∈ [0, 1)`.
     pub fn select_rehearsal(&self, live_slots: &[usize], u01: f32) -> usize {
-        if live_slots.len() <= 1 {
-            return 0;
-        }
-        let weights: Vec<f32> = live_slots.iter().map(|&s| self.focus.weight(s).max(0.05)).collect();
+        if live_slots.len() <= 1 { return 0; }
+        let weights: Vec<f32> = live_slots.iter().map(|&s| {
+            let cnt = self.rehearsal_counts.get(s).copied().unwrap_or(0);
+            let boost = if cnt == 0 { 4.0 } else { 1.0 };
+            (self.focus.weight(s) * boost).max(0.05)
+        }).collect();
         let sum: f32 = weights.iter().sum();
         let mut target = u01.clamp(0.0, 0.99999) * sum;
         for (i, &w) in weights.iter().enumerate() {
-            if target <= w {
-                return i;
-            }
+            if target <= w { return i; }
             target -= w;
         }
         live_slots.len() - 1
     }
 
-    /// Neuromodulated learning rate for sleep step `step` of `total_steps`.
-    pub fn step_lr(&self, _step: usize, _total_steps: usize) -> f32 {
+    /// Two-cycle warm-restart cosine LR schedule inside sleep consolidation.
+    pub fn step_lr(&self, step: usize, total_steps: usize) -> f32 {
+        let frac = ((step as f32 * 2.0) / total_steps.max(1) as f32) % 1.0;
+        let cosine = 0.35 + 0.85 * 0.5 * (1.0 + (std::f32::consts::PI * frac).cos());
         let raw_scale = pain::lr_scale(&self.nm);
         let mult = (1.0 + self.neuromod_gain * (raw_scale - 1.0)).clamp(0.5, 2.0);
-        (self.base_lr * mult).clamp(1.0e-4, 2.0e-2)
+        (self.base_lr * cosine * mult).clamp(1.0e-4, 2.0e-2)
     }
 
     /// Static/base-skill replay loss weight during sleep.
@@ -113,6 +116,8 @@ impl BioSleepPolicy {
         store: &mut EpisodeStore,
         eid: EpisodeId,
     ) {
+        if let Some(c) = self.rehearsal_counts.get_mut(slot) { *c = c.saturating_add(1); }
+        pain::decay_neuromod(&mut self.nm, &self.pcfg);
         self.focus.update(slot, correct);
         let surp = self.loss_bl.update(loss);
         let _ = pain::on_prediction(&mut self.homeo, &mut self.nm, surp, loss, 0.7, correct, &self.pcfg);
