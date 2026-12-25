@@ -29,6 +29,8 @@ pub mod chase;
 pub mod rider;
 pub mod rerank;
 pub mod notes;
+pub mod stream_cache;
+pub mod workspace_lora;
 
 pub use agent::{Agent, AgentConfig, Manifest};
 pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};
@@ -38,3 +40,5 @@ pub use recall::{AboveStore, AdmitAll, MinScore, Relevance};
 pub use adapter::{AdapterAdam, MemoryAdapter, PreparedMemory};
 pub use neurons::{solve_value, EpisodicLayer, Firing, Solve};
 pub use read::{resolved_note, AsksWhenWhere, KvRead, MomentRead, NoRead, NoStamp, ReadPath, Recalled, StampPolicy, TextRead};
+pub use stream_cache::{NvmeShardCache, SparseTarget};
+pub use workspace_lora::{uncertainty_gate, JldLayerBasis, JldSubspaceProjector, RoutedPlasticMemory, WorkspaceLoraBank, WorkspaceLoraCache};

@@ -193,9 +193,59 @@ pub fn student_loss(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], inp: &St
 /// The student's loss on one cue, the read's parameter gradients and the
 /// gradient w.r.t. `bank` (`[n × d]`, rows in the read's normalised space).
 pub fn student_grads(model: &GptModel, ad: &MemoryAdapter, bank: &[f32], inp: &StudentInput, target: &Target, cfg: &DistillConfig) -> (LossParts, AdapterGrads, Vec<f32>) {
-    let p = student_pass(model, ad, bank, inp, target, cfg);
+    student_grads_jld(model, ad, bank, inp, target, cfg, None)
+}
+
+/// Like [`student_grads`], optionally projecting the standardised latent error
+/// onto a [`modgrad_transformer::lens::JldBasis`] so sleep distillation focuses
+/// capacity on output-sensitive directions.
+pub fn student_grads_jld(
+    model: &GptModel,
+    ad: &MemoryAdapter,
+    bank: &[f32],
+    inp: &StudentInput,
+    target: &Target,
+    cfg: &DistillConfig,
+    jld: Option<&modgrad_transformer::lens::JldBasis>,
+) -> (LossParts, AdapterGrads, Vec<f32>) {
+    let mut p = student_pass(model, ad, bank, inp, target, cfg);
     let d = model.config.model_dim.get();
     let start = inp.start;
+    if let Some(basis) = jld {
+        let mut h = inp.h.clone();
+        let pm = ad.prepare_rows(bank);
+        let (delta, _) = ad.forward(&h, &pm);
+        for (x, dx) in h.iter_mut().zip(&delta) { *x += dx; }
+        let mut zs = Vec::new();
+        for li in ad.layer + 1..model.blocks.len() {
+            model.blocks[li].forward_seq(&mut h, &p.segs, &model.rope, &model.lambdas, None);
+            if li == cfg.latent.layer { zs = standardise(&cfg.latent, &h[start * d..]); }
+        }
+        let k = basis.k;
+        let denom = (target.cue_len * k) as f32;
+        let scale = cfg.w_latent / denom;
+        let mut latent = 0.0f32;
+        let mut dz = vec![0.0f32; target.cue_len * d];
+        for r in 0..target.cue_len {
+            let sr = &zs[r * d..(r + 1) * d];
+            let tr = &target.z[r * d..(r + 1) * d];
+            let err: Vec<f32> = sr.iter().zip(tr).map(|(a, b)| a - b).collect();
+            let proj = basis.project(&err);
+            latent += proj.iter().map(|&v| v * v).sum::<f32>();
+            let dzr = &mut dz[r * d..(r + 1) * d];
+            for (m, &pm_val) in proj.iter().enumerate() {
+                let brow = &basis.basis[m * d..(m + 1) * d];
+                for j in 0..d {
+                    dzr[j] += pm_val * brow[j];
+                }
+            }
+            for j in 0..d {
+                dzr[j] *= 2.0 * scale * cfg.latent.inv_sd[j];
+            }
+        }
+        p.parts.latent = latent * scale;
+        p.dz = dz;
+    }
     let mut dh = vec![0.0f32; p.h.len()];
     model.backward_logits_rows(&p.h, &p.rows, &p.dlogits, &mut dh);
     for li in (ad.layer + 1..model.blocks.len()).rev() {
@@ -458,5 +508,42 @@ mod tests {
         assert_eq!(a, b, "same seed, same sample");
         let stop = [greedy[0]];
         assert!(student_sample(&model, &ad, &bank, &[], &cue, 3, &stop, 0.0, &mut rng).is_empty(), "stops before a stop token");
+    }
+
+    /// JLD-projected latent loss gradient matches central finite differences.
+    #[test]
+    fn jld_latent_loss_grad_matches_finite_diff() {
+        use modgrad_transformer::lens::JldBasis;
+        let (model, ad, bank, cfg, target) = setup(1.0, 0.5);
+        let d = model.config.model_dim.get();
+        let inp = student_input(&model, ad.layer, &[7, 8], &[6, 5, 35]);
+        let k = 4.min(d);
+        let mut basis_rows = vec![0.0f32; k * d];
+        for i in 0..k {
+            basis_rows[i * d + (i * 3) % d] = 1.0;
+        }
+        let jld = JldBasis {
+            k,
+            d,
+            basis: basis_rows,
+            eigenvalues: vec![1.0; k],
+            trace: k as f32,
+        };
+        let (l0, _, dbank) = student_grads_jld(&model, &ad, &bank, &inp, &target, &cfg, Some(&jld));
+        assert!(l0.total() > 0.0);
+        let eps = 1e-2f32;
+        for i in (0..bank.len()).step_by(4) {
+            let (mut a, mut b) = (bank.clone(), bank.clone());
+            a[i] += eps;
+            b[i] -= eps;
+            let la = student_grads_jld(&model, &ad, &a, &inp, &target, &cfg, Some(&jld)).0.total() as f64;
+            let lb = student_grads_jld(&model, &ad, &b, &inp, &target, &cfg, Some(&jld)).0.total() as f64;
+            let fd = (la - lb) / (2.0 * eps as f64);
+            let an = dbank[i] as f64;
+            assert!(
+                (fd - an).abs() < 3e-2 * (fd.abs() + 1e-3) + 2e-4,
+                "bank[{i}]: fd={fd} vs an={an}"
+            );
+        }
     }
 }

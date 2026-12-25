@@ -179,6 +179,50 @@ impl BioSleepPolicy {
     }
 }
 
+/// Primal–dual Lagrangian shadow price `λ >= 0` regulating anchor NLL drift
+/// across long multi-cycle sleep horizons without brittle hard rollbacks.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct DualShadowPrice {
+    pub lambda: f32,
+    pub nll_budget: f32,
+    pub dual_lr: f32,
+    pub lambda_max: f32,
+}
+
+impl Default for DualShadowPrice {
+    fn default() -> Self {
+        Self::new(0.08, 2.0, 6.0)
+    }
+}
+
+impl DualShadowPrice {
+    pub fn new(nll_budget: f32, dual_lr: f32, lambda_max: f32) -> Self {
+        Self {
+            lambda: 0.0,
+            nll_budget,
+            dual_lr,
+            lambda_max,
+        }
+    }
+
+    /// Projected dual ascent step on `cur_nll - (anchor_nll + nll_budget)`.
+    pub fn update(&mut self, cur_nll: f32, anchor_nll: f32) -> f32 {
+        let violation = cur_nll - (anchor_nll + self.nll_budget);
+        self.lambda = (self.lambda + self.dual_lr * violation).clamp(0.0, self.lambda_max);
+        self.lambda
+    }
+
+    /// Effective off-cue replay sample weight scaled by `(1 + λ)`.
+    pub fn replay_weight(&self, base_replay_w: f32) -> f32 {
+        (base_replay_w * (1.0 + self.lambda)).clamp(0.0, 8.0)
+    }
+
+    /// Smooth learning-rate damping factor `1 / (1 + 0.5 λ)`.
+    pub fn lr_damp(&self) -> f32 {
+        1.0 / (1.0 + 0.5 * self.lambda)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,5 +267,34 @@ mod tests {
         let mut pol = BioSleepPolicy::new(8);
         pol.on_outcome(0, 0.05, true, &mut store, id);
         assert!(store.get(id).unwrap().feeling.valence > 0.0);
+    }
+
+    #[test]
+    fn dual_shadow_price_rises_on_nll_drift_and_relaxes_below_budget() {
+        let mut d = DualShadowPrice::default();
+        assert_eq!(d.lambda, 0.0);
+        let l1 = d.update(4.28, 4.0); // violation = 0.20 -> λ = 0.40
+        assert!(l1 > 0.35 && l1 < 0.45, "l1={l1}");
+        let l2 = d.update(4.48, 4.0); // violation = 0.40 -> λ = 1.20
+        assert!(l2 > l1, "expected λ to rise: {l1} -> {l2}");
+        let l3 = d.update(4.00, 4.0); // violation = -0.08 -> relaxes downward
+        assert!(l3 < l2, "expected λ to relax: {l2} -> {l3}");
+        for _ in 0..20 {
+            d.update(3.5, 4.0);
+        }
+        assert_eq!(d.lambda, 0.0);
+    }
+
+    #[test]
+    fn dual_shadow_price_bounds_replay_and_lr_damp() {
+        let mut d = DualShadowPrice::new(0.05, 5.0, 6.0);
+        assert_eq!(d.replay_weight(1.0), 1.0);
+        assert_eq!(d.lr_damp(), 1.0);
+        for _ in 0..10 {
+            d.update(9.0, 4.0);
+        }
+        assert_eq!(d.lambda, 6.0);
+        assert_eq!(d.replay_weight(2.0), 8.0);
+        assert!((d.lr_damp() - 0.25).abs() < 1e-6);
     }
 }
