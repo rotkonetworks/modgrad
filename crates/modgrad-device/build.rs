@@ -33,7 +33,9 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=ROCM_PATH");
+    println!("cargo:rerun-if-env-changed=ROCM_ARCH");
     println!("cargo:rerun-if-changed=kernels/rms_norm.hip");
+    println!("cargo:rerun-if-changed=kernels/rms_norm_f16.hip");
     println!("cargo:rerun-if-changed=kernels/super_linear_batched.hip");
     println!("cargo:rerun-if-changed=kernels/dequant_q4k.hip");
     println!("cargo:rerun-if-changed=kernels/matvec_q4k.hip");
@@ -47,10 +49,12 @@ fn main() {
     println!("cargo:rerun-if-changed=kernels/per_neuron_glu_batched.hip");
     println!("cargo:rerun-if-changed=kernels/rope_backward.hip");
     println!("cargo:rerun-if-changed=kernels/sheaf.hip");
+    println!("cargo:rerun-if-changed=kernels/quant_matvec.hip");
 
     // Declare the custom cfg so rustc (1.80+ checking) doesn't warn.
     println!("cargo:rustc-check-cfg=cfg(modgrad_hipcc_kernels)");
     println!("cargo:rustc-check-cfg=cfg(modgrad_sheaf_co)");
+    println!("cargo:rustc-check-cfg=cfg(modgrad_quant_co)");
 
     if std::env::var("CARGO_FEATURE_ROCM").is_ok() {
         let rocm = std::env::var("ROCM_PATH").unwrap_or_else(|_| "/opt/rocm".to_string());
@@ -72,6 +76,7 @@ fn main() {
         // `cargo:warning=` so anyone *expecting* the kernels to
         // build sees why they didn't.
         compile_sheaf_code_object(&rocm);
+        compile_quant_code_object(&rocm);
         compile_hipcc_kernels(&rocm);
     }
 }
@@ -91,13 +96,48 @@ fn compile_sheaf_code_object(rocm: &str) {
     }
     let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set by cargo");
     let co = format!("{out_dir}/sheaf.co");
+    let arch_env = std::env::var("ROCM_ARCH").unwrap_or_else(|_| "gfx1102".to_string());
+    let first_arch = arch_env
+        .split(',')
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("gfx1102");
+    let sheaf_arch_arg = format!("--offload-arch={first_arch}");
     let status = Command::new(&hipcc)
-        .args(["--genco", "--offload-arch=gfx1102", "-O3", src, "-o", &co])
+        .args(["--genco", sheaf_arch_arg.as_str(), "-O3", src, "-o", &co])
         .status();
     match status {
         Ok(s) if s.success() => println!("cargo:rustc-cfg=modgrad_sheaf_co"),
         Ok(s) => println!("cargo:warning=modgrad-device: hipcc --genco {src} exited {s}; sheaf kernels unavailable."),
         Err(e) => println!("cargo:warning=modgrad-device: hipcc --genco {src} failed ({e}); sheaf kernels unavailable."),
+    }
+}
+
+/// Compile `kernels/quant_matvec.hip` to a standalone code object (`--genco`)
+/// loaded at runtime via `hipModuleLoadData` in `backend/quant_hip.rs`.
+fn compile_quant_code_object(rocm: &str) {
+    let hipcc = format!("{rocm}/bin/hipcc");
+    let src = "kernels/quant_matvec.hip";
+    if !Path::new(&hipcc).exists() || !Path::new(src).exists() {
+        println!("cargo:warning=modgrad-device: hipcc or {src} missing; quant_hip kernels unavailable.");
+        return;
+    }
+    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set by cargo");
+    let co = format!("{out_dir}/quant_matvec.co");
+    let arch_env = std::env::var("ROCM_ARCH").unwrap_or_else(|_| "gfx1201".to_string());
+    let first_arch = arch_env
+        .split(',')
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("gfx1201");
+    let arch_arg = format!("--offload-arch={first_arch}");
+    let status = Command::new(&hipcc)
+        .args(["--genco", arch_arg.as_str(), "-O3", src, "-o", &co])
+        .status();
+    match status {
+        Ok(s) if s.success() => println!("cargo:rustc-cfg=modgrad_quant_co"),
+        Ok(s) => println!("cargo:warning=modgrad-device: hipcc --genco {src} exited {s}; quant_hip kernels unavailable."),
+        Err(e) => println!("cargo:warning=modgrad-device: hipcc --genco {src} failed ({e}); quant_hip kernels unavailable."),
     }
 }
 
@@ -120,6 +160,7 @@ fn compile_hipcc_kernels(rocm: &str) {
     // a new file into `kernels/` and a `rerun-if-changed=` line above.
     let kernel_sources = [
         "kernels/rms_norm.hip",
+        "kernels/rms_norm_f16.hip",
         "kernels/rms_norm_backward.hip",
         "kernels/dequant_q4k.hip",
         "kernels/matvec_q4k.hip",
@@ -167,9 +208,19 @@ fn compile_hipcc_kernels(rocm: &str) {
         // the HIP include dir and fails with "hip/hip_runtime.h file
         // not found", which silently disables every custom kernel.
         let rocm_path_arg = format!("--rocm-path={rocm}");
-        let status = Command::new(&hipcc)
+        let arch_env = std::env::var("ROCM_ARCH").unwrap_or_else(|_| "gfx1102,gfx1201".to_string());
+        let arch_args: Vec<String> = arch_env
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|a| format!("--offload-arch={a}"))
+            .collect();
+        let mut cmd = Command::new(&hipcc);
+        for a in &arch_args {
+            cmd.arg(a);
+        }
+        let status = cmd
             .args([
-                "--offload-arch=gfx1102",
                 rocm_path_arg.as_str(),
                 "-O3",
                 "-fPIC",

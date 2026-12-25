@@ -23,6 +23,7 @@ pub mod arena;
 pub mod vram_mirror;
 pub mod dispatch_queue;
 pub mod gguf;
+pub mod gguf_iq;
 pub mod inference;
 pub mod llm;
 pub mod tokenizer;

@@ -26,7 +26,16 @@ pub enum GgmlType {
     Q6_K = 14,
     Q8_K = 15,
     IQ2_XXS = 16,
+    IQ2_XS = 17,
+    IQ3_XXS = 18,
+    IQ1_S = 19,
+    IQ4_NL = 20,
+    IQ3_S = 21,
+    IQ2_S = 22,
+    IQ4_XS = 23,
     BF16 = 30,
+    MXFP4 = 39,
+    NVFP4 = 40,
     Unknown(u32),
 }
 
@@ -36,7 +45,10 @@ impl From<u32> for GgmlType {
             0 => Self::F32, 1 => Self::F16, 2 => Self::Q4_0, 3 => Self::Q4_1,
             6 => Self::Q5_0, 7 => Self::Q5_1, 8 => Self::Q8_0, 9 => Self::Q8_1,
             10 => Self::Q2_K, 11 => Self::Q3_K, 12 => Self::Q4_K, 13 => Self::Q5_K,
-            14 => Self::Q6_K, 15 => Self::Q8_K, 16 => Self::IQ2_XXS, 30 => Self::BF16,
+            14 => Self::Q6_K, 15 => Self::Q8_K, 16 => Self::IQ2_XXS,
+            17 => Self::IQ2_XS, 18 => Self::IQ3_XXS, 19 => Self::IQ1_S,
+            20 => Self::IQ4_NL, 21 => Self::IQ3_S, 22 => Self::IQ2_S,
+            23 => Self::IQ4_XS, 30 => Self::BF16, 39 => Self::MXFP4, 40 => Self::NVFP4,
             other => Self::Unknown(other),
         }
     }
@@ -62,6 +74,15 @@ impl GgmlType {
             Self::Q5_K => (176, 256),
             Self::Q6_K => (210, 256),
             Self::Q8_K => (292, 256),
+            Self::IQ2_XXS => (66, 256),
+            Self::IQ2_XS => (74, 256),
+            Self::IQ2_S => (82, 256),
+            Self::IQ3_XXS => (98, 256),
+            Self::IQ3_S => (110, 256),
+            Self::IQ4_NL => (18, 32),
+            Self::IQ4_XS => (136, 256),
+            Self::MXFP4 => (17, 32),
+            Self::NVFP4 => (36, 64),
             _ => (0, 1),
         }
     }
@@ -483,8 +504,77 @@ pub fn dequantize_row_q6_k(data: &[u8], out: &mut [f32], n_blocks: usize) {
     }
 }
 
+/// Dequantize Q3_K (110 bytes / 256 elems). Matches llama.cpp `dequantize_row_q3_K`.
+pub fn dequantize_row_q3_k(data: &[u8], out: &mut [f32], n_blocks: usize) {
+    const KMASK1: u32 = 0x0303_0303;
+    const KMASK2: u32 = 0x0f0f_0f0f;
+    for blk in 0..n_blocks {
+        let b = &data[blk * 110..];
+        let hm = &b[0..32];
+        let qs = &b[32..96];
+        let sc_raw = &b[96..108];
+        let mut d_all = f16_to_f32(u16::from_le_bytes([b[108], b[109]]));
+        if d_all.is_nan() || d_all.is_infinite() { d_all = 0.0; }
+
+        let a0 = u32::from_le_bytes([sc_raw[0], sc_raw[1], sc_raw[2], sc_raw[3]]);
+        let a1 = u32::from_le_bytes([sc_raw[4], sc_raw[5], sc_raw[6], sc_raw[7]]);
+        let tmp = u32::from_le_bytes([sc_raw[8], sc_raw[9], sc_raw[10], sc_raw[11]]);
+        let u0 = (a0 & KMASK2) | (((tmp >> 0) & KMASK1) << 4);
+        let u1 = (a1 & KMASK2) | (((tmp >> 2) & KMASK1) << 4);
+        let u2 = ((a0 >> 4) & KMASK2) | (((tmp >> 4) & KMASK1) << 4);
+        let u3 = ((a1 >> 4) & KMASK2) | (((tmp >> 6) & KMASK1) << 4);
+        let mut scales = [0i32; 16];
+        for (i, w) in [u0, u1, u2, u3].iter().enumerate() {
+            let bytes = w.to_le_bytes();
+            for j in 0..4 {
+                scales[i * 4 + j] = (bytes[j] as i32) - 32;
+            }
+        }
+
+        let mut y = blk * 256;
+        let mut is = 0usize;
+        let mut m: u8 = 1;
+        for n in 0..2 {
+            let q = &qs[n * 32..n * 32 + 32];
+            for j in 0..4 {
+                let shift = j * 2;
+                let dl0 = d_all * scales[is] as f32;
+                is += 1;
+                for l in 0..16 {
+                    let qv = ((q[l] >> shift) & 3) as i32 - if (hm[l] & m) != 0 { 0 } else { 4 };
+                    if y < out.len() { out[y] = dl0 * qv as f32; }
+                    y += 1;
+                }
+                let dl1 = d_all * scales[is] as f32;
+                is += 1;
+                for l in 0..16 {
+                    let qv = ((q[16 + l] >> shift) & 3) as i32 - if (hm[16 + l] & m) != 0 { 0 } else { 4 };
+                    if y < out.len() { out[y] = dl1 * qv as f32; }
+                    y += 1;
+                }
+                m = m.wrapping_shl(1);
+            }
+        }
+    }
+}
+
+/// Dequantize Q8_0 (34 bytes / 32 elems). Matches llama.cpp `dequantize_row_q8_0`.
+pub fn dequantize_row_q8_0(data: &[u8], out: &mut [f32], n_blocks: usize) {
+    for blk in 0..n_blocks {
+        let b = &data[blk * 34..];
+        let mut d = f16_to_f32(u16::from_le_bytes([b[0], b[1]]));
+        if d.is_nan() || d.is_infinite() { d = 0.0; }
+        let base = blk * 32;
+        for i in 0..32 {
+            if base + i < out.len() {
+                out[base + i] = d * (b[2 + i] as i8) as f32;
+            }
+        }
+    }
+}
+
 /// Dequantize a whole tensor's raw bytes into `n_elements` f32 values. Handles
-/// F32, F16, and the K-quants (Q4_K/Q5_K/Q6_K) used by Gemma/Llama GGUFs.
+/// F32, F16, BF16, Q8_0, and the K-quants (Q3_K/Q4_K/Q5_K/Q6_K).
 pub fn dequantize_tensor(dtype: GgmlType, data: &[u8], n_elements: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; n_elements];
     match dtype {
@@ -498,12 +588,60 @@ pub fn dequantize_tensor(dtype: GgmlType, data: &[u8], n_elements: usize) -> Vec
                 *o = f16_to_f32(u16::from_le_bytes([data[i * 2], data[i * 2 + 1]]));
             }
         }
+        GgmlType::BF16 => {
+            for (i, o) in out.iter_mut().enumerate() {
+                let bits = (u16::from_le_bytes([data[i * 2], data[i * 2 + 1]]) as u32) << 16;
+                *o = f32::from_bits(bits);
+            }
+        }
+        GgmlType::Q8_0 => dequantize_row_q8_0(data, &mut out, n_elements / 32),
+        GgmlType::Q3_K => dequantize_row_q3_k(data, &mut out, n_elements / 256),
         GgmlType::Q4_K => dequantize_row_q4_k(data, &mut out, n_elements / 256),
         GgmlType::Q5_K => dequantize_row_q5_k(data, &mut out, n_elements / 256),
         GgmlType::Q6_K => dequantize_row_q6_k(data, &mut out, n_elements / 256),
+        GgmlType::IQ2_XS => super::gguf_iq::dequantize_row_iq2_xs(data, &mut out, n_elements / 256),
+        GgmlType::IQ2_S => super::gguf_iq::dequantize_row_iq2_s(data, &mut out, n_elements / 256),
+        GgmlType::IQ3_XXS => super::gguf_iq::dequantize_row_iq3_xxs(data, &mut out, n_elements / 256),
+        GgmlType::IQ3_S => super::gguf_iq::dequantize_row_iq3_s(data, &mut out, n_elements / 256),
+        GgmlType::IQ4_NL => super::gguf_iq::dequantize_row_iq4_nl(data, &mut out, n_elements / 32),
+        GgmlType::NVFP4 => super::gguf_iq::dequantize_row_nvfp4(data, &mut out, n_elements / 64),
         other => panic!("dequantize_tensor: unsupported dtype {other:?}"),
     }
     out
+}
+
+/// Dequantize a single row (length `out.len()`) of `dtype` directly into a reusable scratch buffer.
+pub fn dequantize_row_into(dtype: GgmlType, data: &[u8], out: &mut [f32]) {
+    let n = out.len();
+    match dtype {
+        GgmlType::F32 => {
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = f32::from_le_bytes([data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]]);
+            }
+        }
+        GgmlType::F16 => {
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = f16_to_f32(u16::from_le_bytes([data[i * 2], data[i * 2 + 1]]));
+            }
+        }
+        GgmlType::BF16 => {
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = f32::from_bits((u16::from_le_bytes([data[i * 2], data[i * 2 + 1]]) as u32) << 16);
+            }
+        }
+        GgmlType::Q8_0 => dequantize_row_q8_0(data, out, n / 32),
+        GgmlType::Q3_K => dequantize_row_q3_k(data, out, n / 256),
+        GgmlType::Q4_K => dequantize_row_q4_k(data, out, n / 256),
+        GgmlType::Q5_K => dequantize_row_q5_k(data, out, n / 256),
+        GgmlType::Q6_K => dequantize_row_q6_k(data, out, n / 256),
+        GgmlType::IQ2_XS => super::gguf_iq::dequantize_row_iq2_xs(data, out, n / 256),
+        GgmlType::IQ2_S => super::gguf_iq::dequantize_row_iq2_s(data, out, n / 256),
+        GgmlType::IQ3_XXS => super::gguf_iq::dequantize_row_iq3_xxs(data, out, n / 256),
+        GgmlType::IQ3_S => super::gguf_iq::dequantize_row_iq3_s(data, out, n / 256),
+        GgmlType::IQ4_NL => super::gguf_iq::dequantize_row_iq4_nl(data, out, n / 32),
+        GgmlType::NVFP4 => super::gguf_iq::dequantize_row_nvfp4(data, out, n / 64),
+        other => panic!("dequantize_row_into: unsupported dtype {other:?}"),
+    }
 }
 
 /// Per-sub-block (min, max) of `x` clamped to fit Q4_K's packing
@@ -761,4 +899,125 @@ mod tests {
         dequantize_row_q4_k(&q, &mut y2, n_blocks);
         assert_eq!(y1, y2, "dequant is not pure (same bytes → different f32)");
     }
+
+    #[test]
+    fn inspect_header_reads_gguf_v3_and_rejects_bad_magic() {
+        let path = std::env::temp_dir().join(format!("modgrad_gguf_hdr_{}.gguf", std::process::id()));
+        let mut buf = [0u8; 24];
+        buf[0..4].copy_from_slice(b"GGUF");
+        buf[4..8].copy_from_slice(&3u32.to_le_bytes());
+        buf[8..16].copy_from_slice(&42u64.to_le_bytes());
+        buf[16..24].copy_from_slice(&17u64.to_le_bytes());
+        std::fs::write(&path, buf).unwrap();
+        let hdr = inspect_header(&path).expect("valid header");
+        assert_eq!(hdr.version, 3);
+        assert_eq!(hdr.tensor_count, 42);
+        assert_eq!(hdr.metadata_kv_count, 17);
+        assert_eq!(hdr.file_bytes, 24);
+
+        let mut bad = buf;
+        bad[0..4].copy_from_slice(b"NOPE");
+        std::fs::write(&path, bad).unwrap();
+        assert!(inspect_header(&path).is_err());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn q3k_q80_bf16_dequant_known_blocks() {
+        // BF16: 1.5f32 = 0x3FC0_0000 -> upper 16 bits 0x3FC0
+        let bf_bytes = 0x3FC0u16.to_le_bytes();
+        let bf = dequantize_tensor(GgmlType::BF16, &bf_bytes, 1);
+        assert_eq!(bf, vec![1.5]);
+
+        // Q8_0: d = 0.5 (f16 0x3800), q = [2, -4, 0, ...]
+        let mut q8 = [0u8; 34];
+        q8[0..2].copy_from_slice(&0x3800u16.to_le_bytes());
+        q8[2] = 2u8;
+        q8[3] = (-4i8) as u8;
+        let q8_out = dequantize_tensor(GgmlType::Q8_0, &q8, 32);
+        assert!((q8_out[0] - 1.0).abs() < 1e-6);
+        assert!((q8_out[1] + 2.0).abs() < 1e-6);
+        assert_eq!(q8_out[2], 0.0);
+
+        // Q3_K: d = 1.0 (f16 0x3C00), scale[0] = 33 -> signed +1, hmask[0] bit0 = 1 -> no -4 offset, qs[0] low2 = 3 -> val = 3.0
+        let mut q3 = [0u8; 110];
+        q3[0] = 0x01; // hmask[0] bit 0 set
+        q3[32] = 0x03; // qs[0] low 2 bits = 3
+        q3[96] = 0x01; // scales low4 = 1
+        q3[104] = 0x02; // tmp low2 = 2 -> (2 << 4) | 1 = 33 -> 33 - 32 = +1
+        q3[108..110].copy_from_slice(&0x3C00u16.to_le_bytes());
+        let q3_out = dequantize_tensor(GgmlType::Q3_K, &q3, 256);
+        assert!((q3_out[0] - 3.0).abs() < 1e-5, "got {}", q3_out[0]);
+        // hmask[1] bit0 = 0, qs[1] low2 = 0 -> (0 - 4) * 1.0 = -4.0
+        assert!((q3_out[1] + 4.0).abs() < 1e-5, "got {}", q3_out[1]);
+    }
+
+    #[test]
+    fn iq_and_nvfp4_dequant_smoke_and_values() {
+        // UE4M3: exp=7 (0b0111), man=0 -> 1.0 * 2^0 * 0.5 = 0.5
+        assert!((crate::kfd::gguf_iq::ue4m3_to_f32(0x38) - 0.5).abs() < 1e-6);
+        assert_eq!(crate::kfd::gguf_iq::ue4m3_to_f32(0x00), 0.0);
+        assert_eq!(crate::kfd::gguf_iq::ue4m3_to_f32(0x7F), 0.0);
+
+        // NVFP4: sub-block 0 scale=0x38 (0.5), qs[0] low=0x7 (+12), high=0xF (-12) -> +6.0, -6.0
+        let mut nv = [0u8; 36];
+        nv[0] = 0x38;
+        nv[4] = 0xF7;
+        let nv_out = dequantize_tensor(GgmlType::NVFP4, &nv, 64);
+        assert!((nv_out[0] - 6.0).abs() < 1e-5, "got {}", nv_out[0]);
+        assert!((nv_out[8] + 6.0).abs() < 1e-5, "got {}", nv_out[8]);
+
+        // IQ4_NL: d = 1.0 (0x3C00), qs[0] low=0 (-127), high=15 (+113)
+        let mut iq4 = [0u8; 18];
+        iq4[0..2].copy_from_slice(&0x3C00u16.to_le_bytes());
+        iq4[2] = 0xF0;
+        let iq4_out = dequantize_tensor(GgmlType::IQ4_NL, &iq4, 32);
+        assert!((iq4_out[0] + 127.0).abs() < 1e-5);
+        assert!((iq4_out[16] - 113.0).abs() < 1e-5);
+
+        // Zero-block checks for IQ2_XS / IQ2_S / IQ3_XXS / IQ3_S produce finite values of right length
+        for (dt, sz) in [
+            (GgmlType::IQ2_XS, 74usize),
+            (GgmlType::IQ2_S, 82),
+            (GgmlType::IQ3_XXS, 98),
+            (GgmlType::IQ3_S, 110),
+        ] {
+            let mut raw = vec![0u8; sz];
+            raw[0..2].copy_from_slice(&0x3C00u16.to_le_bytes());
+            let y = dequantize_tensor(dt, &raw, 256);
+            assert_eq!(y.len(), 256);
+            assert!(y.iter().all(|v| v.is_finite()));
+        }
+    }
+}
+
+/// Lightweight 24-byte header summary returned by [`inspect_header`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GgufSummary {
+    pub version: u32,
+    pub tensor_count: u64,
+    pub metadata_kv_count: u64,
+    pub file_bytes: u64,
+}
+
+/// O(1) inspection of a GGUF file's 24-byte header without parsing metadata or tensors.
+pub fn inspect_header(path: &std::path::Path) -> std::io::Result<GgufSummary> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let file_bytes = file.metadata()?.len();
+    let mut buf = [0u8; 24];
+    file.read_exact(&mut buf)?;
+    if &buf[0..4] != b"GGUF" {
+        let magic = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("invalid GGUF magic: 0x{magic:08x}"),
+        ));
+    }
+    Ok(GgufSummary {
+        version: u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]),
+        tensor_count: u64::from_le_bytes(buf[8..16].try_into().unwrap()),
+        metadata_kv_count: u64::from_le_bytes(buf[16..24].try_into().unwrap()),
+        file_bytes,
+    })
 }

@@ -32,6 +32,8 @@ pub struct LlamaBpeTokenizer {
     merges: HashMap<(String, String), u32>,
     /// 256-entry GPT-2 byte→char table.
     byte_to_char: [char; 256],
+    /// Inverse GPT-2 char→byte table for clean BPE decoding.
+    char_to_byte: HashMap<char, u8>,
     pub bos_token_id: Option<u32>,
     pub eos_token_id: Option<u32>,
 }
@@ -74,14 +76,76 @@ impl LlamaBpeTokenizer {
         let bos_token_id = gguf.meta("tokenizer.ggml.bos_token_id").and_then(|v| v.as_u32());
         let eos_token_id = gguf.meta("tokenizer.ggml.eos_token_id").and_then(|v| v.as_u32());
 
+        let byte_to_char = build_byte_to_char();
+        let char_to_byte: HashMap<char, u8> = byte_to_char
+            .iter()
+            .enumerate()
+            .map(|(b, &c)| (c, b as u8))
+            .collect();
+
         Ok(Self {
             vocab,
             vocab_lookup,
             merges: merge_map,
-            byte_to_char: build_byte_to_char(),
+            byte_to_char,
+            char_to_byte,
             bos_token_id,
             eos_token_id,
         })
+    }
+
+    /// Decode a single token ID using the inverse GPT-2 byte-to-unicode table,
+    /// falling back to the raw vocabulary entry (or `"<unk>"` if out of range).
+    pub fn decode_token(&self, id: u32) -> String {
+        let Some(s) = self.vocab.get(id as usize).map(String::as_str) else {
+            return "<unk>".to_string();
+        };
+        let bytes: Vec<u8> = s
+            .chars()
+            .filter_map(|ch| self.char_to_byte.get(&ch).copied())
+            .collect();
+        if bytes.is_empty() {
+            s.to_string()
+        } else {
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+    }
+
+    /// Decode a slice of token IDs by accumulating raw bytes across tokens so
+    /// multi-byte UTF-8 sequences split across BPE boundaries decode cleanly.
+    pub fn decode(&self, ids: &[u32]) -> String {
+        let mut bytes: Vec<u8> = Vec::with_capacity(ids.len() * 4);
+        let mut out = String::new();
+        for &id in ids {
+            let Some(s) = self.vocab.get(id as usize).map(String::as_str) else {
+                if !bytes.is_empty() {
+                    out.push_str(&String::from_utf8_lossy(&bytes));
+                    bytes.clear();
+                }
+                out.push_str("<unk>");
+                continue;
+            };
+            let mut mapped_any = false;
+            for ch in s.chars() {
+                if let Some(&b) = self.char_to_byte.get(&ch) {
+                    bytes.push(b);
+                    mapped_any = true;
+                } else {
+                    if !bytes.is_empty() {
+                        out.push_str(&String::from_utf8_lossy(&bytes));
+                        bytes.clear();
+                    }
+                    out.push(ch);
+                }
+            }
+            if !mapped_any && s.is_empty() {
+                // empty token produces nothing
+            }
+        }
+        if !bytes.is_empty() {
+            out.push_str(&String::from_utf8_lossy(&bytes));
+        }
+        out
     }
 
     /// Look up a token by exact string match (used for special tokens like
@@ -204,4 +268,49 @@ fn build_byte_to_char() -> [char; 256] {
         table[i] = char::from_u32(c).unwrap_or('?');
     }
     table
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_tokenizer(vocab: &[&str]) -> LlamaBpeTokenizer {
+        let byte_to_char = build_byte_to_char();
+        let char_to_byte: HashMap<char, u8> = byte_to_char
+            .iter()
+            .enumerate()
+            .map(|(b, &c)| (c, b as u8))
+            .collect();
+        let vocab_vec: Vec<String> = vocab.iter().map(|s| s.to_string()).collect();
+        let vocab_lookup: HashMap<String, u32> = vocab_vec
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.clone(), i as u32))
+            .collect();
+        LlamaBpeTokenizer {
+            vocab: vocab_vec,
+            vocab_lookup,
+            merges: HashMap::new(),
+            byte_to_char,
+            char_to_byte,
+            bos_token_id: None,
+            eos_token_id: None,
+        }
+    }
+
+    #[test]
+    fn decode_roundtrips_ascii_and_gpt2_space() {
+        let tok = test_tokenizer(&["Hello", "Ġworld", "!", "Ġcafé"]);
+        assert_eq!(tok.decode_token(0), "Hello");
+        assert_eq!(tok.decode_token(1), " world");
+        assert_eq!(tok.decode_token(2), "!");
+        assert_eq!(tok.decode_token(99), "<unk>");
+        assert_eq!(tok.decode(&[0, 1, 2]), "Hello world!");
+
+        // Split multi-byte UTF-8 sequence for 'é' (0xC3 0xA9) across two tokens.
+        let b1 = tok.byte_to_char[0xC3].to_string();
+        let b2 = tok.byte_to_char[0xA9].to_string();
+        let tok_split = test_tokenizer(&["caf", &b1, &b2, "Ġ"]);
+        assert_eq!(tok_split.decode(&[0, 1, 2, 3]), "café ");
+    }
 }

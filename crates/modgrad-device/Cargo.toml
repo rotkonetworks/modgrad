@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "GPU/hardware backends for the modgrad ML SDK"
 license = "MIT"
+repository = "https://github.com/rotkonetworks/modgrad"
+homepage = "https://modgrad.com"
 
 [features]
 # As a library crate, modgrad-device ships with zero backends beyond the
@@ -40,7 +42,7 @@ kfd = []
 test-utils = []
 
 [dependencies]
-modgrad-traits = { path = "../modgrad-traits" }
+modgrad-traits = { version = "0.1.0", path = "../modgrad-traits" }
 # Cache-blocked SIMD SGEMM for the CPU backend's matmul ops (pure Rust,
 # also builds for wasm32).
 matrixmultiply = "0.3"
