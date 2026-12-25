@@ -5,7 +5,7 @@
 //!   observation → [synapse matmul] → [SiLU] → [NLM] → ... → loss
 //!   loss → [backward chain] → gradients → weight updates
 //!
-//! Design: Henry de Valence style.
+//! Design:
 //!   - Zero-copy where possible (slices into existing buffers)
 //!   - GPU-friendly (contiguous row-major, aligned)
 //!   - No autograd graph — backward is explicit (we know the graph statically)

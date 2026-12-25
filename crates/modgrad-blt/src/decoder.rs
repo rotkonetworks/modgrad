@@ -8,7 +8,6 @@
 //!
 //! The final byte transformer layer feeds a byte LM head (`vocab = 256`).
 //!
-//! Owner: agent sasha (with [`crate::encoder`] and [`crate::model`]).
 //!
 //! Only available with `--features rocm`.
 

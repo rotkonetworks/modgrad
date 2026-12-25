@@ -492,7 +492,7 @@ fn main() {
         audio_positions, audio_var,
     );
 
-    // ── 9. The hdevalence assertion: 3-way pairwise ─────────────
+    // ── 9. Strict invariance assertion: 3-way pairwise ──────────
     // A degenerate run where any two of the three modalities hit the
     // model identically would produce nearly-equal cortex vectors. The
     // most plausible regression — the embedding lookup or modality-

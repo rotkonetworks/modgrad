@@ -844,7 +844,7 @@ mod tests {
              brain={nll_brain})");
     }
 
-    /// The redshiftzero load-bearing claim: the modulator can be
+    /// Core load-bearing claim: the modulator can be
     /// **trained** to reduce NLL. Without this all the prior
     /// content-causality work is just expressivity — the seam can be
     /// non-zero, but does the optimizer find a non-zero gradient
@@ -916,7 +916,7 @@ mod tests {
              gradient signal end-to-end");
     }
 
-    /// The honest redshiftzero claim: when Qwen is **already
+    /// Honest baseline claim: when Qwen is **already
     /// competent** (not uniform-zero), can the modulator still drive
     /// NLL further down using the brain's signal? That's the
     /// real-world question — Qwen alone has a baseline; brain attached

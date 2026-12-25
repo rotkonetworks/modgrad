@@ -24,7 +24,7 @@
 //! and is the natural shape for an `Iterator::windows`-style patch
 //! enumeration in the encoder.
 //!
-//! Pure host-side logic — no GPU dependency. Owner: agent leah.
+//! Pure host-side logic — no GPU dependency.
 
 use serde::{Deserialize, Serialize};
 

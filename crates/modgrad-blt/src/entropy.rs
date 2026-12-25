@@ -30,7 +30,6 @@
 //! input on `b'\n'` and calls `entropies()` once per chunk. The KV
 //! cache is reset internally at the start of each call.
 //!
-//! Owner: agent leah (tightly coupled with [`crate::patcher`]).
 
 use serde::{Deserialize, Serialize};
 

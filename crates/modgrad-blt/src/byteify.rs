@@ -10,23 +10,23 @@
 //! `modgrad_io::qwen2::load_qwen2_5_0_5b` — already loaded into a
 //! `GptModelResident`. The byte-ification routine returns a model
 //! handle whose Latent is *that exact resident*, plus stores the local
-//! configs that sasha's slice will consume to assemble the encoder /
+//! configs that `BltModel` consumes to assemble the encoder /
 //! decoder / cross-attention.
 //!
-//! ## Today's seam vs once sasha's slice lands
+//! ## Today's seam vs full `BltModel`
 //!
-//! `sasha`'s `BltModel` (`crate::model::BltModel`) is a placeholder
+//! `BltModel` (`crate::model::BltModel`) is a placeholder
 //! today; the encoder / decoder / cross-attn are likewise stubs. So
 //! [`ByteifyRecipe::from_qwen2`] can't produce a real `BltModel` — it
 //! returns a [`ByteifiedLatent`] that bundles the latent with the
-//! configs needed to build the local stack later. Once sasha lands
+//! configs needed to build the local stack later. Once the full
 //! `BltModel { encoder, latent, decoder, cross_attn }`, the recipe
 //! flips its return type to `BltModel` and the rest of the API surface
 //! is unchanged.
 //!
 //! The `BltTrainer` already accepts a `GptModelResident` directly (the
 //! latent), so the smoke test can run today against
-//! `ByteifiedLatent::latent` without waiting for sasha.
+//! `ByteifiedLatent::latent` without waiting for the local stack.
 
 #![allow(dead_code)]
 
@@ -37,13 +37,13 @@ use modgrad_transformer::GptModelResident;
 
 // ─── Local component configs ────────────────────────────────
 //
-// These are placeholders that sasha's slice replaces with real
+// These are placeholders replaced by the real
 // `LocalEncoderConfig` / `LocalDecoderConfig` / `CrossAttnConfig`. We
 // define them here so the byteify API has stable types to consume —
-// when sasha lands, the field shapes + names migrate verbatim and the
+// the field shapes + names migrate verbatim and the
 // `ByteifyConfig` shape stays.
 
-/// Local encoder config (placeholder — sasha owns the real one).
+/// Local encoder config (placeholder).
 ///
 /// Per BLT §3.2 / §4.8 (Llama 3 8B byte-ification regime):
 /// `n_layers = 1`, `model_dim = 1024` (Llama 3 8B small variant).
@@ -84,7 +84,7 @@ impl Default for LocalEncoderConfig {
     }
 }
 
-/// Local decoder config (placeholder — sasha owns the real one).
+/// Local decoder config (placeholder).
 ///
 /// Per BLT §3.3 / §4.8: deeper than the encoder
 /// (`l_D = 9` in §4.8 Table 13), each layer is cross-attn → transformer.
@@ -118,7 +118,7 @@ impl Default for LocalDecoderConfig {
     }
 }
 
-/// Cross-attention config (placeholder — noah owns the real one).
+/// Cross-attention config (placeholder).
 ///
 /// Per BLT §3.2.2 / §3.3.1: pre-layer-norm on Q/K/V, no positional
 /// embeddings, multi-headed.
@@ -153,14 +153,14 @@ pub struct ByteifyConfig {
 }
 
 /// Output of [`ByteifyRecipe::from_qwen2`] — bundles the consumed
-/// latent with the local-component configs that sasha's slice will use
+/// latent with the local-component configs used
 /// to assemble the encoder / decoder / cross-attn.
 ///
-/// **Today** (sasha placeholder): `BltTrainer::new(byteified.latent,
+/// **Today** (placeholder): `BltTrainer::new(byteified.latent,
 /// …)` is the path; the local configs ride along for documentation
 /// and future use.
 ///
-/// **Once sasha lands** `BltModel`: this struct's contents migrate into
+/// **With full** `BltModel`: this struct's contents migrate into
 /// `BltModel { encoder, latent, decoder, cross_attn }` and the trainer's
 /// `M` flips to `BltModel`.
 #[cfg(feature = "rocm")]
@@ -171,7 +171,7 @@ pub struct ByteifiedLatent {
     /// trainer owns it from here on.
     pub latent: GptModelResident,
     /// Local encoder config — used by `BltModel::from_byteified` once
-    /// sasha's slice lands.
+    /// the full local stack is wired.
     pub local_encoder_config: LocalEncoderConfig,
     /// Local decoder config — same.
     pub local_decoder_config: LocalDecoderConfig,
@@ -193,12 +193,12 @@ impl ByteifyRecipe {
     /// Per paper §6.2:
     ///   - Latent ← the supplied pretrained resident (consumed by move)
     ///   - LocalEncoder, LocalDecoder, CrossAttention ← *to be built
-    ///     fresh* by sasha's slice from `config.local_*` /
+    ///     fresh* from `config.local_*` /
     ///     `config.cross_attn_config`.
     ///
     /// Today this returns a [`ByteifiedLatent`] that the caller plugs
     /// into [`crate::trainer::BltTrainer::new`] alongside the LR-routing
-    /// closure from [`Self::global_predicate`]. Once sasha lands
+    /// closure from [`Self::global_predicate`]. With the full
     /// `BltModel`, the return type flips and `BltTrainer::new` accepts
     /// the `BltModel` directly — the caller-side code stays the same
     /// modulo that one type swap.
@@ -245,7 +245,7 @@ impl ByteifyRecipe {
     /// returns `true` for every key. The 1/10×-LR rule applies
     /// uniformly.
     ///
-    /// **Once sasha lands** `BltModel`, the local stack contributes new
+    /// **With full** `BltModel`, the local stack contributes new
     /// keys (e.g. `encoder.block.{i}.wq`, `decoder.block.{i}.wq`,
     /// `cross_attn.{i}.wq`). This predicate then returns `false` for
     /// any key starting with `encoder.` / `decoder.` / `cross_attn.`,
@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn global_predicate_local_stack_returns_false() {
         let f = ByteifyRecipe::global_predicate();
-        // Once sasha's slice lands, these keys appear and must route
+        // On the full local stack, these keys appear and must route
         // to `local_lr`.
         assert!(!f("encoder.block.0.wq"));
         assert!(!f("encoder.embed"));

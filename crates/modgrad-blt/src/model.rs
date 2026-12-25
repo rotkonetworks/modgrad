@@ -20,7 +20,6 @@
 //!   byte logits [N × 256]
 //! ```
 //!
-//! Owner: agent sasha (with [`crate::encoder`] and [`crate::decoder`]).
 //!
 //! Only available with `--features rocm`.
 
@@ -264,7 +263,7 @@ impl BltModel {
     ///
     /// `bytes`: input byte sequence `[N]`.
     /// `boundaries`: patch boundaries `[0, b_1, …, N]` (provided by
-    /// leah's patcher; see [`crate::patcher`]).
+    /// the entropy patcher; see [`crate::patcher`]).
     /// `byte_logits_out`: `[N × 256]` row-major output.
     ///
     /// All three KV caches (encoder byte, latent patch, decoder byte)
@@ -828,7 +827,7 @@ impl BltModel {
         // from `rng_seed ^ step` each step so re-running with the same
         // seed yields identical output (greedy is also deterministic by
         // construction, but temperature sampling needs the same seed →
-        // same draws property too, for `hdevalence`-style determinism
+        // same draws property too, for strict determinism
         // checks in the smoke).
         #[inline]
         fn lcg_uniform(seed: u64, step: usize) -> f32 {
@@ -1881,7 +1880,7 @@ fn host_accumulate_rmsnorm_dweight(
 //
 // Option (A) from the brief: we expose `BltModel` as a `LanguageModel`
 // where `token_ids` are bytes (i64) and patch boundaries are computed
-// inline (TODO: hook into leah's patcher once it lands; for now we use
+// inline (TODO: hook into the entropy patcher once it lands; for now we use
 // a simple fixed-size-stride patcher as a placeholder so tests can
 // exercise the trait without a real entropy patcher). `positions` is
 // unused — BLT bytes don't carry an absolute-position notion outside
@@ -1917,7 +1916,7 @@ impl isis_runtime::language_model::LanguageModel for BltModel {
             .collect();
 
         // Placeholder patcher: fixed stride. Real BLT integration will
-        // call leah's entropy patcher inline. Stride chosen so a 32-byte
+        // call the entropy patcher inline. Stride chosen so a 32-byte
         // sequence yields 8 patches of 4 bytes each.
         let n = bytes.len();
         let stride = ((n + 7) / 8).max(1);
@@ -2246,7 +2245,7 @@ mod tests {
 
         // 32 synthetic bytes → 8 patches of 4 bytes each. Patcher
         // boundaries are computed inline (the smoke test doesn't depend
-        // on leah's entropy patcher).
+        // on the entropy patcher).
         let bytes: Vec<u8> = (0..32u8).collect();
         let boundaries: Vec<usize> = (0..=8).map(|p| p * 4).collect();
         assert_eq!(boundaries[0], 0);

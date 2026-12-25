@@ -9,7 +9,7 @@
 //! property that matters in practice: a generation run from a freshly
 //! loaded checkpoint produces *byte-identical* output to a generation
 //! run from the in-memory trained model. That equality is the
-//! `hdevalence`-rigor proof that the checkpoint format faithfully
+//! strict proof that the checkpoint format faithfully
 //! preserves model behaviour, not merely weight bit-patterns (the
 //! latter is already covered by `blt_checkpoint_roundtrip` in
 //! `modgrad-blt`'s own tests). If a weight buffer were silently dropped
@@ -350,7 +350,7 @@ fn main() {
     let gen_secs = t_gen.elapsed().as_secs_f64();
 
     // ─────────────────────────────────────────────────────────────
-    // hdevalence-rigor assertion: pre-save greedy == post-load greedy
+    // strict assertion: pre-save greedy == post-load greedy
     // ─────────────────────────────────────────────────────────────
     //
     // Re-run the SAME prompt with the SAME seed against the freshly

@@ -9,7 +9,7 @@
 //! model.
 //!
 //! Today every latent param routes via `global_predicate` to the global
-//! group (the local stack lands once sasha's slice arrives); with
+//! group (before the full local stack is attached); with
 //! `global_lr = 3e-5` defaults the loss creeps slowly, so we bump the
 //! local/global pair to 1e-3 / 1e-4 — the *ratio* (1/10) is what's
 //! load-bearing for the recipe, not the absolute magnitude.
@@ -188,7 +188,7 @@ fn main() {
     // ── Run the byteify recipe ─────────────────────────────────────
     //
     // Today the recipe returns `ByteifiedLatent { latent, *configs }`;
-    // once sasha's `BltModel` lands the return type flips to `BltModel`
+    // once the full `BltModel` lands the return type flips to `BltModel`
     // and this call site is unchanged.
     let byte_cfg = ByteifyConfig::default();
     let byteified = ByteifyRecipe::from_qwen2(resident, byte_cfg)
@@ -280,7 +280,7 @@ fn main() {
         }
     }
 
-    // ── Assertion (hdevalence-style) ───────────────────────────────
+    // ── Assertion (strict invariant) ───────────────────────────────
     //
     // 30 steps is short — we only assert non-degeneracy: mean(last 5)
     // strictly below mean(first 5). With every key routed to global_lr

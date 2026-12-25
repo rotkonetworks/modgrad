@@ -11,7 +11,6 @@
 //! the bridge produces `patch_reps_out` the byte→patch projection is
 //! already applied (BLT §4.8 max-pool then linear).
 //!
-//! Owner: agent sasha (with [`crate::decoder`] and [`crate::model`]).
 //!
 //! Only available with `--features rocm`.
 

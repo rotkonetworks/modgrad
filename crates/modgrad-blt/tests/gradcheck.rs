@@ -128,7 +128,7 @@
 //! reference values for one weight per parameter group. The 41 existing
 //! BLT lib tests are *shape* tests (loss finite, monotonic) — those
 //! cannot catch a sign error or a missing chain-rule term in any
-//! individual backward kernel. This is the hdevalence-style
+//! individual backward kernel. This is the strict finite-difference
 //! correctness proof: each per-group gradient must agree numerically.
 //!
 //! ## Per-group sample

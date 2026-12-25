@@ -178,7 +178,7 @@ probability mass within a distribution whose mode is already
 gibberish. Brain isn't going to make Qwen-0.5B speak; it's just
 slightly improving its already-broken token guesses.
 
-For the redshiftzero arc this means:
+For the baseline-vs-modulated NLL evaluation this means:
   ✓ The architectural pipeline (modulator, gradient flow, joint
     training infra) is verified end-to-end on real weights.
   ✗ The practical demonstration "brain makes the LLM better at

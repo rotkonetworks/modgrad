@@ -147,7 +147,7 @@ impl BltCerebellum {
     /// always exactly `n_bytes`. The minimum stride is 1 — guards
     /// against `n_bytes == 0` producing an empty boundary list.
     ///
-    /// This is a placeholder until leah's entropy patcher is integrated;
+    /// This is a placeholder until the entropy patcher is integrated;
     /// real BLT inference will compute boundaries from byte-level
     /// next-byte entropy. For a frozen cerebellum the boundary scheme
     /// only affects how cache rows align with byte positions — the

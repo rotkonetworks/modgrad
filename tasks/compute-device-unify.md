@@ -1,7 +1,6 @@
 # `modgrad-compute` × `modgrad-device` — layering audit + staged unification
 
 **Design doc + task breakdown.**
-Owner: @hdevalence (lead) · Reviewers: @redshiftzero (correctness) + @koute (perf) + @micay (defensive)
 
 Working document — edit in place. Git log is the change trail.
 

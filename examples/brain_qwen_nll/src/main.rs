@@ -1,6 +1,6 @@
 //! Real-Qwen integration: measure baseline Qwen NLL vs Qwen+brain NLL
 //! on a token sequence using `BrainLogitModulator`. This is the
-//! redshiftzero comparison primitive on real weights — the synthetic-
+//! baseline-vs-modulated NLL comparison primitive on real weights — the synthetic-
 //! data version was validated in `crates/modgrad-ctm/src/logit_modulator.rs`.
 //!
 //! Pipeline:
@@ -477,7 +477,7 @@ fn main() {
     // ── 7. Train/test split + training loop. ──
     if args.test_fraction <= 0.0 || args.epochs == 0 {
         eprintln!();
-        eprintln!("---- redshiftzero summary (no-train mode) ----");
+        eprintln!("---- NLL comparison summary (no-train mode) ----");
         eprintln!("  baseline (Qwen alone)          : {baseline_nll:.4}");
         eprintln!("  alpha=0   (sanity)             : {alpha_zero_nll:.4}");
         eprintln!("  alpha=1   (random brain proj)  : {alpha_one_nll:.4}");
@@ -649,7 +649,7 @@ fn main() {
               n_params / n_train.max(1));
 
     eprintln!();
-    eprintln!("---- redshiftzero summary (with training) ----");
+    eprintln!("---- NLL comparison summary (with training) ----");
     eprintln!("  baseline (Qwen alone, full)         : {baseline_nll:.4}");
     eprintln!("  alpha=0   sanity (must == baseline) : {alpha_zero_nll:.4}");
     eprintln!();

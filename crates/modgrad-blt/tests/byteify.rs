@@ -171,7 +171,7 @@ fn build_tiny_byte_latent() -> (GptModel, Vec<SwigluMlp>, GptConfig) {
 
 /// Fixed-stride patcher fallback per the brief: produce boundaries
 /// `[0, P, 2P, ...]` so the `BltTrainer` has well-formed boundaries to
-/// validate when leah's `EntropyPatcher` hasn't landed. With BltModel
+/// validate when `EntropyPatcher` hasn't landed. With BltModel
 /// still a placeholder, the trainer doesn't actually consume these —
 /// they're sanity-checked.
 fn fixed_stride_patcher(n_bytes: usize, stride: usize) -> Vec<usize> {
@@ -227,7 +227,7 @@ fn byteify_smoke_tiny_latent() {
         .expect("upload tiny latent");
 
     // Byteify recipe — produces a ByteifiedLatent. Today the local
-    // configs ride along; sasha's slice will consume them to assemble
+    // configs ride along; `BltModel` consumes them to assemble
     // encoder/decoder/cross-attn around the latent.
     let byte_cfg = ByteifyConfig::default();
     let byteified = ByteifyRecipe::from_qwen2(resident, byte_cfg.clone())
@@ -265,7 +265,7 @@ fn byteify_smoke_tiny_latent() {
 
     // Drive 5 train_steps. Boundaries from the fixed-stride fallback
     // (every 4 bytes); validates the trainer's boundary check without
-    // requiring leah's entropy patcher.
+    // requiring the entropy patcher.
     let n_steps = 5usize;
     let mut losses = Vec::with_capacity(n_steps);
     let mut rng = SimpleRng::new(0xCAFE_F00D);
@@ -341,7 +341,7 @@ fn byteify_recipe_loads_real_qwen() {
     assert_eq!(byteified.latent.vocab_size(),
         modgrad_io::qwen2::QWEN2_5_0_5B_VOCAB);
 
-    // Local configs propagated from the input — sasha's slice consumes
+    // Local configs propagated from the input — `BltModel` consumes
     // these when assembling encoder + decoder + cross-attn.
     assert_eq!(
         byteified.local_encoder_config.n_layers,

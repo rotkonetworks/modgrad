@@ -1,7 +1,6 @@
 # ROCm Support + `Op` Enum Backend Refactor
 
 **Design doc + task breakdown.**
-Owner: @hdevalence (lead) · Reviewers: @redshiftzero (correctness) + @cronokirby (bindings)
 
 ## Motivation
 
@@ -31,7 +30,7 @@ We adapt the structural lesson without taking on a full XLA/MLIR dependency.
 ## Phase 0 — Design freeze (1–2 days)
 
 ### Task 0.1: Design the `Op` enum
-**Owner:** @hdevalence · **Reviewer:** @redshiftzero · **Size:** 1 day
+**Size:** 1 day
 
 Define the finite op set every backend must speak. Granularity rule: one variant
 per *logical* op. Size-tuned kernels (`matmul_blocked` vs `matmul_small`) are
@@ -69,12 +68,12 @@ Proposed variants (13 logical ops, 22 forward/backward pairs):
 - [ ] No lifetime foot-guns (all refs are `&` or `&mut`, no owned `Vec` inside variants)
 - [ ] Quant variants use enum attribute (`QuantKind`), not separate op variants
 
-**Deliverable:** `crates/modgrad-device/src/backend/op.rs` with the enum + `impl Debug`. No `dispatch()` logic yet. Reviewed by @redshiftzero for correctness and edge cases.
+**Deliverable:** `crates/modgrad-device/src/backend/op.rs` with the enum + `impl Debug`. No `dispatch()` logic yet. Verify correctness and edge cases.
 
 ---
 
 ### Task 0.2: Design the `Backend` trait
-**Owner:** @hdevalence · **Reviewer:** @redshiftzero · **Size:** 0.5 day
+**Size:** 0.5 day
 
 ```rust
 pub trait Backend: Send + Sync + 'static {
@@ -98,7 +97,7 @@ pub trait Backend: Send + Sync + 'static {
 ## Phase 1 — Reference implementations (3 days)
 
 ### Task 1.1: CPU backend
-**Owner:** @hdevalence · **Reviewer:** @redshiftzero · **Size:** 1.5 days · **Depends:** 0.1, 0.2
+**Size:** 1.5 days · **Depends:** 0.1, 0.2
 
 Always-works reference. Ground truth for later numerical regression tests.
 
@@ -110,7 +109,7 @@ Always-works reference. Ground truth for later numerical regression tests.
 ---
 
 ### Task 1.2: `BackendRegistry`
-**Owner:** @hdevalence · **Reviewer:** @redshiftzero · **Size:** 0.5 day · **Depends:** 0.1, 0.2
+**Size:** 0.5 day · **Depends:** 0.1, 0.2
 
 Plain-old-data registry with dispatch loop:
 
@@ -136,7 +135,7 @@ impl BackendRegistry {
 ---
 
 ### Task 1.3: Numerical regression harness
-**Owner:** @redshiftzero · **Reviewer:** @hdevalence · **Size:** 1 day · **Depends:** 1.1
+**Size:** 1 day · **Depends:** 1.1
 
 Golden tests that run every `Op` on the CPU backend and every other registered
 backend, assert outputs match within tolerance. Runs in CI.
@@ -153,7 +152,7 @@ backend, assert outputs match within tolerance. Runs in CI.
 ## Phase 2 — Port existing backends (4 days)
 
 ### Task 2.1: Port KFD to `Backend` trait
-**Owner:** @hdevalence · **Reviewer:** @redshiftzero · **Size:** 2 days · **Depends:** 1.1, 1.2, 1.3
+**Size:** 2 days · **Depends:** 1.1, 1.2, 1.3
 
 The heaviest port — 25 existing kernels. Zero-regression requirement.
 
@@ -167,7 +166,7 @@ The heaviest port — 25 existing kernels. Zero-regression requirement.
 ---
 
 ### Task 2.2: Port CUDA to trait
-**Owner:** @hdevalence · **Reviewer:** @cronokirby · **Size:** 0.5 day · **Depends:** 1.1
+**Size:** 0.5 day · **Depends:** 1.1
 
 Already minimal (only `matvec`). Easy port. Everything else falls through via `supports()` returning false.
 
@@ -179,7 +178,7 @@ Already minimal (only `matvec`). Easy port. Everything else falls through via `s
 ---
 
 ### Task 2.3: Port Vulkan to trait
-**Owner:** @hdevalence · **Reviewer:** @cronokirby · **Size:** 0.5 day · **Depends:** 1.1
+**Size:** 0.5 day · **Depends:** 1.1
 
 Existing `gpu.rs` covers matvec + superlinear. Port with same pattern.
 
@@ -193,7 +192,7 @@ Existing `gpu.rs` covers matvec + superlinear. Port with same pattern.
 ## Phase 3 — ROCm backend (3 days)
 
 ### Task 3.1: HIP runtime + device probe
-**Owner:** @cronokirby · **Reviewer:** @hdevalence · **Size:** 1 day · **Depends:** 1.2
+**Size:** 1 day · **Depends:** 1.2
 
 FFI to HIP runtime via `cubecl-hip-sys` (562k downloads, maintained by CubeCL team).
 
@@ -207,19 +206,19 @@ FFI to HIP runtime via `cubecl-hip-sys` (562k downloads, maintained by CubeCL te
 ---
 
 ### Task 3.2: rocBLAS matmul + matvec
-**Owner:** @cronokirby · **Reviewer:** @hdevalence · **Size:** 1 day · **Depends:** 3.1, 0.1
+**Size:** 1 day · **Depends:** 3.1, 0.1
 
 Link `librocblas.so`. Implement `Op::Matmul` via `rocblas_sgemm` and `Op::Matvec` via `rocblas_sgemv`.
 
 **Acceptance:**
 - [ ] `impl Backend for RocmBackend` implements Matmul + Matvec
 - [ ] `supports()` returns true for those two ops
-- [ ] `backend_parity` test passes (requires gfx1102 box with both KFD and ROCm available — run on @hdevalence's RX 7600)
+- [ ] `backend_parity` test passes (requires gfx1102 box with both KFD and ROCm available — run on an RX 7600 / gfx1102 host)
 
 ---
 
 ### Task 3.3: MIOpen norm + activation
-**Owner:** @cronokirby · **Reviewer:** @hdevalence · **Size:** 1 day · **Depends:** 3.1, 0.1
+**Size:** 1 day · **Depends:** 3.1, 0.1
 
 Link `libmiopen.so`. Implement `LayerNormFwd/Bwd`, `SiluFwd/Bwd`, `GluFwd/Bwd` via MIOpen ops.
 
@@ -232,7 +231,7 @@ Link `libmiopen.so`. Implement `LayerNormFwd/Bwd`, `SiluFwd/Bwd`, `GluFwd/Bwd` v
 ## Phase 4 — Caller migration (3 days)
 
 ### Task 4.1: Port `modgrad-ctm::train.rs` to dispatch
-**Owner:** @eowigley · **Reviewer:** @hdevalence · **Size:** 1.5 days · **Depends:** 2.1, 2.2, 2.3
+**Size:** 1.5 days · **Depends:** 2.1, 2.2, 2.3
 
 Every direct kernel call in `crates/modgrad-ctm/src/train.rs` becomes
 `registry.dispatch(&mut Op::X { .. })`. Keep the old functions as deprecated
@@ -247,7 +246,7 @@ wrappers for one minor version to let downstream callers migrate.
 ---
 
 ### Task 4.2: Port `modgrad-ffn` to dispatch
-**Owner:** @eowigley · **Reviewer:** @hdevalence · **Size:** 0.5 day · **Depends:** 4.1
+**Size:** 0.5 day · **Depends:** 4.1
 
 Same pattern. Smaller surface.
 
@@ -258,7 +257,7 @@ Same pattern. Smaller surface.
 ---
 
 ### Task 4.3: Dispatch preference tuning + benchmark re-run
-**Owner:** @redshiftzero · **Reviewer:** @hdevalence · **Size:** 1 day · **Depends:** 4.1, 4.2, 3.3
+**Size:** 1 day · **Depends:** 4.1, 4.2, 3.3
 
 Verify at runtime that gfx1102 picks KFD for every op KFD supports, and ROCm
 for everything else. Re-run the 3-seed brain-vs-single benchmark from the
@@ -274,7 +273,7 @@ README; verify numbers match within 1σ of pre-refactor results.
 ## Phase 5 — Documentation (0.5 day)
 
 ### Task 5.1: Update README backend section
-**Owner:** @hdevalence · **Reviewer:** @redshiftzero · **Size:** 0.5 day · **Depends:** 4.3
+**Size:** 0.5 day · **Depends:** 4.3
 
 Replace the current "hand-written RDNA3 kernels" line with the layered story:
 KFD fast-path for gfx1102 as reference arch; ROCm portable path for any AMD;

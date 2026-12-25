@@ -32,17 +32,17 @@
 //!   - [`GptModelResident`]'s public weight-buffer fields
 //!     (`embed_dev`, `lm_head.weight_dev`, `blocks[i].attn/mlp.*`)
 //!
-//! The mirroring is deliberate — when sasha's `BltModel` lands as a
+//! The mirroring is deliberate — when `BltModel` lands as a
 //! `LanguageModel` impl, the only diffs are: (a) flip `M` to `BltModel`,
 //! (b) extend `param_keys` / `weight_dev_for_key` to cover the new
 //! local-stack parameters. The forward + backward + AdamW shape stays.
 //!
-//! ## Boundaries today vs once sasha's slice lands
+//! ## Boundaries today vs full `BltModel`
 //!
 //! `train_step(bytes, boundaries)` accepts `boundaries` for the eventual
 //! `BltModel` path (encoder cross-attn pools bytes → patch reps under
-//! the patch mask; decoder cross-attn does the inverse). With sasha's
-//! slice still in flight, the latent (Qwen-class `GptModelResident`)
+//! the patch mask; decoder cross-attn does the inverse). While the full
+//! local stack is still in flight, the latent (Qwen-class `GptModelResident`)
 //! consumes bytes directly as token ids; `boundaries` is asserted
 //! well-formed but otherwise carried through unread.
 //!
@@ -164,7 +164,7 @@ impl BltTrainerConfig {
 /// LR routing inserted at the AdamW dispatch.
 ///
 /// **Today's M.** The latent is the Qwen2.5-0.5B `GptModelResident`
-/// from [`crate::byteify::ByteifyRecipe::from_qwen2`]. Sasha's
+/// from [`crate::byteify::ByteifyRecipe::from_qwen2`]. The full
 /// `BltModel` (encoder + latent + decoder, real `LanguageModel` impl)
 /// is in flight; when it lands the trainer's type parameter flips to
 /// `BltModel` and `param_keys`/`weight_dev_for_key` extend to cover the

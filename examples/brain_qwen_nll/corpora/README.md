@@ -1,6 +1,6 @@
 # brain_qwen_nll test corpora
 
-Reproducible corpora for the redshiftzero ablation runs documented
+Reproducible corpora for the baseline-vs-modulated NLL evaluation runs documented
 in commit `5b12bda` and the recall-corpus follow-up.
 
 ## `computing_history.txt` (265 tokens, narrative)

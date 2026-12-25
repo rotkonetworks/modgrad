@@ -25,14 +25,13 @@
 //!     the SDK does (see [`modgrad_transformer::resident::AttentionResident::forward`]
 //!     and its `out_dev` doc-comment).
 //!
-//! Owner: agent noah.
 //!
 //! ## Scope
 //!
 //! Forward only for this slice. Backward will route through here once
 //! the encoder / decoder forward passes are wired and the trainer
-//! (agent ronan) has a place to call `.backward(...)`. The forward
-//! contract is what `sasha` and `ronan` build on; landing it
+//! has a place to call `.backward(...)`. The forward
+//! contract is what the local encoder/decoder and trainer build on; landing it
 //! unblocks both.
 //!
 //! ## Direction at construction time
@@ -51,7 +50,7 @@
 //! step). Calling [`CrossAttention::forward_decoder`] on an
 //! Encoder-direction instance returns an error, and vice versa. This
 //! keeps the per-instance weight footprint minimal while giving
-//! callers (sasha) a single type to plumb.
+//! callers a single type to plumb.
 //!
 //! ## Masking strategy
 //!

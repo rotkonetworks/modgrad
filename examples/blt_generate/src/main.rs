@@ -7,7 +7,7 @@
 //!
 //! 200 steps on a kilobyte-scale corpus is far short of coherent
 //! generation; the output WILL be byte-salad. The load-bearing
-//! properties this example asserts — `hdevalence`-style — are the ones
+//! properties this example asserts are the ones
 //! that prove the generation path is wired correctly:
 //!
 //!   1. **Greedy is deterministic.** The same prompt run twice in a
@@ -267,7 +267,7 @@ fn main() {
             "greedy output length mismatch (prompt {prompt:?})");
 
         // Greedy via the cached path. Must match `generate` bit-for-bit
-        // — `hdevalence`-rigor: the cache is an optimization, not a
+        // — strict invariant: the cache is an optimization, not a
         // semantic change, so any divergence is a bug.
         let t1 = std::time::Instant::now();
         let greedy_cached = model.generate_cached(
