@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Benchmarks and experiment harnesses for modgrad-lm-memory: generated worlds (timelines, contextual, salience), fact sets, and the pre-registered E/L/N/D/F/R/T/J/M runs (docs/design/ctm-lm.md)"
 license = "MIT"
+publish = false
 
 [dependencies]
 modgrad-lm-memory = { path = "../modgrad-lm-memory" }
@@ -11,6 +12,7 @@ modgrad-ctm = { path = "../modgrad-ctm" }
 modgrad-traits = { path = "../modgrad-traits" }
 modgrad-autograd = { path = "../modgrad-autograd" }
 modgrad-transformer = { path = "../modgrad-transformer" }
+modgrad-device = { path = "../modgrad-device" }
 modgrad-memory = { path = "../modgrad-memory" }
 # GPU-only (its bridge is BLT resident cross-attn); behind `rocm` so CPU
 # builds of this crate do not link ROCm through feature unification.
@@ -33,4 +35,8 @@ rocm = ["modgrad-lm-memory/rocm", "modgrad-transformer/rocm", "modgrad-compute/r
 
 [[bin]]
 name = "em0_felt_cmm"
+required-features = ["rocm"]
+
+[[bin]]
+name = "em9_inkling2_plasticity"
 required-features = ["rocm"]
