@@ -57,7 +57,11 @@ impl TemporalJepa {
         if n_j == 0 || ltm_means.len() < z_vars.len() {
             return (None, 0.0);
         }
-        let inv_j = coef * inv_batch / (n_j as f32 * self.out_dim as f32);
+        let n_valid = valid_steps.iter().take(n_j).filter(|&&v| v).count();
+        if n_valid == 0 {
+            return (None, 0.0);
+        }
+        let inv_j = coef * inv_batch / (n_valid as f32 * self.out_dim as f32);
         let mut acc: Option<Var> = None;
         let mut mse_sum = 0.0f32;
 
@@ -90,7 +94,7 @@ impl TemporalJepa {
             let diff = tape.sub(pred, tgt_v);
             let sq = tape.mul(diff, diff);
             let raw_mse = tape.sum(sq);
-            mse_sum += tape.val(raw_mse).data[0] / (n_j as f32 * self.out_dim as f32);
+            mse_sum += tape.val(raw_mse).data[0] / (n_valid as f32 * self.out_dim as f32);
             let scaled = tape.scalar_mul(raw_mse, 0.5 * inv_j);
             acc = Some(match acc {
                 None => scaled,

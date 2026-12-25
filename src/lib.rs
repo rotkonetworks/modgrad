@@ -143,11 +143,12 @@ pub mod prelude {
 
     // ─── Architectures ───
     pub use modgrad_ctm::cmm::{
-        bc_multihead_loss, cmm_sigreg_loss, consolidate_reverse, init_log_spaced_decay,
-        loop_stage1_loss, loop_stage2_loss, per_row_ce, ppo_multihead_loss, q_exit_step,
-        settle_penalty, BlockState, CmmConfig, CmmMemory, CoreOptions, Ctm as CmmCtm,
-        CtmCoreConfig, HeadSpec, LoopStage1Output, ParamStore, PpoStepMetrics, Reset, Residual,
-        SalienceBuffer, Stage2GateConfig, TemporalJepa,
+        bc_multihead_loss, cmm_sigreg_loss, consolidate_reverse, extract_recall_vectors,
+        init_log_spaced_decay, loop_stage1_loss, loop_stage2_loss, pack_multi_snapshots,
+        pack_snapshots, per_row_ce, ppo_multihead_loss, q_exit_step, settle_penalty,
+        snapshot_from_state, BlockState, CmmConfig, CmmMemory, CoreOptions, Ctm as CmmCtm,
+        CtmCoreConfig, HeadSpec, LoopStage1Output, ParamStore, PpoStepMetrics, Recall, Reset,
+        Residual, SalienceBuffer, Stage2GateConfig, TemporalJepa,
     };
     pub use modgrad_training::optim::ParamOptimizer;
     pub use modgrad_training::rl::{

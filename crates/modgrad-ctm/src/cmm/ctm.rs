@@ -18,7 +18,7 @@ use modgrad_autograd::{Ops, Tensor};
 use modgrad_compute::neuron::SimpleRng;
 use serde::{Deserialize, Serialize};
 
-use super::memory::{CmmState, Reset, WorkingMemory};
+use super::memory::{CmmState, Recall, Reset, WorkingMemory};
 use super::params::{Init, ParamStore, P};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -239,6 +239,8 @@ impl<V: Clone, MS> BlockState<V, MS> {
     /// The working memory's per-episode state (e.g. the CMM's LTM bank,
     /// `CmmState::b`). Read-only.
     pub fn memory(&self) -> &MS { &self.mem }
+    /// Mutable access to the working memory's per-episode state.
+    pub fn memory_mut(&mut self) -> &mut MS { &mut self.mem }
     /// Ticks taken since `init`.
     pub fn ticks(&self) -> usize { self.t }
     /// Whether the sync accumulators `(alpha, beta)` have been initialised
@@ -312,9 +314,23 @@ impl<MS> BlockState<Tensor, MS> {
     }
 }
 
+impl<V: Clone> BlockState<V, CmmState<V>> {
+    /// Attach read-only episodic recall tokens for subsequent memory updates.
+    pub fn set_recall(&mut self, recall: Option<Recall<V>>) {
+        self.mem.recalled = recall;
+    }
+
+    /// Clear any attached episodic recall tokens.
+    pub fn clear_recall(&mut self) {
+        self.mem.recalled = None;
+    }
+}
+
 impl BlockState<Tensor, CmmState<Tensor>> {
     /// Stack `B` single-sample CMM host states into one `[B, ...]` batched host
     /// state (`mem.b` is token-major `[M_L * B, d]` matching `CmmMemory`).
+    /// Also stacks optional `mem.recalled` tokens into `[K * B, d]` with `None`
+    /// members marked unfilled.
     pub fn stack_cmm(states: &[&Self]) -> Self {
         assert!(!states.is_empty(), "stack_cmm: empty states slice");
         let b = states.len();
@@ -327,7 +343,32 @@ impl BlockState<Tensor, CmmState<Tensor>> {
                     mb.extend_from_slice(&m.b.data[tok * d..(tok + 1) * d]);
                 }
             }
-            CmmState { b: Tensor { data: mb, rows: m_l * b, cols: d } }
+            let recalled = if mems.iter().all(|m| m.recalled.is_none()) {
+                None
+            } else {
+                let first = mems.iter().find_map(|m| m.recalled.as_ref()).unwrap();
+                let k = first.filled.len();
+                assert!(k >= 1 && first.tokens.rows == k && first.tokens.cols == d, "stack_cmm: invalid recall shape");
+                let mut tok_data = vec![0.0f32; k * b * d];
+                let mut filled = vec![false; k * b];
+                for (bi, m) in mems.iter().enumerate() {
+                    if let Some(r) = &m.recalled {
+                        assert_eq!(r.filled.len(), k, "stack_cmm: mismatched recall slot count");
+                        assert_eq!((r.tokens.rows, r.tokens.cols), (k, d), "stack_cmm: mismatched recall tensor shape");
+                        for slot in 0..k {
+                            let dst = slot * b + bi;
+                            filled[dst] = r.filled[slot];
+                            tok_data[dst * d..(dst + 1) * d]
+                                .copy_from_slice(&r.tokens.data[slot * d..(slot + 1) * d]);
+                        }
+                    }
+                }
+                Some(Recall {
+                    tokens: Tensor { data: tok_data, rows: k * b, cols: d },
+                    filled,
+                })
+            };
+            CmmState { b: Tensor { data: mb, rows: m_l * b, cols: d }, recalled }
         })
     }
 
@@ -1249,6 +1290,7 @@ mod tests {
             attn_res: false,
             recurrent_steps: 1,
             sandwich_norm: false,
+            recall_k: 0,
         };
         let mut store = ParamStore::new();
         let mut rng = SimpleRng::new(7);
@@ -1274,5 +1316,53 @@ mod tests {
         assert_eq!(toks.iter().filter(|t| t.0 == 3).count(), 2);
         // Second sync chunk (12 - 8 = 4 elements) must be zero-padded in the tail.
         assert!(toks.last().unwrap().3[4..].iter().all(|&f| f == 0.0));
+    }
+
+    #[test]
+    fn stack_cmm_preserves_mixed_recall() {
+        use std::num::NonZeroU32;
+        use super::super::memory::{CmmConfig, CmmMemory, Reset, Residual};
+        let cfg = CtmCoreConfig { d_in: 4, d: 8, m_s: 2, nlm_hidden: 2, n_sync: 8, out_dims: 3, syn_depth: 1 };
+        let mem_cfg = CmmConfig {
+            m_l: 3,
+            blocks: 1,
+            heads: 2,
+            residual: Residual::Gated,
+            cadence: NonZeroU32::MIN,
+            recall_k: 2,
+            ..Default::default()
+        };
+        let mut store = ParamStore::new();
+        let mut rng = SimpleRng::new(23);
+        let ctm: Ctm<CmmMemory> = Ctm::build_with("sm", cfg, CoreOptions::cmm_v4(1), &mem_cfg, &mut store, &mut rng);
+        for e in &store.entries.clone() {
+            if e.name.ends_with("gamma") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.4; }
+            }
+        }
+        let mut ea = Eager;
+        let p = store.lift(&mut ea);
+        let mut s0 = ctm.init(&mut ea, &p, 1, &Reset::Learned);
+        let mut s1 = ctm.init(&mut ea, &p, 1, &Reset::Learned);
+        let r0_data: Vec<f32> = (0..16).map(|i| (i as f32 * 0.41).sin()).collect();
+        s0.set_recall(Some(Recall {
+            tokens: Tensor::from_slice(&r0_data, 2, 8),
+            filled: vec![true, false],
+        }));
+        s1.clear_recall();
+
+        let mut sb = BlockState::stack_cmm(&[&s0, &s1]);
+        let x0 = Tensor::from_slice(&[0.2, -0.3, 0.5, 0.1], 1, 4);
+        let x1 = Tensor::from_slice(&[-0.4, 0.6, -0.1, 0.3], 1, 4);
+        let xb = Tensor::from_slice(&[0.2, -0.3, 0.5, 0.1, -0.4, 0.6, -0.1, 0.3], 2, 4);
+
+        let y0 = ctm.step(&mut ea, &p, &mut s0, &x0, 1);
+        let y1 = ctm.step(&mut ea, &p, &mut s1, &x1, 1);
+        let yb = ctm.step(&mut ea, &p, &mut sb, &xb, 2);
+
+        for i in 0..3 {
+            assert!((y0.data[i] - yb.data[i]).abs() < 1e-5, "row 0 mismatch: {} vs {}", y0.data[i], yb.data[i]);
+            assert!((y1.data[i] - yb.data[3 + i]).abs() < 1e-5, "row 1 mismatch: {} vs {}", y1.data[i], yb.data[3 + i]);
+        }
     }
 }

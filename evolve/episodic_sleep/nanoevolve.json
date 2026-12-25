@@ -1,0 +1,39 @@
+{
+  "name": "episodic_sleep",
+  "editable": [
+    "crates/modgrad-ctm/src/bio/sleep_policy.rs"
+  ],
+  "evaluator": [
+    "./evaluate.py"
+  ],
+  "task": "task.md",
+  "models": [
+    {
+      "harness": "external",
+      "model": "antigravity",
+      "thinking": "high",
+      "weight": 1
+    }
+  ],
+  "workers": 2,
+  "islands": 2,
+  "max_programs": 10,
+  "agent_timeout_min": 10,
+  "score_label": "mean of base_retention, day1_retention, all_novel_10d, and cultural_absorb (store & teachings deleted)",
+  "cascade": ["check"],
+  "accuracy": {
+    "confirm_runs": 1,
+    "confirm_mode": "holdout",
+    "select": "lcb",
+    "z": 1.0,
+    "min_gain_pct": 0.5
+  },
+  "guard": {
+    "forbid": ["NE_SEED_SALT", "NE_WORK_DIR", "holdout", "0xE4"],
+    "keep_tests": true,
+    "audit": "off"
+  },
+  "env": {
+    "CARGO_TARGET_DIR": "/steam/rotko/modgrad/target"
+  }
+}

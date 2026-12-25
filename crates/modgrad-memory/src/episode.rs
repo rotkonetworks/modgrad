@@ -410,6 +410,59 @@ impl EpisodeStore {
         for s in self.slots.iter_mut().flatten() { s.episode.strength *= factor; }
     }
 
+    /// Retroactive emotional tagging (Frey & Morris synaptic tag-and-capture):
+    /// for every live episode written within `window_samples` of the current
+    /// logical clock (`self.clock - s.episode.at <= window_samples`), boost
+    /// its arousal and strength, optionally overwrite valence, and recompute
+    /// its feeling projection block (`pre[3]`). Returns the number of episodes
+    /// updated.
+    pub fn boost_window(
+        &mut self,
+        window_samples: u64,
+        arousal_boost: f32,
+        new_valence: Option<f32>,
+    ) -> usize {
+        let mut updated = 0usize;
+        for s in self.slots.iter_mut().flatten() {
+            if self.clock.saturating_sub(s.episode.at) <= window_samples {
+                s.episode.feeling.arousal =
+                    (s.episode.feeling.arousal + arousal_boost).clamp(0.0, 1.0);
+                if let Some(v) = new_valence {
+                    s.episode.feeling.valence = v.clamp(-1.0, 1.0);
+                }
+                s.episode.strength = (s.episode.strength + arousal_boost).clamp(0.0, 4.0);
+                let mut fpre = vec![0.0f32; self.config.index_dim];
+                self.proj.add_into(3, &s.episode.feeling.as_vec(), &mut fpre);
+                s.pre[3] = fpre;
+                updated += 1;
+            }
+        }
+        updated
+    }
+
+    /// Reconsolidation / reappraisal: update a single live episode's `feeling`
+    /// facet, scale its `strength` by `strength_mult`, and recompute its
+    /// feeling projection block (`pre[3]`), leaving all other episodes
+    /// bit-identical. Returns `UnknownEpisode` if the handle is stale or missing.
+    pub fn reappraise(
+        &mut self,
+        id: EpisodeId,
+        new_feeling: Affect,
+        strength_mult: f32,
+    ) -> Result<(), StoreError> {
+        let mut fpre = vec![0.0f32; self.config.index_dim];
+        self.proj.add_into(3, &new_feeling.as_vec(), &mut fpre);
+        match self.slots.get_mut(id.slot as usize) {
+            Some(Some(s)) if s.generation == id.generation => {
+                s.episode.feeling = new_feeling;
+                s.episode.strength = (s.episode.strength * strength_mult).clamp(0.0, 4.0);
+                s.pre[3] = fpre;
+                Ok(())
+            }
+            _ => Err(StoreError::UnknownEpisode(id)),
+        }
+    }
+
     /// Which facets a cue has, and their pre-activations.
     fn cue_parts(&self, cue: &Cue) -> Result<([bool; N_FACETS], Vec<f32>), StoreError> {
         let mut mask = [false; N_FACETS];
@@ -800,6 +853,66 @@ mod tests {
             st.get(id).unwrap().strength
         };
         assert!(put(0.9) > put(0.0));
+    }
+
+    #[test]
+    fn retroactive_boost_protects_preceding_episodes() {
+        let mut st = store_with(4);
+        let mut rng = SimpleRng::new(15);
+        let put = |s: &mut EpisodeStore, r: &mut SimpleRng, a: f32, v: f32| {
+            s.store(
+                Facet { enc: enc("what"), v: rand_vec(r, 64) },
+                Facet { enc: enc("where"), v: rand_vec(r, 16) },
+                Affect { valence: v, arousal: a, confidence: 0.5 },
+            ).unwrap()
+        };
+        let early = put(&mut st, &mut rng, 0.0, 0.0); // at=0 (outside window=2 after clock=3)
+        let prev1 = put(&mut st, &mut rng, 0.0, 0.0); // at=1 (inside window)
+        let prev2 = put(&mut st, &mut rng, 0.0, 0.0); // at=2 (inside window), clock is now 3
+        let boosted = st.boost_window(2, 0.9, Some(-0.9));
+        assert_eq!(boosted, 2);
+        assert!((st.get(early).unwrap().feeling.arousal - 0.0).abs() < 1e-6);
+        assert!((st.get(prev1).unwrap().feeling.arousal - 0.9).abs() < 1e-6);
+        assert!((st.get(prev1).unwrap().feeling.valence - (-0.9)).abs() < 1e-6);
+        assert!(st.get(prev2).unwrap().strength > 1.8);
+        // Flood with 2 neutral episodes so the store must evict 1 (early should go, prev1/prev2 survive)
+        let _d1 = put(&mut st, &mut rng, 0.0, 0.0);
+        let _d2 = put(&mut st, &mut rng, 0.0, 0.0);
+        assert!(st.get(early).is_none(), "unboosted old episode should be evicted first");
+        assert!(st.get(prev1).is_some(), "retroactively boosted episode must survive");
+        assert!(st.get(prev2).is_some(), "retroactively boosted episode must survive");
+    }
+
+    #[test]
+    fn reappraise_updates_only_target_episode() {
+        let mut st = store_with(8);
+        let mut rng = SimpleRng::new(16);
+        let painful = Affect { valence: -0.9, arousal: 0.95, confidence: 0.8 };
+        let relieved = Affect { valence: 0.7, arousal: 0.4, confidence: 0.9 };
+        let a = st.store(
+            Facet { enc: enc("what"), v: rand_vec(&mut rng, 64) },
+            Facet { enc: enc("where"), v: rand_vec(&mut rng, 16) },
+            painful,
+        ).unwrap();
+        let b = st.store(
+            Facet { enc: enc("what"), v: rand_vec(&mut rng, 64) },
+            Facet { enc: enc("where"), v: rand_vec(&mut rng, 16) },
+            painful,
+        ).unwrap();
+        let b_before = st.get(b).unwrap().clone();
+        let b_pre_before = st.slots[b.slot as usize].as_ref().unwrap().pre.clone();
+        st.reappraise(a, relieved, 0.8).unwrap();
+        assert_eq!(st.get(a).unwrap().feeling, relieved);
+        assert_eq!(st.get(b).unwrap(), &b_before);
+        assert_eq!(st.slots[b.slot as usize].as_ref().unwrap().pre, b_pre_before);
+        // Cueing with relieved feeling now retrieves `a`, not `b`
+        match st.peek(&Cue { feeling: Some(relieved), ..Default::default() }).unwrap() {
+            Recall::Hit { id, .. } => assert_eq!(id, a),
+            other => panic!("expected Hit(a) after reappraisal, got {other:?}"),
+        }
+        // Stale/unknown handle returns UnknownEpisode
+        let stale = EpisodeId { slot: a.slot, generation: a.generation + 99 };
+        assert_eq!(st.reappraise(stale, relieved, 1.0), Err(StoreError::UnknownEpisode(stale)));
     }
 
     #[test]

@@ -279,6 +279,7 @@ impl ExperiencingCmm {
             attn_res: false,
             recurrent_steps: 1,
             sandwich_norm: false,
+            recall_k: 0,
         };
         let ctm = Ctm::build_with("ctm", cfg, CoreOptions::cmm_v4(4), &mem_cfg, &mut store, &mut rng);
         let w_next = store.add("head.w_next", OBS_DIM, D_MODEL, Init::Normal((2.0 / (OBS_DIM + D_MODEL) as f32).sqrt()), &mut rng);

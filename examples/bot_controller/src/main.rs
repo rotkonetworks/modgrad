@@ -27,13 +27,12 @@ use modgrad_compute::neuron::SimpleRng;
 use modgrad_ctm::cmm::consolidation::{consolidate_reverse, SalienceBuffer};
 use modgrad_ctm::cmm::lejepa::{sigreg_sampled, EppsPulleyGrid};
 use modgrad_ctm::cmm::{
-    init_log_spaced_decay, settle_penalty, CmmConfig, CmmMemory, CoreOptions, Ctm, CtmCoreConfig,
-    ParamStore, Reset, Residual,
+    init_log_spaced_decay, pack_snapshots, settle_penalty, snapshot_from_state, CmmConfig,
+    CmmMemory, CoreOptions, Ctm, CtmCoreConfig, ParamStore, Reset, Residual,
 };
 use modgrad_memory::chains::Oldest;
 use modgrad_memory::experience::{
-    Affect, ExperienceSnapshot, ExperienceToken, FeltEpisodicMemory, KeepHeadsAndLatestFelt,
-    TAG_NEGATIVE, TAG_POSITIVE,
+    Affect, FeltEpisodicMemory, KeepHeadsAndLatestFelt, TAG_NEGATIVE, TAG_POSITIVE,
 };
 use modgrad_training::optim::{AdamW, Optimizer, OptimizerConfig};
 
@@ -145,6 +144,7 @@ fn build_controller(d: usize, m_s: usize, m_l: usize, syn_depth: usize, cadence:
         heads: 4,
         residual: Residual::Gated,
         cadence: NonZeroU32::new(cadence.max(1)).unwrap(),
+        recall_k: 2,
         ..Default::default()
     };
     let ctm = Ctm::<CmmMemory>::build_with(
@@ -308,11 +308,6 @@ fn main() {
             consolidate_reverse(&ctm, &mut ea, &pe, &mut st, &replay, 1);
 
             // Pure internal latent state (zero raw obs, zero affect floats inside tokens).
-            let tokens: Vec<ExperienceToken> = st
-                .extract_latent_tokens(0)
-                .into_iter()
-                .map(|(role, tick, pos, vec)| ExperienceToken { role, tick, pos, vec })
-                .collect();
             let affect = if round == 0 {
                 if zone % 2 == 0 {
                     expected_tags.push((zone, TAG_POSITIVE, t_clock));
@@ -324,7 +319,7 @@ fn main() {
             } else {
                 Affect { valence: 0.0, arousal: 0.1, surprise: 0.05 }
             };
-            let snap = ExperienceSnapshot { enc_dim: args.d, tokens, affect };
+            let snap = snapshot_from_state(&st, 0, affect);
             fifo.record(zone, t_clock, snap.clone(), &p_fifo);
             felt.record(zone, t_clock, snap, &p_felt);
             t_clock += 1;
@@ -348,6 +343,30 @@ fn main() {
         fifo_hits,
         expected_tags.len(),
         100.0 * fifo_hits as f32 / expected_tags.len() as f32,
+    );
+
+    // Closed-loop recall check: inject FeltEpisodicMemory snapshots back into [sink; B; E; A]
+    let pos_snap = felt.recall_felt(&0, TAG_POSITIVE).map(|e| &e.payload);
+    let neg_snap = felt.recall_felt(&1, TAG_NEGATIVE).map(|e| &e.payload);
+    let probe_obs = sample_episode(&mut rng).0[0];
+    let x_probe = Ctm::<CmmMemory>::input(&mut ea, &probe_obs, 1, OBS_DIM);
+    let mut run_with = |s: Option<&modgrad_memory::experience::ExperienceSnapshot>| {
+        let mut st = ctm.init(&mut ea, &pe, 1, &Reset::Learned);
+        st.set_recall(pack_snapshots(&mut ea, &[s], args.d, 2));
+        let _ = ctm.step(&mut ea, &pe, &mut st, &x_probe, 1);
+        let y = ctm.step(&mut ea, &pe, &mut st, &x_probe, 1);
+        y.data
+    };
+    let y_none = run_with(None);
+    let y_pos = run_with(pos_snap);
+    let y_neg = run_with(neg_snap);
+    let l2 = |a: &[f32], b: &[f32]| -> f32 {
+        a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>().sqrt()
+    };
+    println!(
+        "  closed-loop recall effect: ||y(pos)-y(none)||={:.4} ||y(pos)-y(neg)||={:.4}",
+        l2(&y_pos, &y_none),
+        l2(&y_pos, &y_neg),
     );
 
     // ── Phase 3: Edge single-core CPU latency & footprint benchmark ─────────

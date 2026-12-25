@@ -86,7 +86,7 @@ pub fn bc_multihead_loss(
 ///
 /// Computes the joint log-prob across all `active` heads, applies clipped
 /// policy gradient using `clip_eps`, adds `-ent_coef * scale * Σ_h w_h H_h`,
-/// and adds `vf_coef * scale * (V - ret)^2` on column `value_col`.
+/// and adds `0.5 * vf_coef * scale * (V - ret)^2` on column `value_col`.
 #[allow(clippy::too_many_arguments)]
 pub fn ppo_multihead_loss(
     tape: &mut Tape,
@@ -179,7 +179,7 @@ pub fn ppo_multihead_loss(
     let sq = tape.mul(dv, dv);
     let vr = tape.sum(sq);
     let value_loss = 0.5 * tape.val(vr).data[0];
-    let l_vf = tape.scalar_mul(vr, vf_coef * scale);
+    let l_vf = tape.scalar_mul(vr, 0.5 * vf_coef * scale);
     total = tape.add(total, l_vf);
 
     (

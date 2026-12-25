@@ -18,3 +18,4 @@ pub mod homeostasis;
 pub mod consolidation;
 pub mod pain;
 pub mod dream;
+pub mod sleep_policy;

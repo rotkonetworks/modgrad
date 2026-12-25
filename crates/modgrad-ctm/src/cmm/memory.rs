@@ -170,6 +170,11 @@ pub struct CmmConfig {
     /// and FFN down projection (`W_2`) before the residual gate / add.
     #[serde(default)]
     pub sandwich_norm: bool,
+    /// Maximum number of read-only episodic recall token slots `E` injected
+    /// into `[sink; B; E; A]` when `CmmState::recalled` is `Some`. `0` keeps
+    /// exact baseline parameter layout (no `cmm.pos_e` registered).
+    #[serde(default)]
+    pub recall_k: usize,
 }
 
 fn one_step() -> usize { 1 }
@@ -188,6 +193,7 @@ impl Default for CmmConfig {
             attn_res: false,
             recurrent_steps: 1,
             sandwich_norm: false,
+            recall_k: 0,
         }
     }
 }
@@ -222,33 +228,85 @@ pub struct CmmMemory {
     res_out: Option<AttnRes>,
     out_ln_g: P, out_ln_b: P,
     seed_alpha: P,
+    pos_e: Option<P>,
 }
 
-/// LTM bank, token-major `[M_L·batch, d]`.
+/// Read-only episodic recall tokens attached to `[sink; B; E; A]`.
+#[derive(Debug, Clone)]
+pub struct Recall<V> {
+    /// Token-major `[K * batch, d]` recalled episodic tokens.
+    pub tokens: V,
+    /// `[K * batch]` mask; `false` slots have their attention value zeroed (like `sink`).
+    pub filled: Vec<bool>,
+}
+
+/// LTM bank, token-major `[M_L·batch, d]`, plus optional read-only episodic recall.
 #[derive(Debug, Clone)]
 pub struct CmmState<V> {
     pub b: V,
+    pub recalled: Option<Recall<V>>,
 }
 
 impl CmmMemory {
     pub fn tokens(&self) -> usize { 1 + self.cfg.m_l + self.m_s }
 
-    /// Value mask: zero on the sink token's rows (`[S·batch, d]`). The sink
-    /// has no value parameter; this is what makes its value 0 in every block.
-    fn value_mask(&self, batch: usize) -> Tensor {
-        let s = self.tokens();
+    /// Maximum episodic recall slots configured for this memory.
+    pub fn recall_k(&self) -> usize { self.cfg.recall_k }
+
+    /// Value mask: zero on the sink token's rows and any unfilled recall slots
+    /// (`[(1 + M_L + k_act + M_S)·batch, d]`). The sink has no value parameter;
+    /// this makes its value (and empty recall slot values) 0 in every block.
+    fn value_mask(&self, batch: usize, k_act: usize, filled: &[bool]) -> Tensor {
+        let s = self.tokens() + k_act;
         let mut m = vec![1.0f32; s * batch * self.d];
         for v in m[..batch * self.d].iter_mut() { *v = 0.0; }
+        if k_act > 0 {
+            let e_base = (1 + self.cfg.m_l) * batch;
+            for (i, &ok) in filled.iter().enumerate() {
+                if !ok {
+                    let row = e_base + i;
+                    for v in m[row * self.d..(row + 1) * self.d].iter_mut() { *v = 0.0; }
+                }
+            }
+        }
         Tensor::from_slice(&m, s * batch, self.d)
+    }
+
+    /// Attention-logit mask for unfilled recall slots (`[batch·heads·S, S]`).
+    /// Returns `None` when no recall slots are unfilled (zero overhead on baseline).
+    /// Unfilled recall slots are padding, NOT attention sinks, so masking their
+    /// keys prevents both content leakage and softmax dilution.
+    fn attn_mask(&self, batch: usize, k_act: usize, filled: &[bool]) -> Option<Tensor> {
+        if k_act == 0 || filled.iter().all(|&ok| ok) {
+            return None;
+        }
+        let s = self.tokens() + k_act;
+        let h = self.cfg.heads;
+        let mut m = vec![0.0f32; batch * h * s * s];
+        for b in 0..batch {
+            for slot in 0..k_act {
+                if !filled[slot * batch + b] {
+                    let ki = 1 + self.cfg.m_l + slot;
+                    for hd in 0..h {
+                        let bh = (b * h + hd) * s;
+                        for qi in 0..s {
+                            m[(bh + qi) * s + ki] = -1e4;
+                        }
+                    }
+                }
+            }
+        }
+        Some(Tensor::from_slice(&m, batch * h * s, s))
     }
 
     /// One pre-norm, bias-free block (CMM eqs. 7–12, with optional Kimi K3
     /// Gated Attention, SiTU-GLU, and Attention Residuals) on token-major `x`.
+    #[allow(clippy::too_many_arguments)]
     fn block<O: Ops>(
         &self, o: &mut O, p: &[O::Val], blk: &Block, x: &O::Val, history: &mut Vec<O::Val>,
-        pos: &O::Val, vmask: &O::Val, batch: usize, trace: Option<&mut MemoryAttnTrace>,
+        pos: &O::Val, vmask: &O::Val, attn_mask: Option<&O::Val>, s_tok: usize, batch: usize, trace: Option<&mut MemoryAttnTrace>,
     ) -> O::Val {
-        let (s, d, h) = (self.tokens(), self.d, self.cfg.heads);
+        let (s, d, h) = (s_tok, self.d, self.cfg.heads);
         let dh = d / h;
         let sb = s * batch;
         // Attention sublayer input: either standard residual x or AttnRes mix over history.
@@ -279,6 +337,10 @@ impl CmmMemory {
         let e = batch * h;
         let sc = o.bmm(&qh, &kh, e, s, dh, s, true);
         let sc = o.scalar_mul(&sc, 1.0 / (dh as f32).sqrt());
+        let sc = match attn_mask {
+            Some(m) => o.add(&sc, m),
+            None => sc,
+        };
         let att = o.softmax_rows(&sc);
         if let Some(t) = trace { t.blocks.push(o.to_tensor(&att)); }
         let oh = o.bmm(&att, &vh, e, s, s, dh, false); // [B·H·S, dh]
@@ -413,7 +475,8 @@ impl WorkingMemory for CmmMemory {
         let out_ln_g = st.add("cmm.out_ln.g", 1, d, Init::Ones, rng);
         let out_ln_b = st.add("cmm.out_ln.b", 1, d, Init::Zeros, rng);
         let seed_alpha = st.add("cmm.seed_alpha", 1, 1, Init::Zeros, rng);
-        CmmMemory { cfg: cfg.clone(), d, m_s, b0, sink, pos, blocks, res_out, out_ln_g, out_ln_b, seed_alpha }
+        let pos_e = (cfg.recall_k > 0).then(|| st.add("cmm.pos_e", 1, d, Init::Normal(0.02), rng));
+        CmmMemory { cfg: cfg.clone(), d, m_s, b0, sink, pos, blocks, res_out, out_ln_g, out_ln_b, seed_alpha, pos_e }
     }
 
     fn init<O: Ops>(&self, o: &mut O, p: &[O::Val], batch: usize, reset: &Reset<'_>) -> CmmState<O::Val> {
@@ -429,7 +492,7 @@ impl WorkingMemory for CmmMemory {
                 o.add(&p[self.b0.0], &s)
             }
         };
-        CmmState { b: o.repeat_rows(&b0, batch) }
+        CmmState { b: o.repeat_rows(&b0, batch), recalled: None }
     }
 
     fn update<O: Ops>(
@@ -441,35 +504,69 @@ impl WorkingMemory for CmmMemory {
         if let Some(t) = trace.as_deref_mut() {
             t.batch = batch; t.heads = self.cfg.heads; t.m_l = m_l; t.m_s = m_s;
         }
-        // X = [sink; B; A], token-major.
         let sink = o.repeat_rows(&p[self.sink.0], batch);
-        let mut parts = vec![sink, state.b.clone()];
-        parts.extend(stm.iter().cloned());
-        let mut x = o.vcat(&parts);
-        let pos = o.repeat_rows(&p[self.pos.0], batch);
-        let vmask = o.constant(self.value_mask(batch));
+        let (mut x, pos, vmask, attn_mask, k_act) = match state.recalled.as_ref().filter(|_| self.cfg.recall_k > 0) {
+            None => {
+                // Baseline path: X = [sink; B; A], token-major.
+                let mut parts = vec![sink, state.b.clone()];
+                parts.extend(stm.iter().cloned());
+                let x = o.vcat(&parts);
+                let pos = o.repeat_rows(&p[self.pos.0], batch);
+                let vmask = o.constant(self.value_mask(batch, 0, &[]));
+                (x, pos, vmask, None, 0usize)
+            }
+            Some(rec) => {
+                let pe_idx = self.pos_e.expect("CmmMemory: recall_k > 0 requires cmm.pos_e");
+                assert!(batch >= 1, "CmmMemory::update: batch must be >= 1");
+                assert_eq!(rec.filled.len() % batch, 0, "CmmMemory::update: filled len not divisible by batch");
+                let k_act = rec.filled.len() / batch;
+                assert!(k_act >= 1 && k_act <= self.cfg.recall_k, "CmmMemory::update: k_act={k_act} out of 1..={}", self.cfg.recall_k);
+                assert_eq!(o.shape(&rec.tokens), (k_act * batch, d), "CmmMemory::update: recall tokens shape mismatch");
+                // Recall path: X = [sink; B; E; A], token-major; E is read-only.
+                let mut parts = vec![sink, state.b.clone(), rec.tokens.clone()];
+                parts.extend(stm.iter().cloned());
+                let x = o.vcat(&parts);
+                let pos_sb_base = o.slice_rows(&p[self.pos.0], 0, 1 + m_l);
+                let pos_sb = o.repeat_rows(&pos_sb_base, batch);
+                let pos_e = o.repeat_rows(&p[pe_idx.0], k_act * batch);
+                let pos_a_base = o.slice_rows(&p[self.pos.0], 1 + m_l, m_s);
+                let pos_a = o.repeat_rows(&pos_a_base, batch);
+                let pos = o.vcat(&[pos_sb, pos_e, pos_a]);
+                let vmask = o.constant(self.value_mask(batch, k_act, &rec.filled));
+                let amask = self.attn_mask(batch, k_act, &rec.filled).map(|t| o.constant(t));
+                (x, pos, vmask, amask, k_act)
+            }
+        };
+        let s_tok = self.tokens() + k_act;
         let mut history = if self.res_out.is_some() { vec![x.clone()] } else { Vec::new() };
         for _step in 0..self.cfg.recurrent_steps.max(1) {
             for blk in &self.blocks {
-                x = self.block(o, p, blk, &x, &mut history, &pos, &vmask, batch, trace.as_deref_mut());
+                x = self.block(o, p, blk, &x, &mut history, &pos, &vmask, attn_mask.as_ref(), s_tok, batch, trace.as_deref_mut());
             }
         }
         if let Some(ar) = &self.res_out {
-            x = ar.mix(o, p, &history, self.tokens() * batch);
+            x = ar.mix(o, p, &history, s_tok * batch);
         }
-        // B ← LN(B̃); Ã → NLMs (discarded after).
+        // B ← LN(B̃); E discarded (read-only); Ã → NLMs.
         let bt = o.slice_rows(&x, batch, m_l * batch);
         state.b = o.layer_norm(&bt, &p[self.out_ln_g.0], &p[self.out_ln_b.0], 1e-5);
-        let _ = d;
-        (0..m_s).map(|t| o.slice_rows(&x, (1 + m_l + t) * batch, batch)).collect()
+        (0..m_s).map(|t| o.slice_rows(&x, (1 + m_l + k_act + t) * batch, batch)).collect()
     }
 
-    fn map_state<A: Clone, B: Clone>(s: &CmmState<A>, f: &mut dyn FnMut(&A) -> B) -> CmmState<B> { CmmState { b: f(&s.b) } }
+    fn map_state<A: Clone, B: Clone>(s: &CmmState<A>, f: &mut dyn FnMut(&A) -> B) -> CmmState<B> {
+        CmmState {
+            b: f(&s.b),
+            recalled: s.recalled.as_ref().map(|r| Recall {
+                tokens: f(&r.tokens),
+                filled: r.filled.clone(),
+            }),
+        }
+    }
 
     fn cadence(&self) -> NonZeroU32 { self.cfg.cadence }
 
     fn cost(&self, batch: usize, ticks: usize) -> Cost {
-        let (s, d, j) = (self.tokens() as u64, self.d as u64, self.cfg.blocks as u64);
+        let (s, d, j) = ((self.tokens() + self.cfg.recall_k) as u64, self.d as u64, self.cfg.blocks as u64);
         let r = self.cfg.recurrent_steps.max(1) as u64;
         let b = batch as u64;
         // per block: 6 d×d projections on S tokens (q,k,v,o,w1,w2) + 2·S²·d attention
@@ -563,6 +660,7 @@ mod tests {
             attn_res: true,
             recurrent_steps: 1,
             sandwich_norm: false,
+            recall_k: 0,
         };
         let ctm = Ctm::<CmmMemory>::build_with("k3", cfg, CoreOptions::cmm_v4(1), &mem, &mut store, &mut rng);
         init_log_spaced_decay(&mut store, 0.35, 3.0);
@@ -703,5 +801,151 @@ mod tests {
             worst = worst.max(rel);
         }
         assert!(worst < 5e-2, "Looped CMM FD mismatch: worst rel={worst}");
+    }
+
+    #[test]
+    fn recall_none_is_bit_identical_to_baseline() {
+        let cfg = CtmCoreConfig { d_in: 4, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 10, out_dims: 3, syn_depth: 1 };
+        let mem0 = CmmConfig { m_l: 3, blocks: 1, heads: 2, residual: Residual::Gated, cadence: NonZeroU32::MIN, ..Default::default() };
+        let mem2 = CmmConfig { recall_k: 2, ..mem0.clone() };
+        let mut s0 = ParamStore::new();
+        let mut s2 = ParamStore::new();
+        let c0 = Ctm::<CmmMemory>::build_with("r", cfg.clone(), CoreOptions::cmm_v4(1), &mem0, &mut s0, &mut SimpleRng::new(42));
+        let c2 = Ctm::<CmmMemory>::build_with("r", cfg, CoreOptions::cmm_v4(1), &mem2, &mut s2, &mut SimpleRng::new(42));
+        // Parameter layout must match identically up to the trailing cmm.pos_e entry.
+        assert_eq!(s0.entries.len() + 1, s2.entries.len());
+        assert_eq!(s2.entries.last().unwrap().name, "cmm.pos_e");
+        for i in 0..s0.entries.len() {
+            assert_eq!(s0.entries[i].name, s2.entries[i].name);
+            assert_eq!(s0.entries[i].offset, s2.entries[i].offset);
+        }
+        assert_eq!(&s0.data[..], &s2.data[..s0.data.len()]);
+
+        let mut ea = Eager;
+        let p0 = s0.lift(&mut ea);
+        let p2 = s2.lift(&mut ea);
+        let x = Ctm::<CmmMemory>::input(&mut ea, &[0.2, -0.5, 0.7, 0.1], 1, 4);
+        let y0 = c0.forward(&mut ea, &p0, &[x.clone(), x.clone()], 1, &Reset::Learned);
+        let y2 = c2.forward(&mut ea, &p2, &[x.clone(), x], 1, &Reset::Learned);
+        for (a, b) in y0.iter().zip(&y2) {
+            assert_eq!(a.data, b.data, "recall_k=2 with recalled=None diverged from baseline");
+        }
+    }
+
+    #[test]
+    fn recall_attached_eager_tape_empty_mask_and_fd() {
+        let mut store = ParamStore::new();
+        let mut rng = SimpleRng::new(101);
+        let cfg = CtmCoreConfig { d_in: 4, d: 8, m_s: 3, nlm_hidden: 2, n_sync: 10, out_dims: 3, syn_depth: 1 };
+        let mem = CmmConfig {
+            m_l: 3,
+            blocks: 1,
+            heads: 2,
+            residual: Residual::Gated,
+            cadence: NonZeroU32::MIN,
+            recurrent_steps: 2,
+            sandwich_norm: true,
+            recall_k: 2,
+            ..Default::default()
+        };
+        let ctm = Ctm::<CmmMemory>::build_with("rc", cfg, CoreOptions::cmm_v4(1), &mem, &mut store, &mut rng);
+        init_log_spaced_decay(&mut store, 0.35, 3.0);
+        for e in &store.entries.clone() {
+            if e.name.ends_with("gamma") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.35; }
+            } else if e.name.ends_with("sink") || e.name.ends_with(".a0") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.1 * (k as f32 + 1.0).sin(); }
+            }
+        }
+        let batch = 2usize;
+        let k_act = 2usize;
+        // Token-major [k_act * batch, d] = [4, 8]; member 0 has both slots filled, member 1 only slot 0.
+        let tok_data: Vec<f32> = (0..k_act * batch * 8).map(|i| ((i * 7 + 3) as f32 * 0.29).cos()).collect();
+        let filled = vec![true, true, true, false];
+        let mut tok_mut_empty = tok_data.clone();
+        // Mutate the unfilled slot (slot=1, member=1 -> row 3).
+        for v in &mut tok_mut_empty[3 * 8..4 * 8] { *v = 999.0; }
+        let xs: Vec<Vec<f32>> = (0..2)
+            .map(|t| (0..batch * 4).map(|i| ((t * 11 + i * 5 + 1) as f32 * 0.33).sin()).collect())
+            .collect();
+
+        let mut ea = Eager;
+        let pe = store.lift(&mut ea);
+        let run_eager = |td: &[f32]| -> (Vec<Tensor>, bool) {
+            let mut ea = Eager;
+            let mut st = ctm.init(&mut ea, &pe, batch, &Reset::Learned);
+            st.set_recall(Some(Recall {
+                tokens: Tensor::from_slice(td, k_act * batch, 8),
+                filled: filled.clone(),
+            }));
+            let mut ys = Vec::new();
+            for xv in &xs {
+                let x = Ctm::<CmmMemory>::input(&mut ea, xv, batch, 4);
+                ys.push(ctm.step(&mut ea, &pe, &mut st, &x, batch));
+            }
+            let still_same = st.memory().recalled.as_ref().unwrap().filled == filled
+                && st.memory().recalled.as_ref().unwrap().tokens.data == td;
+            (ys, still_same)
+        };
+        let (y_e, unmodified) = run_eager(&tok_data);
+        let (y_e_empty, _) = run_eager(&tok_mut_empty);
+        assert!(unmodified, "state.recalled must remain read-only/unmodified");
+        for (a, b) in y_e.iter().zip(&y_e_empty) {
+            for (va, vb) in a.data.iter().zip(&b.data) {
+                assert!((va - vb).abs() < 1e-6, "unfilled recall slot leaked into output: {va} vs {vb}");
+            }
+        }
+
+        let eval = |st_data: &ParamStore| -> (f32, Vec<f32>, Vec<Vec<f32>>) {
+            let mut t = Tape::new();
+            let p = st_data.lift_tape(&mut t);
+            let mut st = ctm.init(&mut t, &p, batch, &Reset::Learned);
+            st.set_recall(Some(Recall {
+                tokens: Ops::constant(&mut t, Tensor::from_slice(&tok_data, k_act * batch, 8)),
+                filled: filled.clone(),
+            }));
+            let mut out = Vec::new();
+            let mut tot = None;
+            for (k, xv) in xs.iter().enumerate() {
+                let x = Ctm::<CmmMemory>::input(&mut t, xv, batch, 4);
+                let y = ctm.step(&mut t, &p, &mut st, &x, batch);
+                out.push(t.vals[y.0].data.clone());
+                let l = t.softmax_cross_entropy(y, vec![k % 3, (k + 1) % 3]);
+                tot = Some(match tot { None => l, Some(a) => t.add(a, l) });
+            }
+            let root = tot.unwrap();
+            let lv = t.vals[root.0].data[0];
+            (lv, st_data.collect_grads(&t.backward(root), &p), out)
+        };
+        let (_, grad, y_t) = eval(&store);
+        for (a, b) in y_e.iter().zip(&y_t) {
+            for (va, vb) in a.data.iter().zip(b.iter()) {
+                assert!((va - vb).abs() < 1e-5, "Recall Eager vs Tape mismatch: {va} vs {vb}");
+            }
+        }
+
+        let mut indices: Vec<usize> = Vec::new();
+        let pe_entry = store.entries.iter().find(|e| e.name == "cmm.pos_e").unwrap();
+        for off in 0..(pe_entry.rows * pe_entry.cols) {
+            indices.push(pe_entry.offset + off);
+        }
+        let mut probe = SimpleRng::new(131);
+        for _ in 0..24 { indices.push(probe.below(store.data.len())); }
+        let mut worst = 0.0f32;
+        for i in indices {
+            let orig = store.data[i];
+            let eps = 1e-3f32;
+            store.data[i] = orig + eps; let (lp, _, _) = eval(&store);
+            store.data[i] = orig - eps; let (lm, _, _) = eval(&store);
+            store.data[i] = orig;
+            let fd = (lp - lm) / (2.0 * eps);
+            let rel = (fd - grad[i]).abs() / fd.abs().max(grad[i].abs()).max(1e-2);
+            if rel > 5e-2 {
+                let en = store.entries.iter().find(|en| i >= en.offset && i < en.offset + en.rows * en.cols).unwrap();
+                eprintln!("RECALL CMM FD MISMATCH {} idx={} fd={} grad={} rel={}", en.name, i - en.offset, fd, grad[i], rel);
+            }
+            worst = worst.max(rel);
+        }
+        assert!(worst < 5e-2, "Recall CMM FD mismatch: worst rel={worst}");
     }
 }
