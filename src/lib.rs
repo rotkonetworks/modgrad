@@ -49,6 +49,7 @@ pub use modgrad_ctm as ctm;
 pub use modgrad_ctm::cmm;
 pub use modgrad_ctm::graph;
 pub use modgrad_memory as memory;
+pub use modgrad_transformer as transformer;
 
 // Training + Inference
 pub use modgrad_training::optim;

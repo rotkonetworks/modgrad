@@ -290,3 +290,128 @@ impl<S> LoopedKvCache<S> {
         self.steps.len()
     }
 }
+
+// ─── Hybrid KV budget & warm prefix cache ───────────────────
+
+/// Memory budget calculator for hybrid global + sliding-window attention models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HybridKvBudget {
+    pub total_layers: usize,
+    pub global_layers: usize,
+    pub sliding_layers: usize,
+    pub sliding_window: usize,
+    pub q_heads: usize,
+    pub kv_heads: usize,
+    pub head_dim: usize,
+}
+
+impl HybridKvBudget {
+    /// Bytes per token across all global attention layers (K + V).
+    pub fn global_kv_bytes_per_token(&self, kv_bits: usize) -> f64 {
+        let elements_per_token = (self.global_layers * self.kv_heads * self.head_dim * 2) as f64;
+        elements_per_token * (kv_bits as f64 / 8.0)
+    }
+
+    /// Fixed ring-buffer bytes for all sliding-window layers at `kv_bits`.
+    pub fn sliding_kv_bytes(&self, kv_bits: usize) -> f64 {
+        let elements =
+            (self.sliding_layers * self.sliding_window * self.kv_heads * self.head_dim * 2) as f64;
+        elements * (kv_bits as f64 / 8.0)
+    }
+
+    /// Total KV cache bytes for `ctx` tokens across `slots` concurrent sequences.
+    pub fn total_kv_bytes(&self, ctx: usize, kv_bits: usize, slots: usize) -> f64 {
+        let global = self.global_kv_bytes_per_token(kv_bits) * (ctx as f64);
+        let sliding = self.sliding_kv_bytes(kv_bits) * (slots as f64);
+        global + sliding
+    }
+}
+
+/// One warm KV prefix slot tracking the token prefix currently cached in that slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrefixSlot {
+    pub slot_id: usize,
+    pub tokens: Vec<u32>,
+}
+
+/// Warm KV prefix slot matcher for skipping static system-prompt prefill across turns.
+#[derive(Debug, Default, Clone)]
+pub struct PrefixCache {
+    slots: Vec<PrefixSlot>,
+}
+
+impl PrefixCache {
+    pub fn with_slots(num_slots: usize) -> Self {
+        let slots = (0..num_slots)
+            .map(|slot_id| PrefixSlot {
+                slot_id,
+                tokens: Vec::new(),
+            })
+            .collect();
+        Self { slots }
+    }
+
+    /// Returns `(slot_id, matched_prefix_tokens)` for the best warm KV slot.
+    pub fn best_match(&self, prompt: &[u32]) -> (usize, usize) {
+        let mut best = (0, 0);
+        for slot in &self.slots {
+            let shared = slot
+                .tokens
+                .iter()
+                .zip(prompt.iter())
+                .take_while(|(a, b)| a == b)
+                .count();
+            if shared > best.1 {
+                best = (slot.slot_id, shared);
+            }
+        }
+        best
+    }
+
+    pub fn update_slot(&mut self, slot_id: usize, tokens: Vec<u32>) {
+        if let Some(slot) = self.slots.iter_mut().find(|s| s.slot_id == slot_id) {
+            slot.tokens = tokens;
+        }
+    }
+
+    pub fn slots(&self) -> &[PrefixSlot] {
+        &self.slots
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hybrid_kv_budget_matches_expected_bytes() {
+        let b = HybridKvBudget {
+            total_layers: 52,
+            global_layers: 13,
+            sliding_layers: 39,
+            sliding_window: 2_048,
+            q_heads: 32,
+            kv_heads: 2,
+            head_dim: 128,
+        };
+        // 13 * 2 * 128 * 2 = 6656 elements/token; at 4-bit = 3328 bytes/token
+        assert_eq!(b.global_kv_bytes_per_token(4), 3328.0);
+        // 39 * 2048 * 2 * 128 * 2 = 40,894,464 elements; at 4-bit = 20,447,232 bytes
+        assert_eq!(b.sliding_kv_bytes(4), 20_447_232.0);
+        assert_eq!(
+            b.total_kv_bytes(131_072, 4, 2),
+            3328.0 * 131_072.0 + 2.0 * 20_447_232.0
+        );
+    }
+
+    #[test]
+    fn prefix_cache_matches_longest_prefix() {
+        let mut cache = PrefixCache::with_slots(2);
+        assert_eq!(cache.slots().len(), 2);
+        assert_eq!(cache.best_match(&[1, 2, 3]), (0, 0));
+        cache.update_slot(0, vec![1, 2, 9, 9]);
+        cache.update_slot(1, vec![1, 2, 3, 4, 5]);
+        assert_eq!(cache.best_match(&[1, 2, 3, 4, 9]), (1, 4));
+        assert_eq!(cache.best_match(&[1, 2, 9, 0]), (0, 3));
+    }
+}
