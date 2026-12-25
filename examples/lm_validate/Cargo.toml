@@ -3,6 +3,7 @@ name = "lm_validate"
 version = "0.1.0"
 edition = "2024"
 description = "Real validation of LmTrainer<GptModelResident>: train a tiny byte-level GPT on climbmix English text, track held-out validation loss, and print PASS/WARN/FAIL on whether real-data gradients are working."
+publish = false
 
 [[bin]]
 name = "lm_validate"

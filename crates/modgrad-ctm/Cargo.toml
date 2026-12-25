@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "Continuous Thought Machine architecture for the modgrad ML SDK"
 license = "MIT"
+repository = "https://github.com/rotkonetworks/modgrad"
+homepage = "https://modgrad.com"
 
 [features]
 # Plumb backend features through to modgrad-device so downstream
@@ -31,20 +33,20 @@ cuda = ["modgrad-device/cuda"]
 gpu = ["modgrad-device/gpu"]
 
 [dependencies]
-modgrad-traits = { path = "../modgrad-traits" }
-modgrad-compute = { path = "../modgrad-compute" }
-modgrad-device = { path = "../modgrad-device" }
-modgrad-persist = { path = "../modgrad-persist" }
-modgrad-memory = { path = "../modgrad-memory" }
+modgrad-traits = { version = "0.1.0", path = "../modgrad-traits" }
+modgrad-compute = { version = "0.1.0", path = "../modgrad-compute" }
+modgrad-device = { version = "0.1.0", path = "../modgrad-device" }
+modgrad-persist = { version = "0.1.0", path = "../modgrad-persist" }
+modgrad-memory = { version = "0.1.0", path = "../modgrad-memory" }
 # The one gradient system for the Ops-generic sequence core (`cmm`): forward
 # written once over `Ops`; `Eager` evaluates (inference / wasm, no tape),
 # `Tape` records (training).
-modgrad-autograd = { path = "../modgrad-autograd" }
+modgrad-autograd = { version = "0.1.0", path = "../modgrad-autograd" }
 # Optional: pulled in by the `rocm` feature for `QwenCerebellum`. The
 # adapter wraps `GptModelResident` (resident transformer stack) as a
 # `FrozenCerebellum`. Default builds don't link against modgrad-transformer
 # at all — keeps non-rocm consumers lean.
-modgrad-transformer = { path = "../modgrad-transformer", optional = true }
+modgrad-transformer = { version = "0.1.0", path = "../modgrad-transformer", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 wincode = "0.5"

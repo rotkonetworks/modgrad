@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "Model-agnostic local inference server: REST + Anthropic Messages API + MCP, over a LanguageModel trait"
 license = "MIT"
+repository = "https://github.com/rotkonetworks/modgrad"
+homepage = "https://modgrad.com"
 
 [dependencies]
 # JSON for the MCP JSON-RPC + Anthropic /v1/messages payloads. No model deps:

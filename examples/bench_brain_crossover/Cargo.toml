@@ -3,6 +3,7 @@ name = "bench_brain_crossover"
 version = "0.1.0"
 edition = "2024"
 description = "Find the GPU/CPU crossover for the regional brain. Per-iter wall on host vs forward_cached_resident across two preset sizes."
+publish = false
 
 [[bin]]
 name = "bench_brain_crossover"

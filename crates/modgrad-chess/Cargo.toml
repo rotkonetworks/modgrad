@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Chess gym for modgrad: rules (shakmaty), board/move encoding, batched env, UCI engine wrapper, verifier, Elo harness, verified QA curriculum and search-distillation data (Queen recipe)."
 license = "MIT"
+publish = false
 
 [features]
 default = []

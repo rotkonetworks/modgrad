@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "Serialization and persistence for the modgrad ML SDK"
 license = "MIT"
+repository = "https://github.com/rotkonetworks/modgrad"
+homepage = "https://modgrad.com"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

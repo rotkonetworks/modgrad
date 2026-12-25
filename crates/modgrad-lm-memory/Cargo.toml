@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Memory for a frozen LLM: episodic store + read paths (text, NoPE K/V) + persistent agent (docs/design/llm-memory.md)"
 license = "MIT"
+publish = false
 
 [dependencies]
 modgrad-transformer = { path = "../modgrad-transformer" }

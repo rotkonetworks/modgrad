@@ -3,6 +3,7 @@ name = "blt_generate"
 version = "0.1.0"
 edition = "2024"
 description = "BLT text generation: train briefly on Pride and Prejudice, then generate from a prompt."
+publish = false
 
 [[bin]]
 name = "blt_generate"

@@ -3,6 +3,7 @@ name = "blt_train_real_text"
 version = "0.1.0"
 edition = "2024"
 description = "BLT trains on a ~10 KB real-text corpus for 500 steps; asserts >15% loss reduction across run."
+publish = false
 
 [[bin]]
 name = "blt_train_real_text"

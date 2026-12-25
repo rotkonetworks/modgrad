@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "isis — 8-region hierarchical CTM runtime built on the modgrad SDK"
 license = "MIT"
+publish = false
 
 [lib]
 name = "isis"

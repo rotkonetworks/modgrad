@@ -3,6 +3,7 @@ name = "blt_train_smoke"
 version = "0.1.0"
 edition = "2024"
 description = "End-to-end smoke test: tiny BLT model trains; asserts loss decreases."
+publish = false
 
 [[bin]]
 name = "blt_train_smoke"

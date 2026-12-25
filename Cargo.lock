@@ -1726,6 +1726,7 @@ dependencies = [
  "modgrad-chess",
  "modgrad-compute",
  "modgrad-ctm",
+ "modgrad-device",
  "modgrad-io",
  "modgrad-lm-memory",
  "modgrad-memory",

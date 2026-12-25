@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "Compute primitives for the modgrad ML SDK: Linear, ops, tensor"
 license = "MIT"
+repository = "https://github.com/rotkonetworks/modgrad"
+homepage = "https://modgrad.com"
 
 [features]
 cuda = ["modgrad-device/cuda", "dep:cudarc"]
@@ -13,7 +15,7 @@ cuda = ["modgrad-device/cuda", "dep:cudarc"]
 rocm = ["modgrad-device/rocm"]
 
 [dependencies]
-modgrad-device = { path = "../modgrad-device" }
+modgrad-device = { version = "0.1.0", path = "../modgrad-device" }
 serde = { version = "1", features = ["derive"] }
 wincode = "0.5"
 wincode-derive = "0.4"

@@ -3,6 +3,8 @@ name = "modgrad-sheaf"
 version = "0.1.0"
 edition = "2024"
 description = "Sheaf-ADMM: a learned unrolled convex optimizer (multi-agent coordination on a sheaf) ported into modgrad."
+publish = false
+license = "MIT"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -3,6 +3,7 @@ name = "brain_qwen_nll"
 version = "0.1.0"
 edition = "2024"
 description = "Real-Qwen integration: measure baseline Qwen NLL vs Qwen+brain NLL on a token sequence via BrainLogitModulator. The redshiftzero comparison primitive on real weights."
+publish = false
 
 [[bin]]
 name = "brain_qwen_nll"

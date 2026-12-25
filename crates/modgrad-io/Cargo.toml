@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "IO, serialization, memory, and inference backends for the modgrad ML SDK"
 license = "MIT"
+repository = "https://github.com/rotkonetworks/modgrad"
+homepage = "https://modgrad.com"
 
 [features]
 onnx = ["dep:ort"]
@@ -14,10 +16,10 @@ rocm = ["modgrad-transformer/rocm", "modgrad-compute/rocm", "modgrad-device/rocm
 telemetry = ["dep:quinn", "dep:rustls", "dep:tokio", "dep:rcgen"]
 
 [dependencies]
-modgrad-persist = { path = "../modgrad-persist" }
-modgrad-transformer = { path = "../modgrad-transformer" }
-modgrad-compute = { path = "../modgrad-compute" }
-modgrad-device = { path = "../modgrad-device" }
+modgrad-persist = { version = "0.1.0", path = "../modgrad-persist" }
+modgrad-transformer = { version = "0.1.0", path = "../modgrad-transformer" }
+modgrad-compute = { version = "0.1.0", path = "../modgrad-compute" }
+modgrad-device = { version = "0.1.0", path = "../modgrad-device" }
 serde = { version = "1", features = ["derive"] }
 wincode = "0.5"
 wincode-derive = "0.4"

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Trial records, decision rule, row digests and patch-surface checks: pure logic for verifiable attempts on fixed tasks"
 license = "MIT"
+publish = false
 
 [features]
 default = ["fs"]

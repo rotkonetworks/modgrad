@@ -11,6 +11,8 @@ license = "MIT"
 # behind the default `full` feature, which pulls the native-only crates. wasm
 # clients depend on this crate with `default-features = false` to get just the
 # optimizer without dragging in ctrlc (won't build for wasm) or filesystem I/O.
+repository = "https://github.com/rotkonetworks/modgrad"
+homepage = "https://modgrad.com"
 [features]
 default = ["full"]
 full = [
@@ -27,10 +29,10 @@ full = [
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Shared AdamW arithmetic (serde-only crate, wasm-safe).
-modgrad-traits = { path = "../modgrad-traits" }
-modgrad-compute = { path = "../modgrad-compute", optional = true }
-modgrad-data = { path = "../modgrad-data", optional = true }
-modgrad-persist = { path = "../modgrad-persist", optional = true }
+modgrad-traits = { version = "0.1.0", path = "../modgrad-traits" }
+modgrad-compute = { version = "0.1.0", path = "../modgrad-compute", optional = true }
+modgrad-data = { version = "0.1.0", path = "../modgrad-data", optional = true }
+modgrad-persist = { version = "0.1.0", path = "../modgrad-persist", optional = true }
 wincode = { version = "0.5", optional = true }
 wincode-derive = { version = "0.4", optional = true }
 # bincode 1.x for the on-disk format of CheckpointBundle. Same codec the
@@ -43,4 +45,4 @@ ctrlc = { version = "3", optional = true }
 [dev-dependencies]
 # `weighted_mle` tests compare against `seq::cross_entropy_rows` (CPU-only:
 # modgrad-transformer's `rocm` feature is off by default).
-modgrad-transformer = { path = "../modgrad-transformer" }
+modgrad-transformer = { version = "0.1.0", path = "../modgrad-transformer" }

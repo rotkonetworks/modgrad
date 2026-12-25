@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Browser build of a trained C27 brain: load a .brain checkpoint, regenerate the C27 world, run the pointer chase on any question (obs #view=chase live)"
 license = "MIT"
+publish = false
 
 [lib]
 # cdylib for the wasm artifact; rlib so native tests run the same code.

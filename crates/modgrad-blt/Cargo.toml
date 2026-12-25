@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Byte Latent Transformer — hierarchical byte-level model with entropy-based dynamic patching. Reference: Pagnoni et al., 'Byte Latent Transformer: Patches Scale Better Than Tokens', 2024."
 license = "MIT"
+publish = false
 
 [dependencies]
 modgrad-traits      = { path = "../modgrad-traits" }

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Frozen-LM 'mouth' (Queen/Flamingo pattern): gated cross-attention bridge from an expert encoder into a frozen decoder (SmolLM2 / SmolLM3)."
 license = "MIT"
+publish = false
 
 [features]
 default = []

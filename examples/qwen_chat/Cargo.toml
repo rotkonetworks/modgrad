@@ -3,6 +3,7 @@ name = "qwen_chat"
 version = "0.1.0"
 edition = "2024"
 description = "Path A demo: run Qwen2.5-0.5B inference on the resident GPU runtime via safetensors loader + Sampler service."
+publish = false
 
 [[bin]]
 name = "qwen_chat"

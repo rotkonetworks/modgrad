@@ -3,6 +3,7 @@ name = "multimodal_smoke"
 version = "0.1.0"
 edition = "2024"
 description = "Proof-of-life: text + image VQ codes flow through UnifiedTokenizer → QwenCerebellum → modality-aware cortex projection."
+publish = false
 
 [[bin]]
 name = "multimodal_smoke"

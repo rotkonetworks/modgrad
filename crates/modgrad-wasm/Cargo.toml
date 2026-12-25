@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "WebAssembly bindings for the modgrad ML SDK"
 license = "MIT"
+publish = false
 
 [lib]
 # cdylib for the wasm artifact; rlib so native tests can exercise the same code.

@@ -3,6 +3,7 @@ name = "blt_cerebellum_smoke"
 version = "0.1.0"
 edition = "2024"
 description = "Proof-of-life: tiny BltModel wrapped as BltCerebellum exposes patch-aligned per-layer cache; projection works."
+publish = false
 
 [[bin]]
 name = "blt_cerebellum_smoke"

@@ -4,9 +4,11 @@ version = "0.1.0"
 edition = "2024"
 description = "Data pipeline for the modgrad ML SDK: tokenization, streaming"
 license = "MIT"
+repository = "https://github.com/rotkonetworks/modgrad"
+homepage = "https://modgrad.com"
 
 [dependencies]
-modgrad-traits = { path = "../modgrad-traits" }
-modgrad-compute = { path = "../modgrad-compute" }
-modgrad-codec = { path = "../modgrad-codec" }
+modgrad-traits = { version = "0.1.0", path = "../modgrad-traits" }
+modgrad-compute = { version = "0.1.0", path = "../modgrad-compute" }
+modgrad-codec = { version = "0.1.0", path = "../modgrad-codec" }
 serde = { version = "1", features = ["derive"] }

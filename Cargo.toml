@@ -52,12 +52,23 @@ members = [
     "examples/bot_controller",
 ]
 
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/rotkonetworks/modgrad"
+homepage = "https://modgrad.com"
+
 [package]
 name = "modgrad"
 version = "0.1.0"
 edition = "2024"
 description = "Real-time recurrent brains, persistent memory, and autograd in Rust for robotics and bots"
 license = "MIT"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+include = ["/src/**", "/Cargo.toml", "/README.md", "/LICENSE*"]
 
 [lib]
 name = "modgrad"
@@ -84,19 +95,19 @@ gpu  = ["modgrad-device/gpu"]
 telemetry = ["dep:quinn", "dep:rustls", "dep:tokio", "modgrad-io/telemetry"]
 
 [dependencies]
-modgrad-traits = { path = "crates/modgrad-traits" }
-modgrad-device = { path = "crates/modgrad-device" }
-modgrad-persist = { path = "crates/modgrad-persist" }
-modgrad-autograd = { path = "crates/modgrad-autograd" }
-modgrad-compute = { path = "crates/modgrad-compute" }
-modgrad-ctm = { path = "crates/modgrad-ctm" }
-modgrad-ffn = { path = "crates/modgrad-ffn" }
-modgrad-memory = { path = "crates/modgrad-memory" }
-modgrad-codec = { path = "crates/modgrad-codec" }
-modgrad-data = { path = "crates/modgrad-data" }
-modgrad-training = { path = "crates/modgrad-training" }
-modgrad-transformer = { path = "crates/modgrad-transformer" }
-modgrad-io = { path = "crates/modgrad-io" }
+modgrad-traits = { version = "0.1.0", path = "crates/modgrad-traits" }
+modgrad-device = { version = "0.1.0", path = "crates/modgrad-device" }
+modgrad-persist = { version = "0.1.0", path = "crates/modgrad-persist" }
+modgrad-autograd = { version = "0.1.0", path = "crates/modgrad-autograd" }
+modgrad-compute = { version = "0.1.0", path = "crates/modgrad-compute" }
+modgrad-ctm = { version = "0.1.0", path = "crates/modgrad-ctm" }
+modgrad-ffn = { version = "0.1.0", path = "crates/modgrad-ffn" }
+modgrad-memory = { version = "0.1.0", path = "crates/modgrad-memory" }
+modgrad-codec = { version = "0.1.0", path = "crates/modgrad-codec" }
+modgrad-data = { version = "0.1.0", path = "crates/modgrad-data" }
+modgrad-training = { version = "0.1.0", path = "crates/modgrad-training" }
+modgrad-transformer = { version = "0.1.0", path = "crates/modgrad-transformer" }
+modgrad-io = { version = "0.1.0", path = "crates/modgrad-io" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bincode = "1"

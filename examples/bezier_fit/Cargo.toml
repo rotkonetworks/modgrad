@@ -3,6 +3,7 @@ name = "bezier_fit"
 version = "0.1.0"
 edition = "2024"
 description = "Proof-of-life ML boundary-curve fitter: regress cubic-Bezier control points of a shape's boundary from its raster mask, trained on synthetic data. Pure Rust, CPU."
+publish = false
 
 [[bin]]
 name = "bezier_fit"

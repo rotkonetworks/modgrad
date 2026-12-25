@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Self-contained pure-CPU robotics/bot controller demo: Ctm<CmmMemory> training, pause-time consolidation, FeltEpisodicMemory retention, and edge latency benchmark."
 license = "MIT"
+publish = false
 
 [[bin]]
 name = "bot_controller"

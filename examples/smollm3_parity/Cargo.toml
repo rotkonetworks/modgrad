@@ -3,6 +3,7 @@ name = "smollm3_parity"
 version = "0.1.0"
 edition = "2024"
 description = "SmolLM3-3B on the host seq path: logit parity vs HF transformers fp32, greedy generation, throughput."
+publish = false
 
 [dependencies]
 modgrad-io          = { path = "../../crates/modgrad-io" }

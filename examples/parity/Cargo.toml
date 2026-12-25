@@ -3,6 +3,7 @@ name = "parity"
 version = "0.1.0"
 edition = "2024"
 description = "Parity benchmark for CTM — measures tick depth vs accuracy"
+publish = false
 
 [[bin]]
 name = "parity"

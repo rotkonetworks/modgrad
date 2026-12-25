@@ -3,6 +3,7 @@ name = "qwen_load_smoke"
 version = "0.1.0"
 edition = "2024"
 description = "Smoke test: load Qwen2.5-0.5B safetensors into a GptModelResident and run a single forward pass; print top-10 logits + sanity stats."
+publish = false
 
 [[bin]]
 name = "qwen_load_smoke"

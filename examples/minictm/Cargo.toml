@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "nanoGPT but for CTMs — build your own brain with the modgrad SDK"
 license = "MIT"
+publish = false
 
 [[bin]]
 name = "minictm"

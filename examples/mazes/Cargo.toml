@@ -3,6 +3,7 @@ name = "mazes"
 version = "0.1.0"
 edition = "2024"
 description = "Maze solving benchmark for CTM — visual reasoning with spatial attention"
+publish = false
 
 [[bin]]
 name = "mazes"

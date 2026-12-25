@@ -3,6 +3,7 @@ name = "ocr_smoke"
 version = "0.1.0"
 edition = "2024"
 description = "Phase-0 OCR smoke: synthetic line renderer + CTM/CTC training loop. CPU-only by default, wasm-friendly."
+publish = false
 
 [[bin]]
 name = "ocr_smoke"

@@ -3,6 +3,7 @@ name = "maze_viz"
 version = "0.1.0"
 edition = "2024"
 description = "Render real mazes with route overlay — the structured counterpart to dream_gallery's noise."
+publish = false
 
 [[bin]]
 name = "maze_viz"

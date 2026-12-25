@@ -3,6 +3,7 @@ name = "blt_lifecycle"
 version = "0.1.0"
 edition = "2024"
 description = "End-to-end BLT lifecycle: train, save, load, generate. Demonstrates the checkpoint primitive preserves model behavior."
+publish = false
 
 [[bin]]
 name = "blt_lifecycle"

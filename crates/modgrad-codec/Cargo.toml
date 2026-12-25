@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "Modality codecs for the modgrad ML SDK: vision, audio, text"
 license = "MIT"
+repository = "https://github.com/rotkonetworks/modgrad"
+homepage = "https://modgrad.com"
 
 [features]
 # Plumb backend features through to modgrad-device so downstream
@@ -15,14 +17,14 @@ cuda = ["modgrad-device/cuda"]
 gpu = ["modgrad-device/gpu"]
 
 [dependencies]
-modgrad-compute = { path = "../modgrad-compute" }
-modgrad-device = { path = "../modgrad-device" }
-modgrad-persist = { path = "../modgrad-persist" }
-modgrad-traits = { path = "../modgrad-traits" }
+modgrad-compute = { version = "0.1.0", path = "../modgrad-compute" }
+modgrad-device = { version = "0.1.0", path = "../modgrad-device" }
+modgrad-persist = { version = "0.1.0", path = "../modgrad-persist" }
+modgrad-traits = { version = "0.1.0", path = "../modgrad-traits" }
 # V4 in VisualCortex is a CTM instance (Option A/C from retina-v2
 # design). Needs CtmWeights / CtmState / ctm_forward from modgrad-ctm.
 # Confirmed no cycle: modgrad-ctm does not depend on modgrad-codec.
-modgrad-ctm = { path = "../modgrad-ctm" }
+modgrad-ctm = { version = "0.1.0", path = "../modgrad-ctm" }
 serde = { version = "1", features = ["derive"] }
 rayon = "1"
 wide  = "0.7"
