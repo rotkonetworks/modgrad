@@ -233,7 +233,7 @@ impl ObsClient {
     pub fn finish(&self, summary: Value) -> bool {
         self.post_raw(&json!({
             "summary": summary,
-            "finished": true,
+            "finish": true,
         }))
     }
 }
@@ -352,7 +352,7 @@ mod tests {
         }
 
         let fin: Value = serde_json::from_str(&reqs[2].1).unwrap();
-        assert_eq!(fin["finished"], true);
+        assert_eq!(fin["finish"], true);
         assert_eq!(fin["summary"]["elo"], 2610);
     }
 }
