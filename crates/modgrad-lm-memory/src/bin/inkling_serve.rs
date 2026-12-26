@@ -77,7 +77,7 @@ impl InklingPlasticServer {
     fn prefill_ids(
         &self,
         ids: &[u32],
-        anchor_pos: Option<usize>,
+        anchor_span: Option<(usize, usize)>,
     ) -> Result<(Inkling2LoopState, Vec<f32>, Vec<(usize, Vec<f32>)>, Option<Vec<f32>>), String> {
         if ids.is_empty() {
             return Err("empty prompt after tokenization".into());
@@ -85,17 +85,33 @@ impl InklingPlasticServer {
         let mut state = Inkling2LoopState::new(&self.model.cfg);
         let mut logits = Vec::new();
         let mut taps = Vec::new();
-        let mut anchor_key = None;
+        let mut anchor_acc: Vec<f32> = Vec::new();
+        let mut anchor_cnt = 0usize;
         for (idx, &id) in ids.iter().enumerate() {
             let (l, tp) = self.step_model(&mut state, id)?;
-            if anchor_pos == Some(idx) {
-                anchor_key = self
-                    .extract_taps(&tp)
-                    .map(|(h23, h41, h48)| self.routing_key(h23, h41, h48));
+            if let Some((start, end)) = anchor_span {
+                if idx >= start && idx < end {
+                    if let Some((h23, h41, h48)) = self.extract_taps(&tp) {
+                        let k = self.routing_key(h23, h41, h48);
+                        if anchor_acc.is_empty() {
+                            anchor_acc = k;
+                        } else if anchor_acc.len() == k.len() {
+                            for (a, x) in anchor_acc.iter_mut().zip(&k) {
+                                *a += *x;
+                            }
+                        }
+                        anchor_cnt += 1;
+                    }
+                }
             }
             logits = l;
             taps = tp;
         }
+        let anchor_key = if anchor_cnt > 0 && !anchor_acc.is_empty() {
+            Some(modgrad_lm_memory::workspace_lora::normalize_l2(anchor_acc))
+        } else {
+            None
+        };
         Ok((state, logits, taps, anchor_key))
     }
 
@@ -142,7 +158,7 @@ impl InklingPlasticServer {
                 return modgrad_lm_memory::workspace_lora::normalize_l2(
                     ak.iter()
                         .zip(&step_key)
-                        .map(|(a, s)| 0.8 * a + 0.2 * s)
+                        .map(|(a, s)| 0.65 * a + 0.35 * s)
                         .collect(),
                 );
             }
@@ -175,7 +191,7 @@ impl InklingPlasticServer {
         Ok((logits, Some((bi, sim, gate))))
     }
 
-    fn encode_messages(&self, messages: &[ChatMessage], wrap: bool) -> (Vec<u32>, Option<usize>) {
+    fn encode_messages(&self, messages: &[ChatMessage], wrap: bool) -> (Vec<u32>, Option<(usize, usize)>) {
         let mut ids = Vec::new();
         if !wrap {
             if let Some(bos) = self.tok.bos_token_id {
@@ -199,7 +215,7 @@ impl InklingPlasticServer {
                 ids.push(bos);
             }
             let mut effort_emitted = false;
-            let mut last_user_end: Option<usize> = None;
+            let mut last_user_span: Option<(usize, usize)> = None;
             for m in messages {
                 if !effort_emitted && !matches!(m.role, Role::System) {
                     ids.push(msg_sys);
@@ -215,9 +231,11 @@ impl InklingPlasticServer {
                 };
                 ids.push(rtok);
                 ids.push(content_txt);
+                let start = ids.len();
                 ids.extend(self.tok.encode(&m.content));
-                if matches!(m.role, Role::User) && !ids.is_empty() {
-                    last_user_end = Some(ids.len() - 1);
+                let end = ids.len();
+                if matches!(m.role, Role::User) && end > start {
+                    last_user_span = Some((start, end));
                 }
                 ids.push(end_msg);
                 if matches!(m.role, Role::Assistant) {
@@ -234,7 +252,7 @@ impl InklingPlasticServer {
             }
             ids.push(msg_mdl);
             ids.push(content_txt);
-            return (ids, last_user_end);
+            return (ids, last_user_span);
         }
 
         // Fallback for models without Inkling native chat special tokens.
@@ -300,7 +318,7 @@ impl InklingPlasticServer {
     fn compile_chain_views_from_ids(
         &self,
         prompt_ids: &[u32],
-        anchor_pos: Option<usize>,
+        anchor_span: Option<(usize, usize)>,
         target_ids: &[u32],
         top_k: usize,
     ) -> Result<Vec<CompiledView>, String> {
@@ -308,7 +326,7 @@ impl InklingPlasticServer {
             return Ok(Vec::new());
         }
         let chain = &target_ids[..target_ids.len().min(12)];
-        let (mut state, mut logits, mut taps, anchor_key) = self.prefill_ids(prompt_ids, anchor_pos)?;
+        let (mut state, mut logits, mut taps, anchor_key) = self.prefill_ids(prompt_ids, anchor_span)?;
         let ak = anchor_key.as_deref();
         let mut views = Vec::with_capacity(chain.len() + 1);
         views.push(self.compile_view_from_step(&logits, &taps, Some(chain[0]), chain, top_k, ak)?);
@@ -499,8 +517,8 @@ impl LanguageModel for InklingPlasticServer {
         wrap: bool,
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<Generation, String> {
-        let (prompt_ids, anchor_pos) = self.encode_messages(messages, wrap);
-        let (mut state, base_logits, taps, anchor_key) = self.prefill_ids(&prompt_ids, anchor_pos)?;
+        let (prompt_ids, anchor_span) = self.encode_messages(messages, wrap);
+        let (mut state, base_logits, taps, anchor_key) = self.prefill_ids(&prompt_ids, anchor_span)?;
         let ak = anchor_key.as_deref();
         let (mut logits, _route) = self.apply_plastic_delta(&taps, &base_logits, ak)?;
         let stop_ids: Vec<u32> = [
