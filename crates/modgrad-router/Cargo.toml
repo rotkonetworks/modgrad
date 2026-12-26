@@ -1,0 +1,19 @@
+[package]
+name = "modgrad-router"
+version = "0.1.0"
+edition = "2024"
+description = "Penumbra-2-compatible OpenRouter PropAMM aggregator, DeFi compute liquidity pool, PayWord settlement, and ZODA GF(2^32) 1-layer MLP quality auditor"
+license = "MIT"
+repository.workspace = true
+homepage.workspace = true
+
+[[bin]]
+name = "modgrad-router"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+ligerito = "0.10"
+ligerito-binary-fields = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

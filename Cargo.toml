@@ -6,6 +6,7 @@ members = [
     "crates/modgrad-lm-memory-bench",
     "crates/modgrad-device",
     "crates/modgrad-flop-miner",
+    "crates/modgrad-router",
     "crates/modgrad-serve",
     "crates/modgrad-persist",
     "crates/modgrad-compute",
