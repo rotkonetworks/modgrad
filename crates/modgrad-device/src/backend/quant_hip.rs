@@ -644,10 +644,10 @@ mod tests {
         }
         stream_sync().unwrap();
 
-        let mut id_bytes = vec![0u8; top_k * 4];
+        let mut g_ids = vec![0.0f32; top_k];
         let mut g_gu = vec![0.0f32; top_k];
         let mut g_dn = vec![0.0f32; top_k];
-        d_ids.copy_to_host_bytes(&mut id_bytes).unwrap();
+        d_ids.copy_to_host(&mut g_ids).unwrap();
         d_sc_gu.copy_to_host(&mut g_gu).unwrap();
         d_sc_dn.copy_to_host(&mut g_dn).unwrap();
 
@@ -657,7 +657,7 @@ mod tests {
         order.truncate(top_k);
         let w_sum: f32 = order.iter().map(|&e| sig(raw[e])).sum::<f32>().max(1e-20);
         for (k, &e) in order.iter().enumerate() {
-            let gid = i32::from_le_bytes([id_bytes[k * 4], id_bytes[k * 4 + 1], id_bytes[k * 4 + 2], id_bytes[k * 4 + 3]]) as usize;
+            let gid = g_ids[k].to_bits() as usize;
             assert_eq!(gid, e, "k={k} id mismatch");
             assert!((g_gu[k] - gu_sc[e]).abs() < 1e-6, "k={k} gu_scale mismatch");
             let ref_dn = (sig(raw[e]) / w_sum) * route_scale * dn_sc[e];
