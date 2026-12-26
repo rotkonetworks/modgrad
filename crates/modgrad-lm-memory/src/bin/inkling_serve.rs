@@ -161,28 +161,31 @@ impl InklingPlasticServer {
         step_key
     }
 
-    fn closed_form_waking_delta(&self, logits: &[f32], target_id: u32, cap: f32) -> Vec<f32> {
+    fn closed_form_waking_delta(&self, logits: &[f32], target_id: u32, cap: f32) -> Option<Vec<f32>> {
         let top_base_id = logits
             .iter()
             .enumerate()
             .max_by(|a, b| a.1.total_cmp(b.1))
             .map(|(i, _)| i as u32)
             .unwrap_or(0);
+        if target_id == top_base_id {
+            return None;
+        }
         let w_tgt = self.model.output_row(target_id);
         let w_top = self.model.output_row(top_base_id);
         let w_diff: Vec<f32> = w_tgt.iter().zip(&w_top).map(|(a, b)| a - b).collect();
         let denom = w_diff.iter().map(|x| x * x).sum::<f32>().sqrt();
         if denom < 1e-6 {
-            return vec![0.0f32; self.model.cfg.hidden_size];
+            return None;
         }
         let l_top = logits.get(top_base_id as usize).copied().unwrap_or(0.0);
         let l_tgt = logits.get(target_id as usize).copied().unwrap_or(0.0);
         let z_top = cap * (l_top / cap).clamp(-0.999, 0.999).atanh();
         let z_tgt = cap * (l_tgt / cap).clamp(-0.999, 0.999).atanh();
-        let gap = (z_top - z_tgt).max(0.0) + 4.0;
-        let mag = (gap / denom).min(8.0);
+        let gap = (z_top - z_tgt).max(0.0) + 5.0;
+        let mag = (gap / denom).min(40.0);
         let dir = normalize_l2(w_diff);
-        dir.into_iter().map(|x| x * mag).collect()
+        Some(dir.into_iter().map(|x| x * mag).collect())
     }
 
     fn apply_plastic_delta(
@@ -656,32 +659,36 @@ impl LanguageModel for InklingPlasticServer {
             .unwrap_or_default();
         let target_ids = self.tok.encode(&target);
         let mut last_rep = modgrad_lm_memory::jspace_cmm::FamiliarityReport::default();
-        if let Some(&t0) = target_ids.first() {
-            let (mut state, _, logits, taps) = self.prefill_text(&cue)?;
-            if let Some((h23, h41, h48)) = self.extract_taps(&taps) {
-                let key = self.routing_key(h23, h41, h48);
-                last_rep = self.cmm.observe_key(&key, 0.0, 1.0);
-                let delta_h = self.closed_form_waking_delta(&logits, t0, 30.0);
-                self.cmm.write_waking_delta(&key, &delta_h);
-            }
-            // If BPE split a standalone leading space token, also write the next semantic step.
-            if target_ids.len() >= 2 && self.tok.decode_token(t0) == " " {
-                let t1 = target_ids[1];
-                let (l1, tp1) = self.step_model(&mut state, t0)?;
-                if let Some((h23, h41, h48)) = self.extract_taps(&tp1) {
-                    let key1 = self.routing_key(h23, h41, h48);
-                    self.cmm.observe_key(&key1, 0.0, 0.8);
-                    let delta_h1 = self.closed_form_waking_delta(&l1, t1, 30.0);
-                    self.cmm.write_waking_delta(&key1, &delta_h1);
+        if !target_ids.is_empty() {
+            let (mut state, _, mut logits, mut taps) = self.prefill_text(&cue)?;
+            let wake_steps = target_ids.len().min(3);
+            for step in 0..wake_steps {
+                let tid = target_ids[step];
+                if let Some((h23, h41, h48)) = self.extract_taps(&taps) {
+                    let key = self.routing_key(h23, h41, h48);
+                    let rep = self.cmm.observe_key(&key, 0.0, if step == 0 { 1.0 } else { 0.85 });
+                    if step == 0 {
+                        last_rep = rep;
+                    }
+                    if let Some(delta_h) = self.closed_form_waking_delta(&logits, tid, 30.0) {
+                        self.cmm.write_waking_delta(&key, &delta_h);
+                    }
+                }
+                if step + 1 < wake_steps {
+                    let (l_next, tp_next) = self.step_model(&mut state, tid)?;
+                    logits = l_next;
+                    taps = tp_next;
                 }
             }
+            let t0 = target_ids[0];
             for p in &paraphrases {
                 if let Ok((_, _, lp, tpp)) = self.prefill_text(p) {
                     if let Some((h23, h41, h48)) = self.extract_taps(&tpp) {
                         let kp = self.routing_key(h23, h41, h48);
                         self.cmm.observe_key(&kp, 0.0, 0.9);
-                        let delta_hp = self.closed_form_waking_delta(&lp, t0, 30.0);
-                        self.cmm.write_waking_delta(&kp, &delta_hp);
+                        if let Some(delta_hp) = self.closed_form_waking_delta(&lp, t0, 30.0) {
+                            self.cmm.write_waking_delta(&kp, &delta_hp);
+                        }
                     }
                 }
             }
@@ -946,7 +953,7 @@ fn main() -> Result<(), String> {
         );
         c
     } else {
-        JSpaceCmm::new(d_key, d, 16)
+        JSpaceCmm::new(d_key, d, 64)
     };
 
     let obs = obs_url

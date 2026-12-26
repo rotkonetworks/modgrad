@@ -70,6 +70,8 @@ pub struct JSpaceCmm {
     pub s_slow: Vec<f32>,
     pub s_wake: Vec<f32>,
     pub slots: Vec<Vec<f32>>,
+    #[serde(default)]
+    pub slot_deltas: Vec<Option<Vec<f32>>>,
     pub slot_affect: Vec<Affect>,
     pub slot_filled: Vec<bool>,
     pub writes: u64,
@@ -92,6 +94,7 @@ impl JSpaceCmm {
             s_slow: vec![0.0f32; d_key * d_key],
             s_wake: vec![0.0f32; d_h * d_key],
             slots: vec![Vec::new(); m_slots],
+            slot_deltas: vec![None; m_slots],
             slot_affect: vec![Affect::default(); m_slots],
             slot_filled: vec![false; m_slots],
             writes: 0,
@@ -234,7 +237,8 @@ impl JSpaceCmm {
         rep
     }
 
-    /// Write an associative waking delta `key -> delta_h` into `s_wake` using the Delta rule.
+    /// Write an associative waking delta `key -> delta_h` into `s_wake` using the Delta rule,
+    /// and attach it directly to the matching LTM slot (`slot_deltas`) for interference-free recall.
     pub fn write_waking_delta(&mut self, key: &[f32], delta_h: &[f32]) {
         if key.len() != self.d_key || delta_h.len() != self.d_h || self.d_key == 0 {
             return;
@@ -253,16 +257,32 @@ impl JSpaceCmm {
                 row[c] += beta_w * err * k[c];
             }
         }
+        let rep = self.probe(&k);
+        if let Some(si) = rep.best_slot.filter(|_| rep.slot_resonance >= 0.90) {
+            if si < self.slot_deltas.len() {
+                self.slot_deltas[si] = Some(delta_h.to_vec());
+            }
+        }
         self.wake_writes += 1;
     }
 
     /// Read the fast waking residual delta for `key` when familiarity clears `wake_thresh`.
+    /// Prefers the interference-free matching LTM slot delta, falling back to `s_wake @ k`.
     pub fn read_waking_delta(&self, key: &[f32]) -> Option<(FamiliarityReport, Vec<f32>)> {
         if self.wake_writes == 0 || key.len() != self.d_key || self.d_key == 0 {
             return None;
         }
         let rep = self.probe(key);
-        if rep.fast_resonance.max(rep.slot_resonance) < self.wake_thresh {
+        if let Some(si) = rep.best_slot {
+            if rep.slot_resonance >= self.wake_thresh {
+                if let Some(Some(dh)) = self.slot_deltas.get(si) {
+                    if norm_l2(dh) >= 1e-6 {
+                        return Some((rep, dh.clone()));
+                    }
+                }
+            }
+        }
+        if rep.fast_resonance < self.wake_thresh {
             return None;
         }
         let k = normalize_l2(key.to_vec());
@@ -274,13 +294,16 @@ impl JSpaceCmm {
     }
 
     /// Handoff from waking hippocampus to sleeping neocortex (`RPM1`):
-    /// decay `s_fast`, clear `s_wake`, and preserve `s_slow` + LTM `slots`.
+    /// decay `s_fast`, clear `s_wake` and volatile `slot_deltas`, and preserve `s_slow` + LTM `slots`.
     pub fn consolidate_sleep_decay(&mut self, fast_decay: f32) {
         let d = fast_decay.clamp(0.0, 1.0);
         for x in &mut self.s_fast {
             *x *= d;
         }
         self.s_wake.fill(0.0);
+        for sd in &mut self.slot_deltas {
+            *sd = None;
+        }
         self.wake_writes = 0;
     }
 
@@ -372,6 +395,24 @@ mod tests {
         assert!(rep.familiarity > 0.85);
         assert!(cosine(&delta, &recalled) > 0.99);
         assert!(cmm.read_waking_delta(&k_orth).is_none());
+
+        // Two non-orthogonal keys (cos ~ 0.6) each recall their exact own delta without cross-talk.
+        let ka = normalize_l2(vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let kb = normalize_l2(vec![0.6, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let da: Vec<f32> = (0..16).map(|i| if i % 2 == 0 { 3.0 } else { -1.0 }).collect();
+        let db: Vec<f32> = (0..16).map(|i| if i % 2 == 0 { -2.0 } else { 4.0 }).collect();
+        let mut cmm_nt = JSpaceCmm::new(8, 16, 8);
+        cmm_nt.observe_key(&ka, 0.0, 1.0);
+        cmm_nt.write_waking_delta(&ka, &da);
+        cmm_nt.observe_key(&kb, 0.0, 1.0);
+        cmm_nt.write_waking_delta(&kb, &db);
+        let (_, rec_a) = cmm_nt.read_waking_delta(&ka).expect("ka should recall");
+        let (_, rec_b) = cmm_nt.read_waking_delta(&kb).expect("kb should recall");
+        assert!(cosine(&da, &rec_a) > 0.999);
+        assert!(cosine(&db, &rec_b) > 0.999);
+        cmm_nt.consolidate_sleep_decay(0.35);
+        assert!(cmm_nt.read_waking_delta(&ka).is_none());
+        assert!(cmm_nt.read_waking_delta(&kb).is_none());
 
         cmm.consolidate_sleep_decay(0.35);
         assert_eq!(cmm.wake_writes, 0);
