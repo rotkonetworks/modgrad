@@ -6,8 +6,8 @@
 //! saving a `"LORA1"` checkpoint loadable by `inkling_serve --lora`.
 
 use std::fs::File;
-use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use inkling2_example::{Inkling2LoopState, QuantizedInkling2Model};
@@ -37,6 +37,70 @@ struct CachedToken {
     h48: Vec<f32>,
     target_id: u32,
     is_val: bool,
+}
+
+fn save_tap_cache(path: &Path, tokens: &[CachedToken]) -> Result<(), String> {
+    let f = File::create(path).map_err(|e| format!("create tap cache {}: {e}", path.display()))?;
+    let mut w = BufWriter::new(f);
+    w.write_all(b"TAP1").map_err(|e| e.to_string())?;
+    let count = tokens.len() as u64;
+    let feat_len = tokens.first().map_or(0, |t| t.feat.len()) as u32;
+    let h48_len = tokens.first().map_or(0, |t| t.h48.len()) as u32;
+    w.write_all(&count.to_le_bytes()).map_err(|e| e.to_string())?;
+    w.write_all(&feat_len.to_le_bytes()).map_err(|e| e.to_string())?;
+    w.write_all(&h48_len.to_le_bytes()).map_err(|e| e.to_string())?;
+    for t in tokens {
+        w.write_all(&t.target_id.to_le_bytes()).map_err(|e| e.to_string())?;
+        w.write_all(&[u8::from(t.is_val)]).map_err(|e| e.to_string())?;
+        for &v in &t.feat {
+            w.write_all(&v.to_le_bytes()).map_err(|e| e.to_string())?;
+        }
+        for &v in &t.h48 {
+            w.write_all(&v.to_le_bytes()).map_err(|e| e.to_string())?;
+        }
+    }
+    w.flush().map_err(|e| e.to_string())
+}
+
+fn load_tap_cache(path: &Path) -> Result<Vec<CachedToken>, String> {
+    let f = File::open(path).map_err(|e| format!("open tap cache {}: {e}", path.display()))?;
+    let mut r = BufReader::new(f);
+    let mut magic = [0u8; 4];
+    r.read_exact(&mut magic).map_err(|e| e.to_string())?;
+    if &magic != b"TAP1" {
+        return Err(format!("bad TAP1 magic: {:?}", magic));
+    }
+    let mut b8 = [0u8; 8];
+    let mut b4 = [0u8; 4];
+    r.read_exact(&mut b8).map_err(|e| e.to_string())?;
+    let count = u64::from_le_bytes(b8) as usize;
+    r.read_exact(&mut b4).map_err(|e| e.to_string())?;
+    let feat_len = u32::from_le_bytes(b4) as usize;
+    r.read_exact(&mut b4).map_err(|e| e.to_string())?;
+    let h48_len = u32::from_le_bytes(b4) as usize;
+
+    let mut out = Vec::with_capacity(count);
+    let mut fbuf = vec![0u8; feat_len * 4];
+    let mut hbuf = vec![0u8; h48_len * 4];
+    let mut flag = [0u8; 1];
+    for _ in 0..count {
+        r.read_exact(&mut b4).map_err(|e| e.to_string())?;
+        let target_id = u32::from_le_bytes(b4);
+        r.read_exact(&mut flag).map_err(|e| e.to_string())?;
+        let is_val = flag[0] != 0;
+        r.read_exact(&mut fbuf).map_err(|e| e.to_string())?;
+        r.read_exact(&mut hbuf).map_err(|e| e.to_string())?;
+        let feat: Vec<f32> = fbuf
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        let h48: Vec<f32> = hbuf
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        out.push(CachedToken { feat, h48, target_id, is_val });
+    }
+    Ok(out)
 }
 
 fn build_multi_tap_feat(taps: &[(usize, Vec<f32>)], eps: f32) -> Option<Vec<f32>> {
@@ -117,7 +181,7 @@ fn eval_and_grad_token(
     want_grad: bool,
     ga: &mut [f32],
     gb: &mut [f32],
-) -> Result<(f32, f32, bool), String> {
+) -> Result<(f64, f64, bool), String> {
     let z_base = model.project_logits_raw_gpu(&sample.h48)?;
     let (delta_h, cache) = adapter.forward_delta(&sample.feat);
     let h_mod: Vec<f32> = sample.h48.iter().zip(&delta_h).map(|(a, b)| a + b).collect();
@@ -150,24 +214,25 @@ fn eval_and_grad_token(
         sum_b += ((l_base[i] - max_b) as f64).exp();
         sum_m += ((l_mod[i] - max_m) as f64).exp();
     }
-    let inv_b = 1.0 / sum_b.max(1e-30);
-    let inv_m = 1.0 / sum_m.max(1e-30);
+    let log_sum_b = sum_b.max(1e-300).ln();
+    let log_sum_m = sum_m.max(1e-300).ln();
 
     let tid = sample.target_id as usize;
-    let p_tgt = (((l_mod[tid] - max_m) as f64).exp() * inv_m).max(1e-30);
-    let ce = -p_tgt.ln() as f32;
+    let ce = -(((l_mod[tid] - max_m) as f64) - log_sum_m);
     let mut kl = 0.0f64;
 
     if want_grad {
         let mut d_z = vec![0.0f32; v];
         for i in 0..v {
-            let pb = (((l_base[i] - max_b) as f64).exp() * inv_b) as f32;
-            let pm = (((l_mod[i] - max_m) as f64).exp() * inv_m) as f32;
-            if pb > 1e-12 {
-                kl += pb as f64 * ((pb / pm.max(1e-12)) as f64).ln();
+            let log_pb = (l_base[i] - max_b) as f64 - log_sum_b;
+            let log_pm = (l_mod[i] - max_m) as f64 - log_sum_m;
+            let pb = log_pb.exp();
+            let pm = log_pm.exp();
+            if pb > 1e-30 {
+                kl += pb * (log_pb - log_pm);
             }
-            let d_ce = pm - if i == tid { 1.0 } else { 0.0 };
-            let d_kl = kl_w * (pm - pb);
+            let d_ce = (pm - if i == tid { 1.0 } else { 0.0 }) as f32;
+            let d_kl = kl_w * (pm - pb) as f32;
             let sc_deriv = if cap > 0.0 {
                 let th = (l_mod[i] / cap).clamp(-0.99999, 0.99999);
                 1.0 - th * th
@@ -180,15 +245,16 @@ fn eval_and_grad_token(
         let _ = adapter.backward(&cache, &d_h, ga, gb);
     } else {
         for i in 0..v {
-            let pb = (((l_base[i] - max_b) as f64).exp() * inv_b) as f32;
-            let pm = (((l_mod[i] - max_m) as f64).exp() * inv_m) as f32;
-            if pb > 1e-12 {
-                kl += pb as f64 * ((pb / pm.max(1e-12)) as f64).ln();
+            let log_pb = (l_base[i] - max_b) as f64 - log_sum_b;
+            let log_pm = (l_mod[i] - max_m) as f64 - log_sum_m;
+            let pb = log_pb.exp();
+            if pb > 1e-30 {
+                kl += pb * (log_pb - log_pm);
             }
         }
     }
 
-    Ok((ce, kl.max(0.0) as f32, top1_idx == tid))
+    Ok((ce, kl.max(0.0), top1_idx == tid))
 }
 
 fn gpu_gradcheck(
@@ -203,7 +269,7 @@ fn gpu_gradcheck(
 ) -> Result<f64, String> {
     let mut ad = LoraAdapter::new(in_dim, out_dim, rank, alpha, 0xC4EC_0001);
     for (i, v) in ad.b.iter_mut().enumerate() {
-        *v = ((i as f32) * 0.13).sin() * 0.01;
+        *v = ((i as f32) * 0.13).sin() * 0.05;
     }
     let mut ga = vec![0.0f32; ad.a.len()];
     let mut gb = vec![0.0f32; ad.b.len()];
@@ -211,7 +277,7 @@ fn gpu_gradcheck(
 
     let mut dummy_a = Vec::new();
     let mut dummy_b = Vec::new();
-    let eps = 1e-3f32;
+    let eps = 2e-2f32;
     let mut max_rel = 0.0f64;
 
     let checks: [(&str, bool, usize); 4] = [
@@ -224,10 +290,10 @@ fn gpu_gradcheck(
         let orig = if is_a { ad.a[idx] } else { ad.b[idx] };
         if is_a { ad.a[idx] = orig + eps; } else { ad.b[idx] = orig + eps; }
         let (cep, klp, _) = eval_and_grad_token(model, &ad, sample, kl_w, cap, false, &mut dummy_a, &mut dummy_b)?;
-        let lp = cep as f64 + kl_w as f64 * klp as f64;
+        let lp = cep + kl_w as f64 * klp;
         if is_a { ad.a[idx] = orig - eps; } else { ad.b[idx] = orig - eps; }
         let (cem, klm, _) = eval_and_grad_token(model, &ad, sample, kl_w, cap, false, &mut dummy_a, &mut dummy_b)?;
-        let lm = cem as f64 + kl_w as f64 * klm as f64;
+        let lm = cem + kl_w as f64 * klm;
         if is_a { ad.a[idx] = orig; } else { ad.b[idx] = orig; }
 
         let ana = if is_a { ga[idx] } else { gb[idx] } as f64;
@@ -264,8 +330,8 @@ fn eval_split(
     if samples.is_empty() {
         return Ok((0.0, 0.0, 0.0));
     }
-    let mut ce_sum = 0.0f32;
-    let mut kl_sum = 0.0f32;
+    let mut ce_sum = 0.0f64;
+    let mut kl_sum = 0.0f64;
     let mut hits = 0usize;
     let mut da = Vec::new();
     let mut db = Vec::new();
@@ -275,8 +341,8 @@ fn eval_split(
         kl_sum += kl;
         if hit { hits += 1; }
     }
-    let n = samples.len() as f32;
-    Ok((ce_sum / n, kl_sum / n, hits as f32 / n))
+    let n = samples.len() as f64;
+    Ok(((ce_sum / n) as f32, (kl_sum / n) as f32, hits as f32 / n as f32))
 }
 
 fn main() -> Result<(), String> {
@@ -284,6 +350,7 @@ fn main() -> Result<(), String> {
     let mut gguf_path = String::from("/steam/llm/inkling-2-mini/Inkling-2-Mini-UD-Q3_K_XL.gguf");
     let mut dataset_path = String::from("/steam/llm/inkling-2-mini/isis_memory_sft.jsonl");
     let mut lora_out = PathBuf::from("/steam/llm/inkling-2-mini/isis_qlora.lora1");
+    let mut tap_cache_path: Option<PathBuf> = None;
     let mut rank = 64usize;
     let mut alpha = 64.0f32;
     let mut epochs = 12usize;
@@ -302,6 +369,7 @@ fn main() -> Result<(), String> {
             "--gguf" => { i += 1; if let Some(s) = args.get(i) { gguf_path = s.clone(); } }
             "--dataset" => { i += 1; if let Some(s) = args.get(i) { dataset_path = s.clone(); } }
             "--lora-out" => { i += 1; if let Some(s) = args.get(i) { lora_out = PathBuf::from(s); } }
+            "--tap-cache" => { i += 1; if let Some(s) = args.get(i) { tap_cache_path = Some(PathBuf::from(s)); } }
             "--rank" => { i += 1; rank = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(rank); }
             "--alpha" => { i += 1; alpha = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(alpha); }
             "--epochs" => { i += 1; epochs = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(epochs); }
@@ -389,50 +457,61 @@ fn main() -> Result<(), String> {
         eprintln!("[inkling_qlora] obs run={} connected={ok}", oc.run_id());
     }
 
-    // Phase 1: Frozen 48-layer GPU tap extraction.
-    let t_ext = Instant::now();
-    let mut cache_tokens: Vec<CachedToken> = Vec::new();
-    for (ei, ex) in examples.iter().enumerate() {
-        let is_val = match ex.split.as_deref() {
-            Some("val") => true,
-            Some("train") => false,
-            _ => ei % 5 == 4,
-        };
-        let (ids, is_asst) = encode_example_with_target_mask(&tok, &ex.messages)?;
-        if ids.len() < 2 {
-            continue;
-        }
-        let mut state = Inkling2LoopState::new(&model.cfg);
-        let mut taken = 0usize;
-        for pos in 0..ids.len() - 1 {
-            #[cfg(feature = "rocm")]
-            let (_, taps) = model.forward_step_with_taps_gpu(&mut state, ids[pos])?;
-            #[cfg(not(feature = "rocm"))]
-            let (_, taps) = model.forward_step_with_taps(&mut state, ids[pos]);
+    // Phase 1: Frozen 48-layer GPU tap extraction (cached to binary TAP1 when --tap-cache is set).
+    let cache_tokens: Vec<CachedToken> = if let Some(ref cp) = tap_cache_path.as_ref().filter(|p| p.exists()) {
+        let loaded = load_tap_cache(cp)?;
+        eprintln!("[inkling_qlora] Loaded {} cached target tokens from {}", loaded.len(), cp.display());
+        loaded
+    } else {
+        let t_ext = Instant::now();
+        let mut extracted: Vec<CachedToken> = Vec::new();
+        for (ei, ex) in examples.iter().enumerate() {
+            let is_val = match ex.split.as_deref() {
+                Some("val") => true,
+                Some("train") => false,
+                _ => ei % 5 == 4,
+            };
+            let (ids, is_asst) = encode_example_with_target_mask(&tok, &ex.messages)?;
+            if ids.len() < 2 {
+                continue;
+            }
+            let mut state = Inkling2LoopState::new(&model.cfg);
+            let mut taken = 0usize;
+            for pos in 0..ids.len() - 1 {
+                #[cfg(feature = "rocm")]
+                let (_, taps) = model.forward_step_with_taps_gpu(&mut state, ids[pos])?;
+                #[cfg(not(feature = "rocm"))]
+                let (_, taps) = model.forward_step_with_taps(&mut state, ids[pos]);
 
-            if is_asst[pos + 1] && taken < max_tokens_per_ex {
-                if let Some(feat) = build_multi_tap_feat(&taps, eps) {
-                    let h48 = taps[3].1.clone();
-                    cache_tokens.push(CachedToken {
-                        feat,
-                        h48,
-                        target_id: ids[pos + 1],
-                        is_val,
-                    });
-                    taken += 1;
+                if is_asst[pos + 1] && taken < max_tokens_per_ex {
+                    if let Some(feat) = build_multi_tap_feat(&taps, eps) {
+                        let h48 = taps[3].1.clone();
+                        extracted.push(CachedToken {
+                            feat,
+                            h48,
+                            target_id: ids[pos + 1],
+                            is_val,
+                        });
+                        taken += 1;
+                    }
                 }
             }
+            if (ei + 1) % 10 == 0 || ei + 1 == examples.len() {
+                eprintln!(
+                    "[inkling_qlora] extracted {}/{} examples ({} target tokens, {:.1}s)",
+                    ei + 1,
+                    examples.len(),
+                    extracted.len(),
+                    t_ext.elapsed().as_secs_f64()
+                );
+            }
         }
-        if (ei + 1) % 10 == 0 || ei + 1 == examples.len() {
-            eprintln!(
-                "[inkling_qlora] extracted {}/{} examples ({} target tokens, {:.1}s)",
-                ei + 1,
-                examples.len(),
-                cache_tokens.len(),
-                t_ext.elapsed().as_secs_f64()
-            );
+        if let Some(ref cp) = tap_cache_path {
+            save_tap_cache(cp, &extracted)?;
+            eprintln!("[inkling_qlora] Saved {} target tokens to {}", extracted.len(), cp.display());
         }
-    }
+        extracted
+    };
 
     let train_samples: Vec<&CachedToken> = cache_tokens.iter().filter(|s| !s.is_val).collect();
     let val_samples: Vec<&CachedToken> = cache_tokens.iter().filter(|s| s.is_val).collect();
@@ -485,8 +564,8 @@ fn main() -> Result<(), String> {
         let prog = (ep - 1) as f32 / epochs.max(1) as f32;
         let ep_lr = lr * (0.1 + 0.9 * 0.5 * (1.0 + (std::f32::consts::PI * prog).cos()));
 
-        let mut ce_sum = 0.0f32;
-        let mut kl_sum = 0.0f32;
+        let mut ce_sum = 0.0f64;
+        let mut kl_sum = 0.0f64;
         let mut hits = 0usize;
 
         for chunk in order.chunks(batch.max(1)) {
@@ -513,12 +592,12 @@ fn main() -> Result<(), String> {
             adapter.adamw_step(&ga, &gb, ep_lr, 1e-4, 1.0);
         }
 
-        let n_tr = train_samples.len() as f32;
-        let tr_ce = ce_sum / n_tr;
-        let tr_kl = kl_sum / n_tr;
+        let n_tr = train_samples.len() as f64;
+        let tr_ce = (ce_sum / n_tr) as f32;
+        let tr_kl = (kl_sum / n_tr) as f32;
         let tr_loss = tr_ce + kl_w * tr_kl;
-        let tr_acc = hits as f32 / n_tr;
-        let tok_per_s = n_tr as f64 / t_ep.elapsed().as_secs_f64().max(1e-6);
+        let tr_acc = (hits as f64 / n_tr) as f32;
+        let tok_per_s = n_tr / t_ep.elapsed().as_secs_f64().max(1e-6);
 
         let (val_ce, val_kl, val_acc) = eval_split(&model, &adapter, &val_samples, kl_w, cap)?;
         let val_loss = val_ce + kl_w * val_kl;
