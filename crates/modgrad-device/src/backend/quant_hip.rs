@@ -64,6 +64,7 @@ const KERNELS: &[&str] = &[
     "moe_reduce_f32",
     "rms_norm_batch_f32",
     "loop_blend_f32",
+    "router_topk_f32",
 ];
 
 pub struct QuantKernels {
@@ -363,6 +364,49 @@ pub unsafe fn launch_situ_act(
     chk(e, "situ_act_f32")
 }
 
+/// Select `top_k` MoE experts on GPU using sigmoid routing with optional bias and expert scales.
+pub unsafe fn launch_router_topk(
+    raw_ptr: *const c_void,
+    bias_ptr: *const c_void,
+    gu_scale_ptr: *const c_void,
+    dn_scale_ptr: *const c_void,
+    out_ids_ptr: *mut c_void,
+    out_sc_gu_ptr: *mut c_void,
+    out_sc_dn_ptr: *mut c_void,
+    n_exp: usize,
+    top_k: usize,
+    route_scale: f32,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let f = k.func("router_topk_f32")?;
+    let mut r_arg = raw_ptr;
+    let mut b_arg = bias_ptr;
+    let mut gu_arg = gu_scale_ptr;
+    let mut dn_arg = dn_scale_ptr;
+    let mut ids_arg = out_ids_ptr;
+    let mut sc_gu_arg = out_sc_gu_ptr;
+    let mut sc_dn_arg = out_sc_dn_ptr;
+    let mut ne_arg = n_exp as c_int;
+    let mut tk_arg = top_k as c_int;
+    let mut rs_arg = route_scale;
+    let mut params: [*mut c_void; 10] = [
+        &mut r_arg as *mut _ as *mut c_void,
+        &mut b_arg as *mut _ as *mut c_void,
+        &mut gu_arg as *mut _ as *mut c_void,
+        &mut dn_arg as *mut _ as *mut c_void,
+        &mut ids_arg as *mut _ as *mut c_void,
+        &mut sc_gu_arg as *mut _ as *mut c_void,
+        &mut sc_dn_arg as *mut _ as *mut c_void,
+        &mut ne_arg as *mut _ as *mut c_void,
+        &mut tk_arg as *mut _ as *mut c_void,
+        &mut rs_arg as *mut _ as *mut c_void,
+    ];
+    let e = unsafe {
+        hipModuleLaunchKernel(f, 1, 1, 1, 128, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, "router_topk_f32")
+}
+
 /// Zero `bytes` of device memory on the default HIP stream.
 pub unsafe fn memset_zero(ptr: *mut c_void, bytes: usize) -> Result<(), BackendError> {
     let e = unsafe { hipMemset(ptr, 0, bytes) };
@@ -571,5 +615,54 @@ mod tests {
             assert!((gb[i] - r).abs() < 1e-5, "blend i={i}");
         }
         println!("  PASS batched_moe (top_k=8 NVFP4) + rms_norm_batch + loop_blend");
+    }
+
+    #[test]
+    fn test_router_topk_parity() {
+        let n_exp = 128usize;
+        let top_k = 8usize;
+        let route_scale = 8.0f32;
+        let raw: Vec<f32> = (0..n_exp).map(|i| ((i as f32 * 0.37).sin()) * 3.0).collect();
+        let bias: Vec<f32> = (0..n_exp).map(|i| ((i as f32 * 0.19).cos()) * 0.5).collect();
+        let gu_sc: Vec<f32> = (0..n_exp).map(|i| 0.5 + (i as f32 * 0.01)).collect();
+        let dn_sc: Vec<f32> = (0..n_exp).map(|i| 0.8 + (i as f32 * 0.005)).collect();
+
+        let d_raw = HipBuffer::new(n_exp * 4).unwrap(); d_raw.copy_from_host(&raw).unwrap();
+        let d_bias = HipBuffer::new(n_exp * 4).unwrap(); d_bias.copy_from_host(&bias).unwrap();
+        let d_gu = HipBuffer::new(n_exp * 4).unwrap(); d_gu.copy_from_host(&gu_sc).unwrap();
+        let d_dn = HipBuffer::new(n_exp * 4).unwrap(); d_dn.copy_from_host(&dn_sc).unwrap();
+        let d_ids = HipBuffer::new(top_k * 4).unwrap();
+        let d_sc_gu = HipBuffer::new(top_k * 4).unwrap();
+        let d_sc_dn = HipBuffer::new(top_k * 4).unwrap();
+
+        unsafe {
+            launch_router_topk(
+                d_raw.device_ptr(), d_bias.device_ptr(), d_gu.device_ptr(), d_dn.device_ptr(),
+                d_ids.device_ptr(), d_sc_gu.device_ptr(), d_sc_dn.device_ptr(),
+                n_exp, top_k, route_scale,
+            ).unwrap();
+        }
+        stream_sync().unwrap();
+
+        let mut id_bytes = vec![0u8; top_k * 4];
+        let mut g_gu = vec![0.0f32; top_k];
+        let mut g_dn = vec![0.0f32; top_k];
+        d_ids.copy_to_host_bytes(&mut id_bytes).unwrap();
+        d_sc_gu.copy_to_host(&mut g_gu).unwrap();
+        d_sc_dn.copy_to_host(&mut g_dn).unwrap();
+
+        let sig = |x: f32| 1.0f32 / (1.0 + (-x).exp());
+        let mut order: Vec<usize> = (0..n_exp).collect();
+        order.sort_by(|&a, &b| sig(raw[b] + bias[b]).total_cmp(&sig(raw[a] + bias[a])));
+        order.truncate(top_k);
+        let w_sum: f32 = order.iter().map(|&e| sig(raw[e])).sum::<f32>().max(1e-20);
+        for (k, &e) in order.iter().enumerate() {
+            let gid = i32::from_le_bytes([id_bytes[k * 4], id_bytes[k * 4 + 1], id_bytes[k * 4 + 2], id_bytes[k * 4 + 3]]) as usize;
+            assert_eq!(gid, e, "k={k} id mismatch");
+            assert!((g_gu[k] - gu_sc[e]).abs() < 1e-6, "k={k} gu_scale mismatch");
+            let ref_dn = (sig(raw[e]) / w_sum) * route_scale * dn_sc[e];
+            assert!((g_dn[k] - ref_dn).abs() < 1e-5, "k={k} dn_scale mismatch: {} vs {ref_dn}", g_dn[k]);
+        }
+        println!("  PASS router_topk_f32 parity (n_exp=128, top_k=8)");
     }
 }

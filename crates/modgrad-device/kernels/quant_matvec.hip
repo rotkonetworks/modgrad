@@ -1466,4 +1466,57 @@ __global__ void loop_blend_f32(
     out[i] = (1.0f - tanhf(f_proj[i])) * cur[i] + tanhf(g_proj[i]) * msg[i];
 }
 
+// 1 block of 128 threads; supports n_exp <= 256, top_k <= 16.
+__global__ void router_topk_f32(
+    const float* __restrict__ raw,
+    const float* __restrict__ bias,
+    const float* __restrict__ gu_scale,
+    const float* __restrict__ dn_scale,
+    int* __restrict__ out_ids,
+    float* __restrict__ out_sc_gu,
+    float* __restrict__ out_sc_dn,
+    int n_exp, int top_k, float route_scale)
+{
+    __shared__ float s_score[256];
+    __shared__ float s_prob[256];
+    for (int i = threadIdx.x; i < n_exp; i += blockDim.x) {
+        float r = raw[i];
+        float b = bias ? bias[i] : 0.0f;
+        s_score[i] = 1.0f / (1.0f + expf(-(r + b)));
+        s_prob[i]  = 1.0f / (1.0f + expf(-r));
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        int sel[16];
+        float w_sum = 0.0f;
+        for (int k = 0; k < top_k; ++k) {
+            int best_i = -1;
+            float best_s = -1.0f;
+            for (int i = 0; i < n_exp; ++i) {
+                bool taken = false;
+                for (int j = 0; j < k; ++j) {
+                    if (sel[j] == i) { taken = true; break; }
+                }
+                if (taken) continue;
+                float sc = s_score[i];
+                if (sc > best_s) {
+                    best_s = sc;
+                    best_i = i;
+                }
+            }
+            if (best_i < 0) best_i = 0;
+            sel[k] = best_i;
+            w_sum += s_prob[best_i];
+        }
+        if (w_sum < 1e-20f) w_sum = 1e-20f;
+        for (int k = 0; k < top_k; ++k) {
+            int e = sel[k];
+            out_ids[k] = e;
+            out_sc_gu[k] = gu_scale ? gu_scale[e] : 1.0f;
+            float wt = (s_prob[e] / w_sum) * route_scale;
+            out_sc_dn[k] = wt * (dn_scale ? dn_scale[e] : 1.0f);
+        }
+    }
+}
+
 } // extern "C"
