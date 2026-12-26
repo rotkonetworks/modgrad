@@ -3534,6 +3534,167 @@ impl GptModelResident {
         Ok(())
     }
 
+    /// Forward `token_ids` at `positions`, computing the final RMSNorm + LM head
+    /// ONLY on the last token `n - 1` and copying its normalized hidden vector
+    /// into `hidden_out` (`[model_dim]`). Ideal for autoregressive decode and
+    /// hidden-state-keyed memory probing (`CRI` / `CMM`).
+    pub fn forward_last_with_hidden(
+        &mut self,
+        batch: &HipBatch,
+        token_ids: &[i64],
+        positions: &[usize],
+        kv_cache: &mut KvCacheResident,
+        hidden_out: &mut [f32],
+        logits_out: &mut GpuVec,
+    ) -> Result<(), ResidencyError> {
+        let n = token_ids.len();
+        debug_assert!(n > 0);
+        debug_assert_eq!(n, positions.len());
+        debug_assert_eq!(hidden_out.len(), self.model_dim);
+        debug_assert_eq!(logits_out.len(), self.vocab);
+
+        let max_kv = kv_cache.n_kv_heads() * kv_cache.head_dim();
+        let max_seq = kv_cache.max_seq_len();
+        let n_heads = self.blocks.first().map(|b| b.attn.num_heads).unwrap_or(0);
+        let head_dim = kv_cache.head_dim();
+        let mut attn_scratch = AttentionScratch::new(n_heads, head_dim, max_kv, max_seq)?;
+        let mut mlp_scratch = SwigluScratch::new(
+            self.model_dim,
+            self.blocks.first().map(|b| b.mlp.mlp_dim()).unwrap_or(self.model_dim),
+        )?;
+        let mut block_scratch = TransformerBlockScratch::new(self.model_dim)?;
+
+        let mut hidden_dev = GpuVec::try_hip(self.model_dim)?;
+        let mut x0_dev = GpuVec::try_hip(self.model_dim)?;
+        let normed_dev = GpuVec::try_hip(self.model_dim)?;
+        let bytes = self.model_dim * 4;
+
+        for (&tid, &pos) in token_ids.iter().zip(positions.iter()) {
+            let embed_off_bytes = tid as usize * self.model_dim * 4;
+            unsafe {
+                use std::os::raw::c_void;
+                hip_memcpy_d2d(
+                    hip_buf_mut(&mut hidden_dev)?.device_ptr(),
+                    (self.embed_dev.device_ptr() as *const u8).add(embed_off_bytes) as *const c_void,
+                    bytes,
+                )?;
+                hip_memcpy_d2d(
+                    hip_buf_mut(&mut x0_dev)?.device_ptr(),
+                    hip_buf(&hidden_dev)?.device_ptr() as *const c_void,
+                    bytes,
+                )?;
+            }
+            batch.note_dispatch()?;
+            batch.note_dispatch()?;
+
+            for (li, block) in self.blocks.iter().enumerate() {
+                let window = self.windows[li];
+                block.forward(
+                    batch,
+                    &mut hidden_dev,
+                    &x0_dev,
+                    kv_cache,
+                    pos,
+                    window,
+                    &self.rope,
+                    &mut attn_scratch,
+                    &mut mlp_scratch,
+                    &mut block_scratch,
+                )?;
+            }
+        }
+
+        unsafe {
+            rms_norm_resident(
+                hip_buf(&hidden_dev)?.device_ptr() as *const f32,
+                self.final_norm_weight_dev.device_ptr() as *const f32,
+                hip_buf(&normed_dev)?.device_ptr() as *mut f32,
+                1,
+                self.model_dim,
+                self.norm_eps,
+            )?;
+        }
+        batch.note_dispatch()?;
+        normed_dev.copy_to_host(hidden_out);
+
+        let logits_base = hip_buf_mut(logits_out)?.device_ptr() as *mut f32;
+        unsafe {
+            matvec_resident(
+                hip_buf(&normed_dev)?.device_ptr() as *const f32,
+                self.lm_head.weight_dev.device_ptr() as *const f32,
+                self.lm_head.bias_dev.device_ptr() as *const f32,
+                logits_base,
+                self.vocab,
+                self.model_dim,
+            )?;
+        }
+        batch.note_dispatch()?;
+        Ok(())
+    }
+
+    /// Download one row (`[model_dim]`) of `lm_head.weight_dev` for closed-form
+    /// logit-space steering / Conditioned Reflex Injection (`CRI`).
+    pub fn lm_head_row(&self, token_id: usize) -> Result<Vec<f32>, ResidencyError> {
+        use modgrad_device::backend::rocm::ffi;
+        const HIP_MEMCPY_DEVICE_TO_HOST: std::os::raw::c_int = 2;
+        if token_id >= self.vocab {
+            return Err(ResidencyError::Backend(
+                modgrad_device::backend::BackendError::Runtime(format!(
+                    "lm_head_row token_id {token_id} >= vocab {}",
+                    self.vocab
+                )),
+            ));
+        }
+        let mut row = vec![0.0f32; self.model_dim];
+        let bytes = self.model_dim * 4;
+        let off = token_id * bytes;
+        let err = unsafe {
+            ffi::hipMemcpy(
+                row.as_mut_ptr() as *mut std::os::raw::c_void,
+                (self.lm_head.weight_dev.device_ptr() as *const u8).add(off)
+                    as *const std::os::raw::c_void,
+                bytes,
+                HIP_MEMCPY_DEVICE_TO_HOST,
+            )
+        };
+        if err != 0 {
+            return Err(ResidencyError::Backend(
+                modgrad_device::backend::BackendError::Runtime(format!(
+                    "hipMemcpy D2H lm_head_row({token_id}): {}",
+                    ffi::hip_err_str(err)
+                )),
+            ));
+        }
+        Ok(row)
+    }
+
+    /// Project a host-side normalized `hidden` vector (`[model_dim]`) through the
+    /// resident LM head into `logits_out` (`[vocab]`).
+    pub fn project_hidden(
+        &self,
+        batch: &HipBatch,
+        hidden: &[f32],
+        logits_out: &mut GpuVec,
+    ) -> Result<(), ResidencyError> {
+        debug_assert_eq!(hidden.len(), self.model_dim);
+        debug_assert_eq!(logits_out.len(), self.vocab);
+        let mut h_dev = GpuVec::try_hip(self.model_dim)?;
+        h_dev.copy_from(hidden);
+        let logits_base = hip_buf_mut(logits_out)?.device_ptr() as *mut f32;
+        unsafe {
+            matvec_resident(
+                hip_buf(&h_dev)?.device_ptr() as *const f32,
+                self.lm_head.weight_dev.device_ptr() as *const f32,
+                self.lm_head.bias_dev.device_ptr() as *const f32,
+                logits_base,
+                self.vocab,
+                self.model_dim,
+            )?;
+        }
+        batch.note_dispatch()?;
+        Ok(())
+    }
+
     /// Forward with a pre-embedded prefix prepended before the text
     /// tokens. The prefix is `n_prefix` tokens already in `model_dim`
     /// embedding space — typically the output of a vision projector

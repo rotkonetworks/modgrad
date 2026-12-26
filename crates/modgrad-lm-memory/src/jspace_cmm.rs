@@ -429,13 +429,74 @@ impl JSpaceCmm {
                 row[c] += beta_w * err * k[c];
             }
         }
-        let rep = self.probe(&k);
-        if let Some(si) = rep.best_slot.filter(|_| rep.slot_resonance >= 0.90) {
+        if self.slot_deltas.len() < self.m_slots {
+            self.slot_deltas.resize(self.m_slots, None);
+        }
+        let post = self.probe(&k);
+        if let Some(si) = post.best_slot {
             if si < self.slot_deltas.len() {
                 self.slot_deltas[si] = Some(delta_h.to_vec());
             }
         }
         self.wake_writes += 1;
+    }
+
+    /// Read the interference-free waking delta for `key` using **mean-centered**
+    /// cosine similarity against filled slots (when `>= 3` slots exist), rejecting
+    /// tight-cone decoys that only share generic prompt phrasing.
+    pub fn read_waking_delta_centered(
+        &self,
+        key: &[f32],
+        min_centered_sim: f32,
+    ) -> Option<(FamiliarityReport, Vec<f32>)> {
+        if self.wake_writes == 0 || key.len() != self.d_key || self.d_key == 0 {
+            return None;
+        }
+        let rep = self.probe(key);
+        if rep.centered_familiarity < min_centered_sim {
+            return None;
+        }
+        let k = normalize_l2(key.to_vec());
+        if norm_l2(&k) < 1e-6 {
+            return None;
+        }
+        let mu = self.slot_centroid();
+        let kc = mu.as_ref().and_then(|m| {
+            let raw: Vec<f32> = k.iter().zip(m).map(|(a, b)| a - b).collect();
+            if norm_l2(&raw) < 1e-6 {
+                None
+            } else {
+                Some(normalize_l2(raw))
+            }
+        });
+        let mut best: Option<(f32, &Vec<f32>)> = None;
+        for (i, filled) in self.slot_filled.iter().copied().enumerate() {
+            if !filled || self.slots[i].len() != self.d_key {
+                continue;
+            }
+            let Some(Some(dh)) = self.slot_deltas.get(i) else {
+                continue;
+            };
+            if norm_l2(dh) < 1e-6 {
+                continue;
+            }
+            let sc = if let Some(ref m) = mu {
+                let Some(ref kcv) = kc else {
+                    continue;
+                };
+                let sc_raw: Vec<f32> = self.slots[i].iter().zip(m).map(|(a, b)| a - b).collect();
+                if norm_l2(&sc_raw) < 1e-6 {
+                    continue;
+                }
+                cosine(kcv, &normalize_l2(sc_raw)).clamp(0.0, 1.0)
+            } else {
+                cosine(&k, &self.slots[i]).clamp(0.0, 1.0)
+            };
+            if sc >= min_centered_sim && best.map_or(true, |(bs, _)| sc > bs) {
+                best = Some((sc, dh));
+            }
+        }
+        best.map(|(_, dh)| (rep, dh.clone()))
     }
 
     /// Read the fast waking residual delta for `key` when familiarity clears `wake_thresh`.
@@ -659,5 +720,35 @@ mod tests {
         let recalled = cmm.recall_episodes(&k2, 3, 0.45);
         assert_eq!(recalled.len(), 1);
         assert_eq!(recalled[0].trace, "episode-2");
+    }
+
+    #[test]
+    fn centered_waking_delta_recalls_cone_facts_and_rejects_decoy() {
+        let d = 16usize;
+        let mut cmm = JSpaceCmm::new(d, d, 16);
+        let shared = unit_vec(d, 0);
+        let make_cone_key = |idx: usize| -> Vec<f32> {
+            let mut v: Vec<f32> = shared.iter().map(|x| 0.85 * x).collect();
+            v[idx] += 0.52;
+            normalize_l2(v)
+        };
+
+        for i in 1..=4 {
+            let k = make_cone_key(i);
+            let mut delta = vec![0.0f32; d];
+            delta[i] = i as f32 * 2.0;
+            cmm.observe_key(&k, 0.0, 1.0);
+            cmm.write_waking_delta(&k, &delta);
+        }
+
+        let k3 = make_cone_key(3);
+        let k_decoy = make_cone_key(5);
+        assert!(cmm.read_waking_delta_centered(&k_decoy, 0.55).is_none());
+
+        let (rep, got) = cmm
+            .read_waking_delta_centered(&k3, 0.55)
+            .expect("should recall cone fact 3");
+        assert!(rep.centered_familiarity > 0.90);
+        assert!((got[3] - 6.0).abs() < 1e-5);
     }
 }
