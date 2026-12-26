@@ -1708,6 +1708,7 @@ dependencies = [
  "modgrad-autograd",
  "modgrad-compute",
  "modgrad-ctm",
+ "modgrad-device",
  "modgrad-io",
  "modgrad-memory",
  "modgrad-mouth",

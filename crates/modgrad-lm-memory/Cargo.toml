@@ -7,6 +7,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+modgrad-device = { path = "../modgrad-device" }
 modgrad-transformer = { path = "../modgrad-transformer" }
 modgrad-memory = { path = "../modgrad-memory" }
 # GPU-only (its bridge is BLT resident cross-attn); behind `rocm` so CPU

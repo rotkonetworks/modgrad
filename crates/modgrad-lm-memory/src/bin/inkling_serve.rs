@@ -1,0 +1,588 @@
+//! Local OpenAI-compatible server for `Inkling-2-Mini` with J-space-routed
+//! persistent plastic memory (`JLD1` + `RPM1`) and `gamb` `/v1/memory/*` hooks.
+//!
+//! Example:
+//! ```bash
+//! ROCM_ARCH=gfx1201 cargo run --release -p modgrad-lm-memory --features rocm \
+//!   --bin inkling_serve -- \
+//!   --gguf /steam/llm/inkling-2-mini/Inkling-2-Mini-UD-Q3_K_XL.gguf \
+//!   --jld /steam/llm/inkling-2-mini/jld_workspace_k64.bin \
+//!   --memory /steam/llm/inkling-2-mini/gamb_plastic.rpm1 \
+//!   --addr 127.0.0.1:8088 --gpu
+//! ```
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use modgrad_device::kfd::tokenizer::LlamaBpeTokenizer;
+use modgrad_io::obs::{ObsClient, ObsRow};
+use modgrad_lm_memory::workspace_lora::{
+    uncertainty_gate, JldSubspaceProjector, RoutedPlasticMemory,
+};
+use modgrad_serve::{serve, ChatMessage, Generation, LanguageModel, Role, ServeConfig};
+use modgrad_transformer::inkling2::Inkling2LoopState;
+use modgrad_transformer::inkling2_gguf::QuantizedInkling2Model;
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone)]
+struct WakingEpisode {
+    cue: String,
+    target: String,
+    paraphrases: Vec<String>,
+}
+
+struct CompiledView {
+    h41: Vec<f32>,
+    h48: Vec<f32>,
+    key: Vec<f32>,
+    target_id: u32,
+    sparse_ids: Vec<u32>,
+    sparse_base_logits: Vec<f32>,
+}
+
+struct InklingPlasticServer {
+    model: QuantizedInkling2Model,
+    tok: LlamaBpeTokenizer,
+    projector: Option<JldSubspaceProjector>,
+    memory: RoutedPlasticMemory,
+    memory_path: PathBuf,
+    use_gpu: bool,
+    waking_queue: Vec<WakingEpisode>,
+    last_route: Option<(usize, f32, f32)>,
+    sleep_cycles: u64,
+    obs: Option<ObsClient>,
+}
+
+impl InklingPlasticServer {
+    fn step_model(
+        &self,
+        state: &mut Inkling2LoopState,
+        id: u32,
+    ) -> Result<(Vec<f32>, Vec<(usize, Vec<f32>)>), String> {
+        if self.use_gpu {
+            #[cfg(feature = "rocm")]
+            {
+                return self.model.forward_step_with_taps_gpu(state, id);
+            }
+            #[cfg(not(feature = "rocm"))]
+            {
+                return Err("--gpu requested but binary was built without --features rocm".into());
+            }
+        }
+        Ok(self.model.forward_step_with_taps(state, id))
+    }
+
+    fn prefill_text(&self, text: &str) -> Result<(Inkling2LoopState, Vec<u32>, Vec<f32>, Vec<(usize, Vec<f32>)>), String> {
+        let mut ids = Vec::new();
+        if let Some(bos) = self.tok.bos_token_id {
+            ids.push(bos);
+        }
+        ids.extend(self.tok.encode(text));
+        if ids.is_empty() {
+            return Err("empty prompt after tokenization".into());
+        }
+        let mut state = Inkling2LoopState::new(&self.model.cfg);
+        let mut logits = Vec::new();
+        let mut taps = Vec::new();
+        for &id in &ids {
+            let (l, tp) = self.step_model(&mut state, id)?;
+            logits = l;
+            taps = tp;
+        }
+        Ok((state, ids, logits, taps))
+    }
+
+    fn extract_taps<'a>(&self, taps: &'a [(usize, Vec<f32>)]) -> Option<(&'a [f32], &'a [f32], &'a [f32])> {
+        if taps.len() < 4 {
+            return None;
+        }
+        Some((&taps[1].1, &taps[2].1, &taps[3].1))
+    }
+
+    fn routing_key(&self, h23: &[f32], h41: &[f32], h48: &[f32]) -> Vec<f32> {
+        if let Some(ref proj) = self.projector {
+            let c48 = if let Some(l41) = proj.layer(41) {
+                let c: Vec<f32> = h48.iter().zip(&l41.mu_x).map(|(a, b)| a - b).collect();
+                Some(c)
+            } else {
+                None
+            };
+            let k = proj.routing_key(h23, h41, c48.as_deref());
+            if !k.is_empty() {
+                return k;
+            }
+        }
+        // Fallback when no JLD1 projector is loaded: normalized h41 tap.
+        modgrad_lm_memory::workspace_lora::normalize_l2(h41.to_vec())
+    }
+
+    fn apply_plastic_delta(
+        &mut self,
+        taps: &[(usize, Vec<f32>)],
+        base_logits: &[f32],
+    ) -> Result<(Vec<f32>, Option<(usize, f32, f32)>), String> {
+        let Some((h23, h41, h48)) = self.extract_taps(taps) else {
+            self.last_route = None;
+            return Ok((base_logits.to_vec(), None));
+        };
+        let key = self.routing_key(h23, h41, h48);
+        let Some((bi, sim, delta)) = self.memory.forward_delta(&key, h48, h41, 1e-6) else {
+            self.last_route = None;
+            return Ok((base_logits.to_vec(), None));
+        };
+        let gate = uncertainty_gate(base_logits, sim, 0.95, 0.60, 1.20);
+        self.last_route = Some((bi, sim, gate));
+        if gate <= 0.0 {
+            return Ok((base_logits.to_vec(), Some((bi, sim, gate))));
+        }
+        let h48_mod: Vec<f32> = h48.iter().zip(&delta).map(|(h, d)| h + gate * d).collect();
+        let logits = self.model.project_logits(&h48_mod, true, self.use_gpu)?;
+        Ok((logits, Some((bi, sim, gate))))
+    }
+
+    fn format_prompt(&self, messages: &[ChatMessage], wrap: bool) -> String {
+        if !wrap {
+            return messages
+                .last()
+                .map(|m| m.content.clone())
+                .unwrap_or_default();
+        }
+        let mut s = String::new();
+        for m in messages {
+            let role = match m.role {
+                Role::System => "system",
+                Role::User => "user",
+                Role::Assistant => "assistant",
+            };
+            s.push_str(&format!("<|im_start|>{role}\n{}<|im_end|>\n", m.content));
+        }
+        s.push_str("<|im_start|>assistant\n");
+        s
+    }
+
+    fn compile_view(&self, prompt: &str, target_id: u32, top_k: usize) -> Result<CompiledView, String> {
+        let (_, _, logits, taps) = self.prefill_text(prompt)?;
+        let (h23, h41, h48) = self
+            .extract_taps(&taps)
+            .ok_or_else(|| "missing expected residual taps [5, 23, 41, 48]".to_string())?;
+        let key = self.routing_key(h23, h41, h48);
+
+        let mut order: Vec<usize> = (0..logits.len()).collect();
+        order.sort_by(|&a, &b| logits[b].total_cmp(&logits[a]));
+        let mut sparse_ids: Vec<u32> = order.into_iter().take(top_k).map(|i| i as u32).collect();
+        if !sparse_ids.contains(&target_id) {
+            sparse_ids.push(target_id);
+        }
+        let sparse_base_logits: Vec<f32> = sparse_ids
+            .iter()
+            .map(|&id| logits.get(id as usize).copied().unwrap_or(0.0))
+            .collect();
+
+        Ok(CompiledView {
+            h41: h41.to_vec(),
+            h48: h48.to_vec(),
+            key,
+            target_id,
+            sparse_ids,
+            sparse_base_logits,
+        })
+    }
+
+    fn top_tokens(&self, logits: &[f32], k: usize) -> Vec<String> {
+        let mut order: Vec<usize> = (0..logits.len()).collect();
+        order.sort_by(|&a, &b| logits[b].total_cmp(&logits[a]));
+        order
+            .into_iter()
+            .take(k)
+            .map(|i| self.tok.decode_token(i as u32))
+            .collect()
+    }
+}
+
+fn sparse_ce_kl_step(
+    bank: &modgrad_lm_memory::workspace_lora::WorkspaceLoraBank,
+    view: &CompiledView,
+    out_rows: &HashMap<u32, Vec<f32>>,
+    kl_w: f32,
+    cap: f32,
+    ga: &mut [f32],
+    gb: &mut [f32],
+    ggw: &mut [f32],
+    ggb: &mut f32,
+) -> (f32, f32) {
+    let (delta, cache) = bank.forward(&view.h41, &view.h48);
+    let n = view.sparse_ids.len();
+    let mut base_l = Vec::with_capacity(n);
+    let mut mod_l = Vec::with_capacity(n);
+    let mut t_pos = None;
+    for (i, &tid) in view.sparse_ids.iter().enumerate() {
+        let bl = view.sparse_base_logits[i];
+        let dot_d: f32 = out_rows
+            .get(&tid)
+            .map(|w| w.iter().zip(&delta).map(|(a, b)| a * b).sum())
+            .unwrap_or(0.0);
+        let bc = (bl / cap).clamp(-0.9999, 0.9999);
+        let ml = cap * (bc.atanh() + dot_d / cap).tanh();
+        base_l.push(bl);
+        mod_l.push(ml);
+        if tid == view.target_id {
+            t_pos = Some(i);
+        }
+    }
+    let softmax = |xs: &[f32]| -> Vec<f32> {
+        let m = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let ex: Vec<f32> = xs.iter().map(|&x| (x - m).exp()).collect();
+        let s: f32 = ex.iter().sum::<f32>().max(1e-12);
+        ex.into_iter().map(|e| e / s).collect()
+    };
+    let p_base = softmax(&base_l);
+    let p_mod = softmax(&mod_l);
+    let mut ce = 0.0f32;
+    let mut kl = 0.0f32;
+    let mut d_delta = vec![0.0f32; bank.d];
+    for i in 0..n {
+        let is_t = t_pos == Some(i);
+        let d_ce = p_mod[i] - if is_t { 1.0 } else { 0.0 };
+        let d_kl = kl_w * (p_mod[i] - p_base[i]);
+        if is_t {
+            ce = -p_mod[i].max(1e-12).ln();
+        }
+        kl += p_base[i] * ((p_base[i].max(1e-12) / p_mod[i].max(1e-12)).ln());
+        let bc = (base_l[i] / cap).clamp(-0.9999, 0.9999);
+        let th = (bc.atanh() + (mod_l[i] / cap).clamp(-0.9999, 0.9999).atanh() - bc.atanh()).tanh();
+        let d_dot = (d_ce + d_kl) * (1.0 - th * th);
+        if let Some(w) = out_rows.get(&view.sparse_ids[i]) {
+            for j in 0..bank.d {
+                d_delta[j] += d_dot * w[j];
+            }
+        }
+    }
+    bank.backward(&cache, &d_delta, ga, gb, ggw, ggb);
+    (ce, kl.max(0.0))
+}
+
+impl LanguageModel for InklingPlasticServer {
+    fn name(&self) -> &str {
+        "inkling-2-mini"
+    }
+
+    fn context_len(&self) -> usize {
+        32768
+    }
+
+    fn generate(
+        &mut self,
+        messages: &[ChatMessage],
+        max_tokens: usize,
+        wrap: bool,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<Generation, String> {
+        let prompt = self.format_prompt(messages, wrap);
+        let (mut state, prompt_ids, base_logits, taps) = self.prefill_text(&prompt)?;
+        let (mut logits, _route) = self.apply_plastic_delta(&taps, &base_logits)?;
+        let im_end = self.tok.token_id("<|im_end|>");
+        let eos = self.tok.eos_token_id;
+        let t_gen = Instant::now();
+        let mut answer = String::new();
+        let mut out_tokens = 0usize;
+
+        for step in 0..max_tokens.max(1) {
+            let next_id = logits
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .map(|(i, _)| i as u32)
+                .unwrap_or(0);
+            if Some(next_id) == eos || Some(next_id) == im_end {
+                break;
+            }
+            let piece = self.tok.decode_token(next_id);
+            on_delta(&piece);
+            answer.push_str(&piece);
+            out_tokens += 1;
+            if step + 1 < max_tokens {
+                let (l, _) = self.step_model(&mut state, next_id)?;
+                logits = l;
+            }
+        }
+        let elapsed = t_gen.elapsed().as_secs_f64().max(1e-6);
+        Ok(Generation {
+            answer,
+            thinking: String::new(),
+            prompt_tokens: prompt_ids.len(),
+            output_tokens: out_tokens,
+            tok_per_s: out_tokens as f64 / elapsed,
+        })
+    }
+
+    fn memory_status(&self) -> Option<Value> {
+        let total_facts: usize = self.memory.banks.iter().map(|b| b.fact_count).sum();
+        Some(json!({
+            "enabled": true,
+            "model": self.name(),
+            "gpu": self.use_gpu,
+            "jld_loaded": self.projector.is_some(),
+            "banks": self.memory.banks.len(),
+            "total_facts": total_facts,
+            "waking_queue": self.waking_queue.len(),
+            "dual_lambda": self.memory.dual.lambda,
+            "sleep_cycles": self.sleep_cycles,
+            "checkpoint_path": self.memory_path.display().to_string(),
+            "last_route": self.last_route.map(|(bi, sim, gate)| json!({
+                "bank": bi,
+                "cos_sim": sim,
+                "gate": gate,
+            })),
+        }))
+    }
+
+    fn memory_observe(&mut self, req: &Value) -> Result<Value, String> {
+        let cue = req
+            .get("cue")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "missing non-empty 'cue'".to_string())?
+            .to_string();
+        let target = req
+            .get("target")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "missing non-empty 'target'".to_string())?
+            .to_string();
+        let paraphrases: Vec<String> = req
+            .get("paraphrases")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.waking_queue.push(WakingEpisode { cue, target, paraphrases });
+        Ok(json!({ "queued": self.waking_queue.len() }))
+    }
+
+    fn memory_sleep(&mut self, req: &Value) -> Result<Value, String> {
+        let steps = req.get("steps").and_then(Value::as_u64).unwrap_or(28).clamp(1, 200) as usize;
+        let base_lr = req.get("lr").and_then(Value::as_f64).unwrap_or(2.0e-3) as f32;
+        let episodes = std::mem::take(&mut self.waking_queue);
+        let mut spawned_banks = 0usize;
+        let mut consolidated = 0usize;
+        let mut last_ce = 0.0f32;
+        let mut last_kl = 0.0f32;
+        let mut out_rows: HashMap<u32, Vec<f32>> = HashMap::new();
+
+        for ep in &episodes {
+            let target_ids = self.tok.encode(&ep.target);
+            let Some(&target_id) = target_ids.first() else { continue };
+            let mut views = Vec::new();
+            views.push(self.compile_view(&ep.cue, target_id, 16)?);
+            for p in &ep.paraphrases {
+                views.push(self.compile_view(p, target_id, 16)?);
+            }
+            for v in &views {
+                for &tid in &v.sparse_ids {
+                    out_rows.entry(tid).or_insert_with(|| self.model.output_row(tid));
+                }
+            }
+
+            let primary_key = views[0].key.clone();
+            let (bi, spawned) = self.memory.assign_or_spawn(primary_key);
+            if spawned {
+                spawned_banks += 1;
+            }
+            let kl_w = self.memory.dual.replay_weight(0.5);
+            let lr = base_lr * self.memory.dual.lr_damp();
+
+            let bank = &mut self.memory.banks[bi];
+            let mut ce_sum = 0.0f32;
+            let mut kl_sum = 0.0f32;
+            for _ in 0..steps {
+                let mut ga = vec![0.0f32; bank.a.len()];
+                let mut gb = vec![0.0f32; bank.b.len()];
+                let mut ggw = vec![0.0f32; bank.gate_w.len()];
+                let mut ggb = 0.0f32;
+                ce_sum = 0.0;
+                kl_sum = 0.0;
+                for v in &views {
+                    let (ce, kl) = sparse_ce_kl_step(bank, v, &out_rows, kl_w, 30.0, &mut ga, &mut gb, &mut ggw, &mut ggb);
+                    ce_sum += ce;
+                    kl_sum += kl;
+                }
+                let inv = 1.0 / views.len().max(1) as f32;
+                for x in &mut ga { *x *= inv; }
+                for x in &mut gb { *x *= inv; }
+                for x in &mut ggw { *x *= inv; }
+                ggb *= inv;
+                bank.adamw_step(&ga, &gb, &ggw, ggb, lr, 1e-4, 1.0);
+            }
+            for v in &views {
+                bank.add_prototype(v.key.clone());
+            }
+            bank.fact_count += 1;
+            last_ce = ce_sum / views.len().max(1) as f32;
+            last_kl = kl_sum / views.len().max(1) as f32;
+            self.memory.dual.update(last_kl, 0.0);
+            consolidated += 1;
+        }
+
+        // Raw waking episodes were already moved out & dropped (zero raw text retained).
+        self.sleep_cycles += 1;
+        self.memory.save(&self.memory_path)?;
+        let total_facts: usize = self.memory.banks.iter().map(|b| b.fact_count).sum();
+
+        if let Some(ref oc) = self.obs {
+            oc.log_row(
+                ObsRow::new(self.sleep_cycles)
+                    .metric_u64("consolidated", consolidated as u64)
+                    .metric_u64("total_facts", total_facts as u64)
+                    .metric_u64("banks", self.memory.banks.len() as u64)
+                    .metric("dual_lambda", self.memory.dual.lambda)
+                    .metric("last_ce", last_ce)
+                    .metric("last_kl", last_kl),
+            );
+        }
+
+        Ok(json!({
+            "consolidated": consolidated,
+            "spawned_banks": spawned_banks,
+            "total_banks": self.memory.banks.len(),
+            "total_facts": total_facts,
+            "dual_lambda": self.memory.dual.lambda,
+            "last_ce": last_ce,
+            "last_kl": last_kl,
+            "saved_path": self.memory_path.display().to_string(),
+        }))
+    }
+
+    fn memory_probe(&mut self, req: &Value) -> Result<Value, String> {
+        let query = req
+            .get("query")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "missing 'query'".to_string())?;
+        let (_, _, base_logits, taps) = self.prefill_text(query)?;
+        let (mod_logits, route) = self.apply_plastic_delta(&taps, &base_logits)?;
+        let (routed_bank, cos_sim, gate) = match route {
+            Some((bi, sim, g)) => (Some(bi), sim, g),
+            None => (None, 0.0, 0.0),
+        };
+        Ok(json!({
+            "routed_bank": routed_bank,
+            "cos_sim": cos_sim,
+            "gate": gate,
+            "top_base": self.top_tokens(&base_logits, 5),
+            "top_plastic": self.top_tokens(&mod_logits, 5),
+        }))
+    }
+}
+
+fn main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut gguf_path = String::from("/steam/llm/inkling-2-mini/Inkling-2-Mini-UD-Q3_K_XL.gguf");
+    let mut jld_path: Option<PathBuf> = None;
+    let mut memory_path = PathBuf::from("./inkling_plastic.rpm1");
+    let mut addr = String::from("127.0.0.1:8088");
+    let mut use_gpu = false;
+    let mut rank = 32usize;
+    let mut cos_thresh = 0.78f32;
+    let mut fact_cap = 12usize;
+    let mut max_banks = 16usize;
+    let mut obs_url: Option<String> = None;
+    let mut obs_run = String::from("gamb/inkling_plastic");
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--gguf" => { i += 1; if let Some(s) = args.get(i) { gguf_path = s.clone(); } }
+            "--jld" => { i += 1; if let Some(s) = args.get(i) { jld_path = Some(PathBuf::from(s)); } }
+            "--memory" => { i += 1; if let Some(s) = args.get(i) { memory_path = PathBuf::from(s); } }
+            "--addr" => { i += 1; if let Some(s) = args.get(i) { addr = s.clone(); } }
+            "--gpu" => { use_gpu = true; }
+            "--rank" => { i += 1; rank = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(rank); }
+            "--cos-thresh" => { i += 1; cos_thresh = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(cos_thresh); }
+            "--fact-cap" => { i += 1; fact_cap = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(fact_cap); }
+            "--max-banks" => { i += 1; max_banks = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(max_banks); }
+            "--obs-url" => { i += 1; if let Some(s) = args.get(i) { obs_url = Some(s.clone()); } }
+            "--obs-run" => { i += 1; if let Some(s) = args.get(i) { obs_run = s.clone(); } }
+            "--help" | "-h" => {
+                println!("Usage: inkling_serve [--gguf PATH] [--jld PATH] [--memory RPM1] [--addr HOST:PORT] [--gpu] [--rank N] [--cos-thresh F] [--fact-cap N] [--max-banks N] [--obs-url URL] [--obs-run ID]");
+                return Ok(());
+            }
+            other => return Err(format!("unknown flag: {other}")),
+        }
+        i += 1;
+    }
+
+    #[allow(unused_mut)]
+    let mut model = QuantizedInkling2Model::open(&gguf_path)?;
+    let tok = LlamaBpeTokenizer::from_gguf(&model.gguf)?;
+    let d = model.cfg.hidden_size;
+
+    if use_gpu {
+        #[cfg(feature = "rocm")]
+        {
+            let vram = model.enable_gpu()?;
+            eprintln!("[inkling_serve] GPU resident: {:.2} GiB VRAM", vram as f64 / (1024.0 * 1024.0 * 1024.0));
+        }
+        #[cfg(not(feature = "rocm"))]
+        {
+            return Err("--gpu requested but binary was built without --features rocm".into());
+        }
+    }
+
+    let projector = match jld_path {
+        Some(ref p) => {
+            let proj = JldSubspaceProjector::load(p)?;
+            eprintln!("[inkling_serve] Loaded JLD1 projector {} ({} layers)", p.display(), proj.layers.len());
+            Some(proj)
+        }
+        None => None,
+    };
+
+    let memory = if memory_path.exists() {
+        let m = RoutedPlasticMemory::load(&memory_path)?;
+        eprintln!(
+            "[inkling_serve] Loaded RPM1 checkpoint {} ({} banks, {} facts)",
+            memory_path.display(),
+            m.banks.len(),
+            m.banks.iter().map(|b| b.fact_count).sum::<usize>()
+        );
+        m
+    } else {
+        RoutedPlasticMemory::new(d, rank, cos_thresh, fact_cap, max_banks)
+    };
+
+    let obs = obs_url
+        .as_deref()
+        .map(|u| ObsClient::new(u, &obs_run))
+        .or_else(|| ObsClient::from_env(&obs_run));
+
+    let server = InklingPlasticServer {
+        model,
+        tok,
+        projector,
+        memory,
+        memory_path,
+        use_gpu,
+        waking_queue: Vec::new(),
+        last_route: None,
+        sleep_cycles: 0,
+        obs,
+    };
+
+    serve(
+        server,
+        ServeConfig {
+            addr,
+            tool_prefix: "inkling".into(),
+            server_name: "modgrad-inkling-plastic".into(),
+        },
+    )
+    .map_err(|e| format!("serve error: {e}"))
+}
