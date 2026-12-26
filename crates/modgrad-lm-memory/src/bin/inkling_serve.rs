@@ -36,7 +36,8 @@ struct CompiledView {
     h41: Vec<f32>,
     h48: Vec<f32>,
     key: Vec<f32>,
-    target_id: u32,
+    /// Target token ID to promote, or `None` for a post-target base-anchor view.
+    target_id: Option<u32>,
     sparse_ids: Vec<u32>,
     sparse_base_logits: Vec<f32>,
 }
@@ -232,7 +233,8 @@ impl InklingPlasticServer {
         &self,
         logits: &[f32],
         taps: &[(usize, Vec<f32>)],
-        target_id: u32,
+        target_id: Option<u32>,
+        extra_ids: &[u32],
         top_k: usize,
     ) -> Result<CompiledView, String> {
         let (h23, h41, h48) = self
@@ -243,8 +245,15 @@ impl InklingPlasticServer {
         let mut order: Vec<usize> = (0..logits.len()).collect();
         order.sort_by(|&a, &b| logits[b].total_cmp(&logits[a]));
         let mut sparse_ids: Vec<u32> = order.into_iter().take(top_k).map(|i| i as u32).collect();
-        if !sparse_ids.contains(&target_id) {
-            sparse_ids.push(target_id);
+        if let Some(tid) = target_id {
+            if !sparse_ids.contains(&tid) {
+                sparse_ids.push(tid);
+            }
+        }
+        for &eid in extra_ids {
+            if !sparse_ids.contains(&eid) {
+                sparse_ids.push(eid);
+            }
         }
         let sparse_base_logits: Vec<f32> = sparse_ids
             .iter()
@@ -270,17 +279,20 @@ impl InklingPlasticServer {
         if target_ids.is_empty() {
             return Ok(Vec::new());
         }
+        let chain = &target_ids[..target_ids.len().min(12)];
         let (mut state, mut logits, mut taps) = self.prefill_ids(prompt_ids)?;
-        let cap = target_ids.len().min(12);
-        let mut views = Vec::with_capacity(cap);
-        views.push(self.compile_view_from_step(&logits, &taps, target_ids[0], top_k)?);
-        for step in 1..cap {
-            let prev_tid = target_ids[step - 1];
+        let mut views = Vec::with_capacity(chain.len() + 1);
+        views.push(self.compile_view_from_step(&logits, &taps, Some(chain[0]), chain, top_k)?);
+        for step in 1..chain.len() {
+            let prev_tid = chain[step - 1];
             let (l, tp) = self.step_model(&mut state, prev_tid)?;
             logits = l;
             taps = tp;
-            views.push(self.compile_view_from_step(&logits, &taps, target_ids[step], top_k)?);
+            views.push(self.compile_view_from_step(&logits, &taps, Some(chain[step]), chain, top_k)?);
         }
+        // Post-target base-anchor view: keep distribution anchored after emitting the final token.
+        let (l, tp) = self.step_model(&mut state, chain[chain.len() - 1])?;
+        views.push(self.compile_view_from_step(&l, &tp, None, chain, top_k)?);
         Ok(views)
     }
 
@@ -296,6 +308,73 @@ impl InklingPlasticServer {
         }
         ids.extend(self.tok.encode(prompt));
         self.compile_chain_views_from_ids(&ids, target_ids, top_k)
+    }
+
+    fn consolidate_views(
+        &mut self,
+        views: &[CompiledView],
+        out_rows: &mut HashMap<u32, Vec<f32>>,
+        steps: usize,
+        lr: f32,
+        count_fact: bool,
+    ) -> (bool, f32, f32, f32) {
+        for v in views {
+            for &tid in &v.sparse_ids {
+                out_rows.entry(tid).or_insert_with(|| self.model.output_row(tid));
+            }
+        }
+        let primary_key = views[0].key.clone();
+        let (bi, spawned) = self.memory.assign_or_spawn(primary_key);
+
+        let bank = &mut self.memory.banks[bi];
+        let mut ce_sum = 0.0f32;
+        let mut max_ce = 0.0f32;
+        let mut kl_sum = 0.0f32;
+        let target_count = views.iter().filter(|v| v.target_id.is_some()).count().max(1);
+        for _ in 0..steps {
+            let mut ga = vec![0.0f32; bank.a.len()];
+            let mut gb = vec![0.0f32; bank.b.len()];
+            let mut ggw = vec![0.0f32; bank.gate_w.len()];
+            let mut ggb = 0.0f32;
+            ce_sum = 0.0;
+            max_ce = 0.0;
+            let mut max_anchor_kl = 0.0f32;
+            kl_sum = 0.0;
+            for v in views {
+                let kl_w = if v.target_id.is_some() { 0.05 } else { 1.5 };
+                let (ce, kl) = sparse_ce_kl_step(bank, v, out_rows, kl_w, 30.0, &mut ga, &mut gb, &mut ggw, &mut ggb);
+                if v.target_id.is_some() {
+                    ce_sum += ce;
+                    if ce > max_ce {
+                        max_ce = ce;
+                    }
+                } else if kl > max_anchor_kl {
+                    max_anchor_kl = kl;
+                }
+                kl_sum += kl;
+            }
+            let inv = 1.0 / views.len().max(1) as f32;
+            for x in &mut ga { *x *= inv; }
+            for x in &mut gb { *x *= inv; }
+            for x in &mut ggw { *x *= inv; }
+            ggb *= inv;
+            bank.adamw_step(&ga, &gb, &ggw, ggb, lr, 1e-4, 1.0);
+            if max_ce < 0.12 && max_anchor_kl < 0.25 {
+                break;
+            }
+        }
+        // Only register target-step prototypes so post-target steps naturally abstain.
+        for v in views {
+            if v.target_id.is_some() {
+                bank.add_prototype(v.key.clone());
+            }
+        }
+        if count_fact {
+            bank.fact_count += 1;
+        }
+        let mean_ce = ce_sum / target_count as f32;
+        let mean_kl = kl_sum / views.len().max(1) as f32;
+        (spawned, mean_ce, max_ce, mean_kl)
     }
 
     fn top_tokens(&self, logits: &[f32], k: usize) -> Vec<String> {
@@ -335,7 +414,7 @@ fn sparse_ce_kl_step(
         let ml = cap * (bc.atanh() + dot_d / cap).tanh();
         base_l.push(bl);
         mod_l.push(ml);
-        if tid == view.target_id {
+        if view.target_id == Some(tid) {
             t_pos = Some(i);
         }
     }
@@ -347,12 +426,17 @@ fn sparse_ce_kl_step(
     };
     let p_base = softmax(&base_l);
     let p_mod = softmax(&mod_l);
+    let has_target = view.target_id.is_some();
     let mut ce = 0.0f32;
     let mut kl = 0.0f32;
     let mut d_delta = vec![0.0f32; bank.d];
     for i in 0..n {
         let is_t = t_pos == Some(i);
-        let d_ce = p_mod[i] - if is_t { 1.0 } else { 0.0 };
+        let d_ce = if has_target {
+            p_mod[i] - if is_t { 1.0 } else { 0.0 }
+        } else {
+            0.0
+        };
         let d_kl = kl_w * (p_mod[i] - p_base[i]);
         if is_t {
             ce = -p_mod[i].max(1e-12).ln();
@@ -500,80 +584,44 @@ impl LanguageModel for InklingPlasticServer {
             if target_ids.is_empty() {
                 continue;
             }
-            let chat_target_ids = self.tok.encode(ep.target.trim_start());
-            let mut views = self.compile_chain_views(&ep.cue, &target_ids, 16)?;
+            let mut raw_views = self.compile_chain_views(&ep.cue, &target_ids, 16)?;
             for p in &ep.paraphrases {
-                views.extend(self.compile_chain_views(p, &target_ids, 16)?);
+                raw_views.extend(self.compile_chain_views(p, &target_ids, 16)?);
             }
+            if raw_views.is_empty() {
+                continue;
+            }
+            let (sp, mean_ce, max_ce, mean_kl) =
+                self.consolidate_views(&raw_views, &mut out_rows, steps, base_lr, true);
+            if sp {
+                spawned_banks += 1;
+            }
+            last_ce = mean_ce;
+            last_max_ce = max_ce;
+            last_kl = mean_kl;
+
+            let chat_target_ids = self.tok.encode(ep.target.trim_start());
             if !chat_target_ids.is_empty() {
                 let cue_chat = self.encode_messages(
                     &[ChatMessage { role: Role::User, content: ep.cue.clone() }],
                     true,
                 );
-                views.extend(self.compile_chain_views_from_ids(&cue_chat, &chat_target_ids, 16)?);
+                let mut chat_views = self.compile_chain_views_from_ids(&cue_chat, &chat_target_ids, 16)?;
                 for p in &ep.paraphrases {
                     let p_chat = self.encode_messages(
                         &[ChatMessage { role: Role::User, content: p.clone() }],
                         true,
                     );
-                    views.extend(self.compile_chain_views_from_ids(&p_chat, &chat_target_ids, 16)?);
+                    chat_views.extend(self.compile_chain_views_from_ids(&p_chat, &chat_target_ids, 16)?);
                 }
-            }
-            if views.is_empty() {
-                continue;
-            }
-            for v in &views {
-                for &tid in &v.sparse_ids {
-                    out_rows.entry(tid).or_insert_with(|| self.model.output_row(tid));
-                }
-            }
-
-            let primary_key = views[0].key.clone();
-            let (bi, spawned) = self.memory.assign_or_spawn(primary_key);
-            if spawned {
-                spawned_banks += 1;
-            }
-            // Small stabilizer on target views; untouched controls abstain under cos_thresh.
-            let kl_w = 0.02f32;
-            let lr = base_lr;
-
-            let bank = &mut self.memory.banks[bi];
-            let mut ce_sum = 0.0f32;
-            let mut max_ce = 0.0f32;
-            let mut kl_sum = 0.0f32;
-            for _ in 0..steps {
-                let mut ga = vec![0.0f32; bank.a.len()];
-                let mut gb = vec![0.0f32; bank.b.len()];
-                let mut ggw = vec![0.0f32; bank.gate_w.len()];
-                let mut ggb = 0.0f32;
-                ce_sum = 0.0;
-                max_ce = 0.0;
-                kl_sum = 0.0;
-                for v in &views {
-                    let (ce, kl) = sparse_ce_kl_step(bank, v, &out_rows, kl_w, 30.0, &mut ga, &mut gb, &mut ggw, &mut ggb);
-                    ce_sum += ce;
-                    if ce > max_ce {
-                        max_ce = ce;
+                if !chat_views.is_empty() {
+                    let (sp_chat, _, _, _) =
+                        self.consolidate_views(&chat_views, &mut out_rows, steps, base_lr, false);
+                    if sp_chat {
+                        spawned_banks += 1;
                     }
-                    kl_sum += kl;
-                }
-                let inv = 1.0 / views.len().max(1) as f32;
-                for x in &mut ga { *x *= inv; }
-                for x in &mut gb { *x *= inv; }
-                for x in &mut ggw { *x *= inv; }
-                ggb *= inv;
-                bank.adamw_step(&ga, &gb, &ggw, ggb, lr, 1e-4, 1.0);
-                if max_ce < 0.05 {
-                    break;
                 }
             }
-            for v in &views {
-                bank.add_prototype(v.key.clone());
-            }
-            bank.fact_count += 1;
-            last_ce = ce_sum / views.len().max(1) as f32;
-            last_max_ce = max_ce;
-            last_kl = kl_sum / views.len().max(1) as f32;
             // DualShadowPrice tracks control drift; routed facts abstain on untouched controls.
             self.memory.dual.update(0.0, 0.0);
             consolidated += 1;
@@ -639,9 +687,9 @@ fn main() -> Result<(), String> {
     let mut addr = String::from("127.0.0.1:8088");
     let mut use_gpu = false;
     let mut rank = 32usize;
-    let mut cos_thresh = 0.78f32;
+    let mut cos_thresh = 0.85f32;
     let mut fact_cap = 12usize;
-    let mut max_banks = 16usize;
+    let mut max_banks = 64usize;
     let mut obs_url: Option<String> = None;
     let mut obs_run = String::from("gamb/inkling_plastic");
 
