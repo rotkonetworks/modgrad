@@ -483,10 +483,33 @@ impl Inkling2SlotState {
     }
 }
 
-#[derive(Debug, Clone)]
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_GPU_SESSION_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_gpu_session_id() -> u64 {
+    NEXT_GPU_SESSION_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Debug)]
 pub struct Inkling2LoopState {
     pub slots: Vec<Inkling2SlotState>,
     pub pos: usize,
+    /// Monotonic session tag for device-resident GPU KV cache reuse.
+    pub gpu_session_id: u64,
+    /// Token IDs processed so far (allows seamless GPU KV re-sync on cloned/switched sessions).
+    pub token_ids: Vec<u32>,
+}
+
+impl Clone for Inkling2LoopState {
+    fn clone(&self) -> Self {
+        Self {
+            slots: self.slots.clone(),
+            pos: self.pos,
+            gpu_session_id: next_gpu_session_id(),
+            token_ids: self.token_ids.clone(),
+        }
+    }
 }
 
 impl Inkling2LoopState {
@@ -494,6 +517,8 @@ impl Inkling2LoopState {
         Self {
             slots: (0..cfg.virtual_layers()).map(|_| Inkling2SlotState::empty()).collect(),
             pos: 0,
+            gpu_session_id: next_gpu_session_id(),
+            token_ids: Vec::new(),
         }
     }
 }

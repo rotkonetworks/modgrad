@@ -64,6 +64,15 @@ const KERNELS: &[&str] = &[
     "moe_reduce_f32",
     "rms_norm_batch_f32",
     "loop_blend_f32",
+    "router_topk_warp_f32",
+    "short_conv_step_f32",
+    "attn_res_mix_f32",
+    "kv_append_f32",
+    "gqa_rel_sink_decode_f32",
+    "vec_add_f32",
+    "vec_axpy_f32",
+    "vec_copy_f32",
+    "softcap_f32",
 ];
 
 pub struct QuantKernels {
@@ -378,6 +387,338 @@ pub unsafe fn launch_situ_act(
     chk(e, "situ_act_f32")
 }
 
+/// 1-warp parallel top-k MoE router (`n_exp <= 256`, `top_k <= 16`).
+pub unsafe fn launch_router_topk_warp(
+    raw_ptr: *const c_void,
+    bias_ptr: *const c_void,
+    gu_scale_ptr: *const c_void,
+    dn_scale_ptr: *const c_void,
+    out_ids_ptr: *mut c_void,
+    out_sc_gu_ptr: *mut c_void,
+    out_sc_dn_ptr: *mut c_void,
+    n_exp: usize,
+    top_k: usize,
+    route_scale: f32,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let f = k.func("router_topk_warp_f32")?;
+    let mut r_arg = raw_ptr;
+    let mut b_arg = bias_ptr;
+    let mut gu_arg = gu_scale_ptr;
+    let mut dn_arg = dn_scale_ptr;
+    let mut ids_arg = out_ids_ptr;
+    let mut sc_gu_arg = out_sc_gu_ptr;
+    let mut sc_dn_arg = out_sc_dn_ptr;
+    let mut ne_arg = n_exp as c_int;
+    let mut tk_arg = top_k as c_int;
+    let mut rs_arg = route_scale;
+    let mut params: [*mut c_void; 10] = [
+        &mut r_arg as *mut _ as *mut c_void,
+        &mut b_arg as *mut _ as *mut c_void,
+        &mut gu_arg as *mut _ as *mut c_void,
+        &mut dn_arg as *mut _ as *mut c_void,
+        &mut ids_arg as *mut _ as *mut c_void,
+        &mut sc_gu_arg as *mut _ as *mut c_void,
+        &mut sc_dn_arg as *mut _ as *mut c_void,
+        &mut ne_arg as *mut _ as *mut c_void,
+        &mut tk_arg as *mut _ as *mut c_void,
+        &mut rs_arg as *mut _ as *mut c_void,
+    ];
+    let e = unsafe {
+        hipModuleLaunchKernel(f, 1, 1, 1, 32, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, "router_topk_warp_f32")
+}
+
+/// Single-token causal depthwise short convolution; updates `hist_ptr [k_conv-1, ch]` in place.
+pub unsafe fn launch_short_conv_step(
+    cur_ptr: *const c_void,
+    static_w_ptr: *const c_void,
+    dyn_taps_ptr: *const c_void,
+    hist_ptr: *mut c_void,
+    out_ptr: *mut c_void,
+    ch: usize,
+    k_conv: usize,
+    n_heads: usize,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let f = k.func("short_conv_step_f32")?;
+    let mut c_arg = cur_ptr;
+    let mut sw_arg = static_w_ptr;
+    let mut dt_arg = dyn_taps_ptr;
+    let mut h_arg = hist_ptr;
+    let mut o_arg = out_ptr;
+    let mut ch_arg = ch as c_int;
+    let mut kc_arg = k_conv as c_int;
+    let mut nh_arg = n_heads as c_int;
+    let mut params: [*mut c_void; 8] = [
+        &mut c_arg as *mut _ as *mut c_void,
+        &mut sw_arg as *mut _ as *mut c_void,
+        &mut dt_arg as *mut _ as *mut c_void,
+        &mut h_arg as *mut _ as *mut c_void,
+        &mut o_arg as *mut _ as *mut c_void,
+        &mut ch_arg as *mut _ as *mut c_void,
+        &mut kc_arg as *mut _ as *mut c_void,
+        &mut nh_arg as *mut _ as *mut c_void,
+    ];
+    let grid = ((ch + 255) / 256) as c_uint;
+    let e = unsafe {
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, "short_conv_step_f32")
+}
+
+/// Attention Residuals depth mixer (`n_queries <= 4`, `n_blocks + 1 <= 64`).
+pub unsafe fn launch_attn_res_mix(
+    blocks_ptr: *const c_void,
+    n_blocks: usize,
+    cur_ptr: *const c_void,
+    queries_ptr: *const c_void,
+    out_ptr: *mut c_void,
+    n_queries: usize,
+    d: usize,
+    eps: f32,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let f = k.func("attn_res_mix_f32")?;
+    let mut b_arg = blocks_ptr;
+    let mut nb_arg = n_blocks as c_int;
+    let mut c_arg = cur_ptr;
+    let mut q_arg = queries_ptr;
+    let mut o_arg = out_ptr;
+    let mut nq_arg = n_queries as c_int;
+    let mut d_arg = d as c_int;
+    let mut eps_arg = eps;
+    let mut params: [*mut c_void; 8] = [
+        &mut b_arg as *mut _ as *mut c_void,
+        &mut nb_arg as *mut _ as *mut c_void,
+        &mut c_arg as *mut _ as *mut c_void,
+        &mut q_arg as *mut _ as *mut c_void,
+        &mut o_arg as *mut _ as *mut c_void,
+        &mut nq_arg as *mut _ as *mut c_void,
+        &mut d_arg as *mut _ as *mut c_void,
+        &mut eps_arg as *mut _ as *mut c_void,
+    ];
+    let e = unsafe {
+        hipModuleLaunchKernel(f, 1, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, "attn_res_mix_f32")
+}
+
+/// Append L2-clipped K and unweighted RMSNormed V into device KV cache at `write_slot`.
+pub unsafe fn launch_kv_append(
+    k_raw_ptr: *const c_void,
+    v_raw_ptr: *const c_void,
+    k_cache_ptr: *mut c_void,
+    v_cache_ptr: *mut c_void,
+    write_slot: usize,
+    n_kv_heads: usize,
+    head_dim: usize,
+    qk_l2_clip: f32,
+    eps: f32,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let f = k.func("kv_append_f32")?;
+    let mut kr_arg = k_raw_ptr;
+    let mut vr_arg = v_raw_ptr;
+    let mut kc_arg = k_cache_ptr;
+    let mut vc_arg = v_cache_ptr;
+    let mut ws_arg = write_slot as c_int;
+    let mut kvd_arg = (n_kv_heads * head_dim) as c_int;
+    let mut hd_arg = head_dim as c_int;
+    let mut cl_arg = qk_l2_clip;
+    let mut eps_arg = eps;
+    let mut params: [*mut c_void; 9] = [
+        &mut kr_arg as *mut _ as *mut c_void,
+        &mut vr_arg as *mut _ as *mut c_void,
+        &mut kc_arg as *mut _ as *mut c_void,
+        &mut vc_arg as *mut _ as *mut c_void,
+        &mut ws_arg as *mut _ as *mut c_void,
+        &mut kvd_arg as *mut _ as *mut c_void,
+        &mut hd_arg as *mut _ as *mut c_void,
+        &mut cl_arg as *mut _ as *mut c_void,
+        &mut eps_arg as *mut _ as *mut c_void,
+    ];
+    let e = unsafe {
+        hipModuleLaunchKernel(f, n_kv_heads as c_uint, 1, 1, head_dim as c_uint, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, "kv_append_f32")
+}
+
+/// Single-token GQA decode with L2-clipped Q/R, learned relative bias, sink logit, and sigmoid gate.
+pub unsafe fn launch_gqa_rel_sink_decode(
+    q_raw_ptr: *const c_void,
+    q_clip_ptr: *const c_void,
+    r_raw_ptr: *const c_void,
+    rel_clip_ptr: *const c_void,
+    rel_bias_ptr: *const c_void,
+    sinks_ptr: *const c_void,
+    gate_ptr: *const c_void,
+    k_cache_ptr: *const c_void,
+    v_cache_ptr: *const c_void,
+    out_ptr: *mut c_void,
+    n_heads: usize,
+    n_kv_heads: usize,
+    head_dim: usize,
+    d_rel: usize,
+    rel_rows: usize,
+    t_start: usize,
+    t_end: usize,
+    cache_cap: usize,
+    qk_l2_clip: f32,
+    rel_l2_clip: f32,
+    tau: f32,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let f = k.func("gqa_rel_sink_decode_f32")?;
+    let mut qr_arg = q_raw_ptr;
+    let mut qc_arg = q_clip_ptr;
+    let mut rr_arg = r_raw_ptr;
+    let mut rc_arg = rel_clip_ptr;
+    let mut rb_arg = rel_bias_ptr;
+    let mut sk_arg = sinks_ptr;
+    let mut gt_arg = gate_ptr;
+    let mut kc_arg = k_cache_ptr;
+    let mut vc_arg = v_cache_ptr;
+    let mut o_arg = out_ptr;
+    let mut nh_arg = n_heads as c_int;
+    let mut nk_arg = n_kv_heads as c_int;
+    let mut hd_arg = head_dim as c_int;
+    let mut dr_arg = d_rel as c_int;
+    let mut rrows_arg = rel_rows as c_int;
+    let mut ts_arg = t_start as c_int;
+    let mut te_arg = t_end as c_int;
+    let mut cap_arg = cache_cap as c_int;
+    let mut qcl_arg = qk_l2_clip;
+    let mut rcl_arg = rel_l2_clip;
+    let mut tau_arg = tau;
+    let mut params: [*mut c_void; 21] = [
+        &mut qr_arg as *mut _ as *mut c_void,
+        &mut qc_arg as *mut _ as *mut c_void,
+        &mut rr_arg as *mut _ as *mut c_void,
+        &mut rc_arg as *mut _ as *mut c_void,
+        &mut rb_arg as *mut _ as *mut c_void,
+        &mut sk_arg as *mut _ as *mut c_void,
+        &mut gt_arg as *mut _ as *mut c_void,
+        &mut kc_arg as *mut _ as *mut c_void,
+        &mut vc_arg as *mut _ as *mut c_void,
+        &mut o_arg as *mut _ as *mut c_void,
+        &mut nh_arg as *mut _ as *mut c_void,
+        &mut nk_arg as *mut _ as *mut c_void,
+        &mut hd_arg as *mut _ as *mut c_void,
+        &mut dr_arg as *mut _ as *mut c_void,
+        &mut rrows_arg as *mut _ as *mut c_void,
+        &mut ts_arg as *mut _ as *mut c_void,
+        &mut te_arg as *mut _ as *mut c_void,
+        &mut cap_arg as *mut _ as *mut c_void,
+        &mut qcl_arg as *mut _ as *mut c_void,
+        &mut rcl_arg as *mut _ as *mut c_void,
+        &mut tau_arg as *mut _ as *mut c_void,
+    ];
+    let e = unsafe {
+        hipModuleLaunchKernel(f, n_heads as c_uint, 1, 1, head_dim as c_uint, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, "gqa_rel_sink_decode_f32")
+}
+
+/// Elementwise `out[i] = a[i] + b[i]`.
+pub unsafe fn launch_vec_add(
+    a_ptr: *const c_void,
+    b_ptr: *const c_void,
+    out_ptr: *mut c_void,
+    n: usize,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let f = k.func("vec_add_f32")?;
+    let mut a_arg = a_ptr;
+    let mut b_arg = b_ptr;
+    let mut o_arg = out_ptr;
+    let mut n_arg = n as c_int;
+    let mut params: [*mut c_void; 4] = [
+        &mut a_arg as *mut _ as *mut c_void,
+        &mut b_arg as *mut _ as *mut c_void,
+        &mut o_arg as *mut _ as *mut c_void,
+        &mut n_arg as *mut _ as *mut c_void,
+    ];
+    let grid = ((n + 255) / 256) as c_uint;
+    let e = unsafe {
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, "vec_add_f32")
+}
+
+/// Elementwise `y[i] += alpha * x[i]`.
+pub unsafe fn launch_vec_axpy(
+    y_ptr: *mut c_void,
+    x_ptr: *const c_void,
+    alpha: f32,
+    n: usize,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let f = k.func("vec_axpy_f32")?;
+    let mut y_arg = y_ptr;
+    let mut x_arg = x_ptr;
+    let mut a_arg = alpha;
+    let mut n_arg = n as c_int;
+    let mut params: [*mut c_void; 4] = [
+        &mut y_arg as *mut _ as *mut c_void,
+        &mut x_arg as *mut _ as *mut c_void,
+        &mut a_arg as *mut _ as *mut c_void,
+        &mut n_arg as *mut _ as *mut c_void,
+    ];
+    let grid = ((n + 255) / 256) as c_uint;
+    let e = unsafe {
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, "vec_axpy_f32")
+}
+
+/// Device-to-device copy of `n` f32 elements on the default stream.
+pub unsafe fn launch_vec_copy(
+    src_ptr: *const c_void,
+    dst_ptr: *mut c_void,
+    n: usize,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let f = k.func("vec_copy_f32")?;
+    let mut s_arg = src_ptr;
+    let mut d_arg = dst_ptr;
+    let mut n_arg = n as c_int;
+    let mut params: [*mut c_void; 3] = [
+        &mut s_arg as *mut _ as *mut c_void,
+        &mut d_arg as *mut _ as *mut c_void,
+        &mut n_arg as *mut _ as *mut c_void,
+    ];
+    let grid = ((n + 255) / 256) as c_uint;
+    let e = unsafe {
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, "vec_copy_f32")
+}
+
+/// In-place `x[i] = cap * tanh(x[i] / cap)`.
+pub unsafe fn launch_softcap(
+    x_ptr: *mut c_void,
+    cap: f32,
+    n: usize,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let f = k.func("softcap_f32")?;
+    let mut x_arg = x_ptr;
+    let mut c_arg = cap;
+    let mut n_arg = n as c_int;
+    let mut params: [*mut c_void; 3] = [
+        &mut x_arg as *mut _ as *mut c_void,
+        &mut c_arg as *mut _ as *mut c_void,
+        &mut n_arg as *mut _ as *mut c_void,
+    ];
+    let grid = ((n + 255) / 256) as c_uint;
+    let e = unsafe {
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, "softcap_f32")
+}
+
 /// Zero `bytes` of device memory on the default HIP stream.
 pub unsafe fn memset_zero(ptr: *mut c_void, bytes: usize) -> Result<(), BackendError> {
     let e = unsafe { hipMemset(ptr, 0, bytes) };
@@ -593,5 +934,209 @@ mod tests {
             assert!((gb[i] - r).abs() < 1e-5, "blend i={i}");
         }
         println!("  PASS batched_moe (top_k=8 NVFP4) + rms_norm_batch + loop_blend");
+    }
+
+    #[test]
+    fn quant_hip_decode_ops_match_cpu() {
+        // 1. router_topk_warp_f32
+        let n_exp = 128usize;
+        let top_k = 8usize;
+        let route_scale = 8.0f32;
+        let raw: Vec<f32> = (0..n_exp).map(|i| ((i as f32 * 0.37).sin()) * 3.0).collect();
+        let bias: Vec<f32> = (0..n_exp).map(|i| ((i as f32 * 0.19).cos()) * 0.5).collect();
+        let gu_sc: Vec<f32> = (0..n_exp).map(|i| 0.5 + (i as f32 * 0.01)).collect();
+        let dn_sc: Vec<f32> = (0..n_exp).map(|i| 0.8 + (i as f32 * 0.005)).collect();
+        let d_raw = HipBuffer::new(n_exp * 4).unwrap(); d_raw.copy_from_host(&raw).unwrap();
+        let d_bias = HipBuffer::new(n_exp * 4).unwrap(); d_bias.copy_from_host(&bias).unwrap();
+        let d_gu = HipBuffer::new(n_exp * 4).unwrap(); d_gu.copy_from_host(&gu_sc).unwrap();
+        let d_dn = HipBuffer::new(n_exp * 4).unwrap(); d_dn.copy_from_host(&dn_sc).unwrap();
+        let d_ids = HipBuffer::new(top_k * 4).unwrap();
+        let d_sc_gu = HipBuffer::new(top_k * 4).unwrap();
+        let d_sc_dn = HipBuffer::new(top_k * 4).unwrap();
+        unsafe {
+            launch_router_topk_warp(
+                d_raw.device_ptr(), d_bias.device_ptr(), d_gu.device_ptr(), d_dn.device_ptr(),
+                d_ids.device_ptr(), d_sc_gu.device_ptr(), d_sc_dn.device_ptr(),
+                n_exp, top_k, route_scale,
+            ).unwrap();
+        }
+        stream_sync().unwrap();
+        let mut g_ids = vec![0.0f32; top_k];
+        let mut g_gu = vec![0.0f32; top_k];
+        let mut g_dn = vec![0.0f32; top_k];
+        d_ids.copy_to_host(&mut g_ids).unwrap();
+        d_sc_gu.copy_to_host(&mut g_gu).unwrap();
+        d_sc_dn.copy_to_host(&mut g_dn).unwrap();
+        let sig = |x: f32| 1.0f32 / (1.0 + (-x).exp());
+        let mut order: Vec<usize> = (0..n_exp).collect();
+        order.sort_by(|&a, &b| sig(raw[b] + bias[b]).total_cmp(&sig(raw[a] + bias[a])));
+        order.truncate(top_k);
+        let w_sum: f32 = order.iter().map(|&e| sig(raw[e])).sum::<f32>().max(1e-20);
+        for (k, &e) in order.iter().enumerate() {
+            assert_eq!(g_ids[k].to_bits() as usize, e, "router id mismatch at k={k}");
+            assert!((g_gu[k] - gu_sc[e]).abs() < 1e-6);
+            assert!((g_dn[k] - (sig(raw[e]) / w_sum) * route_scale * dn_sc[e]).abs() < 1e-5);
+        }
+
+        // 2. short_conv_step_f32 (with dynamic taps)
+        let ch = 64usize; let k_conv = 4usize; let n_heads = 4usize;
+        let cur: Vec<f32> = (0..ch).map(|i| (i as f32 * 0.21).sin()).collect();
+        let sw: Vec<f32> = (0..k_conv * ch).map(|i| (i as f32 * 0.13).cos() * 0.4).collect();
+        let dt: Vec<f32> = (0..n_heads * k_conv).map(|i| (i as f32 * 0.29).sin() * 0.3).collect();
+        let d_cur = HipBuffer::new(ch * 4).unwrap(); d_cur.copy_from_host(&cur).unwrap();
+        let d_sw = HipBuffer::new(k_conv * ch * 4).unwrap(); d_sw.copy_from_host(&sw).unwrap();
+        let d_dt = HipBuffer::new(n_heads * k_conv * 4).unwrap(); d_dt.copy_from_host(&dt).unwrap();
+        let d_hist = HipBuffer::new((k_conv - 1) * ch * 4).unwrap();
+        unsafe { memset_zero(d_hist.device_ptr(), (k_conv - 1) * ch * 4).unwrap(); }
+        let d_out = HipBuffer::new(ch * 4).unwrap();
+        let mut h_cpu = vec![vec![0.0f32; ch]; k_conv - 1];
+        for step in 0..3 {
+            let inp: Vec<f32> = cur.iter().map(|v| v * (1.0 + step as f32 * 0.3)).collect();
+            d_cur.copy_from_host(&inp).unwrap();
+            unsafe {
+                launch_short_conv_step(d_cur.device_ptr(), d_sw.device_ptr(), d_dt.device_ptr(), d_hist.device_ptr(), d_out.device_ptr(), ch, k_conv, n_heads).unwrap();
+            }
+            stream_sync().unwrap();
+            let mut go = vec![0.0f32; ch];
+            d_out.copy_to_host(&mut go).unwrap();
+            let mut co = vec![0.0f32; ch];
+            for tap in 0..k_conv {
+                let src = if tap == k_conv - 1 { &inp } else { &h_cpu[tap] };
+                for c in 0..ch { co[c] += src[c] * sw[tap * ch + c]; }
+            }
+            let hc = ch / n_heads;
+            for lag in 0..k_conv {
+                let src = if lag == 0 { &inp } else { &h_cpu[k_conv - 1 - lag] };
+                for c in 0..ch { co[c] += src[c] * dt[(c / hc) * k_conv + lag]; }
+            }
+            let scale = 1.0f32 / ((2 * k_conv + 1) as f32).sqrt();
+            for c in 0..ch { co[c] = (inp[c] + co[c]) * scale; }
+            h_cpu.remove(0); h_cpu.push(inp);
+            for c in 0..ch {
+                assert!((go[c] - co[c]).abs() < 1e-5, "sconv step={step} c={c}: {} vs {}", go[c], co[c]);
+            }
+        }
+
+        // 3. attn_res_mix_f32 (3 blocks + cur, 4 queries)
+        let d = 64usize; let n_blocks = 3usize; let n_q = 4usize; let eps = 1e-6f32;
+        let blocks: Vec<f32> = (0..n_blocks * d).map(|i| (i as f32 * 0.17).sin() * 2.0).collect();
+        let acur: Vec<f32> = (0..d).map(|i| (i as f32 * 0.31).cos() * 1.7).collect();
+        let aq: Vec<f32> = (0..n_q * d).map(|i| (i as f32 * 0.11).sin()).collect();
+        let d_bl = HipBuffer::new(n_blocks * d * 4).unwrap(); d_bl.copy_from_host(&blocks).unwrap();
+        let d_ac = HipBuffer::new(d * 4).unwrap(); d_ac.copy_from_host(&acur).unwrap();
+        let d_aq = HipBuffer::new(n_q * d * 4).unwrap(); d_aq.copy_from_host(&aq).unwrap();
+        let d_ao = HipBuffer::new(n_q * d * 4).unwrap();
+        unsafe { launch_attn_res_mix(d_bl.device_ptr(), n_blocks, d_ac.device_ptr(), d_aq.device_ptr(), d_ao.device_ptr(), n_q, d, eps).unwrap(); }
+        stream_sync().unwrap();
+        let mut g_ao = vec![0.0f32; n_q * d];
+        d_ao.copy_to_host(&mut g_ao).unwrap();
+        let rms = |v: &[f32]| {
+            let inv = 1.0 / (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32 + eps).sqrt();
+            v.iter().map(|x| x * inv).collect::<Vec<f32>>()
+        };
+        let mut states: Vec<Vec<f32>> = (0..n_blocks).map(|b| rms(&blocks[b * d..(b + 1) * d])).collect();
+        states.push(rms(&acur));
+        let isqd = 1.0 / (d as f32).sqrt();
+        for q in 0..n_q {
+            let qv = &aq[q * d..(q + 1) * d];
+            let mut sc: Vec<f32> = states.iter().map(|st| st.iter().zip(qv).map(|(a, b)| a * b).sum::<f32>() * isqd).collect();
+            let mx = sc.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let s: f32 = sc.iter_mut().map(|x| { *x = (*x - mx).exp(); *x }).sum();
+            for i in 0..d {
+                let r: f32 = states.iter().zip(&sc).map(|(st, &w)| st[i] * w / s).sum();
+                assert!((g_ao[q * d + i] - r).abs() < 1e-5, "attn_res q={q} i={i}: {} vs {r}", g_ao[q * d + i]);
+            }
+        }
+
+        // 4. kv_append_f32 + gqa_rel_sink_decode_f32 (ring wrap-around test)
+        let nh = 6usize; let nkh = 2usize; let hd = 128usize; let dr = 16usize; let rr = 8usize; let cap = 4usize;
+        let kv_dim = nkh * hd; let q_dim = nh * hd;
+        let qclip = vec![1.0f32; q_dim];
+        let rclip = vec![1.0f32; nh * dr];
+        let rbias: Vec<f32> = (0..rr * dr).map(|i| (i as f32 * 0.07).sin() * 0.2).collect();
+        let sinks: Vec<f32> = (0..nh).map(|i| 0.3 * i as f32 - 0.5).collect();
+        let gate: Vec<f32> = (0..q_dim).map(|i| (i as f32 * 0.05).cos()).collect();
+        let d_kc = HipBuffer::new(cap * kv_dim * 4).unwrap();
+        let d_vc = HipBuffer::new(cap * kv_dim * 4).unwrap();
+        let d_qc = HipBuffer::new(q_dim * 4).unwrap(); d_qc.copy_from_host(&qclip).unwrap();
+        let d_rc = HipBuffer::new(nh * dr * 4).unwrap(); d_rc.copy_from_host(&rclip).unwrap();
+        let d_rb = HipBuffer::new(rr * dr * 4).unwrap(); d_rb.copy_from_host(&rbias).unwrap();
+        let d_sk = HipBuffer::new(nh * 4).unwrap(); d_sk.copy_from_host(&sinks).unwrap();
+        let d_gt = HipBuffer::new(q_dim * 4).unwrap(); d_gt.copy_from_host(&gate).unwrap();
+        let d_go = HipBuffer::new(q_dim * 4).unwrap();
+        let mut kc_cpu: Vec<Vec<f32>> = Vec::new();
+        let mut vc_cpu: Vec<Vec<f32>> = Vec::new();
+        let qk_clip = 5.0f32; let rl_clip = 2.0f32; let tau = 1.15f32;
+        for pos in 0..6usize {
+            let kr: Vec<f32> = (0..kv_dim).map(|i| ((i + pos * 17) as f32 * 0.13).sin() * 2.0).collect();
+            let vr: Vec<f32> = (0..kv_dim).map(|i| ((i + pos * 23) as f32 * 0.19).cos() * 1.5).collect();
+            let d_kr = HipBuffer::new(kv_dim * 4).unwrap(); d_kr.copy_from_host(&kr).unwrap();
+            let d_vr = HipBuffer::new(kv_dim * 4).unwrap(); d_vr.copy_from_host(&vr).unwrap();
+            unsafe {
+                launch_kv_append(d_kr.device_ptr(), d_vr.device_ptr(), d_kc.device_ptr(), d_vc.device_ptr(), pos % cap, nkh, hd, qk_clip, eps).unwrap();
+            }
+            let mut kh_v = vec![0.0f32; kv_dim];
+            let mut vh_v = vec![0.0f32; kv_dim];
+            for kh in 0..nkh {
+                let ksl = &kr[kh * hd..(kh + 1) * hd];
+                let kn = ksl.iter().map(|x| x * x).sum::<f32>().sqrt();
+                let kf = if kn > qk_clip { qk_clip / kn } else { 1.0 };
+                for j in 0..hd { kh_v[kh * hd + j] = ksl[j] * kf; }
+                let vrn = rms(&vr[kh * hd..(kh + 1) * hd]);
+                vh_v[kh * hd..(kh + 1) * hd].copy_from_slice(&vrn);
+            }
+            kc_cpu.push(kh_v); vc_cpu.push(vh_v);
+            if pos == 5 {
+                let qr: Vec<f32> = (0..q_dim).map(|i| (i as f32 * 0.09).sin() * 1.3).collect();
+                let rrw: Vec<f32> = (0..nh * dr).map(|i| (i as f32 * 0.17).cos() * 1.1).collect();
+                let d_qr = HipBuffer::new(q_dim * 4).unwrap(); d_qr.copy_from_host(&qr).unwrap();
+                let d_rr = HipBuffer::new(nh * dr * 4).unwrap(); d_rr.copy_from_host(&rrw).unwrap();
+                let t_end = pos + 1;
+                let t_start = t_end - cap;
+                unsafe {
+                    launch_gqa_rel_sink_decode(
+                        d_qr.device_ptr(), d_qc.device_ptr(), d_rr.device_ptr(), d_rc.device_ptr(),
+                        d_rb.device_ptr(), d_sk.device_ptr(), d_gt.device_ptr(),
+                        d_kc.device_ptr(), d_vc.device_ptr(), d_go.device_ptr(),
+                        nh, nkh, hd, dr, rr, t_start, t_end, cap, qk_clip, rl_clip, tau,
+                    ).unwrap();
+                }
+                stream_sync().unwrap();
+                let mut g_attn = vec![0.0f32; q_dim];
+                d_go.copy_to_host(&mut g_attn).unwrap();
+                let isq = 1.0 / (hd as f32).sqrt();
+                for h in 0..nh {
+                    let kh = h / (nh / nkh);
+                    let qsl = &qr[h * hd..(h + 1) * hd];
+                    let qn = qsl.iter().map(|x| x * x).sum::<f32>().sqrt();
+                    let qf = (if qn > qk_clip { qk_clip / qn } else { 1.0 }) * tau;
+                    let qh: Vec<f32> = qsl.iter().map(|x| x * qf).collect();
+                    let rsl = &rrw[h * dr..(h + 1) * dr];
+                    let rn = rsl.iter().map(|x| x * x).sum::<f32>().sqrt();
+                    let rf = (if rn > rl_clip { rl_clip / rn } else { 1.0 }) * tau;
+                    let rh: Vec<f32> = rsl.iter().map(|x| x * rf).collect();
+                    let mut lg = Vec::new();
+                    for t in t_start..t_end {
+                        let kv = &kc_cpu[t][kh * hd..(kh + 1) * hd];
+                        let dist = (t_end - 1 - t).min(rr - 1);
+                        let rb: f32 = rbias[dist * dr..(dist + 1) * dr].iter().zip(&rh).map(|(a, b)| a * b).sum();
+                        lg.push(qh.iter().zip(kv).map(|(a, b)| a * b).sum::<f32>() * isq + rb - sinks[h]);
+                    }
+                    lg.push(0.0);
+                    let mx = lg.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                    let es: Vec<f32> = lg.iter().map(|x| (x - mx).exp()).collect();
+                    let sum: f32 = es.iter().sum();
+                    for j in 0..hd {
+                        let mut acc = 0.0f32;
+                        for (idx, t) in (t_start..t_end).enumerate() {
+                            acc += (es[idx] / sum) * vc_cpu[t][kh * hd + j];
+                        }
+                        let ref_v = acc * sig(gate[h * hd + j]);
+                        assert!((g_attn[h * hd + j] - ref_v).abs() < 1e-4, "gqa h={h} j={j}: {} vs {ref_v}", g_attn[h * hd + j]);
+                    }
+                }
+            }
+        }
+        println!("  PASS router_topk_warp + short_conv_step + attn_res_mix + kv_append + gqa_rel_sink_decode (ring wrap)");
     }
 }
