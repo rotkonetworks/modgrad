@@ -4,6 +4,7 @@
 pub mod crypto;
 pub mod propamm;
 pub mod server;
+pub mod speed;
 pub mod zoda;
 
 #[cfg(test)]
@@ -134,6 +135,11 @@ mod tests {
                 bond_um: MIN_PROVIDER_BOND_UM,
                 quote: PropAmmQuote { base_price_um: 800, slope_bps: 10_000, capacity_tps: 10, active_inflight: 0 },
                 ewma_ttft_ms: 40.0,
+                verified_tok_per_s: 0.0,
+                verified_speed_tier: None,
+                sla_target_ttft_ms: 150.0,
+                sla_target_tps: 50.0,
+                sla_penalty_bps: 2_000,
                 served_requests: 0,
                 served_units: 0,
                 earned_um: 0,
@@ -154,6 +160,11 @@ mod tests {
                 bond_um: MIN_PROVIDER_BOND_UM,
                 quote: PropAmmQuote { base_price_um: 1_000, slope_bps: 10_000, capacity_tps: 10, active_inflight: 0 },
                 ewma_ttft_ms: 50.0,
+                verified_tok_per_s: 0.0,
+                verified_speed_tier: None,
+                sla_target_ttft_ms: 150.0,
+                sla_target_tps: 50.0,
+                sla_penalty_bps: 2_000,
                 served_requests: 0,
                 served_units: 0,
                 earned_um: 0,
@@ -178,6 +189,7 @@ mod tests {
         let sp_before = pool.share_price();
         let fake_fail = crate::zoda::ZodaAuditReport {
             zoda_root: [2u8; 32],
+            batch_session_id: [0u8; 32],
             shards_verified: 3,
             sampled_layer: 1,
             sampled_token: 0,
@@ -260,5 +272,170 @@ mod tests {
         assert_eq!(v2["penumbra_routing"]["provider_id"], "gpu-honest-bf16");
 
         srv.stop();
+    }
+
+    #[test]
+    fn speed_certificate_simplex_slots_replay_and_q4_cheat_slash() {
+        use crate::speed::{
+            verify_speed_certificate, SpeedCertificate, SpeedChallenge, SpeedTier, SIMPLEX_SLOT_MS,
+        };
+
+        let model_id = penumbra_blake3_hash(b"penumbra2-model-id", b"Qwen/Qwen3-8B");
+        let block_hash = penumbra_blake3_hash(b"penumbra2-simplex-block", &1000u64.to_le_bytes());
+        let layers: Vec<SwiGluLayerWeights> = (0..4)
+            .map(|i| SwiGluLayerWeights::deterministic(0x7000 + i, 128, 384))
+            .collect();
+        let cfg = ZodaConfig::validators_7();
+        let sample_seed = [0x33u8; 32];
+
+        // 1. Honest BF16 Turbo: 512 tokens in 3 Simplex slots (6s) = 85.33 tok/s.
+        let ch = SpeedChallenge::derive(1000, block_hash, model_id, 512);
+        let b_ok = generate_mlp_trace(model_id, ch.prompt_seed, &layers, 2, PrecisionTier::Bf16, 42);
+        let e_ok = b_ok.commit_zoda(cfg).unwrap();
+        let s_ok = [e_ok.shards[0].clone(), e_ok.shards[2].clone(), e_ok.shards[4].clone()];
+        let c_ok = SpeedCertificate {
+            provider_id: "bf16-turbo".into(),
+            model_id,
+            declared_tier: PrecisionTier::Bf16,
+            start_slot: 1000,
+            start_block_hash: block_hash,
+            end_slot: 1003,
+            tokens_generated: 512,
+            prompt_seed: ch.prompt_seed,
+            zoda_root: e_ok.zoda_root,
+            slot_ms: SIMPLEX_SLOT_MS,
+        };
+        let att_ok = verify_speed_certificate(&c_ok, &s_ok, &layers, &sample_seed).unwrap();
+        assert!(att_ok.valid);
+        assert_eq!(att_ok.speed_tier, Some(SpeedTier::Turbo));
+        assert!(att_ok.proven_tok_per_s > 85.0);
+
+        // 2. Replay attack with wrong session_id must be rejected!
+        let b_replay = generate_mlp_trace(model_id, [0x99u8; 32], &layers, 2, PrecisionTier::Bf16, 42);
+        let e_replay = b_replay.commit_zoda(cfg).unwrap();
+        let s_replay = [e_replay.shards[0].clone(), e_replay.shards[2].clone(), e_replay.shards[4].clone()];
+        let c_replay = SpeedCertificate { zoda_root: e_replay.zoda_root, ..c_ok.clone() };
+        assert!(verify_speed_certificate(&c_replay, &s_replay, &layers, &sample_seed).is_err());
+
+        // 3. Q4 cheating on BF16 speed challenge must fail ZODA audit!
+        let b_q4 = generate_mlp_trace(model_id, ch.prompt_seed, &layers, 2, PrecisionTier::Q4, 42);
+        let e_q4 = b_q4.commit_zoda(cfg).unwrap();
+        let s_q4 = [e_q4.shards[1].clone(), e_q4.shards[3].clone(), e_q4.shards[5].clone()];
+        let c_q4 = SpeedCertificate {
+            provider_id: "q4-cheat".into(),
+            end_slot: 1001,
+            zoda_root: e_q4.zoda_root,
+            ..c_ok
+        };
+        let att_q4 = verify_speed_certificate(&c_q4, &s_q4, &layers, &sample_seed).unwrap();
+        assert!(!att_q4.valid);
+        assert_eq!(att_q4.speed_tier, None);
+    }
+
+    #[test]
+    fn propamm_speed_tier_routing_and_sla_discount() {
+        use crate::speed::{SpeedTier, VerifiedSpeedAttestation};
+
+        let mut pool = RouterPool::new(150);
+        pool.deposit_lp("lp-1", 10_000_000).unwrap();
+        pool.deposit_buyer("buyer-1", 1_000_000).unwrap();
+        let model_id = [5u8; 32];
+
+        pool.register_provider(
+            ProviderNode {
+                provider_id: "slow-cheap".into(),
+                model_name: "Qwen/Qwen3-8B".into(),
+                model_id,
+                quality_tier: PrecisionTier::Bf16,
+                endpoint: None,
+                bond_um: MIN_PROVIDER_BOND_UM,
+                quote: PropAmmQuote { base_price_um: 500, slope_bps: 10_000, capacity_tps: 100, active_inflight: 0 },
+                ewma_ttft_ms: 90.0,
+                verified_tok_per_s: 20.0,
+                verified_speed_tier: Some(SpeedTier::Economy),
+                sla_target_ttft_ms: 200.0,
+                sla_target_tps: 15.0,
+                sla_penalty_bps: 2_000,
+                served_requests: 0,
+                served_units: 0,
+                earned_um: 0,
+                zoda_audits_passed: 1,
+                slashed: false,
+                simulate_actual_precision: PrecisionTier::Bf16,
+            },
+            100,
+        )
+        .unwrap();
+        pool.register_provider(
+            ProviderNode {
+                provider_id: "turbo-node".into(),
+                model_name: "Qwen/Qwen3-8B".into(),
+                model_id,
+                quality_tier: PrecisionTier::Bf16,
+                endpoint: None,
+                bond_um: MIN_PROVIDER_BOND_UM,
+                quote: PropAmmQuote { base_price_um: 1_000, slope_bps: 10_000, capacity_tps: 100, active_inflight: 0 },
+                ewma_ttft_ms: 40.0,
+                verified_tok_per_s: 0.0,
+                verified_speed_tier: None,
+                sla_target_ttft_ms: 150.0,
+                sla_target_tps: 80.0,
+                sla_penalty_bps: 2_500,
+                served_requests: 0,
+                served_units: 0,
+                earned_um: 0,
+                zoda_audits_passed: 0,
+                slashed: false,
+                simulate_actual_precision: PrecisionTier::Bf16,
+            },
+            100,
+        )
+        .unwrap();
+
+        // Grant Turbo badge to turbo-node.
+        let att = VerifiedSpeedAttestation {
+            provider_id: "turbo-node".into(),
+            start_slot: 10,
+            end_slot: 13,
+            elapsed_ms: 6_000,
+            tokens_generated: 512,
+            proven_tok_per_s: 85.33,
+            speed_tier: Some(SpeedTier::Turbo),
+            zoda_audit: crate::zoda::ZodaAuditReport {
+                zoda_root: [0u8; 32],
+                batch_session_id: [0u8; 32],
+                shards_verified: 3,
+                sampled_layer: 0,
+                sampled_token: 0,
+                declared_tier: PrecisionTier::Bf16,
+                rel_l2_drift: 0.0,
+                max_abs_err: 0.0,
+                max_allowed_eps: 0.015,
+                passed: true,
+            },
+            valid: true,
+        };
+        assert!(pool.record_speed_attestation(&att, "aud", 10_000).unwrap().is_none());
+
+        // Requesting turbo routes to turbo-node even though slow-cheap is cheaper!
+        let r = pool
+            .route_and_settle_with_sla(
+                "buyer-1",
+                "Qwen/Qwen3-8B",
+                PrecisionTier::Bf16,
+                Some(SpeedTier::Turbo),
+                2,
+                &[1u8; 32],
+                3,
+                7,
+                Some(300.0), // missed 150ms TTFT SLA -> 25% discount!
+                Some(85.0),
+            )
+            .unwrap();
+        assert_eq!(r.provider_id, "turbo-node");
+        assert!(!r.sla_met);
+        assert_eq!(r.sla_discount_um, 500);
+        assert_eq!(r.provider_cost_um, 1_500);
+        pool.check_invariants().unwrap();
     }
 }

@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::{hex_encode, Hash32, PayWordChannel, SplitMix64};
+use crate::speed::{SpeedTier, VerifiedSpeedAttestation};
 use crate::zoda::{PrecisionTier, ZodaAuditReport};
 
 /// Minimum slashable provider bond (`1,000 UM` in micro-UM).
@@ -61,6 +62,11 @@ pub struct ProviderNode {
     pub bond_um: u64,
     pub quote: PropAmmQuote,
     pub ewma_ttft_ms: f64,
+    pub verified_tok_per_s: f64,
+    pub verified_speed_tier: Option<SpeedTier>,
+    pub sla_target_ttft_ms: f64,
+    pub sla_target_tps: f64,
+    pub sla_penalty_bps: u64,
     pub served_requests: u64,
     pub served_units: u64,
     pub earned_um: u64,
@@ -75,6 +81,9 @@ pub struct RouteReceipt {
     pub provider_id: String,
     pub model_name: String,
     pub quality_tier: PrecisionTier,
+    pub verified_speed_tier: Option<SpeedTier>,
+    pub sla_met: bool,
+    pub sla_discount_um: u64,
     pub units: u64,
     pub provider_cost_um: u64,
     pub spread_um: u64,
@@ -243,12 +252,13 @@ impl RouterPool {
         Ok(())
     }
 
-    /// Select the cheapest active non-slashed provider meeting `model_name` and `min_tier`.
-    /// Tie-breaks by lower EWMA TTFT latency.
-    pub fn select_best_provider(
+    /// Select the cheapest active non-slashed provider meeting `model_name`, `min_tier`,
+    /// and optional `min_speed`. Tie-breaks by lower EWMA TTFT latency.
+    pub fn select_best_provider_with_speed(
         &self,
         model_name: &str,
         min_tier: PrecisionTier,
+        min_speed: Option<SpeedTier>,
     ) -> Result<String, String> {
         let want_model = model_name.trim().to_ascii_lowercase();
         let mut best: Option<(&ProviderNode, u64)> = None;
@@ -262,6 +272,12 @@ impl RouterPool {
             if p.quality_tier.rank() < min_tier.rank() {
                 continue;
             }
+            if let Some(req_speed) = min_speed {
+                let got_rank = p.verified_speed_tier.map(|t| t.rank()).unwrap_or(0);
+                if got_rank < req_speed.rank() {
+                    continue;
+                }
+            }
             let price = p.quote.effective_price_um();
             match best {
                 None => best = Some((p, price)),
@@ -272,33 +288,97 @@ impl RouterPool {
                 }
             }
         }
-        best.map(|(p, _)| p.provider_id.clone())
-            .ok_or_else(|| format!("no eligible provider for `{model_name}` tier>={}", min_tier.as_str()))
+        best.map(|(p, _)| p.provider_id.clone()).ok_or_else(|| {
+            format!(
+                "no eligible provider for `{model_name}` tier>={} speed>={}",
+                min_tier.as_str(),
+                min_speed.map(|s| s.as_str()).unwrap_or("any")
+            )
+        })
     }
 
-    /// Route an inference request via PropAMM, advance the provider's pooled PayWord channel,
-    /// charge buyer `provider_cost + spread`, credit LPs the spread, and return a receipt.
-    pub fn route_and_settle_unit(
+    /// Select the cheapest active non-slashed provider meeting `model_name` and `min_tier`.
+    /// Tie-breaks by lower EWMA TTFT latency.
+    pub fn select_best_provider(
+        &self,
+        model_name: &str,
+        min_tier: PrecisionTier,
+    ) -> Result<String, String> {
+        self.select_best_provider_with_speed(model_name, min_tier, None)
+    }
+
+    /// Record a verified Simplex-slot + ZODA speed attestation.
+    /// Grants the verified `SpeedTier` badge on pass, or slashes the provider bond on ZODA failure.
+    pub fn record_speed_attestation(
+        &mut self,
+        att: &VerifiedSpeedAttestation,
+        auditor_id: &str,
+        slash_bps: u64,
+    ) -> Result<Option<SlashReceipt>, String> {
+        if att.valid {
+            let p = self
+                .providers
+                .get_mut(&att.provider_id)
+                .ok_or_else(|| format!("unknown provider `{}`", att.provider_id))?;
+            p.verified_tok_per_s = att.proven_tok_per_s;
+            p.verified_speed_tier = att.speed_tier;
+            p.zoda_audits_passed += 1;
+            Ok(None)
+        } else {
+            let slash = self.apply_zoda_slash(
+                &att.provider_id,
+                auditor_id,
+                &att.zoda_audit,
+                slash_bps,
+            )?;
+            Ok(Some(slash))
+        }
+    }
+
+    /// Route an inference request via PropAMM with optional `min_speed` filtering and
+    /// automatic SLA penalty discount if observed TTFT or tok/s misses the provider's SLA.
+    #[allow(clippy::too_many_arguments)]
+    pub fn route_and_settle_with_sla(
         &mut self,
         buyer_id: &str,
         model_name: &str,
         min_tier: PrecisionTier,
+        min_speed: Option<SpeedTier>,
         units: u64,
         zoda_root: &Hash32,
         zoda_k: usize,
         zoda_n: usize,
+        observed_ttft_ms: Option<f64>,
+        observed_tok_per_s: Option<f64>,
     ) -> Result<RouteReceipt, String> {
         if units == 0 {
             return Err("units must be > 0".into());
         }
-        let provider_id = self.select_best_provider(model_name, min_tier)?;
-        let (unit_price, qtier, mname) = {
+        let provider_id = self.select_best_provider_with_speed(model_name, min_tier, min_speed)?;
+        let (unit_price, qtier, mname, vspeed, sla_ttft, sla_tps, sla_pen_bps) = {
             let p = &self.providers[&provider_id];
-            (p.quote.effective_price_um(), p.quality_tier, p.model_name.clone())
+            (
+                p.quote.effective_price_um(),
+                p.quality_tier,
+                p.model_name.clone(),
+                p.verified_speed_tier,
+                p.sla_target_ttft_ms,
+                p.sla_target_tps,
+                p.sla_penalty_bps.min(10_000),
+            )
         };
-        let provider_cost = unit_price
+        let gross_cost = unit_price
             .checked_mul(units)
             .ok_or_else(|| "provider cost overflow".to_string())?;
+        let missed_ttft = observed_ttft_ms.is_some_and(|t| sla_ttft > 0.0 && t > sla_ttft);
+        let missed_tps = observed_tok_per_s.is_some_and(|s| sla_tps > 0.0 && s < sla_tps);
+        let sla_met = !missed_ttft && !missed_tps;
+        let sla_discount = if sla_met {
+            0
+        } else {
+            ((gross_cost as u128 * sla_pen_bps as u128) / 10_000u128) as u64
+        };
+        let provider_cost = gross_cost - sla_discount;
         let spread = ((provider_cost as u128 * self.spread_bps as u128) / 10_000u128) as u64;
         let buyer_total = provider_cost
             .checked_add(spread)
@@ -336,12 +416,18 @@ impl RouterPool {
         p.served_requests += 1;
         p.served_units += units;
         p.earned_um += provider_cost;
+        if let Some(ttft) = observed_ttft_ms {
+            p.ewma_ttft_ms = p.ewma_ttft_ms * 0.8 + ttft * 0.2;
+        }
         p.quote.active_inflight = (p.quote.active_inflight + units).min(p.quote.capacity_tps);
 
         Ok(RouteReceipt {
             provider_id,
             model_name: mname,
             quality_tier: qtier,
+            verified_speed_tier: vspeed,
+            sla_met,
+            sla_discount_um: sla_discount,
             units,
             provider_cost_um: provider_cost,
             spread_um: spread,
@@ -353,6 +439,32 @@ impl RouterPool {
             zoda_k,
             zoda_n,
         })
+    }
+
+    /// Route an inference request via PropAMM, advance the provider's pooled PayWord channel,
+    /// charge buyer `provider_cost + spread`, credit LPs the spread, and return a receipt.
+    pub fn route_and_settle_unit(
+        &mut self,
+        buyer_id: &str,
+        model_name: &str,
+        min_tier: PrecisionTier,
+        units: u64,
+        zoda_root: &Hash32,
+        zoda_k: usize,
+        zoda_n: usize,
+    ) -> Result<RouteReceipt, String> {
+        self.route_and_settle_with_sla(
+            buyer_id,
+            model_name,
+            min_tier,
+            None,
+            units,
+            zoda_root,
+            zoda_k,
+            zoda_n,
+            None,
+            None,
+        )
     }
 
     /// Record a passing ZODA audit on a provider.

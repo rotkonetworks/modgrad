@@ -642,6 +642,7 @@ impl SwiGluLayerWeights {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ZodaAuditReport {
     pub zoda_root: Hash32,
+    pub batch_session_id: Hash32,
     pub shards_verified: usize,
     pub sampled_layer: u32,
     pub sampled_token: u32,
@@ -707,6 +708,7 @@ pub fn audit_zoda_mlp_trace(
     let eps = declared_tier.max_drift_eps();
     Ok(ZodaAuditReport {
         zoda_root: *zoda_root,
+        batch_session_id: batch.session_id,
         shards_verified: sampled_shards.len().min(sampled_shards[0].k),
         sampled_layer: entry.layer_idx,
         sampled_token: entry.token_pos,

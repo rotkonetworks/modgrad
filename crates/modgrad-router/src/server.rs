@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 
 use crate::crypto::{hex_encode, penumbra_blake3_hash, Hash32, SplitMix64};
 use crate::propamm::{ProviderNode, RouterPool};
+use crate::speed::{
+    verify_speed_certificate, SpeedCertificate, SpeedChallenge, SpeedTier, SIMPLEX_SLOT_MS,
+};
 use crate::zoda::{
     audit_zoda_mlp_trace, generate_mlp_trace, PrecisionTier, SwiGluLayerWeights, ZodaConfig,
     ZodaShard,
@@ -73,6 +76,11 @@ impl RouterState {
                     active_inflight: 0,
                 },
                 ewma_ttft_ms: 42.0,
+                verified_tok_per_s: 0.0,
+                verified_speed_tier: None,
+                sla_target_ttft_ms: 150.0,
+                sla_target_tps: 60.0,
+                sla_penalty_bps: 2_500,
                 served_requests: 0,
                 served_units: 0,
                 earned_um: 0,
@@ -97,6 +105,11 @@ impl RouterState {
                     active_inflight: 0,
                 },
                 ewma_ttft_ms: 55.0,
+                verified_tok_per_s: 0.0,
+                verified_speed_tier: None,
+                sla_target_ttft_ms: 200.0,
+                sla_target_tps: 50.0,
+                sla_penalty_bps: 2_000,
                 served_requests: 0,
                 served_units: 0,
                 earned_um: 0,
@@ -121,6 +134,11 @@ impl RouterState {
                     active_inflight: 0,
                 },
                 ewma_ttft_ms: 35.0,
+                verified_tok_per_s: 0.0,
+                verified_speed_tier: None,
+                sla_target_ttft_ms: 120.0,
+                sla_target_tps: 80.0,
+                sla_penalty_bps: 2_000,
                 served_requests: 0,
                 served_units: 0,
                 earned_um: 0,
@@ -280,6 +298,10 @@ fn handle_conn(stream: &mut TcpStream, state: &Arc<Mutex<RouterState>>) -> Resul
                         "utilization_bps": p.quote.utilization_bps(),
                         "bond_um": p.bond_um,
                         "ewma_ttft_ms": p.ewma_ttft_ms,
+                        "verified_tok_per_s": p.verified_tok_per_s,
+                        "verified_speed_tier": p.verified_speed_tier.map(|t| t.as_str()),
+                        "sla_target_ttft_ms": p.sla_target_ttft_ms,
+                        "sla_target_tps": p.sla_target_tps,
                         "served_requests": p.served_requests,
                         "zoda_audits_passed": p.zoda_audits_passed,
                         "slashed": p.slashed,
@@ -398,10 +420,22 @@ fn handle_conn(stream: &mut TcpStream, state: &Arc<Mutex<RouterState>>) -> Resul
                 },
                 None => PrecisionTier::Bf16,
             };
+            let min_speed = match v["min_speed_tier"].as_str() {
+                Some(s) => match SpeedTier::parse(s) {
+                    Ok(t) => Some(t),
+                    Err(e) => {
+                        write_json(stream, 400, "Bad Request", &json!({ "error": e }));
+                        return Ok(());
+                    }
+                },
+                None => None,
+            };
+            let observed_ttft_ms = v["observed_ttft_ms"].as_f64();
+            let observed_tok_per_s = v["observed_tok_per_s"].as_f64();
             let units = v["units"].as_u64().unwrap_or(1);
 
             let mut st = state.lock().unwrap();
-            let provider_id = match st.pool.select_best_provider(&model, min_tier) {
+            let provider_id = match st.pool.select_best_provider_with_speed(&model, min_tier, min_speed) {
                 Ok(id) => id,
                 Err(e) => {
                     write_json(stream, 503, "Service Unavailable", &json!({ "error": e }));
@@ -427,14 +461,17 @@ fn handle_conn(stream: &mut TcpStream, state: &Arc<Mutex<RouterState>>) -> Resul
                     return Ok(());
                 }
             };
-            let receipt = match st.pool.route_and_settle_unit(
+            let receipt = match st.pool.route_and_settle_with_sla(
                 &buyer_id,
                 &model,
                 min_tier,
+                min_speed,
                 units,
                 &encoded.zoda_root,
                 encoded.config.k,
                 encoded.config.n,
+                observed_ttft_ms,
+                observed_tok_per_s,
             ) {
                 Ok(r) => r,
                 Err(e) => {
@@ -529,6 +566,103 @@ fn handle_conn(stream: &mut TcpStream, state: &Arc<Mutex<RouterState>>) -> Resul
                 "OK",
                 &json!({
                     "audit": report,
+                    "slash": slash,
+                    "share_price": st.pool.share_price(),
+                    "invariants_ok": st.pool.check_invariants().is_ok(),
+                }),
+            );
+        }
+        ("POST", "/v1/router/speed-attest") => {
+            let v: Value = match serde_json::from_slice(&body) {
+                Ok(v) => v,
+                Err(e) => {
+                    write_json(stream, 400, "Bad Request", &json!({ "error": e.to_string() }));
+                    return Ok(());
+                }
+            };
+            let provider_id = v["provider_id"].as_str().unwrap_or("");
+            let auditor_id = v["auditor_id"].as_str().unwrap_or("auditor-1");
+            let start_slot = v["start_slot"].as_u64().unwrap_or(1_000);
+            let end_slot = v["end_slot"].as_u64().unwrap_or(start_slot + 3);
+            let tokens_generated = v["tokens_generated"].as_u64().unwrap_or(512) as u32;
+            let slash_bps = v["slash_bps"].as_u64().unwrap_or(10_000);
+
+            let mut st = state.lock().unwrap();
+            let Some(p) = st.pool.providers.get(provider_id).cloned() else {
+                write_json(stream, 404, "Not Found", &json!({ "error": format!("unknown provider `{provider_id}`") }));
+                return Ok(());
+            };
+            let Some(layers) = st.model_layers.get(&p.model_name).cloned() else {
+                write_json(stream, 404, "Not Found", &json!({ "error": "missing layer weights" }));
+                return Ok(());
+            };
+
+            let start_block_hash = penumbra_blake3_hash(
+                b"penumbra2-simplex-block",
+                &start_slot.to_le_bytes(),
+            );
+            let challenge = SpeedChallenge::derive(
+                start_slot,
+                start_block_hash,
+                p.model_id,
+                tokens_generated,
+            );
+            let seed = st.rng.next_u64();
+            let batch = generate_mlp_trace(
+                p.model_id,
+                challenge.prompt_seed,
+                &layers,
+                2,
+                p.simulate_actual_precision,
+                seed,
+            );
+            let encoded = match batch.commit_zoda(st.zoda_cfg) {
+                Ok(e) => e,
+                Err(e) => {
+                    write_json(stream, 500, "Internal Server Error", &json!({ "error": e }));
+                    return Ok(());
+                }
+            };
+            let k = encoded.config.k;
+            let sampled: Vec<ZodaShard> = encoded.shards.iter().step_by(2).take(k).cloned().collect();
+            let use_shards = if sampled.len() == k {
+                sampled
+            } else {
+                encoded.shards[..k].to_vec()
+            };
+            let cert = SpeedCertificate {
+                provider_id: p.provider_id.clone(),
+                model_id: p.model_id,
+                declared_tier: p.quality_tier,
+                start_slot,
+                start_block_hash,
+                end_slot,
+                tokens_generated,
+                prompt_seed: challenge.prompt_seed,
+                zoda_root: encoded.zoda_root,
+                slot_ms: SIMPLEX_SLOT_MS,
+            };
+            let sample_seed = st.rng.next_hash32();
+            let att = match verify_speed_certificate(&cert, &use_shards, &layers, &sample_seed) {
+                Ok(a) => a,
+                Err(e) => {
+                    write_json(stream, 400, "Bad Request", &json!({ "error": e }));
+                    return Ok(());
+                }
+            };
+            let slash = match st.pool.record_speed_attestation(&att, auditor_id, slash_bps) {
+                Ok(s) => s,
+                Err(e) => {
+                    write_json(stream, 400, "Bad Request", &json!({ "error": e }));
+                    return Ok(());
+                }
+            };
+            write_json(
+                stream,
+                200,
+                "OK",
+                &json!({
+                    "attestation": att,
                     "slash": slash,
                     "share_price": st.pool.share_price(),
                     "invariants_ok": st.pool.check_invariants().is_ok(),
