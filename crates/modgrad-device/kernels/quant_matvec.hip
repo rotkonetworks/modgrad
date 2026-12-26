@@ -1458,9 +1458,7 @@ __global__ void attn_res_mix_f32(
     }
 }
 
-// Append clipped K and RMS-normalized V into device KV cache at `write_slot`.
-// grid = n_kv_heads, block = head_dim (<= 256, multiple of 32).
-__global__ void kv_append_f32(
+__device__ __forceinline__ void qm_kv_append_impl(
     const float* __restrict__ k_raw,
     const float* __restrict__ v_raw,
     float* __restrict__ k_cache,
@@ -1507,9 +1505,32 @@ __global__ void kv_append_f32(
     }
 }
 
-// Single-token GQA decode with L2-clipped Q/R, learned relative bias, sink logit, and sigmoid gate.
-// grid = n_heads, block = head_dim (128).
-__global__ void gqa_rel_sink_decode_f32(
+// Append clipped K and RMS-normalized V into device KV cache at `write_slot`.
+// grid = n_kv_heads, block = head_dim (<= 256, multiple of 32).
+__global__ void kv_append_f32(
+    const float* __restrict__ k_raw,
+    const float* __restrict__ v_raw,
+    float* __restrict__ k_cache,
+    float* __restrict__ v_cache,
+    int write_slot, int kv_dim, int head_dim, float qk_l2_clip, float eps)
+{
+    qm_kv_append_impl(k_raw, v_raw, k_cache, v_cache, write_slot, kv_dim, head_dim, qk_l2_clip, eps);
+}
+
+// Graph-capturable variant: reads `pos` from device pointer `d_pos`.
+__global__ void kv_append_dpos_f32(
+    const float* __restrict__ k_raw,
+    const float* __restrict__ v_raw,
+    float* __restrict__ k_cache,
+    float* __restrict__ v_cache,
+    const int* __restrict__ d_pos,
+    int cache_cap, int kv_dim, int head_dim, float qk_l2_clip, float eps)
+{
+    int write_slot = (*d_pos) % cache_cap;
+    qm_kv_append_impl(k_raw, v_raw, k_cache, v_cache, write_slot, kv_dim, head_dim, qk_l2_clip, eps);
+}
+
+__device__ __forceinline__ void qm_gqa_rel_sink_decode_impl(
     const float* __restrict__ q_raw,
     const float* __restrict__ q_clip,
     const float* __restrict__ r_raw,
@@ -1610,6 +1631,63 @@ __global__ void gqa_rel_sink_decode_f32(
         float g = 1.0f / (1.0f + expf(-gate[qoff]));
         out[qoff] = (acc / fmaxf(l, 1e-12f)) * g;
     }
+}
+
+// Single-token GQA decode with L2-clipped Q/R, learned relative bias, sink logit, and sigmoid gate.
+// grid = n_heads, block = head_dim (128).
+__global__ void gqa_rel_sink_decode_f32(
+    const float* __restrict__ q_raw,
+    const float* __restrict__ q_clip,
+    const float* __restrict__ r_raw,
+    const float* __restrict__ rel_clip,
+    const float* __restrict__ rel_bias,
+    const float* __restrict__ sinks,
+    const float* __restrict__ gate,
+    const float* __restrict__ k_cache,
+    const float* __restrict__ v_cache,
+    float* __restrict__ out,
+    int n_heads, int n_kv_heads, int head_dim, int d_rel, int rel_rows,
+    int t_start, int t_end, int cache_cap,
+    float qk_l2_clip, float rel_l2_clip, float tau)
+{
+    qm_gqa_rel_sink_decode_impl(
+        q_raw, q_clip, r_raw, rel_clip, rel_bias, sinks, gate, k_cache, v_cache, out,
+        n_heads, n_kv_heads, head_dim, d_rel, rel_rows, t_start, t_end, cache_cap,
+        qk_l2_clip, rel_l2_clip, tau);
+}
+
+// Graph-capturable variant: reads `pos` from device pointer `d_pos`.
+__global__ void gqa_rel_sink_decode_dpos_f32(
+    const float* __restrict__ q_raw,
+    const float* __restrict__ q_clip,
+    const float* __restrict__ r_raw,
+    const float* __restrict__ rel_clip,
+    const float* __restrict__ rel_bias,
+    const float* __restrict__ sinks,
+    const float* __restrict__ gate,
+    const float* __restrict__ k_cache,
+    const float* __restrict__ v_cache,
+    float* __restrict__ out,
+    int n_heads, int n_kv_heads, int head_dim, int d_rel, int rel_rows,
+    const int* __restrict__ d_pos,
+    int is_swa, int swa_window, int cache_cap,
+    int log_scale_floor, float log_scale_alpha,
+    float qk_l2_clip, float rel_l2_clip)
+{
+    int pos = *d_pos;
+    int t_end = pos + 1;
+    int t_start = is_swa ? (t_end > swa_window ? t_end - swa_window : 0) : 0;
+    float tau = 1.0f;
+    if (!is_swa) {
+        float denom = (float)(log_scale_floor > 0 ? log_scale_floor : 1);
+        float ratio = (float)t_end / denom;
+        if (ratio < 1.0f) ratio = 1.0f;
+        tau = 1.0f + log_scale_alpha * logf(ratio);
+    }
+    qm_gqa_rel_sink_decode_impl(
+        q_raw, q_clip, r_raw, rel_clip, rel_bias, sinks, gate, k_cache, v_cache, out,
+        n_heads, n_kv_heads, head_dim, d_rel, rel_rows, t_start, t_end, cache_cap,
+        qk_l2_clip, rel_l2_clip, tau);
 }
 
 __global__ void vec_add_f32(

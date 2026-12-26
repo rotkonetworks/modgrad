@@ -41,6 +41,133 @@ unsafe extern "C" {
         extra: *mut *mut c_void,
     ) -> ffi::hipError_t;
     fn hipMemset(dst: *mut c_void, value: c_int, bytes: usize) -> ffi::hipError_t;
+    fn hipMemcpyAsync(
+        dst: *mut c_void,
+        src: *const c_void,
+        size: usize,
+        kind: c_int,
+        stream: ffi::hipStream_t,
+    ) -> ffi::hipError_t;
+}
+
+thread_local! {
+    static LAUNCH_STREAM: std::cell::Cell<ffi::hipStream_t> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
+#[inline]
+fn current_stream() -> ffi::hipStream_t {
+    LAUNCH_STREAM.with(|c| c.get())
+}
+
+struct LaunchStreamGuard(ffi::hipStream_t);
+impl Drop for LaunchStreamGuard {
+    fn drop(&mut self) {
+        LAUNCH_STREAM.with(|c| c.set(self.0));
+    }
+}
+
+/// Reusable HIP Graph runner that captures any sequence of `quant_hip::launch_*` calls
+/// on a dedicated stream and replays them in a single `hipGraphLaunch`.
+pub struct HipGraphRunner {
+    stream: ffi::hipStream_t,
+    graph: ffi::hipGraph_t,
+    exec: ffi::hipGraphExec_t,
+}
+
+unsafe impl Send for HipGraphRunner {}
+unsafe impl Sync for HipGraphRunner {}
+
+impl HipGraphRunner {
+    /// Capture all `quant_hip::launch_*` calls executed inside `f` into an instantiated HIP graph.
+    pub fn capture<F>(f: F) -> Result<Self, BackendError>
+    where
+        F: FnOnce() -> Result<(), BackendError>,
+    {
+        let mut stream: ffi::hipStream_t = std::ptr::null_mut();
+        chk(unsafe { ffi::hipStreamCreate(&mut stream) }, "hipStreamCreate")?;
+        chk(unsafe { ffi::hipDeviceSynchronize() }, "hipDeviceSynchronize(pre-capture)")?;
+        let e_beg = unsafe { ffi::hipStreamBeginCapture(stream, 0) };
+        if e_beg != 0 {
+            unsafe { ffi::hipStreamDestroy(stream); }
+            return Err(BackendError::Runtime(format!("hipStreamBeginCapture: {}", ffi::hip_err_str(e_beg))));
+        }
+        let prev = LAUNCH_STREAM.with(|c| {
+            let p = c.get();
+            c.set(stream);
+            p
+        });
+        let body_res = {
+            let _guard = LaunchStreamGuard(prev);
+            f()
+        };
+        let mut graph: ffi::hipGraph_t = std::ptr::null_mut();
+        let e_end = unsafe { ffi::hipStreamEndCapture(stream, &mut graph) };
+        if let Err(err) = body_res {
+            unsafe {
+                if !graph.is_null() { ffi::hipGraphDestroy(graph); }
+                ffi::hipStreamDestroy(stream);
+            }
+            return Err(err);
+        }
+        if e_end != 0 {
+            unsafe { ffi::hipStreamDestroy(stream); }
+            return Err(BackendError::Runtime(format!("hipStreamEndCapture: {}", ffi::hip_err_str(e_end))));
+        }
+        let mut exec: ffi::hipGraphExec_t = std::ptr::null_mut();
+        let e_inst = unsafe { ffi::hipGraphInstantiate(&mut exec, graph, std::ptr::null_mut(), std::ptr::null_mut(), 0) };
+        if e_inst != 0 {
+            unsafe {
+                ffi::hipGraphDestroy(graph);
+                ffi::hipStreamDestroy(stream);
+            }
+            return Err(BackendError::Runtime(format!("hipGraphInstantiate: {}", ffi::hip_err_str(e_inst))));
+        }
+        Ok(Self { stream, graph, exec })
+    }
+
+    /// Enqueue a single graph replay on the runner's stream.
+    pub fn launch(&self) -> Result<(), BackendError> {
+        chk(unsafe { ffi::hipGraphLaunch(self.exec, self.stream) }, "hipGraphLaunch")
+    }
+
+    /// Async host-to-device byte copy on the runner's stream.
+    pub unsafe fn copy_h2d_bytes_async(&self, dst: *mut c_void, src: &[u8]) -> Result<(), BackendError> {
+        let e = unsafe {
+            hipMemcpyAsync(dst, src.as_ptr() as *const c_void, src.len(), ffi::HIP_MEMCPY_HOST_TO_DEVICE, self.stream)
+        };
+        chk(e, "hipMemcpyAsync H2D")
+    }
+
+    /// Async host-to-device `f32` slice copy on the runner's stream.
+    pub unsafe fn copy_h2d_f32_async(&self, dst: *mut c_void, src: &[f32]) -> Result<(), BackendError> {
+        let e = unsafe {
+            hipMemcpyAsync(dst, src.as_ptr() as *const c_void, src.len() * 4, ffi::HIP_MEMCPY_HOST_TO_DEVICE, self.stream)
+        };
+        chk(e, "hipMemcpyAsync H2D f32")
+    }
+
+    /// Async device-to-host `f32` slice copy on the runner's stream.
+    pub unsafe fn copy_d2h_f32_async(&self, dst: &mut [f32], src: *const c_void) -> Result<(), BackendError> {
+        let e = unsafe {
+            hipMemcpyAsync(dst.as_mut_ptr() as *mut c_void, src, dst.len() * 4, ffi::HIP_MEMCPY_DEVICE_TO_HOST, self.stream)
+        };
+        chk(e, "hipMemcpyAsync D2H f32")
+    }
+
+    /// Synchronize the runner's stream.
+    pub fn sync(&self) -> Result<(), BackendError> {
+        chk(unsafe { ffi::hipStreamSynchronize(self.stream) }, "hipStreamSynchronize")
+    }
+}
+
+impl Drop for HipGraphRunner {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.exec.is_null() { ffi::hipGraphExecDestroy(self.exec); }
+            if !self.graph.is_null() { ffi::hipGraphDestroy(self.graph); }
+            if !self.stream.is_null() { ffi::hipStreamDestroy(self.stream); }
+        }
+    }
 }
 
 #[cfg(modgrad_quant_co)]
@@ -68,7 +195,9 @@ const KERNELS: &[&str] = &[
     "short_conv_step_f32",
     "attn_res_mix_f32",
     "kv_append_f32",
+    "kv_append_dpos_f32",
     "gqa_rel_sink_decode_f32",
+    "gqa_rel_sink_decode_dpos_f32",
     "vec_add_f32",
     "vec_axpy_f32",
     "vec_copy_f32",
@@ -211,7 +340,7 @@ pub unsafe fn launch_matvec(
     let rpb = 8 / (wpr_arg as usize);
     let grid = ((n_rows + rpb - 1) / rpb) as c_uint;
     let e = unsafe {
-        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, shared_bytes, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, shared_bytes, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, name)
 }
@@ -260,7 +389,7 @@ pub unsafe fn launch_matvec_moe(
     let gx = ((n_rows + 7) / 8) as c_uint;
     let gy = top_k as c_uint;
     let e = unsafe {
-        hipModuleLaunchKernel(f, gx, gy, 1, 256, 1, 1, shared_bytes, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, gx, gy, 1, 256, 1, 1, shared_bytes, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, name)
 }
@@ -286,7 +415,7 @@ pub unsafe fn launch_moe_reduce(
     ];
     let grid = ((d + 255) / 256) as c_uint;
     let e = unsafe {
-        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "moe_reduce_f32")
 }
@@ -317,7 +446,7 @@ pub unsafe fn launch_rms_norm_batch(
         &mut eps_arg as *mut _ as *mut c_void,
     ];
     let e = unsafe {
-        hipModuleLaunchKernel(f, n_vecs as c_uint, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, n_vecs as c_uint, 1, 1, 256, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "rms_norm_batch_f32")
 }
@@ -349,7 +478,7 @@ pub unsafe fn launch_loop_blend(
     ];
     let grid = ((d + 255) / 256) as c_uint;
     let e = unsafe {
-        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "loop_blend_f32")
 }
@@ -382,7 +511,7 @@ pub unsafe fn launch_situ_act(
     let total = n_exp * inter;
     let grid = ((total + 255) / 256) as c_uint;
     let e = unsafe {
-        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "situ_act_f32")
 }
@@ -425,7 +554,7 @@ pub unsafe fn launch_router_topk_warp(
         &mut rs_arg as *mut _ as *mut c_void,
     ];
     let e = unsafe {
-        hipModuleLaunchKernel(f, 1, 1, 1, 32, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, 1, 1, 1, 32, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "router_topk_warp_f32")
 }
@@ -463,7 +592,7 @@ pub unsafe fn launch_short_conv_step(
     ];
     let grid = ((ch + 255) / 256) as c_uint;
     let e = unsafe {
-        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "short_conv_step_f32")
 }
@@ -500,7 +629,7 @@ pub unsafe fn launch_attn_res_mix(
         &mut eps_arg as *mut _ as *mut c_void,
     ];
     let e = unsafe {
-        hipModuleLaunchKernel(f, 1, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, 1, 1, 1, 256, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "attn_res_mix_f32")
 }
@@ -540,9 +669,134 @@ pub unsafe fn launch_kv_append(
         &mut eps_arg as *mut _ as *mut c_void,
     ];
     let e = unsafe {
-        hipModuleLaunchKernel(f, n_kv_heads as c_uint, 1, 1, head_dim as c_uint, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, n_kv_heads as c_uint, 1, 1, head_dim as c_uint, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "kv_append_f32")
+}
+
+/// Graph-capturable `kv_append` reading `pos` from device pointer `d_pos`.
+pub unsafe fn launch_kv_append_dpos(
+    k_raw_ptr: *const c_void,
+    v_raw_ptr: *const c_void,
+    k_cache_ptr: *mut c_void,
+    v_cache_ptr: *mut c_void,
+    d_pos_ptr: *const c_void,
+    cache_cap: usize,
+    n_kv_heads: usize,
+    head_dim: usize,
+    qk_l2_clip: f32,
+    eps: f32,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let f = k.func("kv_append_dpos_f32")?;
+    let mut kr_arg = k_raw_ptr;
+    let mut vr_arg = v_raw_ptr;
+    let mut kc_arg = k_cache_ptr;
+    let mut vc_arg = v_cache_ptr;
+    let mut dp_arg = d_pos_ptr;
+    let mut cap_arg = cache_cap as c_int;
+    let mut kvd_arg = (n_kv_heads * head_dim) as c_int;
+    let mut hd_arg = head_dim as c_int;
+    let mut cl_arg = qk_l2_clip;
+    let mut eps_arg = eps;
+    let mut params: [*mut c_void; 10] = [
+        &mut kr_arg as *mut _ as *mut c_void,
+        &mut vr_arg as *mut _ as *mut c_void,
+        &mut kc_arg as *mut _ as *mut c_void,
+        &mut vc_arg as *mut _ as *mut c_void,
+        &mut dp_arg as *mut _ as *mut c_void,
+        &mut cap_arg as *mut _ as *mut c_void,
+        &mut kvd_arg as *mut _ as *mut c_void,
+        &mut hd_arg as *mut _ as *mut c_void,
+        &mut cl_arg as *mut _ as *mut c_void,
+        &mut eps_arg as *mut _ as *mut c_void,
+    ];
+    let e = unsafe {
+        hipModuleLaunchKernel(f, n_kv_heads as c_uint, 1, 1, head_dim as c_uint, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, "kv_append_dpos_f32")
+}
+
+/// Graph-capturable `gqa_rel_sink_decode` reading `pos` from device pointer `d_pos`.
+pub unsafe fn launch_gqa_rel_sink_decode_dpos(
+    q_raw_ptr: *const c_void,
+    q_clip_ptr: *const c_void,
+    r_raw_ptr: *const c_void,
+    rel_clip_ptr: *const c_void,
+    rel_bias_ptr: *const c_void,
+    sinks_ptr: *const c_void,
+    gate_ptr: *const c_void,
+    k_cache_ptr: *const c_void,
+    v_cache_ptr: *const c_void,
+    out_ptr: *mut c_void,
+    n_heads: usize,
+    n_kv_heads: usize,
+    head_dim: usize,
+    d_rel: usize,
+    rel_rows: usize,
+    d_pos_ptr: *const c_void,
+    is_swa: bool,
+    swa_window: usize,
+    cache_cap: usize,
+    log_scale_floor: usize,
+    log_scale_alpha: f32,
+    qk_l2_clip: f32,
+    rel_l2_clip: f32,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let f = k.func("gqa_rel_sink_decode_dpos_f32")?;
+    let mut qr_arg = q_raw_ptr;
+    let mut qc_arg = q_clip_ptr;
+    let mut rr_arg = r_raw_ptr;
+    let mut rc_arg = rel_clip_ptr;
+    let mut rb_arg = rel_bias_ptr;
+    let mut sk_arg = sinks_ptr;
+    let mut gt_arg = gate_ptr;
+    let mut kc_arg = k_cache_ptr;
+    let mut vc_arg = v_cache_ptr;
+    let mut o_arg = out_ptr;
+    let mut nh_arg = n_heads as c_int;
+    let mut nk_arg = n_kv_heads as c_int;
+    let mut hd_arg = head_dim as c_int;
+    let mut dr_arg = d_rel as c_int;
+    let mut rrows_arg = rel_rows as c_int;
+    let mut dp_arg = d_pos_ptr;
+    let mut swa_arg: c_int = if is_swa { 1 } else { 0 };
+    let mut win_arg = swa_window as c_int;
+    let mut cap_arg = cache_cap as c_int;
+    let mut lsf_arg = log_scale_floor as c_int;
+    let mut lsa_arg = log_scale_alpha;
+    let mut qcl_arg = qk_l2_clip;
+    let mut rcl_arg = rel_l2_clip;
+    let mut params: [*mut c_void; 23] = [
+        &mut qr_arg as *mut _ as *mut c_void,
+        &mut qc_arg as *mut _ as *mut c_void,
+        &mut rr_arg as *mut _ as *mut c_void,
+        &mut rc_arg as *mut _ as *mut c_void,
+        &mut rb_arg as *mut _ as *mut c_void,
+        &mut sk_arg as *mut _ as *mut c_void,
+        &mut gt_arg as *mut _ as *mut c_void,
+        &mut kc_arg as *mut _ as *mut c_void,
+        &mut vc_arg as *mut _ as *mut c_void,
+        &mut o_arg as *mut _ as *mut c_void,
+        &mut nh_arg as *mut _ as *mut c_void,
+        &mut nk_arg as *mut _ as *mut c_void,
+        &mut hd_arg as *mut _ as *mut c_void,
+        &mut dr_arg as *mut _ as *mut c_void,
+        &mut rrows_arg as *mut _ as *mut c_void,
+        &mut dp_arg as *mut _ as *mut c_void,
+        &mut swa_arg as *mut _ as *mut c_void,
+        &mut win_arg as *mut _ as *mut c_void,
+        &mut cap_arg as *mut _ as *mut c_void,
+        &mut lsf_arg as *mut _ as *mut c_void,
+        &mut lsa_arg as *mut _ as *mut c_void,
+        &mut qcl_arg as *mut _ as *mut c_void,
+        &mut rcl_arg as *mut _ as *mut c_void,
+    ];
+    let e = unsafe {
+        hipModuleLaunchKernel(f, n_heads as c_uint, 1, 1, head_dim as c_uint, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, "gqa_rel_sink_decode_dpos_f32")
 }
 
 /// Single-token GQA decode with L2-clipped Q/R, learned relative bias, sink logit, and sigmoid gate.
@@ -616,7 +870,7 @@ pub unsafe fn launch_gqa_rel_sink_decode(
         &mut tau_arg as *mut _ as *mut c_void,
     ];
     let e = unsafe {
-        hipModuleLaunchKernel(f, n_heads as c_uint, 1, 1, head_dim as c_uint, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, n_heads as c_uint, 1, 1, head_dim as c_uint, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "gqa_rel_sink_decode_f32")
 }
@@ -642,7 +896,7 @@ pub unsafe fn launch_vec_add(
     ];
     let grid = ((n + 255) / 256) as c_uint;
     let e = unsafe {
-        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "vec_add_f32")
 }
@@ -668,7 +922,7 @@ pub unsafe fn launch_vec_axpy(
     ];
     let grid = ((n + 255) / 256) as c_uint;
     let e = unsafe {
-        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "vec_axpy_f32")
 }
@@ -691,7 +945,7 @@ pub unsafe fn launch_vec_copy(
     ];
     let grid = ((n + 255) / 256) as c_uint;
     let e = unsafe {
-        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "vec_copy_f32")
 }
@@ -714,7 +968,7 @@ pub unsafe fn launch_softcap(
     ];
     let grid = ((n + 255) / 256) as c_uint;
     let e = unsafe {
-        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, "softcap_f32")
 }
@@ -1138,5 +1392,37 @@ mod tests {
             }
         }
         println!("  PASS router_topk_warp + short_conv_step + attn_res_mix + kv_append + gqa_rel_sink_decode (ring wrap)");
+    }
+
+    #[test]
+    fn quant_hip_dpos_graph_replay() {
+        let n = 256usize;
+        let d_a = HipBuffer::new(n * 4).unwrap();
+        let d_b = HipBuffer::new(n * 4).unwrap();
+        let d_out = HipBuffer::new(n * 4).unwrap();
+        let d_pos = HipBuffer::new(4).unwrap();
+        let runner = HipGraphRunner::capture(|| unsafe {
+            launch_vec_add(d_a.device_ptr(), d_b.device_ptr(), d_out.device_ptr(), n)?;
+            launch_softcap(d_out.device_ptr(), 30.0, n)?;
+            Ok(())
+        }).unwrap();
+        for p in 0..3i32 {
+            let a: Vec<f32> = (0..n).map(|i| (i + p as usize) as f32 * 0.1).collect();
+            let b: Vec<f32> = (0..n).map(|i| (i as f32) * 0.05).collect();
+            let mut out = vec![0.0f32; n];
+            unsafe {
+                runner.copy_h2d_f32_async(d_a.device_ptr(), &a).unwrap();
+                runner.copy_h2d_f32_async(d_b.device_ptr(), &b).unwrap();
+                runner.copy_h2d_bytes_async(d_pos.device_ptr(), &p.to_le_bytes()).unwrap();
+                runner.launch().unwrap();
+                runner.copy_d2h_f32_async(&mut out, d_out.device_ptr()).unwrap();
+                runner.sync().unwrap();
+            }
+            for i in 0..n {
+                let want = 30.0 * ((a[i] + b[i]) / 30.0).tanh();
+                assert!((out[i] - want).abs() < 1e-5, "graph p={p} i={i}: {} vs {want}", out[i]);
+            }
+        }
+        println!("  PASS HipGraphRunner capture + multi-step replay");
     }
 }

@@ -335,6 +335,9 @@ struct GpuScratch {
     d_attn_post: HipBuffer,
     d_ffn_post: HipBuffer,
     d_taps: HipBuffer,
+    d_pos: HipBuffer,
+    graph_with_out: Option<quant_hip::HipGraphRunner>,
+    graph_tap_visits: Vec<usize>,
     active_session_id: u64,
     active_pos: usize,
     h_x3: Vec<f32>,
@@ -731,6 +734,9 @@ impl QuantizedInkling2Model {
             d_attn_post: alloc_f32(d, &mut total)?,
             d_ffn_post: alloc_f32(d, &mut total)?,
             d_taps: alloc_f32(max_taps * d, &mut total)?,
+            d_pos: alloc_f32(1, &mut total)?,
+            graph_with_out: None,
+            graph_tap_visits: Vec::new(),
             active_session_id: 0,
             active_pos: 0,
             h_x3: vec![0.0f32; 3 * d],
@@ -1466,6 +1472,7 @@ impl QuantizedInkling2Model {
         slot: usize,
         phys: usize,
         pos: usize,
+        use_dpos: bool,
         blocks_len: &mut usize,
         ctrl_idx: Option<usize>,
         mut prof: Option<&mut GpuProfile>,
@@ -1618,43 +1625,84 @@ impl QuantizedInkling2Model {
                 c.sconv_kernel_size,
                 n_dyn_h,
             ).map_err(map_e)?;
-            quant_hip::launch_kv_append(
-                sc.d_k_conv_out.device_ptr(),
-                sc.d_v_conv_out.device_ptr(),
-                k_cache_p,
-                v_cache_p,
-                pos % cap,
-                c.num_kv_heads,
-                c.head_dim,
-                c.qk_l2_clip,
-                eps,
-            ).map_err(map_e)?;
-            let t_end = pos + 1;
-            let t_start = if is_swa { t_end.saturating_sub(c.sliding_window_size) } else { 0 };
-            let rel_rows = l.attn_rel_bias.len() / c.d_rel;
-            quant_hip::launch_gqa_rel_sink_decode(
-                sc.d_attn_proj.f32_at(off_q) as *const _,
-                gl.attn_q_clip.device_ptr(),
-                sc.d_attn_proj.f32_at(off_rel) as *const _,
-                gl.attn_rel_clip.device_ptr(),
-                gl.attn_rel_bias.device_ptr(),
-                sc.d_attn_proj.f32_at(off_sink) as *const _,
-                sc.d_attn_proj.f32_at(off_gate) as *const _,
-                k_cache_p,
-                v_cache_p,
-                sc.d_attn_out.device_ptr(),
-                c.num_attention_heads,
-                c.num_kv_heads,
-                c.head_dim,
-                c.d_rel,
-                rel_rows,
-                t_start,
-                t_end,
-                cap,
-                c.qk_l2_clip,
-                c.rel_l2_clip,
-                tau,
-            ).map_err(map_e)?;
+            if use_dpos {
+                quant_hip::launch_kv_append_dpos(
+                    sc.d_k_conv_out.device_ptr(),
+                    sc.d_v_conv_out.device_ptr(),
+                    k_cache_p,
+                    v_cache_p,
+                    sc.d_pos.device_ptr(),
+                    cap,
+                    c.num_kv_heads,
+                    c.head_dim,
+                    c.qk_l2_clip,
+                    eps,
+                ).map_err(map_e)?;
+                let rel_rows = l.attn_rel_bias.len() / c.d_rel;
+                quant_hip::launch_gqa_rel_sink_decode_dpos(
+                    sc.d_attn_proj.f32_at(off_q) as *const _,
+                    gl.attn_q_clip.device_ptr(),
+                    sc.d_attn_proj.f32_at(off_rel) as *const _,
+                    gl.attn_rel_clip.device_ptr(),
+                    gl.attn_rel_bias.device_ptr(),
+                    sc.d_attn_proj.f32_at(off_sink) as *const _,
+                    sc.d_attn_proj.f32_at(off_gate) as *const _,
+                    k_cache_p,
+                    v_cache_p,
+                    sc.d_attn_out.device_ptr(),
+                    c.num_attention_heads,
+                    c.num_kv_heads,
+                    c.head_dim,
+                    c.d_rel,
+                    rel_rows,
+                    sc.d_pos.device_ptr(),
+                    is_swa,
+                    c.sliding_window_size,
+                    cap,
+                    c.log_scale_floor,
+                    c.log_scale_alpha,
+                    c.qk_l2_clip,
+                    c.rel_l2_clip,
+                ).map_err(map_e)?;
+            } else {
+                quant_hip::launch_kv_append(
+                    sc.d_k_conv_out.device_ptr(),
+                    sc.d_v_conv_out.device_ptr(),
+                    k_cache_p,
+                    v_cache_p,
+                    pos % cap,
+                    c.num_kv_heads,
+                    c.head_dim,
+                    c.qk_l2_clip,
+                    eps,
+                ).map_err(map_e)?;
+                let t_end = pos + 1;
+                let t_start = if is_swa { t_end.saturating_sub(c.sliding_window_size) } else { 0 };
+                let rel_rows = l.attn_rel_bias.len() / c.d_rel;
+                quant_hip::launch_gqa_rel_sink_decode(
+                    sc.d_attn_proj.f32_at(off_q) as *const _,
+                    gl.attn_q_clip.device_ptr(),
+                    sc.d_attn_proj.f32_at(off_rel) as *const _,
+                    gl.attn_rel_clip.device_ptr(),
+                    gl.attn_rel_bias.device_ptr(),
+                    sc.d_attn_proj.f32_at(off_sink) as *const _,
+                    sc.d_attn_proj.f32_at(off_gate) as *const _,
+                    k_cache_p,
+                    v_cache_p,
+                    sc.d_attn_out.device_ptr(),
+                    c.num_attention_heads,
+                    c.num_kv_heads,
+                    c.head_dim,
+                    c.d_rel,
+                    rel_rows,
+                    t_start,
+                    t_end,
+                    cap,
+                    c.qk_l2_clip,
+                    c.rel_l2_clip,
+                    tau,
+                ).map_err(map_e)?;
+            }
         }
         mark(|p| &mut p.sconv_gqa_us, &mut t_cur)?;
 
@@ -1787,24 +1835,19 @@ impl QuantizedInkling2Model {
     }
 
     #[cfg(feature = "rocm")]
-    fn run_token_gpu_resident(
+    fn enqueue_token_gpu_body(
         &self,
         gpu: &GpuState,
         sc: &mut GpuScratch,
-        token_id: u32,
         pos: usize,
+        use_dpos: bool,
         inject: Option<(usize, &[f32], f32)>,
         want_output: bool,
         mut prof: Option<&mut GpuProfile>,
-    ) -> Result<(Vec<f32>, Vec<(usize, Vec<f32>)>), String> {
+    ) -> Result<Vec<usize>, String> {
         let map_e = |e: modgrad_device::backend::BackendError| e.to_string();
         let c = &self.cfg;
         let d = c.hidden_size;
-        let tok = (token_id as usize).min(c.vocab_size_padded.saturating_sub(1));
-        let emb = self.tok_embd.read_row(&self.mmap, tok);
-        let cur0 = rms_norm_vec(&emb, Some(&self.tok_norm), c.rms_norm_eps);
-        sc.d_cur.copy_from_host(&cur0).map_err(map_e)?;
-
         let mut blocks_len = 0usize;
         let mut visit = 0usize;
         let mut tap_visits: Vec<usize> = Vec::new();
@@ -1834,7 +1877,7 @@ impl QuantizedInkling2Model {
             record_tap(visit, sc, &mut tap_visits)?;
             maybe_inject(visit, sc)?;
             visit += 1;
-            self.run_layer_gpu_resident(gpu, sc, phys, phys, pos, &mut blocks_len, None, prof.as_deref_mut())?;
+            self.run_layer_gpu_resident(gpu, sc, phys, phys, pos, use_dpos, &mut blocks_len, None, prof.as_deref_mut())?;
         }
 
         unsafe {
@@ -1866,7 +1909,7 @@ impl QuantizedInkling2Model {
                 maybe_inject(visit, sc)?;
                 visit += 1;
                 if pass == 0 {
-                    self.run_layer_gpu_resident(gpu, sc, slot, phys, pos, &mut blocks_len, None, prof.as_deref_mut())?;
+                    self.run_layer_gpu_resident(gpu, sc, slot, phys, pos, use_dpos, &mut blocks_len, None, prof.as_deref_mut())?;
                 } else {
                     let cidx = phys - c.core_start;
                     let glc = &gpu.loop_ctrls[cidx];
@@ -1882,7 +1925,7 @@ impl QuantizedInkling2Model {
                             c.rms_norm_eps,
                         ).map_err(map_e)?;
                     }
-                    self.run_layer_gpu_resident(gpu, sc, slot, phys, pos, &mut blocks_len, Some(cidx), prof.as_deref_mut())?;
+                    self.run_layer_gpu_resident(gpu, sc, slot, phys, pos, use_dpos, &mut blocks_len, Some(cidx), prof.as_deref_mut())?;
                 }
             }
         }
@@ -1891,11 +1934,11 @@ impl QuantizedInkling2Model {
             record_tap(visit, sc, &mut tap_visits)?;
             maybe_inject(visit, sc)?;
             visit += 1;
-            self.run_layer_gpu_resident(gpu, sc, phys, phys, pos, &mut blocks_len, None, prof.as_deref_mut())?;
+            self.run_layer_gpu_resident(gpu, sc, phys, phys, pos, use_dpos, &mut blocks_len, None, prof.as_deref_mut())?;
         }
 
         if !want_output {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(Vec::new());
         }
 
         unsafe {
@@ -1920,12 +1963,6 @@ impl QuantizedInkling2Model {
         }
         record_tap(visit, sc, &mut tap_visits)?;
 
-        let t_lm = if prof.is_some() {
-            quant_hip::stream_sync().map_err(map_e)?;
-            Some(std::time::Instant::now())
-        } else {
-            None
-        };
         unsafe {
             quant_hip::launch_matvec(
                 self.output.dtype,
@@ -1942,10 +1979,74 @@ impl QuantizedInkling2Model {
                 quant_hip::launch_softcap(sc.d_logits.device_ptr(), c.final_logit_softcapping, c.vocab_size_unpadded).map_err(map_e)?;
             }
         }
+        Ok(tap_visits)
+    }
+
+    #[cfg(feature = "rocm")]
+    fn run_token_gpu_resident(
+        &self,
+        gpu: &GpuState,
+        sc: &mut GpuScratch,
+        token_id: u32,
+        pos: usize,
+        inject: Option<(usize, &[f32], f32)>,
+        want_output: bool,
+        mut prof: Option<&mut GpuProfile>,
+    ) -> Result<(Vec<f32>, Vec<(usize, Vec<f32>)>), String> {
+        let map_e = |e: modgrad_device::backend::BackendError| e.to_string();
+        let c = &self.cfg;
+        let d = c.hidden_size;
+        let tok = (token_id as usize).min(c.vocab_size_padded.saturating_sub(1));
+        let emb = self.tok_embd.read_row(&self.mmap, tok);
+        let cur0 = rms_norm_vec(&emb, Some(&self.tok_norm), c.rms_norm_eps);
+
+        // Fast path: single-launch HIP Graph replay (zero host launch overhead!).
+        if want_output && inject.is_none() && prof.is_none() {
+            if sc.graph_with_out.is_none() {
+                let mut cap_taps = Vec::new();
+                let runner = quant_hip::HipGraphRunner::capture(|| {
+                    cap_taps = self
+                        .enqueue_token_gpu_body(gpu, sc, 0, true, None, true, None)
+                        .map_err(modgrad_device::backend::BackendError::Runtime)?;
+                    Ok(())
+                })
+                .map_err(|e| format!("HIP graph capture failed: {e}"))?;
+                sc.graph_tap_visits = cap_taps;
+                sc.graph_with_out = Some(runner);
+            }
+            let mut logits = vec![0.0f32; c.vocab_size_unpadded];
+            let runner = sc.graph_with_out.as_ref().unwrap();
+            let pos_bytes = (pos as i32).to_le_bytes();
+            let tap_visits = &sc.graph_tap_visits;
+            unsafe {
+                runner.copy_h2d_f32_async(sc.d_cur.device_ptr(), &cur0).map_err(map_e)?;
+                runner.copy_h2d_bytes_async(sc.d_pos.device_ptr(), &pos_bytes).map_err(map_e)?;
+                runner.launch().map_err(map_e)?;
+                runner.copy_d2h_f32_async(&mut logits, sc.d_logits.device_ptr()).map_err(map_e)?;
+                if !tap_visits.is_empty() {
+                    let n = tap_visits.len() * d;
+                    runner.copy_d2h_f32_async(&mut sc.h_taps[..n], sc.d_taps.device_ptr()).map_err(map_e)?;
+                }
+                runner.sync().map_err(map_e)?;
+            }
+            let mut taps = Vec::with_capacity(tap_visits.len());
+            for (ti, &v) in tap_visits.iter().enumerate() {
+                taps.push((v, sc.h_taps[ti * d..(ti + 1) * d].to_vec()));
+            }
+            return Ok((logits, taps));
+        }
+
+        // Un-captured path (profiling, residual injection, or prefix replay without output).
+        sc.d_cur.copy_from_host(&cur0).map_err(map_e)?;
+        let t_lm_start = if prof.is_some() { Some(std::time::Instant::now()) } else { None };
+        let tap_visits = self.enqueue_token_gpu_body(gpu, sc, pos, false, inject, want_output, prof.as_deref_mut())?;
+        if !want_output {
+            return Ok((Vec::new(), Vec::new()));
+        }
         let mut logits = vec![0.0f32; c.vocab_size_unpadded];
         sc.d_logits.copy_to_host(&mut logits).map_err(map_e)?;
-        if let (Some(p), Some(t0)) = (prof.as_deref_mut(), t_lm) {
-            p.lm_head_us += t0.elapsed().as_micros() as u64;
+        if let (Some(p), Some(t0)) = (prof.as_deref_mut(), t_lm_start) {
+            let _ = t0;
             p.print(pos);
         }
         let mut taps = Vec::with_capacity(tap_visits.len());
@@ -1998,6 +2099,7 @@ impl QuantizedInkling2Model {
                         quant_hip::memset_zero(gpu.ffn_conv_hist[s].device_ptr(), d_b).map_err(map_e)?;
                     }
                 }
+                quant_hip::stream_sync().map_err(map_e)?;
                 Ok(())
             };
             if pos == 0 {
