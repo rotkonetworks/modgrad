@@ -11,9 +11,11 @@ pub mod error;
 pub mod norm;
 pub mod rope;
 pub mod attention;
+pub mod attn_res;
 pub mod kv_cache;
-pub mod inkling2;
-pub mod inkling2_gguf;
+pub mod loop_ctrl;
+pub mod quant;
+pub mod short_conv;
 pub mod value_embed;
 pub mod attn_gate;
 pub mod smear;
@@ -57,8 +59,10 @@ pub use dims::*;
 pub use error::TransformerError;
 pub use builder::TransformerBuilder;
 pub use ops::TransformerOps;
-pub use inkling2::{Inkling2LoopConfig, Inkling2LoopModel, Inkling2LoopState};
-pub use inkling2_gguf::QuantizedInkling2Model;
+pub use attn_res::{attn_res_mix, l2_clip_vec, rms_norm_vec};
+pub use loop_ctrl::loop_control;
+pub use quant::QuantView;
+pub use short_conv::causal_short_conv_step;
 pub use lens::{DualRidgeMap, JldBasis, JldLayerBasis, JldSubspaceProjector, ProcrustesMap};
 
 // ─── Resident path (--features rocm) ────────────────────────

@@ -1,0 +1,26 @@
+[package]
+name = "inkling2-example"
+version = "0.1.0"
+edition = "2024"
+description = "Example model recipe and serving/probing binaries for Inkling-2-Mini built on modgrad-transformer reusable primitives"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+rocm = [
+    "modgrad-device/rocm",
+    "modgrad-transformer/rocm",
+    "modgrad-lm-memory/rocm",
+]
+
+[dependencies]
+modgrad-device = { path = "../../crates/modgrad-device" }
+modgrad-transformer = { path = "../../crates/modgrad-transformer" }
+modgrad-lm-memory = { path = "../../crates/modgrad-lm-memory" }
+modgrad-serve = { path = "../../crates/modgrad-serve" }
+modgrad-io = { path = "../../crates/modgrad-io" }
+memmap2 = "0.9"
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

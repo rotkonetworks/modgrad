@@ -12,8 +12,7 @@
 use std::time::Instant;
 
 use modgrad_device::kfd::tokenizer::LlamaBpeTokenizer;
-use modgrad_transformer::inkling2::Inkling2LoopState;
-use modgrad_transformer::inkling2_gguf::QuantizedInkling2Model;
+use inkling2_example::{Inkling2LoopState, QuantizedInkling2Model};
 use modgrad_transformer::{DualRidgeMap, JldSubspaceProjector};
 
 fn dot(a: &[f32], b: &[f32]) -> f32 {

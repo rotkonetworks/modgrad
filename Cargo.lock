@@ -1169,6 +1169,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "inkling2-example"
+version = "0.1.0"
+dependencies = [
+ "memmap2",
+ "modgrad-device",
+ "modgrad-io",
+ "modgrad-lm-memory",
+ "modgrad-serve",
+ "modgrad-transformer",
+ "rayon",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "integer-encoding"
 version = "3.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1723,6 +1738,7 @@ name = "modgrad-lm-memory-bench"
 version = "0.1.0"
 dependencies = [
  "bincode",
+ "inkling2-example",
  "modgrad-autograd",
  "modgrad-chess",
  "modgrad-compute",

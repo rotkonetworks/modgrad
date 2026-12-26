@@ -35,8 +35,7 @@ use modgrad_lm_memory_bench::bench::{fact_set_large, Fact, CALIBRATION, DISTRACT
 use modgrad_memory::episode::{
     Affect as EpAffect, EncoderId, EpisodeId, EpisodeStore, Facet, Precision, StoreConfig,
 };
-use modgrad_transformer::inkling2::Inkling2LoopState;
-use modgrad_transformer::inkling2_gguf::QuantizedInkling2Model;
+use inkling2_example::{Inkling2LoopState, QuantizedInkling2Model};
 use serde::{Deserialize, Serialize};
 
 const TOP_K_SPARSE: usize = 64;

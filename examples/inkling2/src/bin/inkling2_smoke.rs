@@ -11,8 +11,7 @@
 use std::time::Instant;
 
 use modgrad_device::kfd::tokenizer::LlamaBpeTokenizer;
-use modgrad_transformer::inkling2::Inkling2LoopState;
-use modgrad_transformer::inkling2_gguf::QuantizedInkling2Model;
+use inkling2_example::{Inkling2LoopState, QuantizedInkling2Model};
 
 fn step_model(
     model: &QuantizedInkling2Model,

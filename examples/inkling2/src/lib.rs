@@ -11,7 +11,13 @@
 //! - Sparse sigmoid-routed MoE FFN with soft-capped `SiTU` activation.
 //! - Built-in residual tap extraction at `tap_layers` (e.g. `[5, 23, 41, 48]`) for MTP / JLD / episodic recall.
 
-use crate::kv_cache::HybridKvBudget;
+pub mod gguf;
+
+pub use gguf::QuantizedInkling2Model;
+pub use modgrad_transformer::attn_res::{attn_res_mix, l2_clip_vec, rms_norm_vec};
+use modgrad_transformer::kv_cache::HybridKvBudget;
+pub use modgrad_transformer::loop_ctrl::loop_control;
+pub use modgrad_transformer::short_conv::causal_short_conv_step;
 use serde_json::Value;
 
 /// Architecture hyperparameters for an `Inkling2Loop` model.
@@ -216,165 +222,6 @@ fn matvec(w: &[f32], x: &[f32], out_dim: usize, in_dim: usize) -> Vec<f32> {
 #[inline]
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
-}
-
-#[inline]
-fn silu(x: f32) -> f32 {
-    x * sigmoid(x)
-}
-
-/// RMSNorm over a single vector with optional learned weight `gamma`.
-pub fn rms_norm_vec(x: &[f32], weight: Option<&[f32]>, eps: f32) -> Vec<f32> {
-    let n = x.len().max(1) as f32;
-    let ms = x.iter().map(|v| v * v).sum::<f32>() / n;
-    let inv = 1.0 / (ms + eps).sqrt();
-    match weight {
-        Some(w) => x.iter().zip(w.iter()).map(|(v, g)| v * inv * g).collect(),
-        None => x.iter().map(|v| v * inv).collect(),
-    }
-}
-
-/// Scale vector down so its L2 norm never exceeds `threshold`, after optional per-channel scaling.
-pub fn l2_clip_vec(x: &[f32], scale: Option<&[f32]>, threshold: f32) -> Vec<f32> {
-    let mut y: Vec<f32> = match scale {
-        Some(s) => x.iter().zip(s.iter()).map(|(v, g)| v * g).collect(),
-        None => x.to_vec(),
-    };
-    let norm = y.iter().map(|v| v * v).sum::<f32>().sqrt();
-    if norm > threshold && norm > 0.0 {
-        let f = threshold / norm;
-        for v in &mut y {
-            *v *= f;
-        }
-    }
-    y
-}
-
-/// Attention Residuals depth mixer matching `inkling2.cpp::mix`.
-/// Stacks `[norm(b_n-1), ..., norm(b_0), norm(cur)]`, scores against `n_queries` learned vectors
-/// (`[n_queries, d]`), softmaxes over depth with scale `1/sqrt(d)`, and returns one mixed vector per query.
-pub fn attn_res_mix(
-    blocks: &[Vec<f32>],
-    cur: &[f32],
-    queries: &[f32],
-    n_queries: usize,
-    d: usize,
-    eps: f32,
-) -> Vec<Vec<f32>> {
-    let mut states: Vec<Vec<f32>> = Vec::with_capacity(blocks.len() + 1);
-    for b in blocks.iter().rev() {
-        states.push(rms_norm_vec(b, None, eps));
-    }
-    states.push(rms_norm_vec(cur, None, eps));
-
-    let inv_sqrt_d = 1.0 / (d.max(1) as f32).sqrt();
-    let mut outputs = Vec::with_capacity(n_queries);
-    for q in 0..n_queries {
-        let qv = &queries[q * d..(q + 1) * d];
-        let mut scores: Vec<f32> = states.iter().map(|st| dot(st, qv) * inv_sqrt_d).collect();
-        let max_s = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        let mut sum = 0.0f32;
-        for s in &mut scores {
-            *s = (*s - max_s).exp();
-            sum += *s;
-        }
-        let inv_s = 1.0 / sum.max(1e-12);
-        let mut mixed = vec![0.0f32; d];
-        for (st, &sc) in states.iter().zip(scores.iter()) {
-            let w = sc * inv_s;
-            for i in 0..d {
-                mixed[i] += w * st[i];
-            }
-        }
-        outputs.push(mixed);
-    }
-    outputs
-}
-
-/// Rank-`r` cross-pass loop controller matching `inkling2.cpp::control`:
-/// `gate = down @ [rms_norm(cur); rms_norm(message)]`
-/// `out  = (1 - tanh(forget @ gate)) * cur + tanh(gain @ gate) * message`
-pub fn loop_control(
-    cur: &[f32],
-    message: &[f32],
-    down: &[f32],
-    gain: &[f32],
-    forget: &[f32],
-    rank: usize,
-    eps: f32,
-) -> Vec<f32> {
-    let d = cur.len();
-    // Matches `inkling2.cpp:295`: `cur` and `message` are RMS-normalized independently
-    // as two rows of length `d`, then concatenated side by side into `[norm(cur); norm(message)]`.
-    let mut normed = Vec::with_capacity(2 * d);
-    normed.extend_from_slice(&rms_norm_vec(cur, None, eps));
-    normed.extend_from_slice(&rms_norm_vec(message, None, eps));
-    let gate = matvec(down, &normed, rank, 2 * d);
-    let g_proj = matvec(gain, &gate, d, rank);
-    let f_proj = matvec(forget, &gate, d, rank);
-    let mut out = vec![0.0f32; d];
-    for i in 0..d {
-        out[i] = (1.0 - f_proj[i].tanh()) * cur[i] + g_proj[i].tanh() * message[i];
-    }
-    out
-}
-
-/// Single-token causal depthwise short convolution with residual scaling matching `inkling2.cpp::convolve`.
-/// - `static_w`: `[k_conv, channels]` laid out lag `0..k_conv` (newest lag = `k_conv - 1`).
-/// - `dyn_taps`: optional `[n_heads, k_conv]` per-head dynamic taps (`lag = 0` = newest input).
-/// - `history`: ring of previous `k_conv - 1` vectors (oldest first), updated in place.
-pub fn causal_short_conv_step(
-    cur: &[f32],
-    static_w: &[f32],
-    dyn_taps: Option<&[f32]>,
-    history: &mut Vec<Vec<f32>>,
-    k_conv: usize,
-) -> Vec<f32> {
-    let ch = cur.len();
-    let need_past = k_conv.saturating_sub(1);
-    while history.len() < need_past {
-        history.insert(0, vec![0.0f32; ch]);
-    }
-    let mut out = vec![0.0f32; ch];
-    // Window [oldest .. newest, cur] of length k_conv
-    for tap in 0..k_conv {
-        let src = if tap == need_past {
-            cur
-        } else {
-            history[tap].as_slice()
-        };
-        let w_row = &static_w[tap * ch..(tap + 1) * ch];
-        for c in 0..ch {
-            out[c] += src[c] * w_row[c];
-        }
-    }
-    if let Some(dt) = dyn_taps {
-        let n_heads = (dt.len() / k_conv).max(1);
-        let head_ch = ch / n_heads;
-        for lag in 0..k_conv {
-            // lag 0 = newest (cur), lag > 0 = history[need_past - lag]
-            let src = if lag == 0 {
-                cur
-            } else {
-                history[need_past - lag].as_slice()
-            };
-            for h in 0..n_heads {
-                let w = dt[h * k_conv + lag];
-                for j in 0..head_ch {
-                    let c = h * head_ch + j;
-                    out[c] += src[c] * w;
-                }
-            }
-        }
-    }
-    let scale = 1.0 / (((if dyn_taps.is_some() { 2 } else { 1 }) * k_conv + 1) as f32).sqrt();
-    let res: Vec<f32> = cur.iter().zip(out.iter()).map(|(a, b)| (a + b) * scale).collect();
-
-    if need_past > 0 {
-        history.remove(0);
-        history.push(cur.to_vec());
-    }
-    res
 }
 
 /// Sparse sigmoid-routed MoE FFN with soft-capped `SiTU` activation.

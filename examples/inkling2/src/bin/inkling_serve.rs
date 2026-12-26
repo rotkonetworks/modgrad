@@ -22,8 +22,7 @@ use modgrad_lm_memory::workspace_lora::{
     normalize_l2, uncertainty_gate, JldSubspaceProjector, RoutedPlasticMemory,
 };
 use modgrad_serve::{serve, ChatMessage, Generation, LanguageModel, Role, ServeConfig};
-use modgrad_transformer::inkling2::Inkling2LoopState;
-use modgrad_transformer::inkling2_gguf::QuantizedInkling2Model;
+use inkling2_example::{Inkling2LoopState, QuantizedInkling2Model};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone)]

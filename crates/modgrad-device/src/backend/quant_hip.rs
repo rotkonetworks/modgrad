@@ -86,7 +86,7 @@ impl HipGraphRunner {
         let mut stream: ffi::hipStream_t = std::ptr::null_mut();
         chk(unsafe { ffi::hipStreamCreate(&mut stream) }, "hipStreamCreate")?;
         chk(unsafe { ffi::hipDeviceSynchronize() }, "hipDeviceSynchronize(pre-capture)")?;
-        let e_beg = unsafe { ffi::hipStreamBeginCapture(stream, 0) };
+        let e_beg = unsafe { ffi::hipStreamBeginCapture(stream, 1) };
         if e_beg != 0 {
             unsafe { ffi::hipStreamDestroy(stream); }
             return Err(BackendError::Runtime(format!("hipStreamBeginCapture: {}", ffi::hip_err_str(e_beg))));

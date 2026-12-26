@@ -50,6 +50,7 @@ members = [
     "examples/qwen_load_smoke",
     "examples/bezier_fit",
     "examples/bot_controller",
+    "examples/inkling2",
 ]
 
 [workspace.package]
