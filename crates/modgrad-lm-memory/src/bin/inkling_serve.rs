@@ -32,12 +32,6 @@ struct WakingEpisode {
     paraphrases: Vec<String>,
 }
 
-struct ChatRoutingAnchor {
-    h23_pre: Vec<f32>,
-    h41_pre: Vec<f32>,
-    anchor_key: Vec<f32>,
-}
-
 struct CompiledView {
     h41: Vec<f32>,
     h48: Vec<f32>,
@@ -83,57 +77,19 @@ impl InklingPlasticServer {
     fn prefill_ids(
         &self,
         ids: &[u32],
-        anchor_span: Option<(usize, usize)>,
-    ) -> Result<(Inkling2LoopState, Vec<f32>, Vec<(usize, Vec<f32>)>, Option<ChatRoutingAnchor>), String> {
+    ) -> Result<(Inkling2LoopState, Vec<f32>, Vec<(usize, Vec<f32>)>), String> {
         if ids.is_empty() {
             return Err("empty prompt after tokenization".into());
         }
         let mut state = Inkling2LoopState::new(&self.model.cfg);
         let mut logits = Vec::new();
         let mut taps = Vec::new();
-        let mut h23_pre: Vec<f32> = Vec::new();
-        let mut h41_pre: Vec<f32> = Vec::new();
-        let mut sum_h23: Vec<f32> = Vec::new();
-        let mut sum_h41: Vec<f32> = Vec::new();
-        let mut cnt = 0usize;
-        for (idx, &id) in ids.iter().enumerate() {
+        for &id in ids {
             let (l, tp) = self.step_model(&mut state, id)?;
-            if let Some((start, end)) = anchor_span {
-                if start > 0 && idx == start - 1 {
-                    if let Some((h23, h41, _)) = self.extract_taps(&tp) {
-                        h23_pre = h23.to_vec();
-                        h41_pre = h41.to_vec();
-                    }
-                } else if idx >= start && idx < end {
-                    if let Some((h23, h41, _)) = self.extract_taps(&tp) {
-                        if sum_h23.is_empty() {
-                            sum_h23 = h23.to_vec();
-                            sum_h41 = h41.to_vec();
-                        } else {
-                            for (a, &x) in sum_h23.iter_mut().zip(h23) {
-                                *a += x;
-                            }
-                            for (a, &x) in sum_h41.iter_mut().zip(h41) {
-                                *a += x;
-                            }
-                        }
-                        cnt += 1;
-                    }
-                }
-            }
             logits = l;
             taps = tp;
         }
-        let anchor = if cnt > 0 && !h23_pre.is_empty() && !sum_h23.is_empty() {
-            let inv = 1.0 / cnt as f32;
-            let mean_h23: Vec<f32> = sum_h23.into_iter().map(|v| v * inv).collect();
-            let mean_h41: Vec<f32> = sum_h41.into_iter().map(|v| v * inv).collect();
-            let anchor_key = self.routing_key_diff(&mean_h23, &mean_h41, &h23_pre, &h41_pre);
-            Some(ChatRoutingAnchor { h23_pre, h41_pre, anchor_key })
-        } else {
-            None
-        };
-        Ok((state, logits, taps, anchor))
+        Ok((state, logits, taps))
     }
 
     fn prefill_text(
@@ -145,7 +101,7 @@ impl InklingPlasticServer {
             ids.push(bos);
         }
         ids.extend(self.tok.encode(text));
-        let (state, logits, taps, _) = self.prefill_ids(&ids, None)?;
+        let (state, logits, taps) = self.prefill_ids(&ids)?;
         Ok((state, ids, logits, taps))
     }
 
@@ -173,27 +129,12 @@ impl InklingPlasticServer {
         modgrad_lm_memory::workspace_lora::normalize_l2(h41.to_vec())
     }
 
-    fn routing_key_diff(&self, h23: &[f32], h41: &[f32], h23_ref: &[f32], h41_ref: &[f32]) -> Vec<f32> {
-        use modgrad_lm_memory::workspace_lora::normalize_l2;
-        let d23: Vec<f32> = h23.iter().zip(h23_ref).map(|(a, b)| a - b).collect();
-        let d41: Vec<f32> = h41.iter().zip(h41_ref).map(|(a, b)| a - b).collect();
-        if let Some(ref proj) = self.projector {
-            let mut key = Vec::new();
-            if let Some(l23) = proj.layer(23) {
-                for v in normalize_l2(l23.project_centered(&d23)) {
-                    key.push(v * 0.7);
-                }
-            }
-            if let Some(l41) = proj.layer(41) {
-                for v in normalize_l2(l41.project_centered(&d41)) {
-                    key.push(v * 1.0);
-                }
-            }
-            if !key.is_empty() {
-                return normalize_l2(key);
-            }
-        }
-        normalize_l2(d41)
+    fn raw_text_key(&self, text: &str) -> Result<Vec<f32>, String> {
+        let (_, _, _, taps) = self.prefill_text(text)?;
+        let (h23, h41, h48) = self
+            .extract_taps(&taps)
+            .ok_or_else(|| "missing expected residual taps [5, 23, 41, 48]".to_string())?;
+        Ok(self.routing_key(h23, h41, h48))
     }
 
     fn step_routing_key(
@@ -201,20 +142,18 @@ impl InklingPlasticServer {
         h23: &[f32],
         h41: &[f32],
         h48: &[f32],
-        anchor: Option<&ChatRoutingAnchor>,
+        chat_raw_key: Option<&[f32]>,
     ) -> Vec<f32> {
-        let Some(a) = anchor else {
-            return self.routing_key(h23, h41, h48);
-        };
-        let step_key = self.routing_key_diff(h23, h41, &a.h23_pre, &a.h41_pre);
-        if a.anchor_key.len() == step_key.len() {
-            return modgrad_lm_memory::workspace_lora::normalize_l2(
-                a.anchor_key
-                    .iter()
-                    .zip(&step_key)
-                    .map(|(x, s)| 0.65 * x + 0.35 * s)
-                    .collect(),
-            );
+        let step_key = self.routing_key(h23, h41, h48);
+        if let Some(rk) = chat_raw_key {
+            if rk.len() == step_key.len() {
+                return modgrad_lm_memory::workspace_lora::normalize_l2(
+                    rk.iter()
+                        .zip(&step_key)
+                        .map(|(r, s)| -0.65 * r + 0.35 * s)
+                        .collect(),
+                );
+            }
         }
         step_key
     }
@@ -223,13 +162,13 @@ impl InklingPlasticServer {
         &mut self,
         taps: &[(usize, Vec<f32>)],
         base_logits: &[f32],
-        anchor: Option<&ChatRoutingAnchor>,
+        chat_raw_key: Option<&[f32]>,
     ) -> Result<(Vec<f32>, Option<(usize, f32, f32)>), String> {
         let Some((h23, h41, h48)) = self.extract_taps(taps) else {
             self.last_route = None;
             return Ok((base_logits.to_vec(), None));
         };
-        let key = self.step_routing_key(h23, h41, h48, anchor);
+        let key = self.step_routing_key(h23, h41, h48, chat_raw_key);
         let Some((bi, sim, delta)) = self.memory.forward_delta(&key, h48, h41, 1e-6) else {
             self.last_route = None;
             return Ok((base_logits.to_vec(), None));
@@ -244,7 +183,7 @@ impl InklingPlasticServer {
         Ok((logits, Some((bi, sim, gate))))
     }
 
-    fn encode_messages(&self, messages: &[ChatMessage], wrap: bool) -> (Vec<u32>, Option<(usize, usize)>) {
+    fn encode_messages(&self, messages: &[ChatMessage], wrap: bool) -> Vec<u32> {
         let mut ids = Vec::new();
         if !wrap {
             if let Some(bos) = self.tok.bos_token_id {
@@ -253,7 +192,7 @@ impl InklingPlasticServer {
             if let Some(last) = messages.last() {
                 ids.extend(self.tok.encode(&last.content));
             }
-            return (ids, None);
+            return ids;
         }
 
         if let (Some(msg_sys), Some(msg_usr), Some(msg_mdl), Some(content_txt), Some(end_msg)) = (
@@ -268,7 +207,6 @@ impl InklingPlasticServer {
                 ids.push(bos);
             }
             let mut effort_emitted = false;
-            let mut last_user_span: Option<(usize, usize)> = None;
             for m in messages {
                 if !effort_emitted && !matches!(m.role, Role::System) {
                     ids.push(msg_sys);
@@ -284,12 +222,7 @@ impl InklingPlasticServer {
                 };
                 ids.push(rtok);
                 ids.push(content_txt);
-                let start = ids.len();
                 ids.extend(self.tok.encode(&m.content));
-                let end = ids.len();
-                if matches!(m.role, Role::User) && end > start {
-                    last_user_span = Some((start, end));
-                }
                 ids.push(end_msg);
                 if matches!(m.role, Role::Assistant) {
                     if let Some(es) = end_samp {
@@ -305,7 +238,7 @@ impl InklingPlasticServer {
             }
             ids.push(msg_mdl);
             ids.push(content_txt);
-            return (ids, last_user_span);
+            return ids;
         }
 
         // Fallback for models without Inkling native chat special tokens.
@@ -323,7 +256,7 @@ impl InklingPlasticServer {
             ids.push(bos);
         }
         ids.extend(self.tok.encode(&s));
-        (ids, None)
+        ids
     }
 
     fn compile_view_from_step(
@@ -333,12 +266,12 @@ impl InklingPlasticServer {
         target_id: Option<u32>,
         extra_ids: &[u32],
         top_k: usize,
-        anchor: Option<&ChatRoutingAnchor>,
+        chat_raw_key: Option<&[f32]>,
     ) -> Result<CompiledView, String> {
         let (h23, h41, h48) = self
             .extract_taps(taps)
             .ok_or_else(|| "missing expected residual taps [5, 23, 41, 48]".to_string())?;
-        let key = self.step_routing_key(h23, h41, h48, anchor);
+        let key = self.step_routing_key(h23, h41, h48, chat_raw_key);
 
         let mut order: Vec<usize> = (0..logits.len()).collect();
         order.sort_by(|&a, &b| logits[b].total_cmp(&logits[a]));
@@ -371,28 +304,27 @@ impl InklingPlasticServer {
     fn compile_chain_views_from_ids(
         &self,
         prompt_ids: &[u32],
-        anchor_span: Option<(usize, usize)>,
         target_ids: &[u32],
         top_k: usize,
+        chat_raw_key: Option<&[f32]>,
     ) -> Result<Vec<CompiledView>, String> {
         if target_ids.is_empty() {
             return Ok(Vec::new());
         }
         let chain = &target_ids[..target_ids.len().min(12)];
-        let (mut state, mut logits, mut taps, anchor) = self.prefill_ids(prompt_ids, anchor_span)?;
-        let ak = anchor.as_ref();
+        let (mut state, mut logits, mut taps) = self.prefill_ids(prompt_ids)?;
         let mut views = Vec::with_capacity(chain.len() + 1);
-        views.push(self.compile_view_from_step(&logits, &taps, Some(chain[0]), chain, top_k, ak)?);
+        views.push(self.compile_view_from_step(&logits, &taps, Some(chain[0]), chain, top_k, chat_raw_key)?);
         for step in 1..chain.len() {
             let prev_tid = chain[step - 1];
             let (l, tp) = self.step_model(&mut state, prev_tid)?;
             logits = l;
             taps = tp;
-            views.push(self.compile_view_from_step(&logits, &taps, Some(chain[step]), chain, top_k, ak)?);
+            views.push(self.compile_view_from_step(&logits, &taps, Some(chain[step]), chain, top_k, chat_raw_key)?);
         }
         // Post-target base-anchor view: keep distribution anchored after emitting the final token.
         let (l, tp) = self.step_model(&mut state, chain[chain.len() - 1])?;
-        views.push(self.compile_view_from_step(&l, &tp, None, chain, top_k, ak)?);
+        views.push(self.compile_view_from_step(&l, &tp, None, chain, top_k, chat_raw_key)?);
         Ok(views)
     }
 
@@ -407,7 +339,7 @@ impl InklingPlasticServer {
             ids.push(bos);
         }
         ids.extend(self.tok.encode(prompt));
-        self.compile_chain_views_from_ids(&ids, None, target_ids, top_k)
+        self.compile_chain_views_from_ids(&ids, target_ids, top_k, None)
     }
 
     fn consolidate_views(
@@ -474,6 +406,10 @@ impl InklingPlasticServer {
         }
         let mean_ce = ce_sum / target_count as f32;
         let mean_kl = kl_sum / views.len().max(1) as f32;
+        eprintln!(
+            "[inkling_serve] sleep bank={bi} spawned={spawned} views={} ce={mean_ce:.3} max_ce={max_ce:.3}",
+            views.len()
+        );
         (spawned, mean_ce, max_ce, mean_kl)
     }
 
@@ -570,10 +506,19 @@ impl LanguageModel for InklingPlasticServer {
         wrap: bool,
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<Generation, String> {
-        let (prompt_ids, anchor_span) = self.encode_messages(messages, wrap);
-        let (mut state, base_logits, taps, anchor) = self.prefill_ids(&prompt_ids, anchor_span)?;
-        let ak = anchor.as_ref();
-        let (mut logits, _route) = self.apply_plastic_delta(&taps, &base_logits, ak)?;
+        let prompt_ids = self.encode_messages(messages, wrap);
+        let chat_raw_key = if wrap {
+            messages
+                .iter()
+                .rev()
+                .find(|m| matches!(m.role, Role::User))
+                .and_then(|m| self.raw_text_key(&m.content).ok())
+        } else {
+            None
+        };
+        let ck = chat_raw_key.as_deref();
+        let (mut state, base_logits, taps) = self.prefill_ids(&prompt_ids)?;
+        let (mut logits, _route) = self.apply_plastic_delta(&taps, &base_logits, ck)?;
         let stop_ids: Vec<u32> = [
             self.tok.eos_token_id,
             self.tok.token_id("<|end_message|>"),
@@ -603,7 +548,7 @@ impl LanguageModel for InklingPlasticServer {
             out_tokens += 1;
             if step + 1 < max_tokens {
                 let (l, step_taps) = self.step_model(&mut state, next_id)?;
-                let (pl, _) = self.apply_plastic_delta(&step_taps, &l, ak)?;
+                let (pl, _) = self.apply_plastic_delta(&step_taps, &l, ck)?;
                 logits = pl;
             }
         }
@@ -685,12 +630,21 @@ impl LanguageModel for InklingPlasticServer {
             if target_ids.is_empty() {
                 continue;
             }
-            let mut raw_views = self.compile_chain_views(&ep.cue, &target_ids, 16)?;
-            for p in &ep.paraphrases {
-                raw_views.extend(self.compile_chain_views(p, &target_ids, 16)?);
-            }
-            if raw_views.is_empty() {
+            let cue_raw_views = self.compile_chain_views(&ep.cue, &target_ids, 16)?;
+            if cue_raw_views.is_empty() {
                 continue;
+            }
+            let cue_raw_key = cue_raw_views[0].key.clone();
+            let mut raw_views = cue_raw_views;
+            let mut para_raw_keys = Vec::with_capacity(ep.paraphrases.len());
+            for p in &ep.paraphrases {
+                let p_raw_views = self.compile_chain_views(p, &target_ids, 16)?;
+                if let Some(first) = p_raw_views.first() {
+                    para_raw_keys.push(first.key.clone());
+                } else {
+                    para_raw_keys.push(cue_raw_key.clone());
+                }
+                raw_views.extend(p_raw_views);
             }
             let (sp, mean_ce, max_ce, mean_kl) =
                 self.consolidate_views(&raw_views, &mut out_rows, steps, base_lr, true);
@@ -703,17 +657,27 @@ impl LanguageModel for InklingPlasticServer {
 
             let chat_target_ids = self.tok.encode(ep.target.trim_start());
             if !chat_target_ids.is_empty() {
-                let (cue_chat, cue_anchor) = self.encode_messages(
+                let cue_chat = self.encode_messages(
                     &[ChatMessage { role: Role::User, content: ep.cue.clone() }],
                     true,
                 );
-                let mut chat_views = self.compile_chain_views_from_ids(&cue_chat, cue_anchor, &chat_target_ids, 16)?;
-                for p in &ep.paraphrases {
-                    let (p_chat, p_anchor) = self.encode_messages(
+                let mut chat_views = self.compile_chain_views_from_ids(
+                    &cue_chat,
+                    &chat_target_ids,
+                    16,
+                    Some(&cue_raw_key),
+                )?;
+                for (p, p_rk) in ep.paraphrases.iter().zip(&para_raw_keys) {
+                    let p_chat = self.encode_messages(
                         &[ChatMessage { role: Role::User, content: p.clone() }],
                         true,
                     );
-                    chat_views.extend(self.compile_chain_views_from_ids(&p_chat, p_anchor, &chat_target_ids, 16)?);
+                    chat_views.extend(self.compile_chain_views_from_ids(
+                        &p_chat,
+                        &chat_target_ids,
+                        16,
+                        Some(p_rk),
+                    )?);
                 }
                 if !chat_views.is_empty() {
                     let (sp_chat, _, _, _) =
