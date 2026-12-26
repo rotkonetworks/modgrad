@@ -4,7 +4,7 @@
 //! Uses only `std::net::TcpStream` and `serde_json` (no Python scrapers, no
 //! async runtime, non-fatal on transient network errors so training never stops).
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
@@ -208,7 +208,25 @@ impl ObsClient {
         if stream.write_all(&payload).is_err() {
             return false;
         }
-        stream.flush().is_ok()
+        if stream.flush().is_err() {
+            return false;
+        }
+        let mut resp = [0u8; 256];
+        let n = stream.read(&mut resp).unwrap_or(0);
+        if n == 0 {
+            return false;
+        }
+        let first_line = std::str::from_utf8(&resp[..n])
+            .unwrap_or("")
+            .lines()
+            .next()
+            .unwrap_or("");
+        // Accept any 2xx HTTP/1.x status line (e.g. "HTTP/1.1 200 OK")
+        first_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|code| code.parse::<u16>().ok())
+            .is_some_and(|code| (200..300).contains(&code))
     }
 
     /// Log run configuration metadata.
@@ -354,5 +372,24 @@ mod tests {
         let fin: Value = serde_json::from_str(&reqs[2].1).unwrap();
         assert_eq!(fin["finish"], true);
         assert_eq!(fin["summary"]["elo"], 2610);
+    }
+
+    #[test]
+    fn obs_client_returns_false_on_non_2xx() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 400 Bad Request\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad",
+            );
+            let _ = stream.flush();
+        });
+
+        let client = ObsClient::new(format!("http://{addr}"), "proj/run_err");
+        assert!(!client.log_row(ObsRow::new(1).metric("x", 1.0)));
+        handle.join().unwrap();
     }
 }

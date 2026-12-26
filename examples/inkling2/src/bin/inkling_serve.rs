@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use modgrad_device::kfd::tokenizer::LlamaBpeTokenizer;
-use modgrad_io::obs::{ObsClient, ObsRow};
+use modgrad_io::obs::{histogram_density, ObsClient, ObsRow};
 use modgrad_lm_memory::jspace_cmm::JSpaceCmm;
 use modgrad_lm_memory::workspace_lora::{
     normalize_l2, uncertainty_gate, JldSubspaceProjector, RoutedPlasticMemory,
@@ -55,6 +55,7 @@ struct InklingPlasticServer {
     last_route: Option<(usize, f32, f32)>,
     sleep_cycles: u64,
     obs: Option<ObsClient>,
+    obs_step: u64,
 }
 
 impl InklingPlasticServer {
@@ -152,7 +153,7 @@ impl InklingPlasticServer {
                 return modgrad_lm_memory::workspace_lora::normalize_l2(
                     rk.iter()
                         .zip(&step_key)
-                        .map(|(r, s)| -0.65 * r + 0.35 * s)
+                        .map(|(r, s)| 0.80 * r + 0.20 * s)
                         .collect(),
                 );
             }
@@ -200,7 +201,7 @@ impl InklingPlasticServer {
         let key = self.step_routing_key(h23, h41, h48, chat_raw_key);
         // Stage 1: permanent neocortical RPM1 LoRA banks.
         if let Some((bi, sim, delta)) = self.memory.forward_delta(&key, h48, h41, 1e-6) {
-            let gate = uncertainty_gate(base_logits, sim, 0.95, 0.60, 1.20);
+            let gate = uncertainty_gate(base_logits, sim, 0.87, 0.35, 0.85);
             self.last_route = Some((bi, sim, gate));
             if gate <= 0.0 {
                 return Ok((base_logits.to_vec(), Some((bi, sim, gate))));
@@ -212,7 +213,7 @@ impl InklingPlasticServer {
         // Stage 2: waking hippocampal CMM fast-weight delta (before sleep consolidation).
         if let Some((rep, delta_wake)) = self.cmm.read_waking_delta(&key) {
             let sim = rep.fast_resonance.max(rep.slot_resonance);
-            let gate = uncertainty_gate(base_logits, sim, 0.95, 0.60, 1.20);
+            let gate = uncertainty_gate(base_logits, sim, 0.90, 0.40, 0.90);
             self.last_route = None;
             if gate <= 0.0 {
                 return Ok((base_logits.to_vec(), None));
@@ -391,7 +392,7 @@ impl InklingPlasticServer {
         steps: usize,
         lr: f32,
         count_fact: bool,
-    ) -> (bool, f32, f32, f32) {
+    ) -> (bool, f32, f32, f32, f32) {
         for v in views {
             for &tid in &v.sparse_ids {
                 out_rows.entry(tid).or_insert_with(|| self.model.output_row(tid));
@@ -400,10 +401,13 @@ impl InklingPlasticServer {
         let primary_key = views[0].key.clone();
         let (bi, spawned) = self.memory.assign_or_spawn(primary_key);
 
+        let target_kl_w = 0.05 * (1.0 + 0.25 * self.memory.dual.lambda);
+        let anchor_kl_w = self.memory.dual.replay_weight(1.5);
         let bank = &mut self.memory.banks[bi];
         let mut ce_sum = 0.0f32;
         let mut max_ce = 0.0f32;
         let mut kl_sum = 0.0f32;
+        let mut max_anchor_kl = 0.0f32;
         let target_count = views.iter().filter(|v| v.target_id.is_some()).count().max(1);
         for _ in 0..steps {
             let mut ga = vec![0.0f32; bank.a.len()];
@@ -412,10 +416,10 @@ impl InklingPlasticServer {
             let mut ggb = 0.0f32;
             ce_sum = 0.0;
             max_ce = 0.0;
-            let mut max_anchor_kl = 0.0f32;
+            max_anchor_kl = 0.0;
             kl_sum = 0.0;
             for v in views {
-                let kl_w = if v.target_id.is_some() { 0.05 } else { 1.5 };
+                let kl_w = if v.target_id.is_some() { target_kl_w } else { anchor_kl_w };
                 let (ce, kl) = sparse_ce_kl_step(bank, v, out_rows, kl_w, 30.0, &mut ga, &mut gb, &mut ggw, &mut ggb);
                 if v.target_id.is_some() {
                     ce_sum += ce;
@@ -449,10 +453,10 @@ impl InklingPlasticServer {
         let mean_ce = ce_sum / target_count as f32;
         let mean_kl = kl_sum / views.len().max(1) as f32;
         eprintln!(
-            "[inkling_serve] sleep bank={bi} spawned={spawned} views={} ce={mean_ce:.3} max_ce={max_ce:.3}",
+            "[inkling_serve] sleep bank={bi} spawned={spawned} views={} ce={mean_ce:.3} max_ce={max_ce:.3} anchor_kl={max_anchor_kl:.3}",
             views.len()
         );
-        (spawned, mean_ce, max_ce, mean_kl)
+        (spawned, mean_ce, max_ce, mean_kl, max_anchor_kl)
     }
 
     fn top_tokens(&self, logits: &[f32], k: usize) -> Vec<String> {
@@ -560,7 +564,11 @@ impl LanguageModel for InklingPlasticServer {
         };
         let ck = chat_raw_key.as_deref();
         let (mut state, base_logits, taps) = self.prefill_ids(&prompt_ids)?;
-        let (mut logits, _route) = self.apply_plastic_delta(&taps, &base_logits, ck)?;
+        let (mut logits, route) = self.apply_plastic_delta(&taps, &base_logits, ck)?;
+        let (routed_sim, routed_gate) = match route {
+            Some((_bi, sim, gate)) => (sim, gate),
+            None => (0.0, 0.0),
+        };
         let stop_ids: Vec<u32> = [
             self.tok.eos_token_id,
             self.tok.token_id("<|end_message|>"),
@@ -595,12 +603,24 @@ impl LanguageModel for InklingPlasticServer {
             }
         }
         let elapsed = t_gen.elapsed().as_secs_f64().max(1e-6);
+        let tok_per_s = out_tokens as f64 / elapsed;
+        if let Some(ref oc) = self.obs {
+            self.obs_step += 1;
+            oc.log_row(
+                ObsRow::new(self.obs_step)
+                    .metric_f64("gen/tok_per_s", tok_per_s)
+                    .metric_u64("gen/prompt_tokens", prompt_ids.len() as u64)
+                    .metric_u64("gen/output_tokens", out_tokens as u64)
+                    .metric("gen/routed_sim", routed_sim)
+                    .metric("gen/routed_gate", routed_gate),
+            );
+        }
         Ok(Generation {
             answer,
             thinking: String::new(),
             prompt_tokens: prompt_ids.len(),
             output_tokens: out_tokens,
-            tok_per_s: out_tokens as f64 / elapsed,
+            tok_per_s,
         })
     }
 
@@ -710,6 +730,7 @@ impl LanguageModel for InklingPlasticServer {
         let mut last_ce = 0.0f32;
         let mut last_max_ce = 0.0f32;
         let mut last_kl = 0.0f32;
+        let mut last_anchor_kl = 0.0f32;
         let mut out_rows: HashMap<u32, Vec<f32>> = HashMap::new();
 
         for ep in &episodes {
@@ -722,7 +743,7 @@ impl LanguageModel for InklingPlasticServer {
                 continue;
             }
             let cue_raw_key = cue_raw_views[0].key.clone();
-            let mut raw_views = cue_raw_views;
+            let mut all_views = cue_raw_views;
             let mut para_raw_keys = Vec::with_capacity(ep.paraphrases.len());
             for p in &ep.paraphrases {
                 let p_raw_views = self.compile_chain_views(p, &target_ids, 16)?;
@@ -731,16 +752,8 @@ impl LanguageModel for InklingPlasticServer {
                 } else {
                     para_raw_keys.push(cue_raw_key.clone());
                 }
-                raw_views.extend(p_raw_views);
+                all_views.extend(p_raw_views);
             }
-            let (sp, mean_ce, max_ce, mean_kl) =
-                self.consolidate_views(&raw_views, &mut out_rows, steps, base_lr, true);
-            if sp {
-                spawned_banks += 1;
-            }
-            last_ce = mean_ce;
-            last_max_ce = max_ce;
-            last_kl = mean_kl;
 
             let chat_target_ids = self.tok.encode(ep.target.trim_start());
             if !chat_target_ids.is_empty() {
@@ -766,16 +779,19 @@ impl LanguageModel for InklingPlasticServer {
                         Some(p_rk),
                     )?);
                 }
-                if !chat_views.is_empty() {
-                    let (sp_chat, _, _, _) =
-                        self.consolidate_views(&chat_views, &mut out_rows, steps, base_lr, false);
-                    if sp_chat {
-                        spawned_banks += 1;
-                    }
-                }
+                all_views.extend(chat_views);
             }
-            // DualShadowPrice tracks control drift; routed facts abstain on untouched controls.
-            self.memory.dual.update(0.0, 0.0);
+
+            let (sp, mean_ce, max_ce, mean_kl, max_anchor_kl) =
+                self.consolidate_views(&all_views, &mut out_rows, steps, base_lr, true);
+            if sp {
+                spawned_banks += 1;
+            }
+            last_ce = mean_ce;
+            last_max_ce = max_ce;
+            last_kl = mean_kl;
+            last_anchor_kl = max_anchor_kl;
+            self.memory.dual.update(max_anchor_kl, 0.15);
             consolidated += 1;
         }
 
@@ -788,17 +804,22 @@ impl LanguageModel for InklingPlasticServer {
         let total_facts: usize = self.memory.banks.iter().map(|b| b.fact_count).sum();
 
         if let Some(ref oc) = self.obs {
+            self.obs_step += 1;
+            let b_norms: Vec<f32> = self.memory.banks.iter().map(|b| b.b_fro_norm()).collect();
+            let b_hist = histogram_density(&b_norms, 16, 0.0, 5.0);
             oc.log_row(
-                ObsRow::new(self.sleep_cycles)
-                    .metric_u64("consolidated", consolidated as u64)
-                    .metric_u64("total_facts", total_facts as u64)
-                    .metric_u64("banks", self.memory.banks.len() as u64)
-                    .metric_u64("cmm_writes", self.cmm.writes)
-                    .metric_u64("cmm_active_slots", self.cmm.active_slots() as u64)
-                    .metric("dual_lambda", self.memory.dual.lambda)
-                    .metric("last_ce", last_ce)
-                    .metric("max_ce", last_max_ce)
-                    .metric("last_kl", last_kl),
+                ObsRow::new(self.obs_step)
+                    .metric_u64("sleep/consolidated", consolidated as u64)
+                    .metric_u64("sleep/total_facts", total_facts as u64)
+                    .metric_u64("sleep/banks", self.memory.banks.len() as u64)
+                    .metric_u64("sleep/cmm_writes", self.cmm.writes)
+                    .metric_u64("sleep/cmm_active_slots", self.cmm.active_slots() as u64)
+                    .metric("sleep/dual_lambda", self.memory.dual.lambda)
+                    .metric("sleep/last_ce", last_ce)
+                    .metric("sleep/max_ce", last_max_ce)
+                    .metric("sleep/last_kl", last_kl)
+                    .metric("sleep/anchor_kl", last_anchor_kl)
+                    .tensor1d("sleep/bank_b_norm_dist", &b_hist),
             );
         }
 
@@ -811,6 +832,7 @@ impl LanguageModel for InklingPlasticServer {
             "last_ce": last_ce,
             "max_ce": last_max_ce,
             "last_kl": last_kl,
+            "last_anchor_kl": last_anchor_kl,
             "saved_path": self.memory_path.display().to_string(),
             "cmm_writes": self.cmm.writes,
             "cmm_wake_writes": self.cmm.wake_writes,
@@ -960,6 +982,18 @@ fn main() -> Result<(), String> {
         .map(|u| ObsClient::new(u, &obs_run))
         .or_else(|| ObsClient::from_env(&obs_run));
 
+    if let Some(ref oc) = obs {
+        let ok = oc.log_config(json!({
+            "model": "inkling-2-mini",
+            "gpu": use_gpu,
+            "rank": rank,
+            "cos_thresh": cos_thresh,
+            "fact_cap": fact_cap,
+            "max_banks": max_banks,
+        }));
+        eprintln!("[inkling_serve] obs run={} connected={ok}", oc.run_id());
+    }
+
     let server = InklingPlasticServer {
         model,
         tok,
@@ -973,6 +1007,7 @@ fn main() -> Result<(), String> {
         last_route: None,
         sleep_cycles: 0,
         obs,
+        obs_step: 0,
     };
 
     serve(
