@@ -19,6 +19,8 @@ pub mod tokenizer;
 pub mod byte_logits;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hf_llama;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod hf_qwen;
 
 #[cfg(feature = "onnx")]
 pub mod inference;
