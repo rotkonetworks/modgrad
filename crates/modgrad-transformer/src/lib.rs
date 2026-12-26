@@ -53,6 +53,9 @@ pub mod denoiser;
 /// Dense gated cross-attention block (Flamingo GATED XATTN-DENSE: LayerNorms,
 /// grouped-head cross-attention, tanh gates, relu² FFN), CPU f32 + safetensors loader.
 pub mod dense_xattn;
+/// General-purpose native in-layer episodic memory module (`EMEM1`: Perceiver
+/// compressor + zero-gate-initialized gated cross-attention readers).
+pub mod mem_xattn;
 
 // Re-exports
 pub use config::GptConfig;
@@ -63,6 +66,10 @@ pub use ops::TransformerOps;
 pub use attn_res::{attn_res_mix, l2_clip_vec, rms_norm_vec};
 pub use loop_ctrl::loop_control;
 pub use lora::{LoraAdapter, LoraBankSet, LoraCache};
+pub use mem_xattn::{
+    CompressorCache, CompressorGrads, EpisodicCompressor, EpisodicMemoryBank,
+    GatedMemXAttn, GatedMemXAttnCache, GatedMemXAttnGrads, MemXAttnConfig,
+};
 pub use quant::QuantView;
 pub use short_conv::causal_short_conv_step;
 pub use lens::{DualRidgeMap, JldBasis, JldLayerBasis, JldSubspaceProjector, ProcrustesMap};
@@ -79,8 +86,12 @@ pub mod kv_cache_resident;
 #[cfg(feature = "rocm")]
 pub mod resident;
 #[cfg(feature = "rocm")]
+pub mod resident_seq;
+#[cfg(feature = "rocm")]
 pub use kv_cache_resident::KvCacheResident;
 #[cfg(feature = "rocm")]
 pub use resident::{
     AttentionResident, GptModelResident, SwigluResident, TransformerBlockResident,
 };
+#[cfg(feature = "rocm")]
+pub use resident_seq::{ResidentSeqEngine, SeqForwardCache};

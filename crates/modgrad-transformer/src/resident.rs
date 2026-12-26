@@ -155,6 +155,9 @@ pub struct AttentionResident {
 }
 
 impl AttentionResident {
+    pub fn q_scale(&self) -> f32 { self.q_scale }
+    pub fn use_qk_norm(&self) -> bool { self.use_qk_norm }
+
     /// Build from a host [`CausalSelfAttention`] + [`GptConfig`].
     pub fn from_attention(
         attn: &CausalSelfAttention,
@@ -3831,6 +3834,9 @@ impl GptModelResident {
         Ok(())
     }
 
+    pub fn norm_eps(&self) -> f32 { self.norm_eps }
+    pub fn use_qk_norm(&self) -> bool { self.blocks.first().is_some_and(|b| b.attn.use_qk_norm()) }
+
     /// Download one row (`[model_dim]`) of `lm_head.weight_dev` for closed-form
     /// logit-space steering / Conditioned Reflex Injection (`CRI`).
     pub fn lm_head_row(&self, token_id: usize) -> Result<Vec<f32>, ResidencyError> {
@@ -4031,7 +4037,7 @@ impl GptModelResident {
 
 /// HIP D2D memcpy — same helper as kv_cache_resident.rs but copied here
 /// so resident.rs is independent of the cache module's internals.
-unsafe fn hip_memcpy_d2d(
+pub(crate) unsafe fn hip_memcpy_d2d(
     dst: *mut std::os::raw::c_void,
     src: *const std::os::raw::c_void,
     bytes: usize,

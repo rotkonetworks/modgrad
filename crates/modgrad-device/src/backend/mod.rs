@@ -37,6 +37,9 @@ pub mod sheaf_hip;
 /// Wave32 quantized matvec kernels (`F32`/`BF16`/`Q8_0`/`Q3_K`..`Q6_K`/`IQ*`/`NVFP4`), runtime-loaded code object.
 #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
 pub mod quant_hip;
+/// Sequence transformer kernels (RMSNorm, RoPE, SwiGLU, causal GQA, fused CE), runtime-loaded code object.
+#[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+pub mod seq_hip;
 /// Path C — JAX-style location-aware tensor (`Tensor<Cpu>`,
 /// `Tensor<Rocm>`). Type system enforces same-device ops, no
 /// hidden PCIe round-trips. v0 implements matvec only; cascade

@@ -50,11 +50,13 @@ fn main() {
     println!("cargo:rerun-if-changed=kernels/rope_backward.hip");
     println!("cargo:rerun-if-changed=kernels/sheaf.hip");
     println!("cargo:rerun-if-changed=kernels/quant_matvec.hip");
+    println!("cargo:rerun-if-changed=kernels/seq_ops.hip");
 
     // Declare the custom cfg so rustc (1.80+ checking) doesn't warn.
     println!("cargo:rustc-check-cfg=cfg(modgrad_hipcc_kernels)");
     println!("cargo:rustc-check-cfg=cfg(modgrad_sheaf_co)");
     println!("cargo:rustc-check-cfg=cfg(modgrad_quant_co)");
+    println!("cargo:rustc-check-cfg=cfg(modgrad_seq_co)");
 
     if std::env::var("CARGO_FEATURE_ROCM").is_ok() {
         let rocm = std::env::var("ROCM_PATH").unwrap_or_else(|_| "/opt/rocm".to_string());
@@ -77,6 +79,7 @@ fn main() {
         // build sees why they didn't.
         compile_sheaf_code_object(&rocm);
         compile_quant_code_object(&rocm);
+        compile_seq_code_object(&rocm);
         compile_hipcc_kernels(&rocm);
     }
 }
@@ -138,6 +141,34 @@ fn compile_quant_code_object(rocm: &str) {
         Ok(s) if s.success() => println!("cargo:rustc-cfg=modgrad_quant_co"),
         Ok(s) => println!("cargo:warning=modgrad-device: hipcc --genco {src} exited {s}; quant_hip kernels unavailable."),
         Err(e) => println!("cargo:warning=modgrad-device: hipcc --genco {src} failed ({e}); quant_hip kernels unavailable."),
+    }
+}
+
+/// Compile `kernels/seq_ops.hip` to a standalone code object (`--genco`)
+/// loaded at runtime via `hipModuleLoadData` in `backend/seq_hip.rs`.
+fn compile_seq_code_object(rocm: &str) {
+    let hipcc = format!("{rocm}/bin/hipcc");
+    let src = "kernels/seq_ops.hip";
+    if !Path::new(&hipcc).exists() || !Path::new(src).exists() {
+        println!("cargo:warning=modgrad-device: hipcc or {src} missing; seq_hip kernels unavailable.");
+        return;
+    }
+    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set by cargo");
+    let co = format!("{out_dir}/seq_ops.co");
+    let arch_env = std::env::var("ROCM_ARCH").unwrap_or_else(|_| "gfx1201".to_string());
+    let first_arch = arch_env
+        .split(',')
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("gfx1201");
+    let arch_arg = format!("--offload-arch={first_arch}");
+    let status = Command::new(&hipcc)
+        .args(["--genco", arch_arg.as_str(), "-O3", src, "-o", &co])
+        .status();
+    match status {
+        Ok(s) if s.success() => println!("cargo:rustc-cfg=modgrad_seq_co"),
+        Ok(s) => println!("cargo:warning=modgrad-device: hipcc --genco {src} exited {s}; seq_hip kernels unavailable."),
+        Err(e) => println!("cargo:warning=modgrad-device: hipcc --genco {src} failed ({e}); seq_hip kernels unavailable."),
     }
 }
 
