@@ -102,8 +102,8 @@ impl InklingPlasticServer {
 
     fn routing_key(&self, h23: &[f32], h41: &[f32], h48: &[f32]) -> Vec<f32> {
         if let Some(ref proj) = self.projector {
-            let c48 = if let Some(l41) = proj.layer(41) {
-                let c: Vec<f32> = h48.iter().zip(&l41.mu_x).map(|(a, b)| a - b).collect();
+            let c48 = if let Some(l48) = proj.layer(48) {
+                let c: Vec<f32> = h48.iter().zip(&l48.mu_x).map(|(a, b)| a - b).collect();
                 Some(c)
             } else {
                 None
@@ -137,7 +137,7 @@ impl InklingPlasticServer {
             return Ok((base_logits.to_vec(), Some((bi, sim, gate))));
         }
         let h48_mod: Vec<f32> = h48.iter().zip(&delta).map(|(h, d)| h + gate * d).collect();
-        let logits = self.model.project_logits(&h48_mod, true, self.use_gpu)?;
+        let logits = self.model.project_logits(&h48_mod, false, self.use_gpu)?;
         Ok((logits, Some((bi, sim, gate))))
     }
 
@@ -161,10 +161,15 @@ impl InklingPlasticServer {
         s
     }
 
-    fn compile_view(&self, prompt: &str, target_id: u32, top_k: usize) -> Result<CompiledView, String> {
-        let (_, _, logits, taps) = self.prefill_text(prompt)?;
+    fn compile_view_from_step(
+        &self,
+        logits: &[f32],
+        taps: &[(usize, Vec<f32>)],
+        target_id: u32,
+        top_k: usize,
+    ) -> Result<CompiledView, String> {
         let (h23, h41, h48) = self
-            .extract_taps(&taps)
+            .extract_taps(taps)
             .ok_or_else(|| "missing expected residual taps [5, 23, 41, 48]".to_string())?;
         let key = self.routing_key(h23, h41, h48);
 
@@ -187,6 +192,29 @@ impl InklingPlasticServer {
             sparse_ids,
             sparse_base_logits,
         })
+    }
+
+    fn compile_chain_views(
+        &self,
+        prompt: &str,
+        target_ids: &[u32],
+        top_k: usize,
+    ) -> Result<Vec<CompiledView>, String> {
+        if target_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (mut state, _, mut logits, mut taps) = self.prefill_text(prompt)?;
+        let cap = target_ids.len().min(4);
+        let mut views = Vec::with_capacity(cap);
+        views.push(self.compile_view_from_step(&logits, &taps, target_ids[0], top_k)?);
+        for step in 1..cap {
+            let prev_tid = target_ids[step - 1];
+            let (l, tp) = self.step_model(&mut state, prev_tid)?;
+            logits = l;
+            taps = tp;
+            views.push(self.compile_view_from_step(&logits, &taps, target_ids[step], top_k)?);
+        }
+        Ok(views)
     }
 
     fn top_tokens(&self, logits: &[f32], k: usize) -> Vec<String> {
@@ -249,8 +277,7 @@ fn sparse_ce_kl_step(
             ce = -p_mod[i].max(1e-12).ln();
         }
         kl += p_base[i] * ((p_base[i].max(1e-12) / p_mod[i].max(1e-12)).ln());
-        let bc = (base_l[i] / cap).clamp(-0.9999, 0.9999);
-        let th = (bc.atanh() + (mod_l[i] / cap).clamp(-0.9999, 0.9999).atanh() - bc.atanh()).tanh();
+        let th = (mod_l[i] / cap).clamp(-0.9999, 0.9999);
         let d_dot = (d_ce + d_kl) * (1.0 - th * th);
         if let Some(w) = out_rows.get(&view.sparse_ids[i]) {
             for j in 0..bank.d {
@@ -302,8 +329,9 @@ impl LanguageModel for InklingPlasticServer {
             answer.push_str(&piece);
             out_tokens += 1;
             if step + 1 < max_tokens {
-                let (l, _) = self.step_model(&mut state, next_id)?;
-                logits = l;
+                let (l, step_taps) = self.step_model(&mut state, next_id)?;
+                let (pl, _) = self.apply_plastic_delta(&step_taps, &l)?;
+                logits = pl;
             }
         }
         let elapsed = t_gen.elapsed().as_secs_f64().max(1e-6);
@@ -348,8 +376,8 @@ impl LanguageModel for InklingPlasticServer {
         let target = req
             .get("target")
             .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .map(|s| s.trim_end_matches(['\r', '\n']))
+            .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| "missing non-empty 'target'".to_string())?
             .to_string();
         let paraphrases: Vec<String> = req
@@ -380,11 +408,15 @@ impl LanguageModel for InklingPlasticServer {
 
         for ep in &episodes {
             let target_ids = self.tok.encode(&ep.target);
-            let Some(&target_id) = target_ids.first() else { continue };
-            let mut views = Vec::new();
-            views.push(self.compile_view(&ep.cue, target_id, 16)?);
+            if target_ids.is_empty() {
+                continue;
+            }
+            let mut views = self.compile_chain_views(&ep.cue, &target_ids, 16)?;
             for p in &ep.paraphrases {
-                views.push(self.compile_view(p, target_id, 16)?);
+                views.extend(self.compile_chain_views(p, &target_ids, 16)?);
+            }
+            if views.is_empty() {
+                continue;
             }
             for v in &views {
                 for &tid in &v.sparse_ids {
