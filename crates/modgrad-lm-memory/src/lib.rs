@@ -31,6 +31,7 @@ pub mod rerank;
 pub mod notes;
 pub mod stream_cache;
 pub mod workspace_lora;
+pub mod jspace_cmm;
 
 pub use agent::{Agent, AgentConfig, Manifest};
 pub use lm::{CachePolicy, FrozenLm, LayerKv, LmInputs, NopeLayer, TapError};
@@ -42,3 +43,4 @@ pub use neurons::{solve_value, EpisodicLayer, Firing, Solve};
 pub use read::{resolved_note, AsksWhenWhere, KvRead, MomentRead, NoRead, NoStamp, ReadPath, Recalled, StampPolicy, TextRead};
 pub use stream_cache::{NvmeShardCache, SparseTarget};
 pub use workspace_lora::{uncertainty_gate, JldLayerBasis, JldSubspaceProjector, RoutedPlasticMemory, WorkspaceLoraBank, WorkspaceLoraCache};
+pub use jspace_cmm::{FamiliarityReport, JSpaceCmm};

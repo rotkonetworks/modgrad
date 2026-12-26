@@ -17,8 +17,9 @@ use std::time::Instant;
 
 use modgrad_device::kfd::tokenizer::LlamaBpeTokenizer;
 use modgrad_io::obs::{ObsClient, ObsRow};
+use modgrad_lm_memory::jspace_cmm::JSpaceCmm;
 use modgrad_lm_memory::workspace_lora::{
-    uncertainty_gate, JldSubspaceProjector, RoutedPlasticMemory,
+    normalize_l2, uncertainty_gate, JldSubspaceProjector, RoutedPlasticMemory,
 };
 use modgrad_serve::{serve, ChatMessage, Generation, LanguageModel, Role, ServeConfig};
 use modgrad_transformer::inkling2::Inkling2LoopState;
@@ -48,6 +49,8 @@ struct InklingPlasticServer {
     projector: Option<JldSubspaceProjector>,
     memory: RoutedPlasticMemory,
     memory_path: PathBuf,
+    cmm: JSpaceCmm,
+    cmm_path: PathBuf,
     use_gpu: bool,
     waking_queue: Vec<WakingEpisode>,
     last_route: Option<(usize, f32, f32)>,
@@ -158,6 +161,30 @@ impl InklingPlasticServer {
         step_key
     }
 
+    fn closed_form_waking_delta(&self, logits: &[f32], target_id: u32, cap: f32) -> Vec<f32> {
+        let top_base_id = logits
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| i as u32)
+            .unwrap_or(0);
+        let w_tgt = self.model.output_row(target_id);
+        let w_top = self.model.output_row(top_base_id);
+        let w_diff: Vec<f32> = w_tgt.iter().zip(&w_top).map(|(a, b)| a - b).collect();
+        let denom = w_diff.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if denom < 1e-6 {
+            return vec![0.0f32; self.model.cfg.hidden_size];
+        }
+        let l_top = logits.get(top_base_id as usize).copied().unwrap_or(0.0);
+        let l_tgt = logits.get(target_id as usize).copied().unwrap_or(0.0);
+        let z_top = cap * (l_top / cap).clamp(-0.999, 0.999).atanh();
+        let z_tgt = cap * (l_tgt / cap).clamp(-0.999, 0.999).atanh();
+        let gap = (z_top - z_tgt).max(0.0) + 4.0;
+        let mag = (gap / denom).min(8.0);
+        let dir = normalize_l2(w_diff);
+        dir.into_iter().map(|x| x * mag).collect()
+    }
+
     fn apply_plastic_delta(
         &mut self,
         taps: &[(usize, Vec<f32>)],
@@ -169,18 +196,31 @@ impl InklingPlasticServer {
             return Ok((base_logits.to_vec(), None));
         };
         let key = self.step_routing_key(h23, h41, h48, chat_raw_key);
-        let Some((bi, sim, delta)) = self.memory.forward_delta(&key, h48, h41, 1e-6) else {
-            self.last_route = None;
-            return Ok((base_logits.to_vec(), None));
-        };
-        let gate = uncertainty_gate(base_logits, sim, 0.95, 0.60, 1.20);
-        self.last_route = Some((bi, sim, gate));
-        if gate <= 0.0 {
-            return Ok((base_logits.to_vec(), Some((bi, sim, gate))));
+        // Stage 1: permanent neocortical RPM1 LoRA banks.
+        if let Some((bi, sim, delta)) = self.memory.forward_delta(&key, h48, h41, 1e-6) {
+            let gate = uncertainty_gate(base_logits, sim, 0.95, 0.60, 1.20);
+            self.last_route = Some((bi, sim, gate));
+            if gate <= 0.0 {
+                return Ok((base_logits.to_vec(), Some((bi, sim, gate))));
+            }
+            let h48_mod: Vec<f32> = h48.iter().zip(&delta).map(|(h, d)| h + gate * d).collect();
+            let logits = self.model.project_logits(&h48_mod, false, self.use_gpu)?;
+            return Ok((logits, Some((bi, sim, gate))));
         }
-        let h48_mod: Vec<f32> = h48.iter().zip(&delta).map(|(h, d)| h + gate * d).collect();
-        let logits = self.model.project_logits(&h48_mod, false, self.use_gpu)?;
-        Ok((logits, Some((bi, sim, gate))))
+        // Stage 2: waking hippocampal CMM fast-weight delta (before sleep consolidation).
+        if let Some((rep, delta_wake)) = self.cmm.read_waking_delta(&key) {
+            let sim = rep.fast_resonance.max(rep.slot_resonance);
+            let gate = uncertainty_gate(base_logits, sim, 0.95, 0.60, 1.20);
+            self.last_route = None;
+            if gate <= 0.0 {
+                return Ok((base_logits.to_vec(), None));
+            }
+            let h48_mod: Vec<f32> = h48.iter().zip(&delta_wake).map(|(h, d)| h + gate * d).collect();
+            let logits = self.model.project_logits(&h48_mod, false, self.use_gpu)?;
+            return Ok((logits, None));
+        }
+        self.last_route = None;
+        Ok((base_logits.to_vec(), None))
     }
 
     fn encode_messages(&self, messages: &[ChatMessage], wrap: bool) -> Vec<u32> {
@@ -575,6 +615,10 @@ impl LanguageModel for InklingPlasticServer {
             "dual_lambda": self.memory.dual.lambda,
             "sleep_cycles": self.sleep_cycles,
             "checkpoint_path": self.memory_path.display().to_string(),
+            "cmm_writes": self.cmm.writes,
+            "cmm_wake_writes": self.cmm.wake_writes,
+            "cmm_active_slots": self.cmm.active_slots(),
+            "cmm_path": self.cmm_path.display().to_string(),
             "last_route": self.last_route.map(|(bi, sim, gate)| json!({
                 "bank": bi,
                 "cos_sim": sim,
@@ -610,8 +654,45 @@ impl LanguageModel for InklingPlasticServer {
                     .collect()
             })
             .unwrap_or_default();
+        let target_ids = self.tok.encode(&target);
+        let mut last_rep = modgrad_lm_memory::jspace_cmm::FamiliarityReport::default();
+        if let Some(&t0) = target_ids.first() {
+            let (mut state, _, logits, taps) = self.prefill_text(&cue)?;
+            if let Some((h23, h41, h48)) = self.extract_taps(&taps) {
+                let key = self.routing_key(h23, h41, h48);
+                last_rep = self.cmm.observe_key(&key, 0.0, 1.0);
+                let delta_h = self.closed_form_waking_delta(&logits, t0, 30.0);
+                self.cmm.write_waking_delta(&key, &delta_h);
+            }
+            // If BPE split a standalone leading space token, also write the next semantic step.
+            if target_ids.len() >= 2 && self.tok.decode_token(t0) == " " {
+                let t1 = target_ids[1];
+                let (l1, tp1) = self.step_model(&mut state, t0)?;
+                if let Some((h23, h41, h48)) = self.extract_taps(&tp1) {
+                    let key1 = self.routing_key(h23, h41, h48);
+                    self.cmm.observe_key(&key1, 0.0, 0.8);
+                    let delta_h1 = self.closed_form_waking_delta(&l1, t1, 30.0);
+                    self.cmm.write_waking_delta(&key1, &delta_h1);
+                }
+            }
+            for p in &paraphrases {
+                if let Ok((_, _, lp, tpp)) = self.prefill_text(p) {
+                    if let Some((h23, h41, h48)) = self.extract_taps(&tpp) {
+                        let kp = self.routing_key(h23, h41, h48);
+                        self.cmm.observe_key(&kp, 0.0, 0.9);
+                        let delta_hp = self.closed_form_waking_delta(&lp, t0, 30.0);
+                        self.cmm.write_waking_delta(&kp, &delta_hp);
+                    }
+                }
+            }
+        }
         self.waking_queue.push(WakingEpisode { cue, target, paraphrases });
-        Ok(json!({ "queued": self.waking_queue.len() }))
+        Ok(json!({
+            "queued": self.waking_queue.len(),
+            "cmm_familiarity": last_rep.familiarity,
+            "cmm_surprise": last_rep.surprise,
+            "cmm_writes": self.cmm.writes,
+        }))
     }
 
     fn memory_sleep(&mut self, req: &Value) -> Result<Value, String> {
@@ -695,6 +776,9 @@ impl LanguageModel for InklingPlasticServer {
         // Raw waking episodes were already moved out & dropped (zero raw text retained).
         self.sleep_cycles += 1;
         self.memory.save(&self.memory_path)?;
+        // Handoff waking hippocampus to sleeping neocortex: decay fast trace, clear s_wake, persist s_slow + slots.
+        self.cmm.consolidate_sleep_decay(0.35);
+        self.cmm.save(&self.cmm_path)?;
         let total_facts: usize = self.memory.banks.iter().map(|b| b.fact_count).sum();
 
         if let Some(ref oc) = self.obs {
@@ -703,6 +787,8 @@ impl LanguageModel for InklingPlasticServer {
                     .metric_u64("consolidated", consolidated as u64)
                     .metric_u64("total_facts", total_facts as u64)
                     .metric_u64("banks", self.memory.banks.len() as u64)
+                    .metric_u64("cmm_writes", self.cmm.writes)
+                    .metric_u64("cmm_active_slots", self.cmm.active_slots() as u64)
                     .metric("dual_lambda", self.memory.dual.lambda)
                     .metric("last_ce", last_ce)
                     .metric("max_ce", last_max_ce)
@@ -720,6 +806,10 @@ impl LanguageModel for InklingPlasticServer {
             "max_ce": last_max_ce,
             "last_kl": last_kl,
             "saved_path": self.memory_path.display().to_string(),
+            "cmm_writes": self.cmm.writes,
+            "cmm_wake_writes": self.cmm.wake_writes,
+            "cmm_active_slots": self.cmm.active_slots(),
+            "cmm_saved_path": self.cmm_path.display().to_string(),
         }))
     }
 
@@ -729,6 +819,13 @@ impl LanguageModel for InklingPlasticServer {
             .and_then(Value::as_str)
             .ok_or_else(|| "missing 'query'".to_string())?;
         let (_, _, base_logits, taps) = self.prefill_text(query)?;
+        let cmm_rep = self
+            .extract_taps(&taps)
+            .map(|(h23, h41, h48)| {
+                let k = self.routing_key(h23, h41, h48);
+                self.cmm.probe(&k)
+            })
+            .unwrap_or_default();
         let (mod_logits, route) = self.apply_plastic_delta(&taps, &base_logits, None)?;
         let (routed_bank, cos_sim, gate) = match route {
             Some((bi, sim, g)) => (Some(bi), sim, g),
@@ -738,6 +835,11 @@ impl LanguageModel for InklingPlasticServer {
             "routed_bank": routed_bank,
             "cos_sim": cos_sim,
             "gate": gate,
+            "cmm_familiarity": cmm_rep.familiarity,
+            "cmm_fast_resonance": cmm_rep.fast_resonance,
+            "cmm_slow_resonance": cmm_rep.slow_resonance,
+            "cmm_surprise": cmm_rep.surprise,
+            "cmm_best_slot": cmm_rep.best_slot,
             "top_base": self.top_tokens(&base_logits, 5),
             "top_plastic": self.top_tokens(&mod_logits, 5),
         }))
@@ -749,6 +851,7 @@ fn main() -> Result<(), String> {
     let mut gguf_path = String::from("/steam/llm/inkling-2-mini/Inkling-2-Mini-UD-Q3_K_XL.gguf");
     let mut jld_path: Option<PathBuf> = None;
     let mut memory_path = PathBuf::from("./inkling_plastic.rpm1");
+    let mut cmm_path_opt: Option<PathBuf> = None;
     let mut addr = String::from("127.0.0.1:8088");
     let mut use_gpu = false;
     let mut rank = 32usize;
@@ -764,6 +867,7 @@ fn main() -> Result<(), String> {
             "--gguf" => { i += 1; if let Some(s) = args.get(i) { gguf_path = s.clone(); } }
             "--jld" => { i += 1; if let Some(s) = args.get(i) { jld_path = Some(PathBuf::from(s)); } }
             "--memory" => { i += 1; if let Some(s) = args.get(i) { memory_path = PathBuf::from(s); } }
+            "--cmm" => { i += 1; if let Some(s) = args.get(i) { cmm_path_opt = Some(PathBuf::from(s)); } }
             "--addr" => { i += 1; if let Some(s) = args.get(i) { addr = s.clone(); } }
             "--gpu" => { use_gpu = true; }
             "--rank" => { i += 1; rank = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(rank); }
@@ -773,7 +877,7 @@ fn main() -> Result<(), String> {
             "--obs-url" => { i += 1; if let Some(s) = args.get(i) { obs_url = Some(s.clone()); } }
             "--obs-run" => { i += 1; if let Some(s) = args.get(i) { obs_run = s.clone(); } }
             "--help" | "-h" => {
-                println!("Usage: inkling_serve [--gguf PATH] [--jld PATH] [--memory RPM1] [--addr HOST:PORT] [--gpu] [--rank N] [--cos-thresh F] [--fact-cap N] [--max-banks N] [--obs-url URL] [--obs-run ID]");
+                println!("Usage: inkling_serve [--gguf PATH] [--jld PATH] [--memory RPM1] [--cmm CMM1] [--addr HOST:PORT] [--gpu] [--rank N] [--cos-thresh F] [--fact-cap N] [--max-banks N] [--obs-url URL] [--obs-run ID]");
                 return Ok(());
             }
             other => return Err(format!("unknown flag: {other}")),
@@ -820,6 +924,31 @@ fn main() -> Result<(), String> {
         RoutedPlasticMemory::new(d, rank, cos_thresh, fact_cap, max_banks)
     };
 
+    let cmm_path = cmm_path_opt.unwrap_or_else(|| memory_path.with_extension("cmm1"));
+    let d_key = projector
+        .as_ref()
+        .map(|p| {
+            let l23k = p.layer(23).map_or(0, |l| l.k);
+            let l41k = p.layer(41).map_or(0, |l| l.k);
+            let c48k = if p.layer(48).is_some() { l41k } else { 0 };
+            l23k + l41k + c48k
+        })
+        .filter(|&k| k > 0)
+        .unwrap_or(d);
+    let cmm = if cmm_path.exists() {
+        let c = JSpaceCmm::load(&cmm_path)?;
+        eprintln!(
+            "[inkling_serve] Loaded CMM1 checkpoint {} (d_key={}, writes={}, active_slots={})",
+            cmm_path.display(),
+            c.d_key,
+            c.writes,
+            c.active_slots()
+        );
+        c
+    } else {
+        JSpaceCmm::new(d_key, d, 16)
+    };
+
     let obs = obs_url
         .as_deref()
         .map(|u| ObsClient::new(u, &obs_run))
@@ -831,6 +960,8 @@ fn main() -> Result<(), String> {
         projector,
         memory,
         memory_path,
+        cmm,
+        cmm_path,
         use_gpu,
         waking_queue: Vec::new(),
         last_route: None,
