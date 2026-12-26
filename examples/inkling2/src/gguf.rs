@@ -2102,6 +2102,77 @@ impl QuantizedInkling2Model {
         }
         Ok(logits)
     }
+
+    /// Project normalized `h` (`[hidden_size]`) through the resident GPU LM head (`output.weight`)
+    /// returning raw pre-softcap logits `z = W_out @ h` (`[vocab_size_unpadded]`).
+    pub fn project_logits_raw_gpu(&self, h: &[f32]) -> Result<Vec<f32>, String> {
+        #[cfg(feature = "rocm")]
+        {
+            let gpu = self.gpu.as_ref().ok_or("GPU not enabled; call enable_gpu() first")?;
+            let sc = gpu.scratch.lock().map_err(|_| "gpu scratch mutex poisoned".to_string())?;
+            let map_e = |e: modgrad_device::backend::BackendError| e.to_string();
+            let c = &self.cfg;
+            let mut out = vec![0.0f32; c.vocab_size_unpadded];
+            sc.d_x.copy_from_host(h).map_err(map_e)?;
+            unsafe {
+                quant_hip::launch_matvec(
+                    self.output.dtype,
+                    gpu.output.device_ptr(),
+                    0,
+                    sc.d_x.device_ptr(),
+                    sc.d_logits.device_ptr(),
+                    c.vocab_size_unpadded,
+                    c.hidden_size,
+                    1.0,
+                    false,
+                ).map_err(map_e)?;
+            }
+            sc.d_logits.copy_to_host(&mut out).map_err(map_e)?;
+            Ok(out)
+        }
+        #[cfg(not(feature = "rocm"))]
+        {
+            let _ = h;
+            Err("built without --features rocm".into())
+        }
+    }
+
+    /// Exact transposed quantized LM-head backward `d_h = W_out^T @ d_z` on GPU
+    /// using the already-allocated `sc.d_logits` and `sc.d_x` buffers (zero extra VRAM).
+    pub fn lm_head_backward_gpu(&self, d_z: &[f32]) -> Result<Vec<f32>, String> {
+        #[cfg(feature = "rocm")]
+        {
+            let gpu = self.gpu.as_ref().ok_or("GPU not enabled; call enable_gpu() first")?;
+            let sc = gpu.scratch.lock().map_err(|_| "gpu scratch mutex poisoned".to_string())?;
+            let map_e = |e: modgrad_device::backend::BackendError| e.to_string();
+            let c = &self.cfg;
+            if d_z.len() != c.vocab_size_unpadded {
+                return Err(format!("d_z len {} != vocab {}", d_z.len(), c.vocab_size_unpadded));
+            }
+            let mut d_h = vec![0.0f32; c.hidden_size];
+            sc.d_logits.copy_from_host(d_z).map_err(map_e)?;
+            unsafe {
+                quant_hip::launch_matvec_t(
+                    self.output.dtype,
+                    gpu.output.device_ptr(),
+                    0,
+                    sc.d_logits.device_ptr(),
+                    sc.d_x.device_ptr(),
+                    c.vocab_size_unpadded,
+                    c.hidden_size,
+                    1.0,
+                    false,
+                ).map_err(map_e)?;
+            }
+            sc.d_x.copy_to_host(&mut d_h).map_err(map_e)?;
+            Ok(d_h)
+        }
+        #[cfg(not(feature = "rocm"))]
+        {
+            let _ = d_z;
+            Err("built without --features rocm".into())
+        }
+    }
 }
 
 fn config_from_gguf(gguf: &GgufFile) -> Result<Inkling2LoopConfig, String> {

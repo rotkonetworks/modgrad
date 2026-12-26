@@ -22,6 +22,7 @@ use modgrad_lm_memory::workspace_lora::{
     normalize_l2, uncertainty_gate, JldSubspaceProjector, RoutedPlasticMemory,
 };
 use modgrad_serve::{serve, ChatMessage, Generation, LanguageModel, Role, ServeConfig};
+use modgrad_transformer::{rms_norm_vec, LoraAdapter, LoraBankSet};
 use inkling2_example::{Inkling2LoopState, QuantizedInkling2Model};
 use serde_json::{json, Value};
 
@@ -46,6 +47,7 @@ struct InklingPlasticServer {
     model: QuantizedInkling2Model,
     tok: LlamaBpeTokenizer,
     projector: Option<JldSubspaceProjector>,
+    qlora: Option<LoraAdapter>,
     memory: RoutedPlasticMemory,
     memory_path: PathBuf,
     cmm: JSpaceCmm,
@@ -186,6 +188,28 @@ impl InklingPlasticServer {
         let mag = (gap / denom).min(40.0);
         let dir = normalize_l2(w_diff);
         Some(dir.into_iter().map(|x| x * mag).collect())
+    }
+
+    fn apply_qlora(
+        &self,
+        taps: &[(usize, Vec<f32>)],
+        base_logits: &[f32],
+    ) -> Result<Vec<f32>, String> {
+        let Some(ref ql) = self.qlora else {
+            return Ok(base_logits.to_vec());
+        };
+        if taps.len() < 4 {
+            return Ok(base_logits.to_vec());
+        }
+        let eps = self.model.cfg.rms_norm_eps;
+        let d = taps[0].1.len();
+        let mut feat = Vec::with_capacity(4 * d);
+        for t in &taps[..4] {
+            feat.extend(rms_norm_vec(&t.1, None, eps));
+        }
+        let (delta_h, _) = ql.forward_delta(&feat);
+        let h48_mod: Vec<f32> = taps[3].1.iter().zip(&delta_h).map(|(h, dh)| h + dh).collect();
+        self.model.project_logits(&h48_mod, false, self.use_gpu)
     }
 
     fn apply_plastic_delta(
@@ -612,10 +636,11 @@ impl LanguageModel for InklingPlasticServer {
             chat_raw_key.as_deref()
         };
         let (mut state, base_logits, taps) = self.prefill_ids(&prompt_ids)?;
+        let qlora_logits = self.apply_qlora(&taps, &base_logits)?;
         let (mut logits, route) = if use_interoception {
-            (base_logits, None)
+            (qlora_logits, None)
         } else {
-            self.apply_plastic_delta(&taps, &base_logits, ck)?
+            self.apply_plastic_delta(&taps, &qlora_logits, ck)?
         };
         let (routed_sim, routed_gate) = match route {
             Some((_bi, sim, gate)) => (sim, gate),
@@ -650,11 +675,12 @@ impl LanguageModel for InklingPlasticServer {
             out_tokens += 1;
             if step + 1 < max_tokens {
                 let (l, step_taps) = self.step_model(&mut state, next_id)?;
+                let ql = self.apply_qlora(&step_taps, &l)?;
                 if use_interoception {
-                    logits = l;
+                    logits = ql;
                 } else {
                     let step_ck = if step + 1 < 12 { ck } else { None };
-                    let (pl, _) = self.apply_plastic_delta(&step_taps, &l, step_ck)?;
+                    let (pl, _) = self.apply_plastic_delta(&step_taps, &ql, step_ck)?;
                     logits = pl;
                 }
             }
@@ -691,6 +717,8 @@ impl LanguageModel for InklingPlasticServer {
             "model": self.name(),
             "gpu": self.use_gpu,
             "jld_loaded": self.projector.is_some(),
+            "qlora_loaded": self.qlora.is_some(),
+            "qlora_b_norm": self.qlora.as_ref().map(|l| l.b_fro_norm()).unwrap_or(0.0),
             "banks": self.memory.banks.len(),
             "total_facts": total_facts,
             "waking_queue": self.waking_queue.len(),
@@ -954,6 +982,7 @@ fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut gguf_path = String::from("/steam/llm/inkling-2-mini/Inkling-2-Mini-UD-Q3_K_XL.gguf");
     let mut jld_path: Option<PathBuf> = None;
+    let mut lora_path: Option<PathBuf> = None;
     let mut memory_path = PathBuf::from("./inkling_plastic.rpm1");
     let mut cmm_path_opt: Option<PathBuf> = None;
     let mut addr = String::from("127.0.0.1:8088");
@@ -970,6 +999,7 @@ fn main() -> Result<(), String> {
         match args[i].as_str() {
             "--gguf" => { i += 1; if let Some(s) = args.get(i) { gguf_path = s.clone(); } }
             "--jld" => { i += 1; if let Some(s) = args.get(i) { jld_path = Some(PathBuf::from(s)); } }
+            "--lora" => { i += 1; if let Some(s) = args.get(i) { lora_path = Some(PathBuf::from(s)); } }
             "--memory" => { i += 1; if let Some(s) = args.get(i) { memory_path = PathBuf::from(s); } }
             "--cmm" => { i += 1; if let Some(s) = args.get(i) { cmm_path_opt = Some(PathBuf::from(s)); } }
             "--addr" => { i += 1; if let Some(s) = args.get(i) { addr = s.clone(); } }
@@ -1070,10 +1100,29 @@ fn main() -> Result<(), String> {
         eprintln!("[inkling_serve] obs run={} connected={ok}", oc.run_id());
     }
 
+    let qlora = match lora_path {
+        Some(ref p) => {
+            let set = LoraBankSet::load(p)?;
+            let ad = set
+                .get("multi_tap.residual_lora")
+                .cloned()
+                .ok_or_else(|| format!("LORA1 {} missing 'multi_tap.residual_lora'", p.display()))?;
+            eprintln!(
+                "[inkling_serve] Loaded LORA1 adapter {} (rank={}, b_norm={:.4})",
+                p.display(),
+                ad.rank,
+                ad.b_fro_norm()
+            );
+            Some(ad)
+        }
+        None => None,
+    };
+
     let server = InklingPlasticServer {
         model,
         tok,
         projector,
+        qlora,
         memory,
         memory_path,
         cmm,
