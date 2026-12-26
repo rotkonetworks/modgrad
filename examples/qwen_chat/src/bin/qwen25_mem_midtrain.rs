@@ -63,17 +63,17 @@ fn main() {
         grad_accum: usize,
         #[arg(long, default_value_t = 96)]
         chunk_len: usize,
-        #[arg(long, default_value_t = 16)]
+        #[arg(long, default_value_t = 32)]
         num_slots: usize,
-        #[arg(long, default_value_t = 256)]
+        #[arg(long, default_value_t = 512)]
         mem_dim: usize,
-        #[arg(long, default_value_t = 4)]
+        #[arg(long, default_value_t = 8)]
         n_heads: usize,
         #[arg(long, default_value_t = 12)]
         tap_layer: usize,
         #[arg(long, default_value_t = 3e-4)]
         lr: f32,
-        #[arg(long, default_value_t = 1e-3)]
+        #[arg(long, default_value_t = 5e-3)]
         alpha_lr: f32,
         #[arg(long, default_value_t = 0.01)]
         wd: f32,
@@ -85,10 +85,14 @@ fn main() {
         val_docs: usize,
         #[arg(long, default_value = "/steam/llm/qwen25_native_mem.emem1")]
         save: String,
-        #[arg(long, default_value = "http://127.0.0.1:8790")]
+        #[arg(long, default_value = "")]
+        resume: String,
+        #[arg(long, default_value = "https://app.modgrad.com")]
         obs_url: String,
         #[arg(long, default_value = "qwen25/native_mem_xattn")]
         obs_run: String,
+        #[arg(long, default_value = "")]
+        obs_token: String,
         #[arg(long)]
         gradcheck: bool,
     }
@@ -531,15 +535,21 @@ fn main() {
         return;
     }
 
-    let mut bank = EpisodicMemoryBank::new(cfg.clone(), 2026_1227).expect("init EpisodicMemoryBank");
+    let mut bank = if !args.resume.is_empty() && Path::new(&args.resume).exists() {
+        let loaded = EpisodicMemoryBank::load(&args.resume).expect("load resume EMEM1");
+        println!("Resumed EMEM1 bank from {}", args.resume);
+        loaded
+    } else {
+        EpisodicMemoryBank::new(cfg.clone(), 2026_1227).expect("init EpisodicMemoryBank")
+    };
     println!(
         "Initialized EMEM1 bank: params={} (~{:.2} MiB f32) | slots={} mem_dim={} tap={} layers={:?}",
         bank.param_count(),
         (bank.param_count() * 4) as f64 / (1024.0 * 1024.0),
-        cfg.num_slots,
-        cfg.mem_dim,
-        cfg.tap_layer,
-        cfg.mem_layers
+        bank.cfg.num_slots,
+        bank.cfg.mem_dim,
+        bank.cfg.tap_layer,
+        bank.cfg.mem_layers
     );
 
     let mut rng = Rng(0xC0FF_EE42_1337_BEEF);
@@ -563,23 +573,35 @@ fn main() {
         std::process::exit(1);
     }
 
-    let obs = ObsClient::new(&args.obs_url, &args.obs_run);
+    let obs_token = if !args.obs_token.trim().is_empty() {
+        args.obs_token.trim().to_string()
+    } else {
+        std::env::var("MODGRAD_TOKEN")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| std::env::var("MODGRAD_OBS_TOKEN").ok().filter(|s| !s.trim().is_empty()))
+            .unwrap_or_default()
+    };
+    let obs = ObsClient::new(&args.obs_url, &args.obs_run).with_token(obs_token);
     let obs_ok = obs.log_config(json!({
         "model": "Qwen/Qwen2.5-0.5B",
         "mode": "native_in_layer_episodic_xattn",
         "steps": args.steps,
+        "grad_accum": args.grad_accum,
         "chunk_len": args.chunk_len,
-        "num_slots": args.num_slots,
-        "mem_dim": args.mem_dim,
-        "n_heads": args.n_heads,
-        "tap_layer": args.tap_layer,
-        "mem_layers": cfg.mem_layers,
+        "num_slots": bank.cfg.num_slots,
+        "mem_dim": bank.cfg.mem_dim,
+        "n_heads": bank.cfg.n_heads,
+        "tap_layer": bank.cfg.tap_layer,
+        "mem_layers": bank.cfg.mem_layers,
         "lr": args.lr,
         "alpha_lr": args.alpha_lr,
         "reason_ratio": args.reason_ratio,
         "params": bank.param_count(),
     }));
-    println!("obs run={} connected={obs_ok}", obs.run_id());
+    println!("obs url={} run={} connected={obs_ok}", args.obs_url, obs.run_id());
+
+    let eos_ids = [151643i64, 151645i64];
 
     // Step 0 baselines: evicted Base vs Full-Context Oracle (computed once).
     let mut val_base_nll = 0.0f64;
@@ -596,23 +618,45 @@ fn main() {
 
     let mut reason_base_nll = 0.0f64;
     let mut reason_oracle_nll = 0.0f64;
+    let mut reason_base_hits = 0usize;
+    let mut reason_oracle_hits = 0usize;
     for pair in &val_reason {
         reason_base_nll += engine.eval_nll(&model, &pair.q_ids, pair.loss_start, &[], 0, &bank).expect("base reason eval");
+        let base_g = engine
+            .generate_greedy_with_mem(&model, &pair.prompt_only_ids, &[], 0, &bank, 16, &eos_ids)
+            .expect("base reason gen");
+        let base_txt = tok.decode(&base_g.iter().map(|&x| x as u32).collect::<Vec<_>>()).unwrap_or_default().to_lowercase();
+        if base_txt.contains(&pair.expected_substr.to_lowercase()) {
+            reason_base_hits += 1;
+        }
         let mut full = pair.ep_ids.clone();
         let ls = full.len() + pair.loss_start;
         full.extend(&pair.q_ids);
         reason_oracle_nll += engine.eval_nll(&model, &full, ls, &[], 0, &bank).expect("oracle reason eval");
+        let mut full_pr = pair.ep_ids.clone();
+        full_pr.extend(&pair.prompt_only_ids);
+        let ora_g = engine
+            .generate_greedy_with_mem(&model, &full_pr, &[], 0, &bank, 16, &eos_ids)
+            .expect("oracle reason gen");
+        let ora_txt = tok.decode(&ora_g.iter().map(|&x| x as u32).collect::<Vec<_>>()).unwrap_or_default().to_lowercase();
+        if ora_txt.contains(&pair.expected_substr.to_lowercase()) {
+            reason_oracle_hits += 1;
+        }
     }
     reason_base_nll /= val_reason.len() as f64;
     reason_oracle_nll /= val_reason.len() as f64;
+    let reason_base_acc = reason_base_hits as f64 / val_reason.len() as f64;
+    let reason_oracle_acc = reason_oracle_hits as f64 / val_reason.len() as f64;
 
     println!(
-        "STEP 0 BASELINES | doc: evicted={val_base_nll:.4} oracle={val_oracle_nll:.4} (headroom={:.4}) | reason: evicted={reason_base_nll:.4} oracle={reason_oracle_nll:.4}",
-        val_base_nll - val_oracle_nll
+        "STEP 0 BASELINES | doc: evicted={val_base_nll:.4} oracle={val_oracle_nll:.4} (headroom={:.4}) | reason: evicted={reason_base_nll:.4} ({reason_base_hits}/{}) oracle={reason_oracle_nll:.4} ({reason_oracle_hits}/{})",
+        val_base_nll - val_oracle_nll,
+        val_reason.len(),
+        val_reason.len()
     );
 
-    let eos_ids = [151643i64, 151645i64];
     let mut best_val_nll = val_base_nll;
+    let mut best_reason_acc = 0.0f64;
     let mut t_start = Instant::now();
     let mut tokens_seen = 0usize;
     let mut tr_loss_acc = 0.0f64;
@@ -700,9 +744,15 @@ fn main() {
 
             let mut r_nll = 0.0f64;
             let mut r_hits = 0usize;
+            let mut slot_norms = vec![0.0f32; bank.cfg.num_slots];
             for rp in &val_reason {
                 let hep = engine.encode_tap(&model, &rp.ep_ids, bank.cfg.tap_layer).expect("val r encode");
                 let (ms, _) = bank.compressor.forward(&hep, rp.ep_ids.len());
+                for s in 0..bank.cfg.num_slots {
+                    let row = &ms[s * d..(s + 1) * d];
+                    let norm: f32 = row.iter().map(|&x| x * x).sum::<f32>().sqrt();
+                    slot_norms[s] += norm;
+                }
                 r_nll += engine.eval_nll(&model, &rp.q_ids, rp.loss_start, &ms, bank.cfg.num_slots, &bank).expect("val r nll");
                 let gen_ids = engine
                     .generate_greedy_with_mem(&model, &rp.prompt_only_ids, &ms, bank.cfg.num_slots, &bank, 16, &eos_ids)
@@ -713,8 +763,14 @@ fn main() {
                     r_hits += 1;
                 }
             }
+            for x in &mut slot_norms {
+                *x /= val_reason.len().max(1) as f32;
+            }
             r_nll /= val_reason.len() as f64;
             let r_acc = r_hits as f64 / val_reason.len() as f64;
+            if r_acc > best_reason_acc {
+                best_reason_acc = r_acc;
+            }
 
             let a0 = bank.readers[0].alpha_attn.tanh();
             let a1 = bank.readers[1].alpha_attn.tanh();
@@ -728,7 +784,7 @@ fn main() {
                 ""
             };
             println!(
-                "step {:4} | tr={tr_loss:.3} | val_nll={val_nll:.4} (Δ={delta_nll:+.4}, rec={recovery_pct:+.1}%) | reason_nll={r_nll:.3} acc={r_hits}/{} | α=[{a0:+.3},{a1:+.3},{a2:+.3}] | g={gnorm:.2} | {tok_per_s:5.0} tok/s{improved}",
+                "step {:4} | tr={tr_loss:.3} | val_nll={val_nll:.4} (Δ={delta_nll:+.4}, rec={recovery_pct:+.1}%) | reason_nll={r_nll:.3} acc={r_hits}/{} (base={reason_base_hits}, ora={reason_oracle_hits}) | α=[{a0:+.3},{a1:+.3},{a2:+.3}] | g={gnorm:.2} | {tok_per_s:5.0} tok/s{improved}",
                 step, val_reason.len()
             );
 
@@ -744,11 +800,17 @@ fn main() {
                     .metric_f64("eval/reason_base_nll", reason_base_nll)
                     .metric_f64("eval/reason_oracle_nll", reason_oracle_nll)
                     .metric_f64("eval/reason_acc", r_acc)
+                    .metric_f64("eval/reason_base_acc", reason_base_acc)
+                    .metric_f64("eval/reason_oracle_acc", reason_oracle_acc)
                     .metric("mem/alpha_l6", a0)
                     .metric("mem/alpha_l12", a1)
                     .metric("mem/alpha_l18", a2)
+                    .metric("mem/gate_l6_abs", a0.abs())
+                    .metric("mem/gate_l12_abs", a1.abs())
+                    .metric("mem/gate_l18_abs", a2.abs())
                     .metric("opt/grad_norm", gnorm)
-                    .metric_f64("perf/tok_per_s", tok_per_s),
+                    .metric_f64("perf/tok_per_s", tok_per_s)
+                    .tensor1d("mem/slot_norms", &slot_norms),
             );
         }
     }
@@ -790,7 +852,10 @@ fn main() {
         "best_val_nll": best_val_nll,
         "val_base_nll": val_base_nll,
         "val_oracle_nll": val_oracle_nll,
-        "recovery_pct": if (val_base_nll - val_oracle_nll).abs() > 1e-6 { 100.0 * (val_base_nll - best_val_nll) / (val_base_nll - val_oracle_nll) } else { 0.0 },
+        "best_recovery_pct": if (val_base_nll - val_oracle_nll).abs() > 1e-6 { 100.0 * (val_base_nll - best_val_nll) / (val_base_nll - val_oracle_nll) } else { 0.0 },
+        "reason_acc_mem_best": best_reason_acc,
+        "reason_acc_base": reason_base_acc,
+        "reason_acc_oracle": reason_oracle_acc,
         "saved": args.save,
     }));
 }

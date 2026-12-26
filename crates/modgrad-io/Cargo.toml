@@ -46,5 +46,6 @@ rcgen = { version = "0.13", optional = true }
 # two target entries' features apart.
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 tokenizers = "0.21"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 tokenizers = { version = "0.21", default-features = false, features = ["unstable_wasm"] }

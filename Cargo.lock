@@ -1711,6 +1711,7 @@ dependencies = [
  "tokenizers",
  "tokio",
  "toml",
+ "ureq",
  "wincode",
  "wincode-derive",
 ]
@@ -1863,6 +1864,7 @@ version = "0.1.0"
 name = "modgrad-transformer"
 version = "0.1.0"
 dependencies = [
+ "bincode",
  "matrixmultiply",
  "memmap2",
  "modgrad-compute",
@@ -2479,7 +2481,9 @@ dependencies = [
  "modgrad-compute",
  "modgrad-device",
  "modgrad-io",
+ "modgrad-lm-memory",
  "modgrad-transformer",
+ "serde_json",
 ]
 
 [[package]]
@@ -2656,6 +2660,7 @@ version = "0.23.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "758025cb5fccfd3bc2fd74708fd4682be41d99e5dff73c377c0646c6012c73a4"
 dependencies = [
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -3419,11 +3424,13 @@ dependencies = [
  "log",
  "native-tls",
  "percent-encoding",
+ "rustls",
  "rustls-pki-types",
  "socks",
  "ureq-proto",
  "utf8-zero",
  "webpki-root-certs",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -3605,6 +3612,15 @@ name = "webpki-root-certs"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "804f18a4ac2676ffb4e8b5b5fa9ae38af06df08162314f96a68d2a363e21a8ca"
+dependencies = [
+ "rustls-pki-types",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
 ]

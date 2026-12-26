@@ -131,20 +131,29 @@ impl ObsClient {
         }
     }
 
-    /// Build a client from `MODGRAD_OBS_URL` (and optional `MODGRAD_OBS_TOKEN`).
-    /// Returns `None` when `MODGRAD_OBS_URL` is unset or empty.
+    /// Build a client from `MODGRAD_URL` (or fallback `MODGRAD_OBS_URL`), and optional
+    /// `MODGRAD_TOKEN` (or fallback `MODGRAD_OBS_TOKEN`).
+    /// Returns `None` when neither URL env var is set or non-empty.
     pub fn from_env(run_id: impl Into<String>) -> Option<Self> {
-        let url = std::env::var("MODGRAD_OBS_URL").ok()?;
-        let trimmed = url.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let mut client = Self::new(trimmed, run_id);
-        if let Ok(tok) = std::env::var("MODGRAD_OBS_TOKEN") {
-            let tok = tok.trim();
-            if !tok.is_empty() {
-                client.token = Some(tok.to_string());
-            }
+        let url = std::env::var("MODGRAD_URL")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                std::env::var("MODGRAD_OBS_URL")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })?;
+        let mut client = Self::new(url.trim(), run_id);
+        let tok = std::env::var("MODGRAD_TOKEN")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                std::env::var("MODGRAD_OBS_TOKEN")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            });
+        if let Some(tok) = tok {
+            client.token = Some(tok.trim().to_string());
         }
         Some(client)
     }
@@ -161,9 +170,37 @@ impl ObsClient {
     }
 
     /// POST an arbitrary JSON body to `/api/v1/runs/{run_id}/log`.
-    /// Non-fatal on network or serialization errors; returns `true` if the full
-    /// HTTP request was written to the socket.
+    /// Supports both `http://` (zero-overhead `TcpStream`) and `https://` (pure-Rust `ureq`).
+    /// Non-fatal on network or serialization errors; returns `true` on 2xx response.
     pub fn post_raw(&self, body: &Value) -> bool {
+        let Ok(payload) = serde_json::to_vec(body) else {
+            return false;
+        };
+
+        if self.base_url.starts_with("https://") {
+            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            {
+                let url = format!("{}/api/v1/runs/{}/log", self.base_url, self.run_id);
+                let cfg = ureq::config::Config::builder()
+                    .timeout_global(Some(Duration::from_secs(10)))
+                    .http_status_as_error(false)
+                    .build();
+                let agent = ureq::Agent::new_with_config(cfg);
+                let mut req = agent.post(&url).header("Content-Type", "application/json");
+                if let Some(tok) = &self.token {
+                    req = req.header("Authorization", &format!("Bearer {tok}"));
+                }
+                return match req.send(&payload[..]) {
+                    Ok(resp) => (200..300).contains(&resp.status().as_u16()),
+                    Err(_) => false,
+                };
+            }
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            {
+                return false;
+            }
+        }
+
         let host_port = self
             .base_url
             .strip_prefix("http://")
@@ -175,9 +212,6 @@ impl ObsClient {
             host_port.to_string()
         } else {
             format!("{host_port}:80")
-        };
-        let Ok(payload) = serde_json::to_vec(body) else {
-            return false;
         };
         let Ok(addrs) = addr.as_str().to_socket_addrs() else {
             return false;
