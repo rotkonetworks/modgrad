@@ -73,23 +73,34 @@ impl InklingPlasticServer {
         Ok(self.model.forward_step_with_taps(state, id))
     }
 
-    fn prefill_text(&self, text: &str) -> Result<(Inkling2LoopState, Vec<u32>, Vec<f32>, Vec<(usize, Vec<f32>)>), String> {
-        let mut ids = Vec::new();
-        if let Some(bos) = self.tok.bos_token_id {
-            ids.push(bos);
-        }
-        ids.extend(self.tok.encode(text));
+    fn prefill_ids(
+        &self,
+        ids: &[u32],
+    ) -> Result<(Inkling2LoopState, Vec<f32>, Vec<(usize, Vec<f32>)>), String> {
         if ids.is_empty() {
             return Err("empty prompt after tokenization".into());
         }
         let mut state = Inkling2LoopState::new(&self.model.cfg);
         let mut logits = Vec::new();
         let mut taps = Vec::new();
-        for &id in &ids {
+        for &id in ids {
             let (l, tp) = self.step_model(&mut state, id)?;
             logits = l;
             taps = tp;
         }
+        Ok((state, logits, taps))
+    }
+
+    fn prefill_text(
+        &self,
+        text: &str,
+    ) -> Result<(Inkling2LoopState, Vec<u32>, Vec<f32>, Vec<(usize, Vec<f32>)>), String> {
+        let mut ids = Vec::new();
+        if let Some(bos) = self.tok.bos_token_id {
+            ids.push(bos);
+        }
+        ids.extend(self.tok.encode(text));
+        let (state, logits, taps) = self.prefill_ids(&ids)?;
         Ok((state, ids, logits, taps))
     }
 
@@ -141,13 +152,65 @@ impl InklingPlasticServer {
         Ok((logits, Some((bi, sim, gate))))
     }
 
-    fn format_prompt(&self, messages: &[ChatMessage], wrap: bool) -> String {
+    fn encode_messages(&self, messages: &[ChatMessage], wrap: bool) -> Vec<u32> {
+        let mut ids = Vec::new();
         if !wrap {
-            return messages
-                .last()
-                .map(|m| m.content.clone())
-                .unwrap_or_default();
+            if let Some(bos) = self.tok.bos_token_id {
+                ids.push(bos);
+            }
+            if let Some(last) = messages.last() {
+                ids.extend(self.tok.encode(&last.content));
+            }
+            return ids;
         }
+
+        if let (Some(msg_sys), Some(msg_usr), Some(msg_mdl), Some(content_txt), Some(end_msg)) = (
+            self.tok.token_id("<|message_system|>"),
+            self.tok.token_id("<|message_user|>"),
+            self.tok.token_id("<|message_model|>"),
+            self.tok.token_id("<|content_text|>"),
+            self.tok.token_id("<|end_message|>"),
+        ) {
+            let end_samp = self.tok.token_id("<|content_model_end_sampling|>");
+            if let Some(bos) = self.tok.bos_token_id {
+                ids.push(bos);
+            }
+            let mut effort_emitted = false;
+            for m in messages {
+                if !effort_emitted && !matches!(m.role, Role::System) {
+                    ids.push(msg_sys);
+                    ids.push(content_txt);
+                    ids.extend(self.tok.encode("Thinking effort level: 0"));
+                    ids.push(end_msg);
+                    effort_emitted = true;
+                }
+                let rtok = match m.role {
+                    Role::System => msg_sys,
+                    Role::User => msg_usr,
+                    Role::Assistant => msg_mdl,
+                };
+                ids.push(rtok);
+                ids.push(content_txt);
+                ids.extend(self.tok.encode(&m.content));
+                ids.push(end_msg);
+                if matches!(m.role, Role::Assistant) {
+                    if let Some(es) = end_samp {
+                        ids.push(es);
+                    }
+                }
+            }
+            if !effort_emitted {
+                ids.push(msg_sys);
+                ids.push(content_txt);
+                ids.extend(self.tok.encode("Thinking effort level: 0"));
+                ids.push(end_msg);
+            }
+            ids.push(msg_mdl);
+            ids.push(content_txt);
+            return ids;
+        }
+
+        // Fallback for models without Inkling native chat special tokens.
         let mut s = String::new();
         for m in messages {
             let role = match m.role {
@@ -158,7 +221,11 @@ impl InklingPlasticServer {
             s.push_str(&format!("<|im_start|>{role}\n{}<|im_end|>\n", m.content));
         }
         s.push_str("<|im_start|>assistant\n");
-        s
+        if let Some(bos) = self.tok.bos_token_id {
+            ids.push(bos);
+        }
+        ids.extend(self.tok.encode(&s));
+        ids
     }
 
     fn compile_view_from_step(
@@ -194,17 +261,17 @@ impl InklingPlasticServer {
         })
     }
 
-    fn compile_chain_views(
+    fn compile_chain_views_from_ids(
         &self,
-        prompt: &str,
+        prompt_ids: &[u32],
         target_ids: &[u32],
         top_k: usize,
     ) -> Result<Vec<CompiledView>, String> {
         if target_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let (mut state, _, mut logits, mut taps) = self.prefill_text(prompt)?;
-        let cap = target_ids.len().min(4);
+        let (mut state, mut logits, mut taps) = self.prefill_ids(prompt_ids)?;
+        let cap = target_ids.len().min(12);
         let mut views = Vec::with_capacity(cap);
         views.push(self.compile_view_from_step(&logits, &taps, target_ids[0], top_k)?);
         for step in 1..cap {
@@ -215,6 +282,20 @@ impl InklingPlasticServer {
             views.push(self.compile_view_from_step(&logits, &taps, target_ids[step], top_k)?);
         }
         Ok(views)
+    }
+
+    fn compile_chain_views(
+        &self,
+        prompt: &str,
+        target_ids: &[u32],
+        top_k: usize,
+    ) -> Result<Vec<CompiledView>, String> {
+        let mut ids = Vec::new();
+        if let Some(bos) = self.tok.bos_token_id {
+            ids.push(bos);
+        }
+        ids.extend(self.tok.encode(prompt));
+        self.compile_chain_views_from_ids(&ids, target_ids, top_k)
     }
 
     fn top_tokens(&self, logits: &[f32], k: usize) -> Vec<String> {
@@ -305,11 +386,18 @@ impl LanguageModel for InklingPlasticServer {
         wrap: bool,
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<Generation, String> {
-        let prompt = self.format_prompt(messages, wrap);
-        let (mut state, prompt_ids, base_logits, taps) = self.prefill_text(&prompt)?;
+        let prompt_ids = self.encode_messages(messages, wrap);
+        let (mut state, base_logits, taps) = self.prefill_ids(&prompt_ids)?;
         let (mut logits, _route) = self.apply_plastic_delta(&taps, &base_logits)?;
-        let im_end = self.tok.token_id("<|im_end|>");
-        let eos = self.tok.eos_token_id;
+        let stop_ids: Vec<u32> = [
+            self.tok.eos_token_id,
+            self.tok.token_id("<|end_message|>"),
+            self.tok.token_id("<|content_model_end_sampling|>"),
+            self.tok.token_id("<|endoftext|>"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         let t_gen = Instant::now();
         let mut answer = String::new();
         let mut out_tokens = 0usize;
@@ -321,7 +409,7 @@ impl LanguageModel for InklingPlasticServer {
                 .max_by(|a, b| a.1.total_cmp(b.1))
                 .map(|(i, _)| i as u32)
                 .unwrap_or(0);
-            if Some(next_id) == eos || Some(next_id) == im_end {
+            if stop_ids.contains(&next_id) {
                 break;
             }
             let piece = self.tok.decode_token(next_id);
@@ -397,12 +485,13 @@ impl LanguageModel for InklingPlasticServer {
     }
 
     fn memory_sleep(&mut self, req: &Value) -> Result<Value, String> {
-        let steps = req.get("steps").and_then(Value::as_u64).unwrap_or(28).clamp(1, 200) as usize;
+        let steps = req.get("steps").and_then(Value::as_u64).unwrap_or(64).clamp(1, 300) as usize;
         let base_lr = req.get("lr").and_then(Value::as_f64).unwrap_or(2.0e-3) as f32;
         let episodes = std::mem::take(&mut self.waking_queue);
         let mut spawned_banks = 0usize;
         let mut consolidated = 0usize;
         let mut last_ce = 0.0f32;
+        let mut last_max_ce = 0.0f32;
         let mut last_kl = 0.0f32;
         let mut out_rows: HashMap<u32, Vec<f32>> = HashMap::new();
 
@@ -411,9 +500,24 @@ impl LanguageModel for InklingPlasticServer {
             if target_ids.is_empty() {
                 continue;
             }
+            let chat_target_ids = self.tok.encode(ep.target.trim_start());
             let mut views = self.compile_chain_views(&ep.cue, &target_ids, 16)?;
             for p in &ep.paraphrases {
                 views.extend(self.compile_chain_views(p, &target_ids, 16)?);
+            }
+            if !chat_target_ids.is_empty() {
+                let cue_chat = self.encode_messages(
+                    &[ChatMessage { role: Role::User, content: ep.cue.clone() }],
+                    true,
+                );
+                views.extend(self.compile_chain_views_from_ids(&cue_chat, &chat_target_ids, 16)?);
+                for p in &ep.paraphrases {
+                    let p_chat = self.encode_messages(
+                        &[ChatMessage { role: Role::User, content: p.clone() }],
+                        true,
+                    );
+                    views.extend(self.compile_chain_views_from_ids(&p_chat, &chat_target_ids, 16)?);
+                }
             }
             if views.is_empty() {
                 continue;
@@ -429,11 +533,13 @@ impl LanguageModel for InklingPlasticServer {
             if spawned {
                 spawned_banks += 1;
             }
-            let kl_w = self.memory.dual.replay_weight(0.5);
-            let lr = base_lr * self.memory.dual.lr_damp();
+            // Small stabilizer on target views; untouched controls abstain under cos_thresh.
+            let kl_w = 0.02f32;
+            let lr = base_lr;
 
             let bank = &mut self.memory.banks[bi];
             let mut ce_sum = 0.0f32;
+            let mut max_ce = 0.0f32;
             let mut kl_sum = 0.0f32;
             for _ in 0..steps {
                 let mut ga = vec![0.0f32; bank.a.len()];
@@ -441,10 +547,14 @@ impl LanguageModel for InklingPlasticServer {
                 let mut ggw = vec![0.0f32; bank.gate_w.len()];
                 let mut ggb = 0.0f32;
                 ce_sum = 0.0;
+                max_ce = 0.0;
                 kl_sum = 0.0;
                 for v in &views {
                     let (ce, kl) = sparse_ce_kl_step(bank, v, &out_rows, kl_w, 30.0, &mut ga, &mut gb, &mut ggw, &mut ggb);
                     ce_sum += ce;
+                    if ce > max_ce {
+                        max_ce = ce;
+                    }
                     kl_sum += kl;
                 }
                 let inv = 1.0 / views.len().max(1) as f32;
@@ -453,14 +563,19 @@ impl LanguageModel for InklingPlasticServer {
                 for x in &mut ggw { *x *= inv; }
                 ggb *= inv;
                 bank.adamw_step(&ga, &gb, &ggw, ggb, lr, 1e-4, 1.0);
+                if max_ce < 0.05 {
+                    break;
+                }
             }
             for v in &views {
                 bank.add_prototype(v.key.clone());
             }
             bank.fact_count += 1;
             last_ce = ce_sum / views.len().max(1) as f32;
+            last_max_ce = max_ce;
             last_kl = kl_sum / views.len().max(1) as f32;
-            self.memory.dual.update(last_kl, 0.0);
+            // DualShadowPrice tracks control drift; routed facts abstain on untouched controls.
+            self.memory.dual.update(0.0, 0.0);
             consolidated += 1;
         }
 
@@ -477,6 +592,7 @@ impl LanguageModel for InklingPlasticServer {
                     .metric_u64("banks", self.memory.banks.len() as u64)
                     .metric("dual_lambda", self.memory.dual.lambda)
                     .metric("last_ce", last_ce)
+                    .metric("max_ce", last_max_ce)
                     .metric("last_kl", last_kl),
             );
         }
@@ -488,6 +604,7 @@ impl LanguageModel for InklingPlasticServer {
             "total_facts": total_facts,
             "dual_lambda": self.memory.dual.lambda,
             "last_ce": last_ce,
+            "max_ce": last_max_ce,
             "last_kl": last_kl,
             "saved_path": self.memory_path.display().to_string(),
         }))
