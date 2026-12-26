@@ -3,6 +3,12 @@
 //! Exposes any [`LanguageModel`] over three protocols on one HTTP port:
 //!
 //!   GET  /health                        -> "ok"
+//!   GET  /v1/models                     -> OpenAI model list
+//!   POST /v1/chat/completions           -> OpenAI Chat Completions (SSE if stream:true)
+//!   GET  /v1/memory/status              -> plastic memory status JSON
+//!   POST /v1/memory/observe             -> queue waking episode (RAM only)
+//!   POST /v1/memory/sleep               -> consolidate queued episodes into plastic weights
+//!   POST /v1/memory/probe               -> probe base vs plastic top tokens + route
 //!   POST /generate {prompt,max_tokens}  -> {text,thinking,...}  (SSE if stream:true)
 //!   POST /v1/messages                   -> Anthropic Messages API, so Claude Code
 //!                                           can run ON the local model (SSE if stream)
@@ -56,6 +62,21 @@ pub trait LanguageModel {
     /// a raw prompt and skip the chat template.
     fn generate(&mut self, messages: &[ChatMessage], max_tokens: usize, wrap: bool,
                 on_delta: &mut dyn FnMut(&str)) -> Result<Generation, String>;
+
+    /// Optional plastic-memory status snapshot (`GET /v1/memory/status`).
+    fn memory_status(&self) -> Option<Value> { None }
+    /// Queue a waking episode in volatile RAM (`POST /v1/memory/observe`).
+    fn memory_observe(&mut self, _req: &Value) -> Result<Value, String> {
+        Err("plastic memory not enabled".into())
+    }
+    /// Consolidate queued waking episodes into plastic weights (`POST /v1/memory/sleep`).
+    fn memory_sleep(&mut self, _req: &Value) -> Result<Value, String> {
+        Err("plastic memory not enabled".into())
+    }
+    /// Probe base vs plastic familiarity for a query (`POST /v1/memory/probe`).
+    fn memory_probe(&mut self, _req: &Value) -> Result<Value, String> {
+        Err("plastic memory not enabled".into())
+    }
 }
 
 /// Server knobs. `tool_prefix` names the MCP tools (`{prefix}_generate`, …) so an
@@ -75,24 +96,59 @@ impl Default for ServeConfig {
 /// Bind `cfg.addr` and serve `model` until the listener dies. Single-threaded: one
 /// request at a time (the model is a single GPU resource), which is exactly what a
 /// local one-user server wants.
-pub fn serve<M: LanguageModel>(mut model: M, cfg: ServeConfig) -> std::io::Result<()> {
+pub fn serve<M: LanguageModel>(model: M, cfg: ServeConfig) -> std::io::Result<()> {
     let listener = TcpListener::bind(&cfg.addr)?;
-    eprintln!("[modgrad-serve] READY — http://{}  (REST /generate, Anthropic /v1/messages, MCP /mcp, GET /health)", cfg.addr);
+    eprintln!("[modgrad-serve] READY — http://{}  (OpenAI /v1/chat/completions, /v1/models, /v1/memory/*, REST /generate, Anthropic /v1/messages, MCP /mcp, GET /health)", cfg.addr);
+    serve_listener(listener, model, cfg)
+}
+
+/// Serve `model` on an already-bound [`TcpListener`].
+pub fn serve_listener<M: LanguageModel>(listener: TcpListener, mut model: M, cfg: ServeConfig) -> std::io::Result<()> {
     for stream in listener.incoming() {
         let mut stream = match stream { Ok(s) => s, Err(_) => continue };
-        let (method, path, body) = match read_request(&mut stream) { Some(r) => r, None => continue };
-        // Strip any query string (Claude Code calls `/v1/messages?beta=true`).
-        let path = path.split('?').next().unwrap_or("").to_string();
-        eprintln!("[req] {method} {path} ({}B)", body.len());
-        route(&mut stream, &method, &path, &body, &mut model, &cfg);
+        handle_once(&mut stream, &mut model, &cfg);
     }
     Ok(())
+}
+
+/// Handle a single HTTP/1.1 request on `stream`.
+pub fn handle_once<M: LanguageModel>(stream: &mut TcpStream, model: &mut M, cfg: &ServeConfig) {
+    let (method, path, body) = match read_request(stream) { Some(r) => r, None => return };
+    // Strip any query string (Claude Code calls `/v1/messages?beta=true`).
+    let path = path.split('?').next().unwrap_or("").to_string();
+    eprintln!("[req] {method} {path} ({}B)", body.len());
+    route(stream, &method, &path, &body, model, cfg);
 }
 
 fn route<M: LanguageModel>(stream: &mut TcpStream, method: &str, path: &str,
                            body: &[u8], model: &mut M, cfg: &ServeConfig) {
     match (method, path) {
         ("GET", "/health") => respond(stream, "200 OK", "text/plain", "ok"),
+        ("GET", "/v1/models") => {
+            let body = json!({
+                "object": "list",
+                "data": [{
+                    "id": model.name(),
+                    "object": "model",
+                    "owned_by": "modgrad",
+                    "max_model_len": model.context_len(),
+                }]
+            }).to_string();
+            respond(stream, "200 OK", "application/json", &body);
+        }
+        ("POST", "/v1/chat/completions") => {
+            if let Err(e) = handle_chat_completions(stream, body, model) {
+                let err = json!({"error": {"message": e, "type": "server_error"}}).to_string();
+                respond(stream, "500 Internal Server Error", "application/json", &err);
+            }
+        }
+        ("GET", "/v1/memory/status") => {
+            let body = model.memory_status().unwrap_or_else(|| json!({"enabled": false})).to_string();
+            respond(stream, "200 OK", "application/json", &body);
+        }
+        ("POST", "/v1/memory/observe") => handle_memory_op(stream, body, false, |v| model.memory_observe(v)),
+        ("POST", "/v1/memory/sleep") => handle_memory_op(stream, body, true, |v| model.memory_sleep(v)),
+        ("POST", "/v1/memory/probe") => handle_memory_op(stream, body, false, |v| model.memory_probe(v)),
         ("POST", "/generate") => handle_generate(stream, body, model),
         ("POST", "/v1/messages") => {
             if let Err(e) = handle_messages(stream, body, model) {
@@ -108,8 +164,129 @@ fn route<M: LanguageModel>(stream: &mut TcpStream, method: &str, path: &str,
             }
         }
         _ => respond(stream, "404 Not Found", "text/plain",
-                     "POST /generate | POST /v1/messages | POST /mcp | GET /health"),
+                     "GET /v1/models | POST /v1/chat/completions | GET /v1/memory/status | POST /v1/memory/{observe,sleep,probe} | POST /generate | POST /v1/messages | POST /mcp | GET /health"),
     }
+}
+
+fn handle_memory_op(
+    stream: &mut TcpStream,
+    body: &[u8],
+    allow_empty: bool,
+    f: impl FnOnce(&Value) -> Result<Value, String>,
+) {
+    let v: Value = if body.iter().all(|b| b.is_ascii_whitespace()) && allow_empty {
+        json!({})
+    } else {
+        match serde_json::from_slice(body) {
+            Ok(v) => v,
+            Err(e) => {
+                let err = json!({"error": format!("bad json: {e}")}).to_string();
+                respond(stream, "400 Bad Request", "application/json", &err);
+                return;
+            }
+        }
+    };
+    match f(&v) {
+        Ok(out) => respond(stream, "200 OK", "application/json", &out.to_string()),
+        Err(e) => {
+            let status = if e.contains("not enabled") { "501 Not Implemented" } else { "400 Bad Request" };
+            let err = json!({"error": e}).to_string();
+            respond(stream, status, "application/json", &err);
+        }
+    }
+}
+
+// ── OpenAI Chat Completions API (POST /v1/chat/completions) ───────────────────
+fn handle_chat_completions<M: LanguageModel>(out: &mut TcpStream, body: &[u8], model: &mut M) -> Result<(), String> {
+    let req: Value = serde_json::from_slice(body).map_err(|e| format!("bad json: {e}"))?;
+    let want_stream = req.get("stream").and_then(|s| s.as_bool()).unwrap_or(false);
+    let max_tokens = req.get("max_tokens")
+        .or_else(|| req.get("max_completion_tokens"))
+        .and_then(|m| m.as_u64())
+        .unwrap_or(512)
+        .min(4096) as usize;
+    let model_name = req.get("model").and_then(|m| m.as_str()).unwrap_or(model.name()).to_string();
+
+    let mut messages: Vec<ChatMessage> = Vec::new();
+    for msg in req.get("messages").and_then(|m| m.as_array()).into_iter().flatten() {
+        let role = match msg.get("role").and_then(|r| r.as_str()) {
+            Some("system") | Some("developer") => Role::System,
+            Some("assistant") => Role::Assistant,
+            _ => Role::User,
+        };
+        let content = extract_text(msg.get("content").unwrap_or(&Value::Null));
+        messages.push(ChatMessage { role, content });
+    }
+
+    if !want_stream {
+        let g = model.generate(&messages, max_tokens, true, &mut |_| {})?;
+        let resp = json!({
+            "id": "chatcmpl_local",
+            "object": "chat.completion",
+            "model": model_name,
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": g.answer},
+                "finish_reason": "stop",
+            }],
+            "usage": {
+                "prompt_tokens": g.prompt_tokens,
+                "completion_tokens": g.output_tokens,
+                "total_tokens": g.prompt_tokens + g.output_tokens,
+            }
+        }).to_string();
+        write!(out, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}", resp.len())
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    model.ensure_loaded()?;
+    write!(out, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n")
+        .map_err(|e| e.to_string())?;
+    let _ = out.flush();
+    let res = {
+        let mut sink = |chunk: &str| {
+            let ev = json!({
+                "id": "chatcmpl_local",
+                "object": "chat.completion.chunk",
+                "model": model_name,
+                "choices": [{
+                    "index": 0,
+                    "delta": {"content": chunk},
+                    "finish_reason": Value::Null,
+                }]
+            });
+            let _ = write!(out, "data: {ev}\n\n");
+            let _ = out.flush();
+        };
+        model.generate(&messages, max_tokens, true, &mut sink)
+    };
+    match res {
+        Ok(g) => {
+            let done = json!({
+                "id": "chatcmpl_local",
+                "object": "chat.completion.chunk",
+                "model": model_name,
+                "choices": [{
+                    "index": 0,
+                    "delta": {},
+                    "finish_reason": "stop",
+                }],
+                "usage": {
+                    "prompt_tokens": g.prompt_tokens,
+                    "completion_tokens": g.output_tokens,
+                    "total_tokens": g.prompt_tokens + g.output_tokens,
+                }
+            });
+            let _ = write!(out, "data: {done}\n\ndata: [DONE]\n\n");
+        }
+        Err(e) => {
+            let err = json!({"error": {"message": e, "type": "server_error"}});
+            let _ = write!(out, "data: {err}\n\ndata: [DONE]\n\n");
+        }
+    }
+    let _ = out.flush();
+    Ok(())
 }
 
 // ── REST /generate ────────────────────────────────────────────────────────────
@@ -331,4 +508,128 @@ fn respond(stream: &mut TcpStream, code: &str, ctype: &str, body: &str) {
     let _ = write!(stream,
         "HTTP/1.1 {code}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+
+    struct MockModel {
+        queued: usize,
+        facts: usize,
+    }
+
+    impl LanguageModel for MockModel {
+        fn name(&self) -> &str { "mock-inkling" }
+        fn context_len(&self) -> usize { 32768 }
+        fn generate(&mut self, messages: &[ChatMessage], _max_tokens: usize, _wrap: bool,
+                    on_delta: &mut dyn FnMut(&str)) -> Result<Generation, String> {
+            let last = messages.last().map(|m| m.content.as_str()).unwrap_or("");
+            let answer = format!("echo:{last}");
+            on_delta("echo:");
+            on_delta(last);
+            Ok(Generation {
+                answer,
+                thinking: String::new(),
+                prompt_tokens: 7,
+                output_tokens: 2,
+                tok_per_s: 25.0,
+            })
+        }
+        fn memory_status(&self) -> Option<Value> {
+            Some(json!({"enabled": true, "banks": 1, "total_facts": self.facts, "waking_queue": self.queued}))
+        }
+        fn memory_observe(&mut self, req: &Value) -> Result<Value, String> {
+            if req.get("cue").and_then(Value::as_str).unwrap_or("").is_empty() {
+                return Err("missing cue".into());
+            }
+            self.queued += 1;
+            Ok(json!({"queued": self.queued}))
+        }
+        fn memory_sleep(&mut self, _req: &Value) -> Result<Value, String> {
+            let n = self.queued;
+            self.facts += n;
+            self.queued = 0;
+            Ok(json!({"consolidated": n, "total_facts": self.facts}))
+        }
+        fn memory_probe(&mut self, req: &Value) -> Result<Value, String> {
+            let q = req.get("query").and_then(Value::as_str).unwrap_or("");
+            Ok(json!({"query": q, "routed_bank": 0, "cos_sim": 0.91, "gate": 1.0, "top_base": ["?"], "top_plastic": ["!"]}))
+        }
+    }
+
+    fn send_req(addr: std::net::SocketAddr, req: &str) -> String {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.write_all(req.as_bytes()).unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    }
+
+    fn http_post(path: &str, body: &str) -> String {
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[test]
+    fn openai_and_memory_endpoints_roundtrip() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let mut model = MockModel { queued: 0, facts: 0 };
+            let cfg = ServeConfig::default();
+            for _ in 0..7 {
+                let (mut s, _) = listener.accept().unwrap();
+                handle_once(&mut s, &mut model, &cfg);
+            }
+        });
+
+        let models_raw = send_req(addr, "GET /v1/models HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        assert!(models_raw.starts_with("HTTP/1.1 200 OK"));
+        let models: Value = serde_json::from_str(models_raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(models["data"][0]["id"], "mock-inkling");
+        assert_eq!(models["data"][0]["max_model_len"], 32768);
+
+        let chat_raw = send_req(addr, &http_post(
+            "/v1/chat/completions",
+            r#"{"model":"mock-inkling","messages":[{"role":"user","content":"hi"}]}"#,
+        ));
+        let chat: Value = serde_json::from_str(chat_raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(chat["object"], "chat.completion");
+        assert_eq!(chat["choices"][0]["message"]["content"], "echo:hi");
+        assert_eq!(chat["usage"]["total_tokens"], 9);
+
+        let sse_raw = send_req(addr, &http_post(
+            "/v1/chat/completions",
+            r#"{"model":"mock-inkling","stream":true,"messages":[{"role":"user","content":"yo"}]}"#,
+        ));
+        assert!(sse_raw.contains("text/event-stream"));
+        assert!(sse_raw.contains(r#""content":"echo:""#));
+        assert!(sse_raw.contains(r#""content":"yo""#));
+        assert!(sse_raw.contains("data: [DONE]"));
+
+        let st0_raw = send_req(addr, "GET /v1/memory/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        let st0: Value = serde_json::from_str(st0_raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(st0["enabled"], true);
+        assert_eq!(st0["waking_queue"], 0);
+
+        let obs_raw = send_req(addr, &http_post("/v1/memory/observe", r#"{"cue":"x","target":"y"}"#));
+        let obs: Value = serde_json::from_str(obs_raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(obs["queued"], 1);
+
+        let slp_raw = send_req(addr, &http_post("/v1/memory/sleep", ""));
+        let slp: Value = serde_json::from_str(slp_raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(slp["consolidated"], 1);
+        assert_eq!(slp["total_facts"], 1);
+
+        let prb_raw = send_req(addr, &http_post("/v1/memory/probe", r#"{"query":"x"}"#));
+        let prb: Value = serde_json::from_str(prb_raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(prb["routed_bank"], 0);
+        assert_eq!(prb["top_plastic"][0], "!");
+
+        handle.join().unwrap();
+    }
 }
