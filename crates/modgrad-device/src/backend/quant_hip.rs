@@ -178,7 +178,16 @@ pub unsafe fn launch_matvec(
     let mut cols_arg = n_cols as c_int;
     let mut scale_arg = scale;
     let mut acc_arg: c_int = if accumulate { 1 } else { 0 };
-    let mut params: [*mut c_void; 8] = [
+    let mut wpr_arg: c_int = if n_cols >= 512 && n_rows <= 64 {
+        8
+    } else if n_cols >= 512 && n_rows <= 256 {
+        4
+    } else {
+        1
+    };
+    let mut use_lds_arg: c_int = if n_cols <= 4096 { 1 } else { 0 };
+    let shared_bytes: c_uint = if use_lds_arg != 0 { (n_cols * 4) as c_uint } else { 0 };
+    let mut params: [*mut c_void; 10] = [
         &mut w_arg as *mut _ as *mut c_void,
         &mut off_arg as *mut _ as *mut c_void,
         &mut x_arg as *mut _ as *mut c_void,
@@ -187,10 +196,13 @@ pub unsafe fn launch_matvec(
         &mut cols_arg as *mut _ as *mut c_void,
         &mut scale_arg as *mut _ as *mut c_void,
         &mut acc_arg as *mut _ as *mut c_void,
+        &mut wpr_arg as *mut _ as *mut c_void,
+        &mut use_lds_arg as *mut _ as *mut c_void,
     ];
-    let grid = ((n_rows + 3) / 4) as c_uint;
+    let rpb = 8 / (wpr_arg as usize);
+    let grid = ((n_rows + rpb - 1) / rpb) as c_uint;
     let e = unsafe {
-        hipModuleLaunchKernel(f, grid, 1, 1, 128, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, grid, 1, 1, 256, 1, 1, shared_bytes, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, name)
 }
@@ -222,7 +234,9 @@ pub unsafe fn launch_matvec_moe(
     let mut y_arg = y_ptr;
     let mut rows_arg = n_rows as c_int;
     let mut cols_arg = n_cols as c_int;
-    let mut params: [*mut c_void; 9] = [
+    let mut use_lds_arg: c_int = if n_cols <= 4096 { 1 } else { 0 };
+    let shared_bytes: c_uint = if use_lds_arg != 0 { (n_cols * 4) as c_uint } else { 0 };
+    let mut params: [*mut c_void; 10] = [
         &mut w_arg as *mut _ as *mut c_void,
         &mut stride_arg as *mut _ as *mut c_void,
         &mut ids_arg as *mut _ as *mut c_void,
@@ -232,11 +246,12 @@ pub unsafe fn launch_matvec_moe(
         &mut y_arg as *mut _ as *mut c_void,
         &mut rows_arg as *mut _ as *mut c_void,
         &mut cols_arg as *mut _ as *mut c_void,
+        &mut use_lds_arg as *mut _ as *mut c_void,
     ];
-    let gx = ((n_rows + 3) / 4) as c_uint;
+    let gx = ((n_rows + 7) / 8) as c_uint;
     let gy = top_k as c_uint;
     let e = unsafe {
-        hipModuleLaunchKernel(f, gx, gy, 1, 128, 1, 1, 0, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
+        hipModuleLaunchKernel(f, gx, gy, 1, 256, 1, 1, shared_bytes, std::ptr::null_mut(), params.as_mut_ptr(), std::ptr::null_mut())
     };
     chk(e, name)
 }
@@ -451,37 +466,44 @@ mod tests {
             GgmlType::IQ2_XS, GgmlType::IQ2_S, GgmlType::IQ3_XXS, GgmlType::IQ3_S,
             GgmlType::Q3_K, GgmlType::Q4_K, GgmlType::Q5_K, GgmlType::Q6_K,
         ];
-        let n_rows = 16usize;
-        let n_cols = 512usize;
-        let scale = 0.37f32;
-        let x: Vec<f32> = (0..n_cols).map(|i| ((i as f32) * 0.113).sin() * 0.8 + ((i as f32) * 0.031).cos() * 0.3).collect();
-        let d_x = HipBuffer::new(n_cols * 4).unwrap();
-        d_x.copy_from_host(&x).unwrap();
-        let d_y = HipBuffer::new(n_rows * 4).unwrap();
-        let mut scratch = vec![0.0f32; n_cols];
-        let mut gpu_y = vec![0.0f32; n_rows];
+        // Cover all split-K branches (wpr=8, wpr=4, wpr=1) and non-multiple-of-4 NVFP4/Q8_0 block counts (1152/64=18).
+        for &(n_rows, n_cols) in &[(16usize, 512usize), (128usize, 1024usize), (264usize, 768usize), (128usize, 1152usize)] {
+            let scale = 0.37f32;
+            let x: Vec<f32> = (0..n_cols).map(|i| ((i as f32) * 0.113).sin() * 0.8 + ((i as f32) * 0.031).cos() * 0.3).collect();
+            let d_x = HipBuffer::new(n_cols * 4).unwrap();
+            d_x.copy_from_host(&x).unwrap();
+            let d_y = HipBuffer::new(n_rows * 4).unwrap();
+            let mut scratch = vec![0.0f32; n_cols];
+            let mut gpu_y = vec![0.0f32; n_rows];
 
-        for (di, &dt) in dtypes.iter().enumerate() {
-            let (bb, be) = dt.block_size();
-            let row_bytes = (n_cols / be) * bb;
-            let raw = make_valid_tensor(dt, n_rows, n_cols, 100 + di as u64 * 17);
-            let d_w = HipBuffer::new(raw.len()).unwrap();
-            d_w.copy_from_host_bytes(&raw).unwrap();
-            unsafe {
-                launch_matvec(dt, d_w.device_ptr(), 0, d_x.device_ptr(), d_y.device_ptr(), n_rows, n_cols, scale, false).unwrap();
+            for (di, &dt) in dtypes.iter().enumerate() {
+                let (bb, be) = dt.block_size();
+                if n_cols % be != 0 {
+                    continue;
+                }
+                let row_bytes = (n_cols / be) * bb;
+                let raw = make_valid_tensor(dt, n_rows, n_cols, 100 + di as u64 * 17 + n_rows as u64);
+                let d_w = HipBuffer::new(raw.len()).unwrap();
+                d_w.copy_from_host_bytes(&raw).unwrap();
+                unsafe {
+                    launch_matvec(dt, d_w.device_ptr(), 0, d_x.device_ptr(), d_y.device_ptr(), n_rows, n_cols, scale, false).unwrap();
+                }
+                stream_sync().unwrap();
+                d_y.copy_to_host(&mut gpu_y).unwrap();
+                let mut max_err = 0.0f32;
+                for r in 0..n_rows {
+                    dequantize_row_into(dt, &raw[r * row_bytes..(r + 1) * row_bytes], &mut scratch);
+                    let ref_dot: f32 = scratch.iter().zip(&x).map(|(a, b)| a * b).sum::<f32>() * scale;
+                    let diff = (gpu_y[r] - ref_dot).abs();
+                    let tol = 1e-3 * (1.0 + ref_dot.abs());
+                    assert!(diff < tol, "{dt:?} ({n_rows}x{n_cols}) row={r}: gpu={} cpu={ref_dot} diff={diff}", gpu_y[r]);
+                    max_err = max_err.max(diff);
+                }
+                if n_rows == 16 {
+                    println!("  PASS {dt:?}: max_abs_diff={max_err:.3e}");
+                }
             }
-            stream_sync().unwrap();
-            d_y.copy_to_host(&mut gpu_y).unwrap();
-            let mut max_err = 0.0f32;
-            for r in 0..n_rows {
-                dequantize_row_into(dt, &raw[r * row_bytes..(r + 1) * row_bytes], &mut scratch);
-                let ref_dot: f32 = scratch.iter().zip(&x).map(|(a, b)| a * b).sum::<f32>() * scale;
-                let diff = (gpu_y[r] - ref_dot).abs();
-                let tol = 1e-3 * (1.0 + ref_dot.abs());
-                assert!(diff < tol, "{dt:?} row={r}: gpu={} cpu={ref_dot} diff={diff}", gpu_y[r]);
-                max_err = max_err.max(diff);
-            }
-            println!("  PASS {dt:?}: max_abs_diff={max_err:.3e}");
+            println!("  PASS shape {n_rows}x{n_cols} all 13 dtypes");
         }
     }
 

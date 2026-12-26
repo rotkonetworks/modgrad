@@ -15,7 +15,7 @@
 #include <hip/hip_fp16.h>
 #include <stdint.h>
 
-__constant__ float UE4M3_LUT[256] = {
+__device__ const float UE4M3_LUT[256] = {
     0.0f, 0.0009765625f, 0.001953125f, 0.0029296875f, 0.00390625f, 0.0048828125f, 0.005859375f, 0.0068359375f,
     0.0078125f, 0.0087890625f, 0.009765625f, 0.0107421875f, 0.01171875f, 0.0126953125f, 0.013671875f, 0.0146484375f,
     0.015625f, 0.017578125f, 0.01953125f, 0.021484375f, 0.0234375f, 0.025390625f, 0.02734375f, 0.029296875f,
@@ -50,30 +50,19 @@ __constant__ float UE4M3_LUT[256] = {
     128.0f, 144.0f, 160.0f, 176.0f, 192.0f, 208.0f, 224.0f, 240.0f,
 };
 
-__constant__ unsigned char KMASK_IQ2XS[8] = {
-    1, 2, 4, 8, 16, 32, 64, 128,
-};
+__device__ __forceinline__ unsigned char qm_iq2_signs(unsigned int idx) {
+    return (unsigned char)(idx | ((__popc(idx) & 1u) << 7));
+}
 
-__constant__ unsigned char KSIGNS_IQ2XS[128] = {
-    0, 129, 130, 3, 132, 5, 6, 135, 136, 9, 10, 139, 12, 141, 142, 15,
-    144, 17, 18, 147, 20, 149, 150, 23, 24, 153, 154, 27, 156, 29, 30, 159,
-    160, 33, 34, 163, 36, 165, 166, 39, 40, 169, 170, 43, 172, 45, 46, 175,
-    48, 177, 178, 51, 180, 53, 54, 183, 184, 57, 58, 187, 60, 189, 190, 63,
-    192, 65, 66, 195, 68, 197, 198, 71, 72, 201, 202, 75, 204, 77, 78, 207,
-    80, 209, 210, 83, 212, 85, 86, 215, 216, 89, 90, 219, 92, 221, 222, 95,
-    96, 225, 226, 99, 228, 101, 102, 231, 232, 105, 106, 235, 108, 237, 238, 111,
-    240, 113, 114, 243, 116, 245, 246, 119, 120, 249, 250, 123, 252, 125, 126, 255,
-};
-
-__constant__ signed char KVALUES_IQ4NL[16] = {
+__device__ const signed char KVALUES_IQ4NL[16] = {
     -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113,
 };
 
-__constant__ signed char KVALUES_FP4[16] = {
+__device__ const signed char KVALUES_FP4[16] = {
     0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12,
 };
 
-__constant__ unsigned long long IQ2XS_GRID[512] = {
+__device__ const unsigned long long IQ2XS_GRID[512] = {
     0x0808080808080808ULL, 0x080808080808082bULL, 0x0808080808081919ULL, 0x0808080808082b08ULL,
     0x0808080808082b2bULL, 0x0808080808190819ULL, 0x0808080808191908ULL, 0x080808080819192bULL,
     0x0808080808192b19ULL, 0x08080808082b0808ULL, 0x08080808082b082bULL, 0x08080808082b1919ULL,
@@ -204,7 +193,7 @@ __constant__ unsigned long long IQ2XS_GRID[512] = {
     0x2b2b2b2b082b2b08ULL, 0x2b2b2b2b082b2b2bULL, 0x2b2b2b2b2b190819ULL, 0x2b2b2b2b2b2b2b2bULL,
 };
 
-__constant__ unsigned long long IQ2S_GRID[1024] = {
+__device__ const unsigned long long IQ2S_GRID[1024] = {
     0x0808080808080808ULL, 0x080808080808082bULL, 0x0808080808081919ULL, 0x0808080808082b08ULL,
     0x0808080808082b2bULL, 0x0808080808190819ULL, 0x0808080808191908ULL, 0x080808080819192bULL,
     0x0808080808192b19ULL, 0x08080808082b0808ULL, 0x08080808082b082bULL, 0x08080808082b1919ULL,
@@ -463,7 +452,7 @@ __constant__ unsigned long long IQ2S_GRID[1024] = {
     0x2b2b2b2b082b082bULL, 0x2b2b2b2b082b2b08ULL, 0x2b2b2b2b2b082b08ULL, 0x2b2b2b2b2b2b2b2bULL,
 };
 
-__constant__ unsigned int IQ3XXS_GRID[256] = {
+__device__ const unsigned int IQ3XXS_GRID[256] = {
     0x04040404U, 0x04040414U, 0x04040424U, 0x04040c0cU, 0x04040c1cU, 0x04040c3eU, 0x04041404U, 0x04041414U,
     0x04041c0cU, 0x04042414U, 0x04043e1cU, 0x04043e2cU, 0x040c040cU, 0x040c041cU, 0x040c0c04U, 0x040c0c14U,
     0x040c140cU, 0x040c142cU, 0x040c1c04U, 0x040c1c14U, 0x040c240cU, 0x040c2c24U, 0x040c3e04U, 0x04140404U,
@@ -498,7 +487,7 @@ __constant__ unsigned int IQ3XXS_GRID[256] = {
     0x3e1c1c1cU, 0x3e1c3404U, 0x3e24140cU, 0x3e24240cU, 0x3e2c0404U, 0x3e2c0414U, 0x3e2c1424U, 0x3e341c04U,
 };
 
-__constant__ unsigned int IQ3S_GRID[512] = {
+__device__ const unsigned int IQ3S_GRID[512] = {
     0x01010101U, 0x01010103U, 0x01010105U, 0x0101010bU, 0x0101010fU, 0x01010301U, 0x01010303U, 0x01010305U,
     0x01010309U, 0x0101030dU, 0x01010501U, 0x01010503U, 0x0101050bU, 0x01010707U, 0x01010901U, 0x01010905U,
     0x0101090bU, 0x0101090fU, 0x01010b03U, 0x01010b07U, 0x01010d01U, 0x01010d05U, 0x01010f03U, 0x01010f09U,
@@ -565,14 +554,35 @@ __constant__ unsigned int IQ3S_GRID[512] = {
     0x0f090307U, 0x0f090501U, 0x0f090b01U, 0x0f0b0505U, 0x0f0b0905U, 0x0f0d0105U, 0x0f0d0703U, 0x0f0f0101U,
 };
 
+__device__ __forceinline__ uint16_t qm_load_u16(const unsigned char* p) {
+    uint16_t v;
+    __builtin_memcpy(&v, p, 2);
+    return v;
+}
+
+__device__ __forceinline__ uint32_t qm_load_u32(const unsigned char* p) {
+    uint32_t v;
+    __builtin_memcpy(&v, p, 4);
+    return v;
+}
+
 __device__ __forceinline__ float qm_f16_finite(const unsigned char* p) {
-    unsigned short h = (unsigned short)p[0] | ((unsigned short)p[1] << 8);
+    unsigned short h = qm_load_u16(p);
     float d = __half2float(__ushort_as_half(h));
     return isfinite(d) ? d : 0.0f;
 }
 
 __device__ __forceinline__ float qm_ue4m3_to_f32(unsigned char x) {
-    return UE4M3_LUT[x];
+    if (x == 127) return 0.0f;
+    unsigned int e = (x >> 3) & 15u;
+    unsigned int m = x & 7u;
+    if (e == 0u) return (float)m * 0.0009765625f;
+    return (float)(8u + m) * __int_as_float((int)((e + 116u) << 23));
+}
+
+__device__ __forceinline__ float qm_fp4_to_f32(unsigned int nib) {
+    int mag = (int)((0xC8643210u >> ((nib & 7u) << 2)) & 0xFu);
+    return (nib & 8u) ? -(float)mag : (float)mag;
 }
 
 __device__ __forceinline__ float qm_warp_sum(float v) {
@@ -582,6 +592,50 @@ __device__ __forceinline__ float qm_warp_sum(float v) {
     v += __shfl_down(v, 2, 32);
     v += __shfl_down(v, 1, 32);
     return v;
+}
+
+__device__ __forceinline__ const float* qm_load_x_lds(
+    const float* __restrict__ x, float* smem, int n_cols, int use_lds)
+{
+    if (!use_lds) return x;
+    int n4 = n_cols >> 2;
+    const float4* x4 = (const float4*)x;
+    float4* s4 = (float4*)smem;
+    for (int i = threadIdx.x; i < n4; i += blockDim.x) {
+        s4[i] = x4[i];
+    }
+    for (int i = (n4 << 2) + threadIdx.x; i < n_cols; i += blockDim.x) {
+        smem[i] = x[i];
+    }
+    __syncthreads();
+    return smem;
+}
+
+// Each block has 8 warps (256 threads). `wpr` warps cooperate on one row (wpr in {1,2,4,8}).
+__device__ __forceinline__ void qm_finish_row_sk(
+    float* __restrict__ y, int row, int warp, int lane, int wpr,
+    float* s_part, float acc, float scale, int accumulate)
+{
+    acc = qm_warp_sum(acc);
+    if (wpr == 1) {
+        if (lane == 0) {
+            float val = acc * scale;
+            if (accumulate) y[row] += val;
+            else y[row] = val;
+        }
+        return;
+    }
+    if (lane == 0) s_part[warp] = acc;
+    __syncthreads();
+    int part = warp & (wpr - 1);
+    if (part == 0 && lane == 0) {
+        float sum = 0.0f;
+        int base = warp;
+        for (int i = 0; i < wpr; ++i) sum += s_part[base + i];
+        float val = sum * scale;
+        if (accumulate) y[row] += val;
+        else y[row] = val;
+    }
 }
 
 __device__ __forceinline__ void qm_finish_row(
@@ -607,313 +661,246 @@ __device__ __forceinline__ void qm_get_scale_min_k4(
     }
 }
 
-__device__ __forceinline__ float qm_dot_f32(const unsigned char* wrow, const float* x, int n_cols, int lane) {
+// Helper macro to eliminate boilerplate across all 13 matvec_* and matvec_moe_* kernels.
+#define QM_DEFINE_KERNELS(NAME, DOT_FN, ROW_BYTES_EXPR)                                        \
+extern "C" __global__ void matvec_##NAME(                                                      \
+    const unsigned char* __restrict__ w_base, uint64_t byte_off,                               \
+    const float* __restrict__ x, float* __restrict__ y,                                        \
+    int n_rows, int n_cols, float scale, int accumulate, int wpr, int use_lds)                 \
+{                                                                                              \
+    extern __shared__ __align__(16) float smem[];                                              \
+    __shared__ float s_part[8];                                                                \
+    const float* xs = qm_load_x_lds(x, smem, n_cols, use_lds);                                 \
+    int warp = threadIdx.x >> 5;                                                               \
+    int lane = threadIdx.x & 31;                                                               \
+    int rpb = 8 / wpr;                                                                         \
+    int row = blockIdx.x * rpb + (warp / wpr);                                                 \
+    int part = warp & (wpr - 1);                                                               \
+    float acc = 0.0f;                                                                          \
+    if (row < n_rows) {                                                                        \
+        size_t rb = (ROW_BYTES_EXPR);                                                          \
+        const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;                      \
+        acc = DOT_FN(wrow, xs, n_cols, lane, part, wpr);                                       \
+    }                                                                                          \
+    if (wpr == 1) {                                                                            \
+        if (row < n_rows) qm_finish_row(y, row, lane, acc, scale, accumulate);                 \
+    } else {                                                                                   \
+        acc = qm_warp_sum(acc);                                                                \
+        if (lane == 0) s_part[warp] = acc;                                                     \
+        __syncthreads();                                                                       \
+        if (row < n_rows && part == 0 && lane == 0) {                                          \
+            float sum = 0.0f;                                                                  \
+            for (int i = 0; i < wpr; ++i) sum += s_part[warp + i];                             \
+            float val = sum * scale;                                                           \
+            if (accumulate) y[row] += val;                                                     \
+            else y[row] = val;                                                                 \
+        }                                                                                      \
+    }                                                                                          \
+}                                                                                              \
+extern "C" __global__ void matvec_moe_##NAME(                                                  \
+    const unsigned char* __restrict__ w_base, uint64_t exp_stride,                             \
+    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,                     \
+    const float* __restrict__ x, int x_stride_elems,                                           \
+    float* __restrict__ y, int n_rows, int n_cols, int use_lds)                                \
+{                                                                                              \
+    extern __shared__ __align__(16) float smem[];                                              \
+    int k = blockIdx.y;                                                                        \
+    const float* xk = x + (size_t)k * x_stride_elems;                                          \
+    const float* xs = qm_load_x_lds(xk, smem, n_cols, use_lds);                                \
+    int warp = threadIdx.x >> 5;                                                               \
+    int lane = threadIdx.x & 31;                                                               \
+    int row = (blockIdx.x << 3) + warp;                                                        \
+    if (row >= n_rows) return;                                                                 \
+    int e = exp_ids[k];                                                                        \
+    float sc = exp_scales[k];                                                                  \
+    size_t rb = (ROW_BYTES_EXPR);                                                              \
+    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;          \
+    float acc = DOT_FN(wrow, xs, n_cols, lane, 0, 1);                                          \
+    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);                              \
+}
+
+__device__ __forceinline__ float qm_dot_f32(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
+{
     const float* w = (const float*)wrow;
     float acc = 0.0f;
-    for (int c = lane; c < n_cols; c += 32) acc += w[c] * x[c];
+    int n4 = n_cols >> 2;
+    int stride = wpr << 5;
+    if ((((uintptr_t)w | (uintptr_t)x) & 15u) == 0u) {
+        const float4* w4 = (const float4*)w;
+        const float4* x4 = (const float4*)x;
+        for (int c4 = (part << 5) + lane; c4 < n4; c4 += stride) {
+            float4 wv = w4[c4];
+            float4 xv = x4[c4];
+            acc += wv.x * xv.x + wv.y * xv.y + wv.z * xv.z + wv.w * xv.w;
+        }
+    } else {
+        for (int c4 = (part << 5) + lane; c4 < n4; c4 += stride) {
+            int c = c4 << 2;
+            acc += w[c] * x[c] + w[c + 1] * x[c + 1] + w[c + 2] * x[c + 2] + w[c + 3] * x[c + 3];
+        }
+    }
+    int tail = n4 << 2;
+    for (int c = tail + (part << 5) + lane; c < n_cols; c += stride) acc += w[c] * x[c];
     return acc;
 }
+QM_DEFINE_KERNELS(f32, qm_dot_f32, (size_t)n_cols * 4)
 
-extern "C" __global__ void matvec_f32(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
+__device__ __forceinline__ float qm_dot_bf16(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
 {
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)n_cols * 4;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_f32(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_f32(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)n_cols * 4;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_f32(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
-
-__device__ __forceinline__ float qm_dot_bf16(const unsigned char* wrow, const float* x, int n_cols, int lane) {
-    const unsigned short* w = (const unsigned short*)wrow;
     float acc = 0.0f;
-    for (int c = lane; c < n_cols; c += 32) {
-        float wf = __int_as_float((int)((unsigned int)w[c] << 16));
-        acc += wf * x[c];
+    int n4 = n_cols >> 2;
+    int stride = wpr << 5;
+    for (int c4 = (part << 5) + lane; c4 < n4; c4 += stride) {
+        int c = c4 << 2;
+        uint32_t p0 = qm_load_u32(wrow + (c << 1));
+        uint32_t p1 = qm_load_u32(wrow + (c << 1) + 4);
+        float w0 = __int_as_float((int)((p0 & 0xFFFFu) << 16));
+        float w1 = __int_as_float((int)(p0 & 0xFFFF0000u));
+        float w2 = __int_as_float((int)((p1 & 0xFFFFu) << 16));
+        float w3 = __int_as_float((int)(p1 & 0xFFFF0000u));
+        acc += w0 * x[c] + w1 * x[c + 1] + w2 * x[c + 2] + w3 * x[c + 3];
+    }
+    const unsigned short* ws = (const unsigned short*)wrow;
+    for (int c = (n4 << 2) + (part << 5) + lane; c < n_cols; c += stride) {
+        acc += __int_as_float((int)((unsigned int)ws[c] << 16)) * x[c];
     }
     return acc;
 }
+QM_DEFINE_KERNELS(bf16, qm_dot_bf16, (size_t)n_cols * 2)
 
-extern "C" __global__ void matvec_bf16(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
+// 8 lanes per 32-elem block -> 4 blocks per warp iteration (18 iters @ n_cols=2304).
+__device__ __forceinline__ float qm_dot_q8_0(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
 {
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)n_cols * 2;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_bf16(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_bf16(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)n_cols * 2;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_bf16(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
-
-__device__ __forceinline__ float qm_dot_q8_0(const unsigned char* wrow, const float* x, int n_cols, int lane) {
     int n_blocks = n_cols >> 5;
+    int bw = lane >> 3;
+    int j = (lane & 7) << 2;
+    int step = wpr << 2;
     float acc = 0.0f;
-    for (int blk = 0; blk < n_blocks; ++blk) {
-        const unsigned char* b = wrow + (size_t)blk * 34;
-        float d = qm_f16_finite(b);
-        signed char q = (signed char)b[2 + lane];
-        acc += (d * (float)q) * x[(blk << 5) + lane];
+    for (int blk0 = part << 2; blk0 < n_blocks; blk0 += step) {
+        int blk = blk0 + bw;
+        if (blk < n_blocks) {
+            const unsigned char* b = wrow + (size_t)blk * 34;
+            float d = qm_f16_finite(b);
+            uint32_t q4 = qm_load_u32(b + 2 + j);
+            const float* xb = x + (blk << 5) + j;
+            float s = (float)(signed char)(q4 & 0xFFu) * xb[0]
+                    + (float)(signed char)((q4 >> 8) & 0xFFu) * xb[1]
+                    + (float)(signed char)((q4 >> 16) & 0xFFu) * xb[2]
+                    + (float)(signed char)(q4 >> 24) * xb[3];
+            acc += d * s;
+        }
     }
     return acc;
 }
+QM_DEFINE_KERNELS(q8_0, qm_dot_q8_0, (size_t)(n_cols >> 5) * 34)
 
-extern "C" __global__ void matvec_q8_0(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
+// 8 lanes per 32-elem block -> 4 blocks per warp iteration (2 bytes = 4 nibbles/lane).
+__device__ __forceinline__ float qm_dot_iq4_nl(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
 {
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)(n_cols >> 5) * 34;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_q8_0(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_q8_0(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)(n_cols >> 5) * 34;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_q8_0(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
-
-__device__ __forceinline__ float qm_dot_iq4_nl(const unsigned char* wrow, const float* x, int n_cols, int lane) {
     int n_blocks = n_cols >> 5;
-    int j = lane & 15;
-    int hi = lane >> 4;
+    int bw = lane >> 3;
+    int j = (lane & 7) << 1;
+    int step = wpr << 2;
     float acc = 0.0f;
-    for (int blk = 0; blk < n_blocks; ++blk) {
-        const unsigned char* b = wrow + (size_t)blk * 18;
-        float d = qm_f16_finite(b);
-        unsigned char byte = b[2 + j];
-        int idx = hi ? (byte >> 4) : (byte & 0x0F);
-        acc += (d * (float)KVALUES_IQ4NL[idx]) * x[(blk << 5) + lane];
+    for (int blk0 = part << 2; blk0 < n_blocks; blk0 += step) {
+        int blk = blk0 + bw;
+        if (blk < n_blocks) {
+            const unsigned char* b = wrow + (size_t)blk * 18;
+            float d = qm_f16_finite(b);
+            uint16_t q2 = qm_load_u16(b + 2 + j);
+            unsigned char b0 = (unsigned char)(q2 & 0xFFu);
+            unsigned char b1 = (unsigned char)(q2 >> 8);
+            const float* xb = x + (blk << 5) + j;
+            float s = (float)KVALUES_IQ4NL[b0 & 0x0Fu] * xb[0]
+                    + (float)KVALUES_IQ4NL[b0 >> 4]    * xb[16]
+                    + (float)KVALUES_IQ4NL[b1 & 0x0Fu] * xb[1]
+                    + (float)KVALUES_IQ4NL[b1 >> 4]    * xb[17];
+            acc += d * s;
+        }
     }
     return acc;
 }
+QM_DEFINE_KERNELS(iq4_nl, qm_dot_iq4_nl, (size_t)(n_cols >> 5) * 18)
 
-extern "C" __global__ void matvec_iq4_nl(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
+// 8 lanes per 64-elem block -> 4 blocks per warp iteration (9 iters @ n_cols=2304).
+// Pure ALU UE4M3 + FP4 decode; 4-byte aligned q loads (36 % 4 == 0).
+__device__ __forceinline__ float qm_dot_nvfp4(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
 {
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)(n_cols >> 5) * 18;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_iq4_nl(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_iq4_nl(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)(n_cols >> 5) * 18;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_iq4_nl(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
-
-__device__ __forceinline__ float qm_dot_nvfp4(const unsigned char* wrow, const float* x, int n_cols, int lane) {
     int n_blocks = n_cols >> 6;
-    int s = lane >> 3;
-    int j = lane & 7;
-    int elem0 = (s << 4) + j;
+    int bw = lane >> 3;
+    int lw = lane & 7;
+    int s = lw >> 1;
+    int j4 = (lw & 1) << 2;
+    int qoff = 4 + (s << 3) + j4;
+    int xoff = (s << 4) + j4;
+    int step = wpr << 2;
     float acc = 0.0f;
-    for (int blk = 0; blk < n_blocks; ++blk) {
-        const unsigned char* b = wrow + (size_t)blk * 36;
-        float d = qm_ue4m3_to_f32(b[s]);
-        unsigned char q = b[4 + (s << 3) + j];
-        const float* xb = x + (blk << 6) + elem0;
-        float w0 = (float)KVALUES_FP4[q & 0x0F] * d;
-        float w1 = (float)KVALUES_FP4[q >> 4]   * d;
-        acc += w0 * xb[0] + w1 * xb[8];
+    for (int blk0 = part << 2; blk0 < n_blocks; blk0 += step) {
+        int blk = blk0 + bw;
+        if (blk < n_blocks) {
+            const unsigned char* b = wrow + (size_t)blk * 36;
+            float d = qm_ue4m3_to_f32(b[s]);
+            uint32_t q4 = qm_load_u32(b + qoff);
+            const float* xb = x + (blk << 6) + xoff;
+            float sa = 0.0f;
+            #pragma unroll
+            for (int t = 0; t < 4; ++t) {
+                unsigned int byte = (q4 >> (t * 8)) & 0xFFu;
+                sa += qm_fp4_to_f32(byte & 0x0Fu) * xb[t]
+                    + qm_fp4_to_f32(byte >> 4)    * xb[t + 8];
+            }
+            acc += d * sa;
+        }
     }
     return acc;
 }
+QM_DEFINE_KERNELS(nvfp4, qm_dot_nvfp4, (size_t)(n_cols >> 6) * 36)
 
-extern "C" __global__ void matvec_nvfp4(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
+__device__ __forceinline__ float qm_dot_iq2_xs(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
 {
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)(n_cols >> 6) * 36;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_nvfp4(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_nvfp4(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)(n_cols >> 6) * 36;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_nvfp4(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
-
-__device__ __forceinline__ float qm_dot_iq2_xs(const unsigned char* wrow, const float* x, int n_cols, int lane) {
     int n_blocks = n_cols >> 8;
     int ib32 = lane >> 2;
     int l = lane & 3;
     int qi = 2 * ((ib32 << 2) + l);
     int yoff = (ib32 << 5) + (l << 3);
     float acc = 0.0f;
-    for (int blk = 0; blk < n_blocks; ++blk) {
+    for (int blk = part; blk < n_blocks; blk += wpr) {
         const unsigned char* b = wrow + (size_t)blk * 74;
         float d = qm_f16_finite(b);
         unsigned char scb = b[66 + ib32];
         float dl = d * (0.5f + (float)((l < 2) ? (scb & 0x0F) : (scb >> 4))) * 0.25f;
-        unsigned short q = (unsigned short)b[2 + qi] | ((unsigned short)b[2 + qi + 1] << 8);
+        unsigned short q = qm_load_u16(b + 2 + qi);
         unsigned long long grid = IQ2XS_GRID[q & 511];
-        unsigned char signs = KSIGNS_IQ2XS[q >> 9];
+        unsigned char signs = qm_iq2_signs(q >> 9);
         const float* xb = x + (blk << 8) + yoff;
         float s_acc = 0.0f;
         #pragma unroll
         for (int j = 0; j < 8; ++j) {
             float gv = (float)((grid >> (j * 8)) & 0xFFULL);
-            float sg = (signs & KMASK_IQ2XS[j]) ? -1.0f : 1.0f;
+            float sg = (signs & (1u << j)) ? -1.0f : 1.0f;
             s_acc += gv * sg * xb[j];
         }
         acc += dl * s_acc;
     }
     return acc;
 }
+QM_DEFINE_KERNELS(iq2_xs, qm_dot_iq2_xs, (size_t)(n_cols >> 8) * 74)
 
-extern "C" __global__ void matvec_iq2_xs(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
+__device__ __forceinline__ float qm_dot_iq2_s(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
 {
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)(n_cols >> 8) * 74;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_iq2_xs(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_iq2_xs(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)(n_cols >> 8) * 74;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_iq2_xs(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
-
-__device__ __forceinline__ float qm_dot_iq2_s(const unsigned char* wrow, const float* x, int n_cols, int lane) {
     int n_blocks = n_cols >> 8;
     int ib32 = lane >> 2;
     int l = lane & 3;
     int yoff = (ib32 << 5) + (l << 3);
     float acc = 0.0f;
-    for (int blk = 0; blk < n_blocks; ++blk) {
+    for (int blk = part; blk < n_blocks; blk += wpr) {
         const unsigned char* b = wrow + (size_t)blk * 82;
         float d = qm_f16_finite(b);
         unsigned char scb = b[74 + ib32];
@@ -927,119 +914,51 @@ __device__ __forceinline__ float qm_dot_iq2_s(const unsigned char* wrow, const f
         #pragma unroll
         for (int j = 0; j < 8; ++j) {
             float gv = (float)((grid >> (j * 8)) & 0xFFULL);
-            float sg = (signs & KMASK_IQ2XS[j]) ? -1.0f : 1.0f;
+            float sg = (signs & (1u << j)) ? -1.0f : 1.0f;
             s_acc += gv * sg * xb[j];
         }
         acc += dl * s_acc;
     }
     return acc;
 }
+QM_DEFINE_KERNELS(iq2_s, qm_dot_iq2_s, (size_t)(n_cols >> 8) * 82)
 
-extern "C" __global__ void matvec_iq2_s(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
+__device__ __forceinline__ float qm_dot_iq3_xxs(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
 {
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)(n_cols >> 8) * 82;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_iq2_s(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_iq2_s(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)(n_cols >> 8) * 82;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_iq2_s(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
-
-__device__ __forceinline__ float qm_dot_iq3_xxs(const unsigned char* wrow, const float* x, int n_cols, int lane) {
     int n_blocks = n_cols >> 8;
     int ib32 = lane >> 2;
     int l = lane & 3;
     int yoff = (ib32 << 5) + (l << 3);
     float acc = 0.0f;
-    for (int blk = 0; blk < n_blocks; ++blk) {
+    for (int blk = part; blk < n_blocks; blk += wpr) {
         const unsigned char* b = wrow + (size_t)blk * 98;
         float d = qm_f16_finite(b);
-        const unsigned char* sp = b + 66 + (ib32 << 2);
-        unsigned int aux = (unsigned int)sp[0]
-            | ((unsigned int)sp[1] << 8)
-            | ((unsigned int)sp[2] << 16)
-            | ((unsigned int)sp[3] << 24);
+        unsigned int aux = qm_load_u32(b + 66 + (ib32 << 2));
         float db = d * (0.5f + (float)(aux >> 28)) * 0.5f;
-        unsigned char signs = KSIGNS_IQ2XS[(aux >> (7 * l)) & 127u];
-        const unsigned char* qs = b + 2 + (ib32 << 3);
-        unsigned int g1 = IQ3XXS_GRID[qs[2 * l]];
-        unsigned int g2 = IQ3XXS_GRID[qs[2 * l + 1]];
+        unsigned char signs = qm_iq2_signs((aux >> (7 * l)) & 127u);
+        uint16_t qpair = qm_load_u16(b + 2 + (ib32 << 3) + (l << 1));
+        unsigned int g1 = IQ3XXS_GRID[qpair & 0xFFu];
+        unsigned int g2 = IQ3XXS_GRID[qpair >> 8];
         const float* xb = x + (blk << 8) + yoff;
         float s_acc = 0.0f;
         #pragma unroll
         for (int j = 0; j < 4; ++j) {
             float v1 = (float)((g1 >> (j * 8)) & 0xFFu);
             float v2 = (float)((g2 >> (j * 8)) & 0xFFu);
-            float sg1 = (signs & KMASK_IQ2XS[j])     ? -1.0f : 1.0f;
-            float sg2 = (signs & KMASK_IQ2XS[j + 4]) ? -1.0f : 1.0f;
+            float sg1 = (signs & (1u << j))       ? -1.0f : 1.0f;
+            float sg2 = (signs & (1u << (j + 4))) ? -1.0f : 1.0f;
             s_acc += v1 * sg1 * xb[j] + v2 * sg2 * xb[j + 4];
         }
         acc += db * s_acc;
     }
     return acc;
 }
+QM_DEFINE_KERNELS(iq3_xxs, qm_dot_iq3_xxs, (size_t)(n_cols >> 8) * 98)
 
-extern "C" __global__ void matvec_iq3_xxs(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
+__device__ __forceinline__ float qm_dot_iq3_s(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
 {
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)(n_cols >> 8) * 98;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_iq3_xxs(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_iq3_xxs(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)(n_cols >> 8) * 98;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_iq3_xxs(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
-
-__device__ __forceinline__ float qm_dot_iq3_s(const unsigned char* wrow, const float* x, int n_cols, int lane) {
     int n_blocks = n_cols >> 8;
     int ib32 = lane >> 2;
     int l = lane & 3;
@@ -1047,68 +966,36 @@ __device__ __forceinline__ float qm_dot_iq3_s(const unsigned char* wrow, const f
     int sub = ib32 & 1;
     int yoff = (ib32 << 5) + (l << 3);
     float acc = 0.0f;
-    for (int blk = 0; blk < n_blocks; ++blk) {
+    for (int blk = part; blk < n_blocks; blk += wpr) {
         const unsigned char* b = wrow + (size_t)blk * 110;
         float d = qm_f16_finite(b);
         unsigned char scb = b[106 + g];
         int sc = sub ? (scb >> 4) : (scb & 0x0F);
         float db = d * (float)(1 + 2 * sc);
-        const unsigned char* qs = b + 2 + (ib32 << 3);
+        uint16_t qpair = qm_load_u16(b + 2 + (ib32 << 3) + (l << 1));
         unsigned int qh = (unsigned int)b[66 + ib32];
         unsigned char signs = b[74 + (ib32 << 2) + l];
-        unsigned int g1 = IQ3S_GRID[(unsigned int)qs[2 * l]     | ((qh << (8 - 2 * l)) & 256u)];
-        unsigned int g2 = IQ3S_GRID[(unsigned int)qs[2 * l + 1] | ((qh << (7 - 2 * l)) & 256u)];
+        unsigned int g1 = IQ3S_GRID[(unsigned int)(qpair & 0xFFu) | ((qh << (8 - 2 * l)) & 256u)];
+        unsigned int g2 = IQ3S_GRID[(unsigned int)(qpair >> 8)    | ((qh << (7 - 2 * l)) & 256u)];
         const float* xb = x + (blk << 8) + yoff;
         float s_acc = 0.0f;
         #pragma unroll
         for (int j = 0; j < 4; ++j) {
             float v1 = (float)((g1 >> (j * 8)) & 0xFFu);
             float v2 = (float)((g2 >> (j * 8)) & 0xFFu);
-            float sg1 = (signs & KMASK_IQ2XS[j])     ? -1.0f : 1.0f;
-            float sg2 = (signs & KMASK_IQ2XS[j + 4]) ? -1.0f : 1.0f;
+            float sg1 = (signs & (1u << j))       ? -1.0f : 1.0f;
+            float sg2 = (signs & (1u << (j + 4))) ? -1.0f : 1.0f;
             s_acc += v1 * sg1 * xb[j] + v2 * sg2 * xb[j + 4];
         }
         acc += db * s_acc;
     }
     return acc;
 }
+QM_DEFINE_KERNELS(iq3_s, qm_dot_iq3_s, (size_t)(n_cols >> 8) * 110)
 
-extern "C" __global__ void matvec_iq3_s(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
+__device__ __forceinline__ float qm_dot_q3_k(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
 {
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)(n_cols >> 8) * 110;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_iq3_s(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_iq3_s(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)(n_cols >> 8) * 110;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_iq3_s(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
-
-__device__ __forceinline__ float qm_dot_q3_k(const unsigned char* wrow, const float* x, int n_cols, int lane) {
     int n_blocks = n_cols >> 8;
     int n   = lane >> 4;
     int rem = lane & 15;
@@ -1121,15 +1008,15 @@ __device__ __forceinline__ float qm_dot_q3_k(const unsigned char* wrow, const fl
     int yoff = (n << 7) + (j << 5) + (sub << 4) + lo8;
     int qbase = (n << 5) + (sub << 4) + lo8;
     float acc = 0.0f;
-    for (int blk = 0; blk < n_blocks; ++blk) {
+    for (int blk = part; blk < n_blocks; blk += wpr) {
         const unsigned char* b = wrow + (size_t)blk * 110;
         const unsigned char* hm = b;
         const unsigned char* qs = b + 32;
         const unsigned char* sr = b + 96;
         float d_all = qm_f16_finite(b + 108);
-        unsigned int a0 = (unsigned int)sr[0] | ((unsigned int)sr[1] << 8) | ((unsigned int)sr[2] << 16) | ((unsigned int)sr[3] << 24);
-        unsigned int a1 = (unsigned int)sr[4] | ((unsigned int)sr[5] << 8) | ((unsigned int)sr[6] << 16) | ((unsigned int)sr[7] << 24);
-        unsigned int tp = (unsigned int)sr[8] | ((unsigned int)sr[9] << 8) | ((unsigned int)sr[10] << 16) | ((unsigned int)sr[11] << 24);
+        unsigned int a0 = qm_load_u32(sr);
+        unsigned int a1 = qm_load_u32(sr + 4);
+        unsigned int tp = qm_load_u32(sr + 8);
         const unsigned int KM1 = 0x03030303u;
         const unsigned int KM2 = 0x0f0f0f0fu;
         unsigned int word;
@@ -1151,43 +1038,11 @@ __device__ __forceinline__ float qm_dot_q3_k(const unsigned char* wrow, const fl
     }
     return acc;
 }
+QM_DEFINE_KERNELS(q3_k, qm_dot_q3_k, (size_t)(n_cols >> 8) * 110)
 
-extern "C" __global__ void matvec_q3_k(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
+__device__ __forceinline__ float qm_dot_q4_k(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
 {
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)(n_cols >> 8) * 110;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_q3_k(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_q3_k(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)(n_cols >> 8) * 110;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_q3_k(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
-
-__device__ __forceinline__ float qm_dot_q4_k(const unsigned char* wrow, const float* x, int n_cols, int lane) {
     int n_blocks = n_cols >> 8;
     int is      = lane >> 2;
     int grp     = is >> 1;
@@ -1196,7 +1051,7 @@ __device__ __forceinline__ float qm_dot_q4_k(const unsigned char* wrow, const fl
     int qs_off  = (grp << 5) + lo;
     int yoff    = (is << 5) + lo;
     float acc = 0.0f;
-    for (int blk = 0; blk < n_blocks; ++blk) {
+    for (int blk = part; blk < n_blocks; blk += wpr) {
         const unsigned char* b = wrow + (size_t)blk * 144;
         float d    = qm_f16_finite(b);
         float dmin = qm_f16_finite(b + 2);
@@ -1204,53 +1059,29 @@ __device__ __forceinline__ float qm_dot_q4_k(const unsigned char* wrow, const fl
         qm_get_scale_min_k4(is, b + 4, &sc, &m);
         float d1 = d * (float)sc;
         float m1 = dmin * (float)m;
-        const unsigned char* qs = b + 16 + qs_off;
+        uint32_t qw0 = qm_load_u32(b + 16 + qs_off);
+        uint32_t qw1 = qm_load_u32(b + 16 + qs_off + 4);
         const float* xb = x + (blk << 8) + yoff;
+        float sa = 0.0f;
+        float sx = 0.0f;
         #pragma unroll
-        for (int l = 0; l < 8; ++l) {
-            unsigned char q = is_high ? (qs[l] >> 4) : (qs[l] & 0x0F);
-            acc += (d1 * (float)q - m1) * xb[l];
+        for (int l = 0; l < 4; ++l) {
+            unsigned int b0 = (qw0 >> (l * 8)) & 0xFFu;
+            unsigned int b1 = (qw1 >> (l * 8)) & 0xFFu;
+            unsigned int q0 = is_high ? (b0 >> 4) : (b0 & 0x0Fu);
+            unsigned int q1 = is_high ? (b1 >> 4) : (b1 & 0x0Fu);
+            sa += (float)q0 * xb[l] + (float)q1 * xb[l + 4];
+            sx += xb[l] + xb[l + 4];
         }
+        acc += d1 * sa - m1 * sx;
     }
     return acc;
 }
+QM_DEFINE_KERNELS(q4_k, qm_dot_q4_k, (size_t)(n_cols >> 8) * 144)
 
-extern "C" __global__ void matvec_q4_k(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
+__device__ __forceinline__ float qm_dot_q5_k(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
 {
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)(n_cols >> 8) * 144;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_q4_k(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_q4_k(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)(n_cols >> 8) * 144;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_q4_k(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
-
-__device__ __forceinline__ float qm_dot_q5_k(const unsigned char* wrow, const float* x, int n_cols, int lane) {
     int n_blocks = n_cols >> 8;
     int is      = lane >> 2;
     int grp     = is >> 1;
@@ -1260,7 +1091,7 @@ __device__ __forceinline__ float qm_dot_q5_k(const unsigned char* wrow, const fl
     int yoff    = (is << 5) + lo;
     unsigned char hmask = (unsigned char)(1u << is);
     float acc = 0.0f;
-    for (int blk = 0; blk < n_blocks; ++blk) {
+    for (int blk = part; blk < n_blocks; blk += wpr) {
         const unsigned char* b = wrow + (size_t)blk * 176;
         float d    = qm_f16_finite(b);
         float dmin = qm_f16_finite(b + 2);
@@ -1268,60 +1099,38 @@ __device__ __forceinline__ float qm_dot_q5_k(const unsigned char* wrow, const fl
         qm_get_scale_min_k4(is, b + 4, &sc, &m);
         float d1 = d * (float)sc;
         float m1 = dmin * (float)m;
-        const unsigned char* qh = b + 16 + lo;
-        const unsigned char* ql = b + 48 + ql_off;
+        uint32_t hw0 = qm_load_u32(b + 16 + lo);
+        uint32_t hw1 = qm_load_u32(b + 16 + lo + 4);
+        uint32_t lw0 = qm_load_u32(b + 48 + ql_off);
+        uint32_t lw1 = qm_load_u32(b + 48 + ql_off + 4);
         const float* xb = x + (blk << 8) + yoff;
+        float sa = 0.0f;
+        float sx = 0.0f;
         #pragma unroll
-        for (int l = 0; l < 8; ++l) {
-            int nib = is_high ? (ql[l] >> 4) : (ql[l] & 0x0F);
-            int q5 = nib + ((qh[l] & hmask) ? 16 : 0);
-            acc += (d1 * (float)q5 - m1) * xb[l];
+        for (int l = 0; l < 4; ++l) {
+            unsigned int b0 = (lw0 >> (l * 8)) & 0xFFu;
+            unsigned int b1 = (lw1 >> (l * 8)) & 0xFFu;
+            unsigned int h0 = (hw0 >> (l * 8)) & 0xFFu;
+            unsigned int h1 = (hw1 >> (l * 8)) & 0xFFu;
+            int q0 = (int)(is_high ? (b0 >> 4) : (b0 & 0x0Fu)) + ((h0 & hmask) ? 16 : 0);
+            int q1 = (int)(is_high ? (b1 >> 4) : (b1 & 0x0Fu)) + ((h1 & hmask) ? 16 : 0);
+            sa += (float)q0 * xb[l] + (float)q1 * xb[l + 4];
+            sx += xb[l] + xb[l + 4];
         }
+        acc += d1 * sa - m1 * sx;
     }
     return acc;
 }
+QM_DEFINE_KERNELS(q5_k, qm_dot_q5_k, (size_t)(n_cols >> 8) * 176)
 
-extern "C" __global__ void matvec_q5_k(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
+__device__ __forceinline__ float qm_dot_q6_k(
+    const unsigned char* wrow, const float* x, int n_cols, int lane, int part, int wpr)
 {
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)(n_cols >> 8) * 176;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_q5_k(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_q5_k(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)(n_cols >> 8) * 176;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_q5_k(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
-
-__device__ __forceinline__ float qm_dot_q6_k(const unsigned char* wrow, const float* x, int n_cols, int lane) {
     int n_blocks = n_cols >> 8;
     int l = lane;
     int is = l >> 4;
     float acc = 0.0f;
-    for (int blk = 0; blk < n_blocks; ++blk) {
+    for (int blk = part; blk < n_blocks; blk += wpr) {
         const unsigned char* b = wrow + (size_t)blk * 210;
         float d = qm_f16_finite(b + 208);
         #pragma unroll
@@ -1347,41 +1156,7 @@ __device__ __forceinline__ float qm_dot_q6_k(const unsigned char* wrow, const fl
     }
     return acc;
 }
-
-extern "C" __global__ void matvec_q6_k(
-    const unsigned char* __restrict__ w_base, uint64_t byte_off,
-    const float* __restrict__ x, float* __restrict__ y,
-    int n_rows, int n_cols, float scale, int accumulate)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    size_t rb = (size_t)(n_cols >> 8) * 210;
-    const unsigned char* wrow = w_base + byte_off + (size_t)row * rb;
-    float acc = qm_dot_q6_k(wrow, x, n_cols, lane);
-    qm_finish_row(y, row, lane, acc, scale, accumulate);
-}
-
-extern "C" __global__ void matvec_moe_q6_k(
-    const unsigned char* __restrict__ w_base, uint64_t exp_stride,
-    const int* __restrict__ exp_ids, const float* __restrict__ exp_scales,
-    const float* __restrict__ x, int x_stride_elems,
-    float* __restrict__ y, int n_rows, int n_cols)
-{
-    int warp = threadIdx.x >> 5;
-    int lane = threadIdx.x & 31;
-    int row = (blockIdx.x << 2) + warp;
-    if (row >= n_rows) return;
-    int k = blockIdx.y;
-    int e = exp_ids[k];
-    float sc = exp_scales[k];
-    size_t rb = (size_t)(n_cols >> 8) * 210;
-    const unsigned char* wrow = w_base + (uint64_t)e * exp_stride + (size_t)row * rb;
-    const float* xk = x + (size_t)k * x_stride_elems;
-    float acc = qm_dot_q6_k(wrow, xk, n_cols, lane);
-    qm_finish_row(y + (size_t)k * n_rows, row, lane, acc, sc, 0);
-}
+QM_DEFINE_KERNELS(q6_k, qm_dot_q6_k, (size_t)(n_cols >> 8) * 210)
 
 extern "C" {
 
