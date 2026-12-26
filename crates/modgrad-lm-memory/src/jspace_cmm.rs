@@ -58,6 +58,22 @@ pub struct FamiliarityReport {
     pub surprise: f32,
     /// Index of the best-matching filled LTM slot, if any.
     pub best_slot: Option<usize>,
+    /// Mean-centered cosine resonance against filled LTM slots (removes shared cone bias).
+    #[serde(default)]
+    pub centered_familiarity: f32,
+    /// Mean-centered surprise `1 - centered_familiarity`, in `[0, 1]`.
+    #[serde(default)]
+    pub centered_surprise: f32,
+}
+
+/// One recalled episodic trace retrieved from `JSpaceCmm` via mean-centered J-space matching.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecalledEpisode {
+    pub slot: usize,
+    pub raw_sim: f32,
+    pub centered_sim: f32,
+    pub surprise: f32,
+    pub trace: String,
 }
 
 /// Multi-timescale J-space CMM waking memory (`"CMM1"` checkpoint format).
@@ -72,6 +88,8 @@ pub struct JSpaceCmm {
     pub slots: Vec<Vec<f32>>,
     #[serde(default)]
     pub slot_deltas: Vec<Option<Vec<f32>>>,
+    #[serde(default)]
+    pub slot_traces: Vec<Option<String>>,
     pub slot_affect: Vec<Affect>,
     pub slot_filled: Vec<bool>,
     pub writes: u64,
@@ -95,6 +113,7 @@ impl JSpaceCmm {
             s_wake: vec![0.0f32; d_h * d_key],
             slots: vec![Vec::new(); m_slots],
             slot_deltas: vec![None; m_slots],
+            slot_traces: vec![None; m_slots],
             slot_affect: vec![Affect::default(); m_slots],
             slot_filled: vec![false; m_slots],
             writes: 0,
@@ -107,11 +126,34 @@ impl JSpaceCmm {
         }
     }
 
+    fn slot_centroid(&self) -> Option<Vec<f32>> {
+        let mut mu = vec![0.0f32; self.d_key];
+        let mut count = 0usize;
+        for (i, filled) in self.slot_filled.iter().copied().enumerate() {
+            if !filled || self.slots[i].len() != self.d_key {
+                continue;
+            }
+            for (m, &x) in mu.iter_mut().zip(&self.slots[i]) {
+                *m += x;
+            }
+            count += 1;
+        }
+        if count < 3 {
+            return None;
+        }
+        let inv = 1.0 / count as f32;
+        for m in &mut mu {
+            *m *= inv;
+        }
+        Some(mu)
+    }
+
     /// Measure live familiarity, surprise, and best LTM slot for `key` without mutating state.
     pub fn probe(&self, key: &[f32]) -> FamiliarityReport {
         if key.len() != self.d_key || self.d_key == 0 {
             return FamiliarityReport {
                 surprise: 1.0,
+                centered_surprise: 1.0,
                 ..FamiliarityReport::default()
             };
         }
@@ -119,6 +161,7 @@ impl JSpaceCmm {
         if norm_l2(&k) < 1e-6 {
             return FamiliarityReport {
                 surprise: 1.0,
+                centered_surprise: 1.0,
                 ..FamiliarityReport::default()
             };
         }
@@ -152,6 +195,33 @@ impl JSpaceCmm {
 
         let familiarity = fast_resonance.max(slow_resonance).max(slot_resonance).clamp(0.0, 1.0);
         let surprise = (1.0 - familiarity).clamp(0.0, 1.0);
+
+        let (centered_familiarity, centered_surprise) = if let Some(mu) = self.slot_centroid() {
+            let kc_raw: Vec<f32> = k.iter().zip(&mu).map(|(a, m)| a - m).collect();
+            let kc_norm = norm_l2(&kc_raw);
+            let mut best_c = 0.0f32;
+            if kc_norm >= 1e-6 {
+                let kc = normalize_l2(kc_raw);
+                for (i, filled) in self.slot_filled.iter().copied().enumerate() {
+                    if !filled || self.slots[i].len() != self.d_key {
+                        continue;
+                    }
+                    let sc_raw: Vec<f32> = self.slots[i].iter().zip(&mu).map(|(a, m)| a - m).collect();
+                    if norm_l2(&sc_raw) < 1e-6 {
+                        continue;
+                    }
+                    let sc = normalize_l2(sc_raw);
+                    let c = cosine(&kc, &sc).clamp(0.0, 1.0);
+                    if c > best_c {
+                        best_c = c;
+                    }
+                }
+            }
+            (best_c, (1.0 - best_c).clamp(0.0, 1.0))
+        } else {
+            (familiarity, surprise)
+        };
+
         FamiliarityReport {
             familiarity,
             fast_resonance,
@@ -159,6 +229,8 @@ impl JSpaceCmm {
             slot_resonance,
             surprise,
             best_slot,
+            centered_familiarity,
+            centered_surprise,
         }
     }
 
@@ -210,7 +282,7 @@ impl JSpaceCmm {
                 self.slots[empty_idx] = k;
                 self.slot_affect[empty_idx] = aff;
                 self.slot_filled[empty_idx] = true;
-            } else if let Some(bi) = rep.best_slot.filter(|_| rep.slot_resonance >= 0.75) {
+            } else if let Some(bi) = rep.best_slot.filter(|_| rep.slot_resonance >= 0.96) {
                 let g = 0.25 + 0.5 * rep.surprise;
                 let blended: Vec<f32> = self.slots[bi]
                     .iter()
@@ -235,6 +307,106 @@ impl JSpaceCmm {
 
         self.writes += 1;
         rep
+    }
+
+    /// Observe a J-space key together with a compact human-readable episodic trace string.
+    /// Attaches `trace` to the matching LTM slot so pre-loop interoception can recall it cleanly.
+    pub fn observe_episode(
+        &mut self,
+        key: &[f32],
+        trace: impl Into<String>,
+        valence: f32,
+        arousal: f32,
+    ) -> FamiliarityReport {
+        let rep = self.observe_key(key, valence, arousal);
+        if key.len() != self.d_key || self.d_key == 0 {
+            return rep;
+        }
+        let k = normalize_l2(key.to_vec());
+        if norm_l2(&k) < 1e-6 {
+            return rep;
+        }
+        if self.slot_traces.len() < self.m_slots {
+            self.slot_traces.resize(self.m_slots, None);
+        }
+        let post = self.probe(&k);
+        if let Some(si) = post.best_slot {
+            if si < self.slot_traces.len() {
+                self.slot_traces[si] = Some(trace.into());
+            }
+        }
+        rep
+    }
+
+    /// Retrieve top-`k` stored episodic traces whose mean-centered cosine similarity
+    /// against `key` clears `min_centered_sim`, deduplicated by trace text.
+    pub fn recall_episodes(
+        &self,
+        key: &[f32],
+        top_k: usize,
+        min_centered_sim: f32,
+    ) -> Vec<RecalledEpisode> {
+        if top_k == 0 || key.len() != self.d_key || self.d_key == 0 {
+            return Vec::new();
+        }
+        let k = normalize_l2(key.to_vec());
+        if norm_l2(&k) < 1e-6 {
+            return Vec::new();
+        }
+        let mu = self.slot_centroid();
+        let kc = mu.as_ref().and_then(|m| {
+            let raw: Vec<f32> = k.iter().zip(m).map(|(a, b)| a - b).collect();
+            if norm_l2(&raw) < 1e-6 {
+                None
+            } else {
+                Some(normalize_l2(raw))
+            }
+        });
+
+        let mut hits: Vec<RecalledEpisode> = Vec::new();
+        for (i, filled) in self.slot_filled.iter().copied().enumerate() {
+            if !filled || self.slots[i].len() != self.d_key {
+                continue;
+            }
+            let Some(Some(trace)) = self.slot_traces.get(i) else {
+                continue;
+            };
+            let raw_sim = cosine(&k, &self.slots[i]).clamp(0.0, 1.0);
+            let centered_sim = if let Some(ref m) = mu {
+                let Some(ref kcv) = kc else {
+                    continue;
+                };
+                let sc_raw: Vec<f32> = self.slots[i].iter().zip(m).map(|(a, b)| a - b).collect();
+                if norm_l2(&sc_raw) < 1e-6 {
+                    continue;
+                }
+                let sc = normalize_l2(sc_raw);
+                cosine(kcv, &sc).clamp(0.0, 1.0)
+            } else {
+                raw_sim
+            };
+            if centered_sim >= min_centered_sim {
+                hits.push(RecalledEpisode {
+                    slot: i,
+                    raw_sim,
+                    centered_sim,
+                    surprise: (1.0 - centered_sim).clamp(0.0, 1.0),
+                    trace: trace.clone(),
+                });
+            }
+        }
+        hits.sort_by(|a, b| b.centered_sim.total_cmp(&a.centered_sim));
+        let mut deduped: Vec<RecalledEpisode> = Vec::with_capacity(top_k.min(hits.len()));
+        for h in hits {
+            if deduped.iter().any(|d| d.trace == h.trace) {
+                continue;
+            }
+            deduped.push(h);
+            if deduped.len() >= top_k {
+                break;
+            }
+        }
+        deduped
     }
 
     /// Write an associative waking delta `key -> delta_h` into `s_wake` using the Delta rule,
@@ -445,5 +617,47 @@ mod tests {
         assert_eq!(loaded.wake_writes, cmm.wake_writes);
         assert!((loaded.probe(&k1).familiarity - cmm.probe(&k1).familiarity).abs() < 1e-6);
         assert!(loaded.slot_energy() > 0.0);
+    }
+
+    #[test]
+    fn centered_cmm_separates_tight_cone_episodes_from_decoys() {
+        let d = 16usize;
+        let mut cmm = JSpaceCmm::new(d, d, 16);
+        let shared = unit_vec(d, 0);
+        let make_cone_key = |idx: usize| -> Vec<f32> {
+            let mut v: Vec<f32> = shared.iter().map(|x| 0.85 * x).collect();
+            v[idx] += 0.52;
+            normalize_l2(v)
+        };
+
+        for i in 1..=4 {
+            let k = make_cone_key(i);
+            cmm.observe_episode(&k, format!("episode-{i}"), 0.0, 1.0);
+        }
+
+        let k2 = make_cone_key(2);
+        let k_decoy = make_cone_key(5);
+
+        // Raw similarity is still high inside the shared cone (the decoy trap).
+        let decoy_rep = cmm.probe(&k_decoy);
+        assert!(decoy_rep.familiarity > 0.70, "expected high raw cone sim, got {}", decoy_rep.familiarity);
+        // Mean-centering strips the shared cone direction and cleanly rejects the decoy.
+        assert!(
+            decoy_rep.centered_familiarity < 0.25,
+            "expected centered_familiarity < 0.25, got {}",
+            decoy_rep.centered_familiarity
+        );
+        assert!(cmm.recall_episodes(&k_decoy, 3, 0.45).is_empty());
+
+        // Real stored episode stands sharply above the cone.
+        let hit_rep = cmm.probe(&k2);
+        assert!(
+            hit_rep.centered_familiarity > 0.90,
+            "expected centered_familiarity > 0.90, got {}",
+            hit_rep.centered_familiarity
+        );
+        let recalled = cmm.recall_episodes(&k2, 3, 0.45);
+        assert_eq!(recalled.len(), 1);
+        assert_eq!(recalled[0].trace, "episode-2");
     }
 }

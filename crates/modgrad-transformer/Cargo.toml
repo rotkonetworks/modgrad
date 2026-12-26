@@ -13,6 +13,7 @@ modgrad-compute = { version = "0.1.0", path = "../modgrad-compute" }
 modgrad-device = { version = "0.1.0", path = "../modgrad-device" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+bincode = "1"
 rayon = "1"
 matrixmultiply = "0.3"
 # dense_xattn::DenseXAttnStack::load_safetensors (same versions as the workspace).

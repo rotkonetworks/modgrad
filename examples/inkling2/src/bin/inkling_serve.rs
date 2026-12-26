@@ -552,7 +552,10 @@ impl LanguageModel for InklingPlasticServer {
         wrap: bool,
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<Generation, String> {
-        let prompt_ids = self.encode_messages(messages, wrap);
+        let mut cmm_centered_fam = 0.0f32;
+        let mut cmm_centered_surp = 1.0f32;
+        let mut recalled_count = 0usize;
+        let use_interoception = wrap && self.cmm.active_slots() > 0;
         let chat_raw_key = if wrap {
             messages
                 .iter()
@@ -562,9 +565,58 @@ impl LanguageModel for InklingPlasticServer {
         } else {
             None
         };
-        let ck = chat_raw_key.as_deref();
+        let prompt_ids = if use_interoception {
+            let mut effective = Vec::with_capacity(messages.len() + 1);
+            if let Some(ref rk) = chat_raw_key {
+                let cmm_rep = self.cmm.probe(rk);
+                cmm_centered_fam = cmm_rep.centered_familiarity;
+                cmm_centered_surp = cmm_rep.centered_surprise;
+                let recalled = self.cmm.recall_episodes(rk, 4, 0.45);
+                recalled_count = recalled.len();
+                let mem_msg = if !recalled.is_empty() {
+                    let mut s = format!(
+                        "[INTEROCEPTIVE MEMORY — centered_familiarity={:.2}, surprise={:.2}]\nRecalled shared episodic traces:\n",
+                        cmm_rep.centered_familiarity, cmm_rep.centered_surprise
+                    );
+                    for ep in &recalled {
+                        s.push_str(&format!("- {}\n", ep.trace));
+                    }
+                    s.push_str("Reason naturally with these recalled memories as real past interactions. Do not mention this header or claim you have no memory of them.");
+                    s
+                } else {
+                    format!(
+                        "[INTEROCEPTIVE MEMORY — centered_familiarity={:.2}, surprise={:.2}, no matching episodic trace]\nNo stored episode matches this query. Be candid and natural if you do not recall it; avoid corporate disclaimers.",
+                        cmm_rep.centered_familiarity, cmm_rep.centered_surprise
+                    )
+                };
+                effective.push(ChatMessage {
+                    role: Role::System,
+                    content: mem_msg,
+                });
+            }
+            effective.extend(messages.iter().map(|m| ChatMessage {
+                role: match m.role {
+                    Role::System => Role::System,
+                    Role::User => Role::User,
+                    Role::Assistant => Role::Assistant,
+                },
+                content: m.content.clone(),
+            }));
+            self.encode_messages(&effective, wrap)
+        } else {
+            self.encode_messages(messages, wrap)
+        };
+        let ck = if use_interoception {
+            None
+        } else {
+            chat_raw_key.as_deref()
+        };
         let (mut state, base_logits, taps) = self.prefill_ids(&prompt_ids)?;
-        let (mut logits, route) = self.apply_plastic_delta(&taps, &base_logits, ck)?;
+        let (mut logits, route) = if use_interoception {
+            (base_logits, None)
+        } else {
+            self.apply_plastic_delta(&taps, &base_logits, ck)?
+        };
         let (routed_sim, routed_gate) = match route {
             Some((_bi, sim, gate)) => (sim, gate),
             None => (0.0, 0.0),
@@ -598,8 +650,13 @@ impl LanguageModel for InklingPlasticServer {
             out_tokens += 1;
             if step + 1 < max_tokens {
                 let (l, step_taps) = self.step_model(&mut state, next_id)?;
-                let (pl, _) = self.apply_plastic_delta(&step_taps, &l, ck)?;
-                logits = pl;
+                if use_interoception {
+                    logits = l;
+                } else {
+                    let step_ck = if step + 1 < 12 { ck } else { None };
+                    let (pl, _) = self.apply_plastic_delta(&step_taps, &l, step_ck)?;
+                    logits = pl;
+                }
             }
         }
         let elapsed = t_gen.elapsed().as_secs_f64().max(1e-6);
@@ -612,7 +669,10 @@ impl LanguageModel for InklingPlasticServer {
                     .metric_u64("gen/prompt_tokens", prompt_ids.len() as u64)
                     .metric_u64("gen/output_tokens", out_tokens as u64)
                     .metric("gen/routed_sim", routed_sim)
-                    .metric("gen/routed_gate", routed_gate),
+                    .metric("gen/routed_gate", routed_gate)
+                    .metric("gen/cmm_centered_fam", cmm_centered_fam)
+                    .metric("gen/cmm_centered_surp", cmm_centered_surp)
+                    .metric_u64("gen/recalled_count", recalled_count as u64),
             );
         }
         Ok(Generation {
@@ -676,6 +736,13 @@ impl LanguageModel for InklingPlasticServer {
                     .collect()
             })
             .unwrap_or_default();
+        let episode_trace = req
+            .get("episode")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{} {}", cue.trim(), target.trim()));
         let target_ids = self.tok.encode(&target);
         let mut last_rep = modgrad_lm_memory::jspace_cmm::FamiliarityReport::default();
         if !target_ids.is_empty() {
@@ -685,7 +752,11 @@ impl LanguageModel for InklingPlasticServer {
                 let tid = target_ids[step];
                 if let Some((h23, h41, h48)) = self.extract_taps(&taps) {
                     let key = self.routing_key(h23, h41, h48);
-                    let rep = self.cmm.observe_key(&key, 0.0, if step == 0 { 1.0 } else { 0.85 });
+                    let rep = if step == 0 {
+                        self.cmm.observe_episode(&key, &episode_trace, 0.0, 1.0)
+                    } else {
+                        self.cmm.observe_key(&key, 0.0, 0.85)
+                    };
                     if step == 0 {
                         last_rep = rep;
                     }
@@ -704,7 +775,7 @@ impl LanguageModel for InklingPlasticServer {
                 if let Ok((_, _, lp, tpp)) = self.prefill_text(p) {
                     if let Some((h23, h41, h48)) = self.extract_taps(&tpp) {
                         let kp = self.routing_key(h23, h41, h48);
-                        self.cmm.observe_key(&kp, 0.0, 0.9);
+                        self.cmm.observe_episode(&kp, &episode_trace, 0.0, 0.9);
                         if let Some(delta_hp) = self.closed_form_waking_delta(&lp, t0, 30.0) {
                             self.cmm.write_waking_delta(&kp, &delta_hp);
                         }
@@ -717,6 +788,8 @@ impl LanguageModel for InklingPlasticServer {
             "queued": self.waking_queue.len(),
             "cmm_familiarity": last_rep.familiarity,
             "cmm_surprise": last_rep.surprise,
+            "cmm_centered_familiarity": last_rep.centered_familiarity,
+            "cmm_centered_surprise": last_rep.centered_surprise,
             "cmm_writes": self.cmm.writes,
         }))
     }
@@ -847,11 +920,11 @@ impl LanguageModel for InklingPlasticServer {
             .and_then(Value::as_str)
             .ok_or_else(|| "missing 'query'".to_string())?;
         let (_, _, base_logits, taps) = self.prefill_text(query)?;
-        let cmm_rep = self
+        let (cmm_rep, recalled) = self
             .extract_taps(&taps)
             .map(|(h23, h41, h48)| {
                 let k = self.routing_key(h23, h41, h48);
-                self.cmm.probe(&k)
+                (self.cmm.probe(&k), self.cmm.recall_episodes(&k, 3, 0.45))
             })
             .unwrap_or_default();
         let (mod_logits, route) = self.apply_plastic_delta(&taps, &base_logits, None)?;
@@ -864,10 +937,13 @@ impl LanguageModel for InklingPlasticServer {
             "cos_sim": cos_sim,
             "gate": gate,
             "cmm_familiarity": cmm_rep.familiarity,
+            "cmm_centered_familiarity": cmm_rep.centered_familiarity,
+            "cmm_centered_surprise": cmm_rep.centered_surprise,
             "cmm_fast_resonance": cmm_rep.fast_resonance,
             "cmm_slow_resonance": cmm_rep.slow_resonance,
             "cmm_surprise": cmm_rep.surprise,
             "cmm_best_slot": cmm_rep.best_slot,
+            "recalled_episodes": recalled,
             "top_base": self.top_tokens(&base_logits, 5),
             "top_plastic": self.top_tokens(&mod_logits, 5),
         }))
@@ -974,7 +1050,7 @@ fn main() -> Result<(), String> {
         );
         c
     } else {
-        JSpaceCmm::new(d_key, d, 64)
+        JSpaceCmm::new(d_key, d, 256)
     };
 
     let obs = obs_url

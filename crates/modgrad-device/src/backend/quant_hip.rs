@@ -41,6 +41,12 @@ unsafe extern "C" {
         extra: *mut *mut c_void,
     ) -> ffi::hipError_t;
     fn hipMemset(dst: *mut c_void, value: c_int, bytes: usize) -> ffi::hipError_t;
+    fn hipMemsetAsync(
+        dst: *mut c_void,
+        value: c_int,
+        bytes: usize,
+        stream: ffi::hipStream_t,
+    ) -> ffi::hipError_t;
     fn hipMemcpyAsync(
         dst: *mut c_void,
         src: *const c_void,
@@ -187,6 +193,9 @@ const KERNELS: &[&str] = &[
     "matvec_moe_f32", "matvec_moe_bf16", "matvec_moe_q8_0", "matvec_moe_iq4_nl", "matvec_moe_nvfp4",
     "matvec_moe_iq2_xs", "matvec_moe_iq2_s", "matvec_moe_iq3_xxs", "matvec_moe_iq3_s",
     "matvec_moe_q3_k", "matvec_moe_q4_k", "matvec_moe_q5_k", "matvec_moe_q6_k",
+    "matvec_t_f32", "matvec_t_bf16", "matvec_t_q8_0", "matvec_t_iq4_nl", "matvec_t_nvfp4",
+    "matvec_t_iq2_xs", "matvec_t_iq2_s", "matvec_t_iq3_xxs", "matvec_t_iq3_s",
+    "matvec_t_q3_k", "matvec_t_q4_k", "matvec_t_q5_k", "matvec_t_q6_k",
     "situ_act_f32",
     "moe_reduce_f32",
     "rms_norm_batch_f32",
@@ -291,6 +300,76 @@ pub fn moe_kernel_name_for_dtype(dtype: GgmlType) -> Result<&'static str, Backen
         GgmlType::Q6_K => Ok("matvec_moe_q6_k"),
         other => Err(BackendError::Runtime(format!("unsupported quant_hip moe dtype {other:?}"))),
     }
+}
+
+pub fn transpose_kernel_name_for_dtype(dtype: GgmlType) -> Result<&'static str, BackendError> {
+    match dtype {
+        GgmlType::F32 => Ok("matvec_t_f32"),
+        GgmlType::BF16 => Ok("matvec_t_bf16"),
+        GgmlType::Q8_0 => Ok("matvec_t_q8_0"),
+        GgmlType::IQ4_NL => Ok("matvec_t_iq4_nl"),
+        GgmlType::NVFP4 => Ok("matvec_t_nvfp4"),
+        GgmlType::IQ2_XS => Ok("matvec_t_iq2_xs"),
+        GgmlType::IQ2_S => Ok("matvec_t_iq2_s"),
+        GgmlType::IQ3_XXS => Ok("matvec_t_iq3_xxs"),
+        GgmlType::IQ3_S => Ok("matvec_t_iq3_s"),
+        GgmlType::Q3_K => Ok("matvec_t_q3_k"),
+        GgmlType::Q4_K => Ok("matvec_t_q4_k"),
+        GgmlType::Q5_K => Ok("matvec_t_q5_k"),
+        GgmlType::Q6_K => Ok("matvec_t_q6_k"),
+        other => Err(BackendError::Runtime(format!("unsupported quant_hip transpose dtype {other:?}"))),
+    }
+}
+
+/// Launch transposed quantized matvec `dx = (accumulate ? dx : 0) + scale * (W^T @ dy)`.
+pub unsafe fn launch_matvec_t(
+    dtype: GgmlType,
+    w_ptr: *const c_void,
+    byte_off: u64,
+    dy_ptr: *const c_void,
+    dx_ptr: *mut c_void,
+    n_rows: usize,
+    n_cols: usize,
+    scale: f32,
+    accumulate: bool,
+) -> Result<(), BackendError> {
+    let k = QuantKernels::get()?;
+    let name = transpose_kernel_name_for_dtype(dtype)?;
+    let f = k.func(name)?;
+    let gy: c_uint = if n_rows >= 512 {
+        8
+    } else if n_rows >= 128 {
+        4
+    } else {
+        1
+    };
+    let gx: c_uint = ((n_cols + 255) / 256) as c_uint;
+    if gy > 1 && !accumulate {
+        let e_z = unsafe { hipMemsetAsync(dx_ptr, 0, n_cols * 4, current_stream()) };
+        chk(e_z, "hipMemsetAsync(matvec_t)")?;
+    }
+    let mut w_arg = w_ptr;
+    let mut off_arg = byte_off;
+    let mut dy_arg = dy_ptr;
+    let mut dx_arg = dx_ptr;
+    let mut rows_arg = n_rows as c_int;
+    let mut cols_arg = n_cols as c_int;
+    let mut scale_arg = scale;
+    let mut acc_arg: c_int = if accumulate { 1 } else { 0 };
+    let mut params: [*mut c_void; 8] = [
+        &mut w_arg as *mut _ as *mut c_void,
+        &mut off_arg as *mut _ as *mut c_void,
+        &mut dy_arg as *mut _ as *mut c_void,
+        &mut dx_arg as *mut _ as *mut c_void,
+        &mut rows_arg as *mut _ as *mut c_void,
+        &mut cols_arg as *mut _ as *mut c_void,
+        &mut scale_arg as *mut _ as *mut c_void,
+        &mut acc_arg as *mut _ as *mut c_void,
+    ];
+    let e = unsafe {
+        hipModuleLaunchKernel(f, gx, gy, 1, 256, 1, 1, 0, current_stream(), params.as_mut_ptr(), std::ptr::null_mut())
+    };
+    chk(e, name)
 }
 
 /// Launch quantized matvec `y = (accumulate ? y : 0) + scale * (W @ x)` on the default HIP stream.
@@ -1424,5 +1503,77 @@ mod tests {
             }
         }
         println!("  PASS HipGraphRunner capture + multi-step replay");
+    }
+
+    #[test]
+    fn quant_matvec_t_parity_all_13_dtypes() {
+        let dtypes = [
+            GgmlType::F32, GgmlType::BF16, GgmlType::Q8_0, GgmlType::IQ4_NL, GgmlType::NVFP4,
+            GgmlType::IQ2_XS, GgmlType::IQ2_S, GgmlType::IQ3_XXS, GgmlType::IQ3_S,
+            GgmlType::Q3_K, GgmlType::Q4_K, GgmlType::Q5_K, GgmlType::Q6_K,
+        ];
+        // Test both non-split (n_rows=64 -> gy=1) and split-R atomic (n_rows=512 -> gy=8) paths.
+        for &(n_rows, n_cols) in &[(64usize, 512usize), (512usize, 256usize)] {
+            let scale = 0.43f32;
+            let dy: Vec<f32> = (0..n_rows)
+                .map(|r| ((r as f32) * 0.137).sin() * 0.7 + ((r as f32) * 0.041).cos() * 0.25)
+                .collect();
+            let init_dx: Vec<f32> = (0..n_cols)
+                .map(|c| ((c as f32) * 0.091).cos() * 0.3)
+                .collect();
+            let d_dy = HipBuffer::new(n_rows * 4).unwrap();
+            d_dy.copy_from_host(&dy).unwrap();
+            let d_dx = HipBuffer::new(n_cols * 4).unwrap();
+            let mut scratch = vec![0.0f32; n_cols];
+            let mut gpu_dx = vec![0.0f32; n_cols];
+            let mut cpu_ref = vec![0.0f32; n_cols];
+
+            for (di, &dt) in dtypes.iter().enumerate() {
+                let (bb, be) = dt.block_size();
+                if n_cols % be != 0 {
+                    continue;
+                }
+                let row_bytes = (n_cols / be) * bb;
+                let raw = make_valid_tensor(dt, n_rows, n_cols, 300 + di as u64 * 23 + n_rows as u64);
+                let d_w = HipBuffer::new(raw.len()).unwrap();
+                d_w.copy_from_host_bytes(&raw).unwrap();
+
+                cpu_ref.fill(0.0);
+                for r in 0..n_rows {
+                    dequantize_row_into(dt, &raw[r * row_bytes..(r + 1) * row_bytes], &mut scratch);
+                    let g = dy[r] * scale;
+                    for c in 0..n_cols {
+                        cpu_ref[c] += scratch[c] * g;
+                    }
+                }
+
+                // accumulate = false
+                unsafe {
+                    launch_matvec_t(dt, d_w.device_ptr(), 0, d_dy.device_ptr(), d_dx.device_ptr(), n_rows, n_cols, scale, false).unwrap();
+                }
+                stream_sync().unwrap();
+                d_dx.copy_to_host(&mut gpu_dx).unwrap();
+                for c in 0..n_cols {
+                    let diff = (gpu_dx[c] - cpu_ref[c]).abs();
+                    let tol = 1e-3 * (1.0 + cpu_ref[c].abs());
+                    assert!(diff < tol, "matvec_t {dt:?} ({n_rows}x{n_cols}) acc=false c={c}: gpu={} cpu={} diff={diff}", gpu_dx[c], cpu_ref[c]);
+                }
+
+                // accumulate = true
+                d_dx.copy_from_host(&init_dx).unwrap();
+                unsafe {
+                    launch_matvec_t(dt, d_w.device_ptr(), 0, d_dy.device_ptr(), d_dx.device_ptr(), n_rows, n_cols, scale, true).unwrap();
+                }
+                stream_sync().unwrap();
+                d_dx.copy_to_host(&mut gpu_dx).unwrap();
+                for c in 0..n_cols {
+                    let want = init_dx[c] + cpu_ref[c];
+                    let diff = (gpu_dx[c] - want).abs();
+                    let tol = 1e-3 * (1.0 + want.abs());
+                    assert!(diff < tol, "matvec_t {dt:?} ({n_rows}x{n_cols}) acc=true c={c}: gpu={} cpu={want} diff={diff}", gpu_dx[c]);
+                }
+            }
+            println!("  PASS matvec_t shape {n_rows}x{n_cols} all 13 dtypes (acc=false & acc=true)");
+        }
     }
 }

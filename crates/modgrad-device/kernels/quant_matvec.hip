@@ -1726,4 +1726,252 @@ __global__ void softcap_f32(
     if (i < n) x[i] = cap * tanhf(x[i] / cap);
 }
 
+// ─── Transposed quantized matvec (`dx = (acc ? dx : 0) + scale * W^T @ dy`) ──
+// Used for native QLoRA backward (`d_x = W^T d_y`) directly over frozen GGUF weights.
+
+__device__ __forceinline__ float qm_dequant_f32(const unsigned char* wrow, int c) {
+    return ((const float*)wrow)[c];
+}
+
+__device__ __forceinline__ float qm_dequant_bf16(const unsigned char* wrow, int c) {
+    const unsigned short* ws = (const unsigned short*)wrow;
+    return __int_as_float((int)((unsigned int)ws[c] << 16));
+}
+
+__device__ __forceinline__ float qm_dequant_q8_0(const unsigned char* wrow, int c) {
+    int blk = c >> 5;
+    int j = c & 31;
+    const unsigned char* b = wrow + (size_t)blk * 34;
+    return qm_f16_finite(b) * (float)(signed char)b[2 + j];
+}
+
+__device__ __forceinline__ float qm_dequant_iq4_nl(const unsigned char* wrow, int c) {
+    int blk = c >> 5;
+    int j = c & 31;
+    const unsigned char* b = wrow + (size_t)blk * 18;
+    unsigned char q = b[2 + (j & 15)];
+    unsigned int nib = (j < 16) ? (q & 0x0Fu) : (q >> 4);
+    return qm_f16_finite(b) * (float)KVALUES_IQ4NL[nib];
+}
+
+__device__ __forceinline__ float qm_dequant_nvfp4(const unsigned char* wrow, int c) {
+    int blk = c >> 6;
+    int j = c & 63;
+    int s = j >> 4;
+    int r = j & 15;
+    const unsigned char* b = wrow + (size_t)blk * 36;
+    float d = qm_ue4m3_to_f32(b[s]);
+    unsigned char byte = b[4 + (s << 3) + (r & 7)];
+    unsigned int nib = (r < 8) ? (byte & 0x0Fu) : (byte >> 4);
+    return d * qm_fp4_to_f32(nib);
+}
+
+__device__ __forceinline__ float qm_dequant_iq2_xs(const unsigned char* wrow, int c) {
+    int blk = c >> 8;
+    int j = c & 255;
+    int ib32 = j >> 5;
+    int r = j & 31;
+    int l = r >> 3;
+    int k = r & 7;
+    const unsigned char* b = wrow + (size_t)blk * 74;
+    float d = qm_f16_finite(b);
+    unsigned char scb = b[66 + ib32];
+    float dl = d * (0.5f + (float)((l < 2) ? (scb & 0x0F) : (scb >> 4))) * 0.25f;
+    unsigned short q = qm_load_u16(b + 2 + 2 * ((ib32 << 2) + l));
+    unsigned long long grid = IQ2XS_GRID[q & 511];
+    unsigned char signs = qm_iq2_signs(q >> 9);
+    float gv = (float)((grid >> (k * 8)) & 0xFFULL);
+    return dl * gv * ((signs & (1u << k)) ? -1.0f : 1.0f);
+}
+
+__device__ __forceinline__ float qm_dequant_iq2_s(const unsigned char* wrow, int c) {
+    int blk = c >> 8;
+    int j = c & 255;
+    int ib32 = j >> 5;
+    int r = j & 31;
+    int l = r >> 3;
+    int k = r & 7;
+    const unsigned char* b = wrow + (size_t)blk * 82;
+    float d = qm_f16_finite(b);
+    unsigned char scb = b[74 + ib32];
+    float dl = d * (0.5f + (float)((l < 2) ? (scb & 0x0F) : (scb >> 4))) * 0.25f;
+    unsigned char qlo = b[2 + (ib32 << 2) + l];
+    unsigned char signs = b[34 + (ib32 << 2) + l];
+    unsigned int hi = (((unsigned int)b[66 + ib32]) << (8 - 2 * l)) & 0x300u;
+    unsigned long long grid = IQ2S_GRID[(unsigned int)qlo | hi];
+    float gv = (float)((grid >> (k * 8)) & 0xFFULL);
+    return dl * gv * ((signs & (1u << k)) ? -1.0f : 1.0f);
+}
+
+__device__ __forceinline__ float qm_dequant_iq3_xxs(const unsigned char* wrow, int c) {
+    int blk = c >> 8;
+    int j = c & 255;
+    int ib32 = j >> 5;
+    int r = j & 31;
+    int l = r >> 3;
+    int k = r & 7;
+    const unsigned char* b = wrow + (size_t)blk * 98;
+    float d = qm_f16_finite(b);
+    unsigned int aux = qm_load_u32(b + 66 + (ib32 << 2));
+    float db = d * (0.5f + (float)(aux >> 28)) * 0.5f;
+    unsigned char signs = qm_iq2_signs((aux >> (7 * l)) & 127u);
+    uint16_t qpair = qm_load_u16(b + 2 + (ib32 << 3) + (l << 1));
+    unsigned int g = (k < 4) ? IQ3XXS_GRID[qpair & 0xFFu] : IQ3XXS_GRID[qpair >> 8];
+    float v = (float)((g >> ((k & 3) * 8)) & 0xFFu);
+    return db * v * ((signs & (1u << k)) ? -1.0f : 1.0f);
+}
+
+__device__ __forceinline__ float qm_dequant_iq3_s(const unsigned char* wrow, int c) {
+    int blk = c >> 8;
+    int j = c & 255;
+    int ib32 = j >> 5;
+    int r = j & 31;
+    int l = r >> 3;
+    int k = r & 7;
+    int g = ib32 >> 1;
+    int sub = ib32 & 1;
+    const unsigned char* b = wrow + (size_t)blk * 110;
+    float d = qm_f16_finite(b);
+    unsigned char scb = b[106 + g];
+    int sc = sub ? (scb >> 4) : (scb & 0x0F);
+    float db = d * (float)(1 + 2 * sc);
+    uint16_t qpair = qm_load_u16(b + 2 + (ib32 << 3) + (l << 1));
+    unsigned int qh = (unsigned int)b[66 + ib32];
+    unsigned char signs = b[74 + (ib32 << 2) + l];
+    unsigned int gv = (k < 4)
+        ? IQ3S_GRID[(unsigned int)(qpair & 0xFFu) | ((qh << (8 - 2 * l)) & 256u)]
+        : IQ3S_GRID[(unsigned int)(qpair >> 8)    | ((qh << (7 - 2 * l)) & 256u)];
+    float v = (float)((gv >> ((k & 3) * 8)) & 0xFFu);
+    return db * v * ((signs & (1u << k)) ? -1.0f : 1.0f);
+}
+
+__device__ __forceinline__ float qm_dequant_q3_k(const unsigned char* wrow, int c) {
+    int blk = c >> 8;
+    int pos = c & 255;
+    int n = pos >> 7;
+    int j = (pos >> 5) & 3;
+    int sub = (pos >> 4) & 1;
+    int l = pos & 15;
+    int is_idx = (n << 3) + (j << 1) + sub;
+    int shift = j << 1;
+    unsigned char m = (unsigned char)(1u << ((n << 2) + j));
+    const unsigned char* b = wrow + (size_t)blk * 110;
+    const unsigned char* hm = b;
+    const unsigned char* qs = b + 32;
+    const unsigned char* sr = b + 96;
+    float d_all = qm_f16_finite(b + 108);
+    unsigned int a0 = qm_load_u32(sr);
+    unsigned int a1 = qm_load_u32(sr + 4);
+    unsigned int tp = qm_load_u32(sr + 8);
+    const unsigned int KM1 = 0x03030303u;
+    const unsigned int KM2 = 0x0f0f0f0fu;
+    unsigned int word;
+    if (is_idx < 4)       word = (a0 & KM2)        | (((tp >> 0) & KM1) << 4);
+    else if (is_idx < 8)  word = (a1 & KM2)        | (((tp >> 2) & KM1) << 4);
+    else if (is_idx < 12) word = ((a0 >> 4) & KM2) | (((tp >> 4) & KM1) << 4);
+    else                  word = ((a1 >> 4) & KM2) | (((tp >> 6) & KM1) << 4);
+    int sc_i = (int)((word >> ((is_idx & 3) * 8)) & 0xFFu) - 32;
+    float dl = d_all * (float)sc_i;
+    int qi = (n << 5) + (sub << 4) + l;
+    int qv = (int)((qs[qi] >> shift) & 3u) - ((hm[(sub << 4) + l] & m) ? 0 : 4);
+    return dl * (float)qv;
+}
+
+__device__ __forceinline__ float qm_dequant_q4_k(const unsigned char* wrow, int c) {
+    int blk = c >> 8;
+    int pos = c & 255;
+    int is = pos >> 5;
+    int r = pos & 31;
+    int grp = is >> 1;
+    int is_high = is & 1;
+    const unsigned char* b = wrow + (size_t)blk * 144;
+    float d    = qm_f16_finite(b);
+    float dmin = qm_f16_finite(b + 2);
+    unsigned char sc, m;
+    qm_get_scale_min_k4(is, b + 4, &sc, &m);
+    unsigned char byte = b[16 + (grp << 5) + r];
+    unsigned int q = is_high ? (byte >> 4) : (byte & 0x0Fu);
+    return d * (float)sc * (float)q - dmin * (float)m;
+}
+
+__device__ __forceinline__ float qm_dequant_q5_k(const unsigned char* wrow, int c) {
+    int blk = c >> 8;
+    int pos = c & 255;
+    int is = pos >> 5;
+    int r = pos & 31;
+    int grp = is >> 1;
+    int is_high = is & 1;
+    unsigned char hmask = (unsigned char)(1u << is);
+    const unsigned char* b = wrow + (size_t)blk * 176;
+    float d    = qm_f16_finite(b);
+    float dmin = qm_f16_finite(b + 2);
+    unsigned char sc, m;
+    qm_get_scale_min_k4(is, b + 4, &sc, &m);
+    unsigned char byte = b[48 + (grp << 5) + r];
+    int q = (int)(is_high ? (byte >> 4) : (byte & 0x0Fu)) + ((b[16 + r] & hmask) ? 16 : 0);
+    return d * (float)sc * (float)q - dmin * (float)m;
+}
+
+__device__ __forceinline__ float qm_dequant_q6_k(const unsigned char* wrow, int c) {
+    int blk = c >> 8;
+    int pos = c & 255;
+    int grp = pos >> 7;
+    int r = pos & 127;
+    int qslot = r >> 5;
+    int l = r & 31;
+    int is = l >> 4;
+    const unsigned char* b = wrow + (size_t)blk * 210;
+    float d = qm_f16_finite(b + 208);
+    const unsigned char* ql = b + (grp << 6);
+    const unsigned char* qh = b + 128 + (grp << 5);
+    const signed char* sc   = (const signed char*)(b + 192 + (grp << 3));
+    unsigned char h = qh[l];
+    unsigned char lo0 = ql[l];
+    unsigned char lo1 = ql[l + 32];
+    int q;
+    if (qslot == 0)      q = (int)((lo0 & 0x0F) | (((h >> 0) & 3u) << 4)) - 32;
+    else if (qslot == 1) q = (int)((lo1 & 0x0F) | (((h >> 2) & 3u) << 4)) - 32;
+    else if (qslot == 2) q = (int)((lo0 >> 4)   | (((h >> 4) & 3u) << 4)) - 32;
+    else                 q = (int)((lo1 >> 4)   | (((h >> 6) & 3u) << 4)) - 32;
+    return d * (float)sc[is + 2 * qslot] * (float)q;
+}
+
+#define QM_DEFINE_MATVEC_T(NAME, DEQUANT_FN, ROW_BYTES_EXPR) \
+__global__ void matvec_t_##NAME( \
+    const unsigned char* __restrict__ w, \
+    unsigned long long byte_off, \
+    const float* __restrict__ dy, \
+    float* __restrict__ dx, \
+    int n_rows, int n_cols, float scale, int accumulate) \
+{ \
+    int c = (int)blockIdx.x * 256 + (int)threadIdx.x; \
+    if (c >= n_cols) return; \
+    const unsigned char* wbase = w + byte_off; \
+    size_t row_bytes = (ROW_BYTES_EXPR); \
+    float acc = 0.0f; \
+    for (int r = (int)blockIdx.y; r < n_rows; r += (int)gridDim.y) { \
+        acc += dy[r] * DEQUANT_FN(wbase + (size_t)r * row_bytes, c); \
+    } \
+    float val = acc * scale; \
+    if (gridDim.y == 1) { \
+        dx[c] = accumulate ? (dx[c] + val) : val; \
+    } else { \
+        atomicAdd(dx + c, val); \
+    } \
+}
+
+QM_DEFINE_MATVEC_T(f32,     qm_dequant_f32,     (size_t)n_cols * 4)
+QM_DEFINE_MATVEC_T(bf16,    qm_dequant_bf16,    (size_t)n_cols * 2)
+QM_DEFINE_MATVEC_T(q8_0,    qm_dequant_q8_0,    (size_t)(n_cols >> 5) * 34)
+QM_DEFINE_MATVEC_T(iq4_nl,  qm_dequant_iq4_nl,  (size_t)(n_cols >> 5) * 18)
+QM_DEFINE_MATVEC_T(nvfp4,   qm_dequant_nvfp4,   (size_t)(n_cols >> 6) * 36)
+QM_DEFINE_MATVEC_T(iq2_xs,  qm_dequant_iq2_xs,  (size_t)(n_cols >> 8) * 74)
+QM_DEFINE_MATVEC_T(iq2_s,   qm_dequant_iq2_s,   (size_t)(n_cols >> 8) * 82)
+QM_DEFINE_MATVEC_T(iq3_xxs, qm_dequant_iq3_xxs, (size_t)(n_cols >> 8) * 98)
+QM_DEFINE_MATVEC_T(iq3_s,   qm_dequant_iq3_s,   (size_t)(n_cols >> 8) * 110)
+QM_DEFINE_MATVEC_T(q3_k,    qm_dequant_q3_k,    (size_t)(n_cols >> 8) * 110)
+QM_DEFINE_MATVEC_T(q4_k,    qm_dequant_q4_k,    (size_t)(n_cols >> 8) * 144)
+QM_DEFINE_MATVEC_T(q5_k,    qm_dequant_q5_k,    (size_t)(n_cols >> 8) * 176)
+QM_DEFINE_MATVEC_T(q6_k,    qm_dequant_q6_k,    (size_t)(n_cols >> 8) * 210)
+
 } // extern "C"
