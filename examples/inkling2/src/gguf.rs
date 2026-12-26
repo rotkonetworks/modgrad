@@ -2056,6 +2056,11 @@ impl QuantizedInkling2Model {
         self.output.read_row(&self.mmap, token_id as usize)
     }
 
+    /// Apply `output_norm` (RMSNorm) to the raw `h48` residual vector right before `W_out`.
+    pub fn norm_h48(&self, h48: &[f32]) -> Vec<f32> {
+        rms_norm_vec(h48, Some(&self.output_norm), self.cfg.rms_norm_eps)
+    }
+
     /// Project a normalized `hidden_size` vector through the unpadded LM head (`output.weight`).
     /// Applies `output_norm` when `apply_norm` is true, and final logit softcapping.
     pub fn project_logits(&self, h: &[f32], apply_norm: bool, use_gpu: bool) -> Result<Vec<f32>, String> {

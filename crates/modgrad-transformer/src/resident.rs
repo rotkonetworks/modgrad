@@ -3296,19 +3296,17 @@ impl GptModelResident {
             &mut state.d_lm_head_bias,
         )?;
 
-        // Stage 2: final RMSNorm backward (host-side).
-        // forward: final_normed = rms_norm(final_input, scale=final_norm_weight, eps=norm_eps)
-        // The host model's final_norm uses an unscaled RMSNorm with weight=1
-        // (we initialised `final_norm_scale = vec![1.0; md]` in the test
-        // builder); the resident path uploads `model.final_norm.scale.as_slice()`
-        // into `final_norm_weight_dev`. For the test the scale is all 1.0
-        // so we treat it as constant 1 in the backward — matches the test.
-        // Production callers with non-1 final_norm scale would need a
-        // host download of `final_norm_weight_dev` here; we keep the
-        // simpler constant-1 path because that's what the test config uses.
+        // Stage 2: final RMSNorm backward (host-side) using the real learned final_norm weight.
+        let mut final_norm_w = vec![0.0f32; model_dim];
+        self.final_norm_weight_dev
+            .copy_to_host(&mut final_norm_w)
+            .map_err(ResidencyError::Backend)?;
         let final_input_host = state.d_final_input_host.clone();  // captured in forward_for_backward
         let mut d_final_normed_host = vec![0.0f32; model_dim];
         d_final_normed.copy_to_host(&mut d_final_normed_host);
+        for (g, w) in d_final_normed_host.iter_mut().zip(&final_norm_w) {
+            *g *= *w;
+        }
         let mut d_final_input_host = vec![0.0f32; model_dim];
         rms_norm_backward_per_head(
             &final_input_host, &d_final_normed_host, &mut d_final_input_host,
@@ -3601,6 +3599,207 @@ impl GptModelResident {
                     &mut mlp_scratch,
                     &mut block_scratch,
                 )?;
+            }
+        }
+
+        unsafe {
+            rms_norm_resident(
+                hip_buf(&hidden_dev)?.device_ptr() as *const f32,
+                self.final_norm_weight_dev.device_ptr() as *const f32,
+                hip_buf(&normed_dev)?.device_ptr() as *mut f32,
+                1,
+                self.model_dim,
+                self.norm_eps,
+            )?;
+        }
+        batch.note_dispatch()?;
+        normed_dev.copy_to_host(hidden_out);
+
+        let logits_base = hip_buf_mut(logits_out)?.device_ptr() as *mut f32;
+        unsafe {
+            matvec_resident(
+                hip_buf(&normed_dev)?.device_ptr() as *const f32,
+                self.lm_head.weight_dev.device_ptr() as *const f32,
+                self.lm_head.bias_dev.device_ptr() as *const f32,
+                logits_base,
+                self.vocab,
+                self.model_dim,
+            )?;
+        }
+        batch.note_dispatch()?;
+        Ok(())
+    }
+
+    /// Run a sequence forward through all blocks, returning both:
+    /// - `pooled_out`: attention-sink-free L2-normalized weighted mean of L2-normalized hidden states
+    ///   captured right after `pool_layer` (skips position `0` when `token_ids.len() > 2`). When
+    ///   `surprisal_gate` is `Some((floor, cap))`, each token `idx > 0` is weighted by its
+    ///   predictive-coding surprisal `(-log softmax(logits_{idx-1})[tok_idx] - floor).clamp(0.0, cap)`,
+    ///   stripping low-surprisal template stopwords while amplifying entity and relation tokens.
+    /// - `hidden_out` / `logits_out`: final token's post-`final_norm` hidden state and logits.
+    pub fn forward_with_pooled_hidden(
+        &mut self,
+        batch: &HipBatch,
+        token_ids: &[i64],
+        positions: &[usize],
+        kv_cache: &mut KvCacheResident,
+        pool_layer: usize,
+        surprisal_gate: Option<(f32, f32)>,
+        pooled_out: &mut [f32],
+        hidden_out: &mut [f32],
+        logits_out: &mut GpuVec,
+    ) -> Result<(), ResidencyError> {
+        let n = token_ids.len();
+        debug_assert!(n > 0);
+        debug_assert_eq!(n, positions.len());
+        debug_assert_eq!(pooled_out.len(), self.model_dim);
+        debug_assert_eq!(hidden_out.len(), self.model_dim);
+        debug_assert_eq!(logits_out.len(), self.vocab);
+
+        let max_kv = kv_cache.n_kv_heads() * kv_cache.head_dim();
+        let max_seq = kv_cache.max_seq_len();
+        let n_heads = self.blocks.first().map(|b| b.attn.num_heads).unwrap_or(0);
+        let head_dim = kv_cache.head_dim();
+        let mut attn_scratch = AttentionScratch::new(n_heads, head_dim, max_kv, max_seq)?;
+        let mut mlp_scratch = SwigluScratch::new(
+            self.model_dim,
+            self.blocks.first().map(|b| b.mlp.mlp_dim()).unwrap_or(self.model_dim),
+        )?;
+        let mut block_scratch = TransformerBlockScratch::new(self.model_dim)?;
+
+        let mut hidden_dev = GpuVec::try_hip(self.model_dim)?;
+        let mut x0_dev = GpuVec::try_hip(self.model_dim)?;
+        let normed_dev = GpuVec::try_hip(self.model_dim)?;
+        let bytes = self.model_dim * 4;
+
+        pooled_out.fill(0.0);
+        let mut fallback_pool = vec![0.0f32; self.model_dim];
+        let mut fallback_count = 0usize;
+        let mut weight_sum = 0.0f32;
+        let mut tap_host = vec![0.0f32; self.model_dim];
+        let mut prev_logits: Vec<f32> = if surprisal_gate.is_some() {
+            vec![0.0f32; self.vocab]
+        } else {
+            Vec::new()
+        };
+        let mut has_prev_logits = false;
+        let skip_first = n > 2;
+        let target_li = pool_layer.min(self.blocks.len().saturating_sub(1));
+
+        for (idx, (&tid, &pos)) in token_ids.iter().zip(positions.iter()).enumerate() {
+            let weight: f32 = if skip_first && idx == 0 {
+                0.0
+            } else if let Some((floor, cap)) = surprisal_gate {
+                if has_prev_logits {
+                    let t_idx = (tid as usize).min(prev_logits.len().saturating_sub(1));
+                    let max_l = prev_logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                    let sum_exp: f32 = prev_logits.iter().map(|&l| (l - max_l).exp()).sum();
+                    let lse = max_l + sum_exp.max(1e-20).ln();
+                    let surprisal = (lse - prev_logits[t_idx]).max(0.0);
+                    (surprisal - floor).clamp(0.0, cap)
+                } else {
+                    1.0
+                }
+            } else {
+                1.0
+            };
+
+            let embed_off_bytes = tid as usize * self.model_dim * 4;
+            unsafe {
+                use std::os::raw::c_void;
+                hip_memcpy_d2d(
+                    hip_buf_mut(&mut hidden_dev)?.device_ptr(),
+                    (self.embed_dev.device_ptr() as *const u8).add(embed_off_bytes) as *const c_void,
+                    bytes,
+                )?;
+                hip_memcpy_d2d(
+                    hip_buf_mut(&mut x0_dev)?.device_ptr(),
+                    hip_buf(&hidden_dev)?.device_ptr() as *const c_void,
+                    bytes,
+                )?;
+            }
+            batch.note_dispatch()?;
+            batch.note_dispatch()?;
+
+            for (li, block) in self.blocks.iter().enumerate() {
+                let window = self.windows[li];
+                block.forward(
+                    batch,
+                    &mut hidden_dev,
+                    &x0_dev,
+                    kv_cache,
+                    pos,
+                    window,
+                    &self.rope,
+                    &mut attn_scratch,
+                    &mut mlp_scratch,
+                    &mut block_scratch,
+                )?;
+                if li == target_li && (!skip_first || idx > 0) {
+                    hidden_dev.copy_to_host(&mut tap_host);
+                    let norm = tap_host.iter().map(|&v| v * v).sum::<f32>().sqrt();
+                    if norm > 1e-6 {
+                        let inv = 1.0 / norm;
+                        for (fb, &v) in fallback_pool.iter_mut().zip(&tap_host) {
+                            *fb += v * inv;
+                        }
+                        fallback_count += 1;
+                        if weight > 0.0 {
+                            let ws = weight * inv;
+                            for (acc, &v) in pooled_out.iter_mut().zip(&tap_host) {
+                                *acc += v * ws;
+                            }
+                            weight_sum += weight;
+                        }
+                    }
+                }
+            }
+
+            if surprisal_gate.is_some() && idx + 1 < n {
+                unsafe {
+                    rms_norm_resident(
+                        hip_buf(&hidden_dev)?.device_ptr() as *const f32,
+                        self.final_norm_weight_dev.device_ptr() as *const f32,
+                        hip_buf(&normed_dev)?.device_ptr() as *mut f32,
+                        1,
+                        self.model_dim,
+                        self.norm_eps,
+                    )?;
+                }
+                batch.note_dispatch()?;
+                let logits_base = hip_buf_mut(logits_out)?.device_ptr() as *mut f32;
+                unsafe {
+                    matvec_resident(
+                        hip_buf(&normed_dev)?.device_ptr() as *const f32,
+                        self.lm_head.weight_dev.device_ptr() as *const f32,
+                        self.lm_head.bias_dev.device_ptr() as *const f32,
+                        logits_base,
+                        self.vocab,
+                        self.model_dim,
+                    )?;
+                }
+                batch.note_dispatch()?;
+                logits_out.copy_to_host(&mut prev_logits);
+                has_prev_logits = true;
+            }
+        }
+
+        if weight_sum > 1e-6 {
+            let inv_w = 1.0 / weight_sum;
+            for v in pooled_out.iter_mut() {
+                *v *= inv_w;
+            }
+        } else if fallback_count > 0 {
+            let inv_c = 1.0 / fallback_count as f32;
+            for (dst, &src) in pooled_out.iter_mut().zip(&fallback_pool) {
+                *dst = src * inv_c;
+            }
+        }
+        let pnorm = pooled_out.iter().map(|&v| v * v).sum::<f32>().sqrt();
+        if pnorm > 1e-6 {
+            let inv_p = 1.0 / pnorm;
+            for v in pooled_out.iter_mut() {
+                *v *= inv_p;
             }
         }
 

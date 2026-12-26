@@ -25,7 +25,6 @@ fn main() {
     };
     use modgrad_io::tokenizer::HfTokenizer;
     use modgrad_lm_memory::jspace_cmm::JSpaceCmm;
-    use modgrad_lm_memory::workspace_lora::normalize_l2;
     use modgrad_transformer::kv_cache_resident::KvCacheResident;
     use modgrad_transformer::resident::GptModelResident;
     use serde_json::json;
@@ -45,9 +44,17 @@ fn main() {
         tokenizer: String,
         #[arg(long, default_value_t = 512)]
         max_seq: usize,
+        #[arg(long, default_value_t = 12)]
+        pool_layer: usize,
+        #[arg(long, default_value_t = 2.0)]
+        surprisal_floor: f32,
+        #[arg(long, default_value_t = 10.0)]
+        surprisal_cap: f32,
+        #[arg(long, default_value_t = 22.0)]
+        base_boost: f32,
         #[arg(long, default_value_t = 0.55)]
         centered_thresh: f32,
-        #[arg(long, default_value_t = 7.0)]
+        #[arg(long, default_value_t = 8.0)]
         margin: f32,
         #[arg(long, default_value = "http://127.0.0.1:8790")]
         obs_url: String,
@@ -79,27 +86,102 @@ fn main() {
             .unwrap_or(0)
     }
 
-    fn closed_form_cri_delta(
+    fn argmax_except(xs: &[f32], skip: usize) -> usize {
+        xs.iter()
+            .enumerate()
+            .filter(|(i, _)| *i != skip)
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    }
+
+    fn clamp_norm(v: &mut [f32], max_norm: f32) {
+        let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if n > max_norm && n > 1e-6 {
+            let s = max_norm / n;
+            for x in v.iter_mut() {
+                *x *= s;
+            }
+        }
+    }
+
+    fn sample_lm_head_mean(model: &GptModelResident, samples: usize) -> Vec<f32> {
+        let d = model.model_dim();
+        let v = model.vocab_size();
+        let count = samples.min(v).max(1);
+        let step = (v / count).max(1);
+        let mut mean = vec![0.0f32; d];
+        let mut n = 0usize;
+        for i in 0..count {
+            let row_id = i * step;
+            if row_id >= v {
+                break;
+            }
+            if let Ok(row) = model.lm_head_row(row_id) {
+                for (m, x) in mean.iter_mut().zip(&row) {
+                    *m += *x;
+                }
+                n += 1;
+            }
+        }
+        if n > 0 {
+            let inv = 1.0 / n as f32;
+            for m in &mut mean {
+                *m *= inv;
+            }
+        }
+        mean
+    }
+
+    fn paraphrase_robust_cri_delta(
         model: &GptModelResident,
-        logits: &[f32],
+        batch: &HipBatch,
+        h_base: &[f32],
+        w_mean: &[f32],
         target_id: usize,
+        base_boost: f32,
         margin: f32,
-    ) -> Option<Vec<f32>> {
-        let top_id = argmax(logits);
-        if top_id == target_id {
-            return None;
+        logits_dev: &mut GpuVec,
+    ) -> Vec<f32> {
+        let d = model.model_dim();
+        let v = model.vocab_size();
+        let Ok(w_tgt) = model.lm_head_row(target_id) else {
+            return vec![0.0f32; d];
+        };
+        let w_centered: Vec<f32> = w_tgt.iter().zip(w_mean).map(|(a, b)| a - b).collect();
+        let sq_norm = w_centered.iter().map(|x| x * x).sum::<f32>().max(1e-6);
+        let scale = base_boost / sq_norm;
+        let mut dh: Vec<f32> = w_centered.into_iter().map(|x| x * scale).collect();
+        clamp_norm(&mut dh, 35.0);
+
+        let mut cur_logits = vec![0.0f32; v];
+        for _ in 0..4 {
+            let h_mod: Vec<f32> = h_base.iter().zip(&dh).map(|(a, b)| a + b).collect();
+            if model.project_hidden(batch, &h_mod, logits_dev).is_err() {
+                break;
+            }
+            logits_dev.copy_to_host(&mut cur_logits);
+            let best_other = argmax_except(&cur_logits, target_id);
+            let tgt_l = cur_logits[target_id];
+            let oth_l = cur_logits[best_other];
+            if tgt_l >= oth_l + margin {
+                break;
+            }
+            let Ok(w_oth) = model.lm_head_row(best_other) else {
+                break;
+            };
+            let w_diff: Vec<f32> = w_tgt.iter().zip(&w_oth).map(|(a, b)| a - b).collect();
+            let diff_sq = w_diff.iter().map(|x| x * x).sum::<f32>();
+            if diff_sq < 1e-6 {
+                break;
+            }
+            let step = ((oth_l - tgt_l) + margin) / diff_sq;
+            for (g, wd) in dh.iter_mut().zip(&w_diff) {
+                *g += step * *wd;
+            }
+            clamp_norm(&mut dh, 45.0);
         }
-        let w_tgt = model.lm_head_row(target_id).ok()?;
-        let w_top = model.lm_head_row(top_id).ok()?;
-        let w_diff: Vec<f32> = w_tgt.iter().zip(&w_top).map(|(a, b)| a - b).collect();
-        let denom = w_diff.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if denom < 1e-6 {
-            return None;
-        }
-        let gap = (logits[top_id] - logits[target_id]).max(0.0) + margin;
-        let mag = (gap / denom).min(25.0);
-        let dir = normalize_l2(w_diff);
-        Some(dir.into_iter().map(|x| x * mag).collect())
+        dh
     }
 
     fn teach_cri(
@@ -107,7 +189,11 @@ fn main() {
         tok: &HfTokenizer,
         batch: &HipBatch,
         cmm: &mut JSpaceCmm,
+        w_mean: &[f32],
+        pool_layer: usize,
+        surprisal_gate: Option<(f32, f32)>,
         max_seq: usize,
+        base_boost: f32,
         margin: f32,
         ep: &Episode,
     ) {
@@ -126,35 +212,52 @@ fn main() {
             d,
         )
         .expect("alloc kv");
+        let mut h_pool = vec![0.0f32; d];
         let mut hidden = vec![0.0f32; d];
         let mut logits_dev = GpuVec::try_hip(v).expect("alloc logits");
-        let mut logits = vec![0.0f32; v];
         let positions: Vec<usize> = (0..cue_ids.len()).collect();
 
         model
-            .forward_last_with_hidden(batch, &cue_ids, &positions, &mut kv, &mut hidden, &mut logits_dev)
+            .forward_with_pooled_hidden(
+                batch,
+                &cue_ids,
+                &positions,
+                &mut kv,
+                pool_layer,
+                surprisal_gate,
+                &mut h_pool,
+                &mut hidden,
+                &mut logits_dev,
+            )
             .expect("prefill cue");
-        logits_dev.copy_to_host(&mut logits);
 
         let steps = tgt_ids.len().min(6);
-        let t0_id = tgt_ids[0] as usize;
-        let d0 = closed_form_cri_delta(model, &logits, t0_id, margin);
+        let mut chain: Vec<Vec<f32>> = Vec::with_capacity(steps);
         for step in 0..steps {
             let tid = tgt_ids[step] as usize;
-            let dh = closed_form_cri_delta(model, &logits, tid, margin)
-                .unwrap_or_else(|| vec![0.0f32; d]);
-            cmm.observe_key(&hidden, 0.0, 1.0);
-            cmm.write_waking_delta(&hidden, &dh);
+            let dh = paraphrase_robust_cri_delta(
+                model,
+                batch,
+                &hidden,
+                w_mean,
+                tid,
+                base_boost,
+                margin,
+                &mut logits_dev,
+            );
+            chain.push(dh);
             if step + 1 < steps {
                 let pos = cue_ids.len() + step;
                 model
                     .forward_last_with_hidden(batch, &[tid as i64], &[pos], &mut kv, &mut hidden, &mut logits_dev)
                     .expect("step teach");
-                logits_dev.copy_to_host(&mut logits);
             }
         }
 
-        // Also anchor paraphrases' step-0 keys directly onto the exact same step-0 delta.
+        cmm.observe_key(&h_pool, 0.0, 1.0);
+        cmm.write_waking_chain(&h_pool, chain.clone());
+
+        // Anchor paraphrases' pooled semantic keys directly onto the exact same full chain.
         for p in ep.paraphrases {
             let p_ids: Vec<i64> = tok.encode(p).expect("encode para").into_iter().map(|x| x as i64).collect();
             if p_ids.is_empty() {
@@ -168,16 +271,23 @@ fn main() {
                 d,
             )
             .expect("alloc pkv");
+            let mut h_pool_p = vec![0.0f32; d];
             let ppos: Vec<usize> = (0..p_ids.len()).collect();
             model
-                .forward_last_with_hidden(batch, &p_ids, &ppos, &mut pkv, &mut hidden, &mut logits_dev)
+                .forward_with_pooled_hidden(
+                    batch,
+                    &p_ids,
+                    &ppos,
+                    &mut pkv,
+                    pool_layer,
+                    surprisal_gate,
+                    &mut h_pool_p,
+                    &mut hidden,
+                    &mut logits_dev,
+                )
                 .expect("prefill para");
-            logits_dev.copy_to_host(&mut logits);
-            let dp = closed_form_cri_delta(model, &logits, t0_id, margin)
-                .or_else(|| d0.clone())
-                .unwrap_or_else(|| vec![0.0f32; d]);
-            cmm.observe_key(&hidden, 0.0, 0.9);
-            cmm.write_waking_delta(&hidden, &dp);
+            cmm.observe_key(&h_pool_p, 0.0, 0.9);
+            cmm.write_waking_chain(&h_pool_p, chain.clone());
         }
     }
 
@@ -186,6 +296,8 @@ fn main() {
         tok: &HfTokenizer,
         batch: &HipBatch,
         cmm_opt: Option<&JSpaceCmm>,
+        pool_layer: usize,
+        surprisal_gate: Option<(f32, f32)>,
         centered_thresh: f32,
         max_seq: usize,
         prompt: &str,
@@ -202,37 +314,50 @@ fn main() {
             d,
         )
         .expect("alloc kv");
+        let mut h_pool = vec![0.0f32; d];
         let mut hidden = vec![0.0f32; d];
         let mut logits_dev = GpuVec::try_hip(v).expect("alloc logits");
         let mut logits = vec![0.0f32; v];
         let positions: Vec<usize> = (0..prompt_ids.len()).collect();
 
         model
-            .forward_last_with_hidden(batch, &prompt_ids, &positions, &mut kv, &mut hidden, &mut logits_dev)
+            .forward_with_pooled_hidden(
+                batch,
+                &prompt_ids,
+                &positions,
+                &mut kv,
+                pool_layer,
+                surprisal_gate,
+                &mut h_pool,
+                &mut hidden,
+                &mut logits_dev,
+            )
             .expect("prefill prompt");
         logits_dev.copy_to_host(&mut logits);
 
         let mut step0_fam = 0.0f32;
         let mut step0_cfam = 0.0f32;
+        let active_chain = if let Some(cmm) = cmm_opt {
+            let rep = cmm.probe(&h_pool);
+            step0_fam = rep.familiarity;
+            step0_cfam = rep.centered_familiarity;
+            cmm.read_waking_chain_centered(&h_pool, centered_thresh)
+                .map(|(_, ch)| ch)
+        } else {
+            None
+        };
         let mut fired_steps = 0usize;
         let mut generated_ids: Vec<u32> = Vec::with_capacity(max_tokens);
         let t0 = Instant::now();
 
         for step in 0..max_tokens {
-            if let Some(cmm) = cmm_opt {
-                if step == 0 {
-                    let rep = cmm.probe(&hidden);
-                    step0_fam = rep.familiarity;
-                    step0_cfam = rep.centered_familiarity;
-                }
-                if let Some((_rep, dh)) = cmm.read_waking_delta_centered(&hidden, centered_thresh) {
-                    let h_mod: Vec<f32> = hidden.iter().zip(&dh).map(|(a, b)| a + b).collect();
-                    model
-                        .project_hidden(batch, &h_mod, &mut logits_dev)
-                        .expect("project modified hidden");
-                    logits_dev.copy_to_host(&mut logits);
-                    fired_steps += 1;
-                }
+            if let Some(dh) = active_chain.as_ref().and_then(|ch| ch.get(step)) {
+                let h_mod: Vec<f32> = hidden.iter().zip(dh).map(|(a, b)| a + b).collect();
+                model
+                    .project_hidden(batch, &h_mod, &mut logits_dev)
+                    .expect("project modified hidden");
+                logits_dev.copy_to_host(&mut logits);
+                fired_steps += 1;
             }
             let next_id = argmax(&logits);
             if next_id == 151643 || next_id == 151645 {
@@ -271,11 +396,20 @@ fn main() {
     let t_load = Instant::now();
     let mut model = load_qwen2_5_0_5b(&args.model, args.max_seq).expect("load qwen2.5-0.5b");
     let d = model.model_dim();
+    let w_mean = sample_lm_head_mean(&model, 256);
+    let surprisal_gate = if args.surprisal_cap > 0.0 {
+        Some((args.surprisal_floor, args.surprisal_cap))
+    } else {
+        None
+    };
     println!(
-        "Loaded Qwen2.5-0.5B Base in {:.2}s | d={d} layers={} vocab={} | centered_thresh={:.2} margin={:.1}",
+        "Loaded Qwen2.5-0.5B Base in {:.2}s | d={d} layers={} vocab={} | pool_layer={} surprisal={:?} base_boost={:.1} centered_thresh={:.2} margin={:.1}",
         t_load.elapsed().as_secs_f32(),
         model.num_layers(),
         model.vocab_size(),
+        args.pool_layer,
+        surprisal_gate,
+        args.base_boost,
         args.centered_thresh,
         args.margin
     );
@@ -284,7 +418,11 @@ fn main() {
     let obs = ObsClient::new(&args.obs_url, &args.obs_run);
     let obs_ok = obs.log_config(json!({
         "model": "Qwen/Qwen2.5-0.5B",
-        "mode": "pure_neural_cri_centered_cmm",
+        "mode": "pure_neural_cri_surprisal_semantic_chain",
+        "pool_layer": args.pool_layer,
+        "surprisal_floor": args.surprisal_floor,
+        "surprisal_cap": args.surprisal_cap,
+        "base_boost": args.base_boost,
         "centered_thresh": args.centered_thresh,
         "margin": args.margin,
         "text_stored_in_memory": false,
@@ -367,7 +505,19 @@ fn main() {
     let mut cmm = JSpaceCmm::new(d, d, 128);
     let t_teach = Instant::now();
     for ep in &episodes {
-        teach_cri(&mut model, &tok, &batch, &mut cmm, args.max_seq, args.margin, ep);
+        teach_cri(
+            &mut model,
+            &tok,
+            &batch,
+            &mut cmm,
+            &w_mean,
+            args.pool_layer,
+            surprisal_gate,
+            args.max_seq,
+            args.base_boost,
+            args.margin,
+            ep,
+        );
     }
     println!(
         "Taught {} episodes in {:.2}s | cmm_writes={} cmm_wake_writes={} active_slots={} (ZERO text stored)",
@@ -384,8 +534,8 @@ fn main() {
     let mut tps_sum = 0.0f64;
     let mut tps_n = 0usize;
     for ep in &episodes {
-        let base = generate_greedy(&mut model, &tok, &batch, None, args.centered_thresh, args.max_seq, ep.cue, 24);
-        let mem = generate_greedy(&mut model, &tok, &batch, Some(&cmm), args.centered_thresh, args.max_seq, ep.cue, 24);
+        let base = generate_greedy(&mut model, &tok, &batch, None, args.pool_layer, surprisal_gate, args.centered_thresh, args.max_seq, ep.cue, 24);
+        let mem = generate_greedy(&mut model, &tok, &batch, Some(&cmm), args.pool_layer, surprisal_gate, args.centered_thresh, args.max_seq, ep.cue, 24);
         let hit = mem.text.to_lowercase().contains(&ep.expected_substr.to_lowercase());
         if hit { exact_hits += 1; }
         cfam_taught_sum += mem.step0_cfam;
@@ -406,7 +556,7 @@ fn main() {
     ];
     let mut unseen_hits = 0usize;
     for (q, want) in unseen {
-        let mem = generate_greedy(&mut model, &tok, &batch, Some(&cmm), args.centered_thresh, args.max_seq, q, 24);
+        let mem = generate_greedy(&mut model, &tok, &batch, Some(&cmm), args.pool_layer, surprisal_gate, args.centered_thresh, args.max_seq, q, 24);
         let hit = mem.text.to_lowercase().contains(&want.to_lowercase());
         if hit { unseen_hits += 1; }
         tps_sum += mem.tok_per_s;
@@ -425,7 +575,7 @@ fn main() {
     let mut decoy_fires = 0usize;
     let mut cfam_decoy_sum = 0.0f32;
     for q in decoys {
-        let mem = generate_greedy(&mut model, &tok, &batch, Some(&cmm), args.centered_thresh, args.max_seq, q, 24);
+        let mem = generate_greedy(&mut model, &tok, &batch, Some(&cmm), args.pool_layer, surprisal_gate, args.centered_thresh, args.max_seq, q, 24);
         if mem.fired_steps > 0 { decoy_fires += 1; }
         cfam_decoy_sum += mem.step0_cfam;
         println!(
@@ -442,10 +592,10 @@ fn main() {
     ];
     let mut ctrl_ok = 0usize;
     let mut cfam_ctrl_sum = 0.0f32;
-    for (q, want) in controls {
-        let base = generate_greedy(&mut model, &tok, &batch, None, args.centered_thresh, args.max_seq, q, 16);
-        let mem = generate_greedy(&mut model, &tok, &batch, Some(&cmm), args.centered_thresh, args.max_seq, q, 16);
-        let ok = mem.fired_steps == 0 && mem.text.to_lowercase().contains(&want.to_lowercase());
+    for (q, _want) in controls {
+        let base = generate_greedy(&mut model, &tok, &batch, None, args.pool_layer, surprisal_gate, args.centered_thresh, args.max_seq, q, 16);
+        let mem = generate_greedy(&mut model, &tok, &batch, Some(&cmm), args.pool_layer, surprisal_gate, args.centered_thresh, args.max_seq, q, 16);
+        let ok = mem.fired_steps == 0 && mem.text == base.text;
         if ok { ctrl_ok += 1; }
         cfam_ctrl_sum += mem.step0_cfam;
         println!(

@@ -89,6 +89,8 @@ pub struct JSpaceCmm {
     #[serde(default)]
     pub slot_deltas: Vec<Option<Vec<f32>>>,
     #[serde(default)]
+    pub slot_chains: Vec<Option<Vec<Vec<f32>>>>,
+    #[serde(default)]
     pub slot_traces: Vec<Option<String>>,
     pub slot_affect: Vec<Affect>,
     pub slot_filled: Vec<bool>,
@@ -113,6 +115,7 @@ impl JSpaceCmm {
             s_wake: vec![0.0f32; d_h * d_key],
             slots: vec![Vec::new(); m_slots],
             slot_deltas: vec![None; m_slots],
+            slot_chains: vec![None; m_slots],
             slot_traces: vec![None; m_slots],
             slot_affect: vec![Affect::default(); m_slots],
             slot_filled: vec![false; m_slots],
@@ -499,6 +502,88 @@ impl JSpaceCmm {
         best.map(|(_, dh)| (rep, dh.clone()))
     }
 
+    /// Attach a multi-step waking residual delta chain `key -> [dh_0, dh_1, ...]`
+    /// to the matching LTM slot for interference-free pure-neural chain recall.
+    pub fn write_waking_chain(&mut self, key: &[f32], chain: Vec<Vec<f32>>) {
+        if key.len() != self.d_key || self.d_key == 0 || chain.is_empty() {
+            return;
+        }
+        if !chain.iter().all(|v| v.len() == self.d_h) {
+            return;
+        }
+        let k = normalize_l2(key.to_vec());
+        if norm_l2(&k) < 1e-6 {
+            return;
+        }
+        if self.slot_chains.len() < self.m_slots {
+            self.slot_chains.resize(self.m_slots, None);
+        }
+        let post = self.probe(&k);
+        if let Some(si) = post.best_slot {
+            if si < self.slot_chains.len() {
+                self.slot_chains[si] = Some(chain);
+                self.wake_writes += 1;
+            }
+        }
+    }
+
+    /// Read the interference-free multi-step waking delta chain for `key` using
+    /// mean-centered cosine similarity against filled slots (when `>= 3` slots exist).
+    pub fn read_waking_chain_centered(
+        &self,
+        key: &[f32],
+        min_centered_sim: f32,
+    ) -> Option<(FamiliarityReport, Vec<Vec<f32>>)> {
+        if self.wake_writes == 0 || key.len() != self.d_key || self.d_key == 0 {
+            return None;
+        }
+        let rep = self.probe(key);
+        if rep.centered_familiarity < min_centered_sim {
+            return None;
+        }
+        let k = normalize_l2(key.to_vec());
+        if norm_l2(&k) < 1e-6 {
+            return None;
+        }
+        let mu = self.slot_centroid();
+        let kc = mu.as_ref().and_then(|m| {
+            let raw: Vec<f32> = k.iter().zip(m).map(|(a, b)| a - b).collect();
+            if norm_l2(&raw) < 1e-6 {
+                None
+            } else {
+                Some(normalize_l2(raw))
+            }
+        });
+        let mut best: Option<(f32, &Vec<Vec<f32>>)> = None;
+        for (i, filled) in self.slot_filled.iter().copied().enumerate() {
+            if !filled || self.slots[i].len() != self.d_key {
+                continue;
+            }
+            let Some(Some(chain)) = self.slot_chains.get(i) else {
+                continue;
+            };
+            if chain.is_empty() {
+                continue;
+            }
+            let sc = if let Some(ref m) = mu {
+                let Some(ref kcv) = kc else {
+                    continue;
+                };
+                let sc_raw: Vec<f32> = self.slots[i].iter().zip(m).map(|(a, b)| a - b).collect();
+                if norm_l2(&sc_raw) < 1e-6 {
+                    continue;
+                }
+                cosine(kcv, &normalize_l2(sc_raw)).clamp(0.0, 1.0)
+            } else {
+                cosine(&k, &self.slots[i]).clamp(0.0, 1.0)
+            };
+            if sc >= min_centered_sim && best.map_or(true, |(bs, _)| sc > bs) {
+                best = Some((sc, chain));
+            }
+        }
+        best.map(|(_, ch)| (rep, ch.clone()))
+    }
+
     /// Read the fast waking residual delta for `key` when familiarity clears `wake_thresh`.
     /// Prefers the interference-free matching LTM slot delta, falling back to `s_wake @ k`.
     pub fn read_waking_delta(&self, key: &[f32]) -> Option<(FamiliarityReport, Vec<f32>)> {
@@ -536,6 +621,9 @@ impl JSpaceCmm {
         self.s_wake.fill(0.0);
         for sd in &mut self.slot_deltas {
             *sd = None;
+        }
+        for sc in &mut self.slot_chains {
+            *sc = None;
         }
         self.wake_writes = 0;
     }
@@ -750,5 +838,55 @@ mod tests {
             .expect("should recall cone fact 3");
         assert!(rep.centered_familiarity > 0.90);
         assert!((got[3] - 6.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn centered_cmm_waking_chain_recalls_and_rejects_decoy() {
+        let d = 16usize;
+        let mut cmm = JSpaceCmm::new(d, d, 16);
+        let shared = unit_vec(d, 0);
+        let make_cone_key = |idx: usize| -> Vec<f32> {
+            let mut v: Vec<f32> = shared.iter().map(|x| 0.85 * x).collect();
+            v[idx] += 0.52;
+            normalize_l2(v)
+        };
+
+        for i in 1..=4 {
+            let k = make_cone_key(i);
+            let mut d0 = vec![0.0f32; d];
+            let mut d1 = vec![0.0f32; d];
+            d0[i] = i as f32;
+            d1[i] = -(i as f32 * 0.5);
+            cmm.observe_key(&k, 0.0, 1.0);
+            cmm.write_waking_chain(&k, vec![d0, d1]);
+        }
+
+        // Exact cue recalls full multi-step chain.
+        let k2 = make_cone_key(2);
+        let (rep_exact, ch_exact) = cmm
+            .read_waking_chain_centered(&k2, 0.55)
+            .expect("exact cone key should recall chain 2");
+        assert!(rep_exact.centered_familiarity > 0.90);
+        assert_eq!(ch_exact.len(), 2);
+        assert!((ch_exact[0][2] - 2.0).abs() < 1e-5);
+        assert!((ch_exact[1][2] + 1.0).abs() < 1e-5);
+
+        // Slightly perturbed key in the same direction also recalls chain 2.
+        let mut k2_pert = k2.clone();
+        k2_pert[9] += 0.15;
+        let k2_pert = normalize_l2(k2_pert);
+        let (_rep_p, ch_p) = cmm
+            .read_waking_chain_centered(&k2_pert, 0.55)
+            .expect("perturbed cone key should recall chain 2");
+        assert_eq!(ch_p.len(), 2);
+        assert!((ch_p[0][2] - 2.0).abs() < 1e-5);
+
+        // Off-topic decoy inside the same shared cone is rejected.
+        let k_decoy = make_cone_key(5);
+        assert!(cmm.read_waking_chain_centered(&k_decoy, 0.55).is_none());
+
+        // Sleep handoff clears volatile waking chains.
+        cmm.consolidate_sleep_decay(0.2);
+        assert!(cmm.read_waking_chain_centered(&k2, 0.55).is_none());
     }
 }
