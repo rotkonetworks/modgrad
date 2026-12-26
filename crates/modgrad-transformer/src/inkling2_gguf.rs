@@ -274,9 +274,6 @@ struct GpuLayerBufs {
     attn_norm_v: HipBuffer,
     ffn_norm: HipBuffer,
     ffn_gate_inp: HipBuffer,
-    ffn_exp_bias: Option<HipBuffer>,
-    ffn_gate_up_scale: Option<HipBuffer>,
-    ffn_down_scale: Option<HipBuffer>,
     ffn_gate_up: HipBuffer,
     ffn_down: HipBuffer,
 }
@@ -544,18 +541,6 @@ impl QuantizedInkling2Model {
                 )
             };
             let ffn_norm_buf = upload_f32_vec(&l.ffn_norm, &mut total)?;
-            let ffn_exp_bias = match &l.ffn_exp_bias {
-                Some(v) => Some(upload_f32_vec(v, &mut total)?),
-                None => None,
-            };
-            let ffn_gate_up_scale = match &l.ffn_gate_up_scale {
-                Some(v) => Some(upload_f32_vec(v, &mut total)?),
-                None => None,
-            };
-            let ffn_down_scale = match &l.ffn_down_scale {
-                Some(v) => Some(upload_f32_vec(v, &mut total)?),
-                None => None,
-            };
             glayers.push(GpuLayerBufs {
                 wq: up_2d(&l.wq, &mut total)?,
                 wk: up_2d(&l.wk, &mut total)?,
@@ -571,9 +556,6 @@ impl QuantizedInkling2Model {
                 attn_norm_v: nv,
                 ffn_norm: ffn_norm_buf,
                 ffn_gate_inp: up_2d(&l.ffn_gate_inp, &mut total)?,
-                ffn_exp_bias,
-                ffn_gate_up_scale,
-                ffn_down_scale,
                 ffn_gate_up: upload_view(&self.mmap, &l.ffn_gate_up, n_exp * l.ffn_gate_up_exp_bytes, &mut total)?,
                 ffn_down: upload_view(&self.mmap, &l.ffn_down, n_exp * l.ffn_down_exp_bytes, &mut total)?,
             });
@@ -1249,11 +1231,6 @@ impl QuantizedInkling2Model {
                 quant_hip::launch_rms_norm_batch(sc.d_lc_in.device_ptr(), gl.ffn_norm.device_ptr(), sc.d_x.device_ptr(), 1, d, c.rms_norm_eps).map_err(map_e)?;
             }
         }
-        let top_k = c.num_experts_per_tok;
-        let inter = c.intermediate_size;
-        let bias_ptr = gl.ffn_exp_bias.as_ref().map_or(std::ptr::null(), |b| b.device_ptr());
-        let gu_sc_ptr = gl.ffn_gate_up_scale.as_ref().map_or(std::ptr::null(), |b| b.device_ptr());
-        let dn_sc_ptr = gl.ffn_down_scale.as_ref().map_or(std::ptr::null(), |b| b.device_ptr());
         unsafe {
             quant_hip::launch_matvec(
                 l.ffn_gate_inp.dtype,
@@ -1266,20 +1243,33 @@ impl QuantizedInkling2Model {
                 1.0,
                 false,
             ).map_err(map_e)?;
-            quant_hip::launch_router_topk(
-                sc.d_router_out.device_ptr(),
-                bias_ptr,
-                gu_sc_ptr,
-                dn_sc_ptr,
-                sc.d_exp_ids.device_ptr(),
-                sc.d_exp_sc_gu.device_ptr(),
-                sc.d_exp_sc_dn.device_ptr(),
-                c.n_routed_experts,
-                top_k,
-                c.route_scale,
-            ).map_err(map_e)?;
         }
+        sc.d_router_out.copy_to_host(&mut sc.h_router_out).map_err(map_e)?;
         mark(|p| &mut p.router_us, &mut t_cur);
+
+        let mut raw = sc.h_router_out.clone();
+        let mut scores = vec![0.0f32; c.n_routed_experts];
+        for i in 0..c.n_routed_experts {
+            let bias = l.ffn_exp_bias.as_deref().map_or(0.0, |b| b[i]);
+            scores[i] = sigmoid(raw[i] + bias);
+            raw[i] = sigmoid(raw[i]);
+        }
+        let mut order: Vec<usize> = (0..c.n_routed_experts).collect();
+        order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+        order.truncate(c.num_experts_per_tok);
+        let w_sum: f32 = order.iter().map(|&e| raw[e]).sum::<f32>().max(1e-20);
+
+        let top_k = order.len();
+        let inter = c.intermediate_size;
+        for (k, &e) in order.iter().enumerate() {
+            sc.h_exp_id_bytes[k * 4..(k + 1) * 4].copy_from_slice(&(e as i32).to_le_bytes());
+            sc.h_exp_sc_gu[k] = l.ffn_gate_up_scale.as_deref().map_or(1.0, |s| s[e]);
+            let wt = (raw[e] / w_sum) * c.route_scale;
+            sc.h_exp_sc_dn[k] = wt * l.ffn_down_scale.as_deref().map_or(1.0, |s| s[e]);
+        }
+        sc.d_exp_ids.copy_from_host_bytes(&sc.h_exp_id_bytes[..top_k * 4]).map_err(map_e)?;
+        sc.d_exp_sc_gu.copy_from_host(&sc.h_exp_sc_gu[..top_k]).map_err(map_e)?;
+        sc.d_exp_sc_dn.copy_from_host(&sc.h_exp_sc_dn[..top_k]).map_err(map_e)?;
         unsafe {
             quant_hip::launch_matvec_moe(
                 l.ffn_gate_up.dtype,
