@@ -1,0 +1,19 @@
+[package]
+name = "mev_bidder"
+version = "0.1.0"
+edition = "2024"
+description = "Adaptive Flare MEV bidder trained with modgrad Ctm<CmmMemory> on exact counterfactual post-Helicon P&L."
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "mev_bidder"
+path = "src/main.rs"
+
+[dependencies]
+modgrad-ctm      = { path = "../../crates/modgrad-ctm" }
+modgrad-autograd = { path = "../../crates/modgrad-autograd" }
+modgrad-compute  = { path = "../../crates/modgrad-compute" }
+modgrad-training = { path = "../../crates/modgrad-training", default-features = false }
+serde            = { version = "1.0", features = ["derive"] }
+serde_json       = "1.0"

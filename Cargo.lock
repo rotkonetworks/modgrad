@@ -2776,6 +2776,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mev_bidder"
+version = "0.1.0"
+dependencies = [
+ "modgrad-autograd",
+ "modgrad-compute",
+ "modgrad-ctm",
+ "modgrad-training",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "minictm"
 version = "0.1.0"
 dependencies = [

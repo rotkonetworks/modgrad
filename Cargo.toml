@@ -53,6 +53,7 @@ members = [
     "examples/bezier_fit",
     "examples/bot_controller",
     "examples/inkling2",
+    "examples/mev_bidder",
 ]
 
 [workspace.package]
