@@ -2058,7 +2058,12 @@ impl RocmBackend {
     /// here goes through `alloc_or_evict`'s cache-clear fallback.
     fn scratch_lease(&self, bytes: usize) -> Result<ScratchLease<'_>, BackendError> {
         if let Ok(mut pool) = self.scratch.lock() {
-            if let Some(pos) = pool.iter().position(|b| b.bytes() >= bytes) {
+            if let Some((pos, _)) = pool
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.bytes() >= bytes)
+                .min_by_key(|(_, b)| b.bytes())
+            {
                 return Ok(ScratchLease {
                     pool: &self.scratch,
                     buf: pool.swap_remove(pos),
@@ -2114,30 +2119,51 @@ impl RocmBackend {
     fn cached_weight_ptr(&self, weight: &[f32]) -> Result<*mut f32, BackendError> {
         let fingerprint = weight_fingerprint(weight);
         let key = (weight.as_ptr() as usize, weight.len());
+        let need_bytes = weight.len() * 4;
         let mut cache = self.cache.lock()
             .map_err(|_| BackendError::Runtime("rocm: cache mutex poisoned".into()))?;
-        if let Some((cached_fp, buf)) = cache.get(&key) {
+        if let Some((cached_fp, buf)) = cache.get_mut(&key) {
             if *cached_fp == fingerprint {
                 return Ok(buf.as_f32_ptr());
             }
+            // Stale fingerprint but same/smaller size: overwrite in place (zero hipMalloc/hipFree).
+            if buf.bytes() >= need_bytes {
+                buf.upload_f32(weight)?;
+                *cached_fp = fingerprint;
+                return Ok(buf.as_f32_ptr());
+            }
         }
-        // Miss or fingerprint mismatch: free any stale buffer for this slot
-        // before allocating its replacement so VRAM never doubles up.
+        // Miss or too-small slot: free any stale buffer before replacing.
         cache.remove(&key);
-        let need_bytes = weight.len() * 4;
         let cached_bytes: usize = cache.values().map(|(_, b)| b.bytes()).sum();
         if cache.len() >= Self::WEIGHT_CACHE_MAX_ENTRIES
             || cached_bytes.saturating_add(need_bytes) > Self::WEIGHT_CACHE_MAX_BYTES
         {
             cache.clear();
         }
-        let buf = match HipBuffer::alloc(need_bytes) {
-            Ok(b) => b,
-            Err(_) if !cache.is_empty() => {
-                cache.clear();
-                HipBuffer::alloc(need_bytes)?
-            }
-            Err(e) => return Err(e),
+        // Try recycling a best-fit buffer from the scratch pool before hipMalloc.
+        let recycled = if let Ok(mut pool) = self.scratch.lock() {
+            let max_waste = need_bytes.saturating_mul(2).max(65536);
+            let pos = pool
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.bytes() >= need_bytes && b.bytes() <= max_waste)
+                .min_by_key(|(_, b)| b.bytes())
+                .map(|(pos, _)| pos);
+            pos.map(|p| pool.swap_remove(p))
+        } else {
+            None
+        };
+        let buf = match recycled {
+            Some(b) => b,
+            None => match HipBuffer::alloc(need_bytes) {
+                Ok(b) => b,
+                Err(_) if !cache.is_empty() => {
+                    cache.clear();
+                    HipBuffer::alloc(need_bytes)?
+                }
+                Err(e) => return Err(e),
+            },
         };
         buf.upload_f32(weight)?;
         let ptr = buf.as_f32_ptr();
@@ -2681,10 +2707,11 @@ impl RocmBackend {
         // backward dispatch), while `b` is the persistent weight /
         // activation — cache `b`, upload `a` into scratch.
         let d_a = self.scratch_lease(m * k * 4)?;
+        let d_b = self.scratch_lease(b.len() * 4)?;
         let d_c = self.scratch_lease(m * n * 4)?;
-        let d_b_ptr = self.cached_weight_ptr(b)?;
 
         d_a.upload_f32(a)?;
+        d_b.upload_f32(b)?;
 
         let alpha: f32 = 1.0;
         let beta: f32 = 0.0;
@@ -2696,7 +2723,7 @@ impl RocmBackend {
                 ffi::HIPBLAS_OP_N, ffi::HIPBLAS_OP_N,
                 n_i32, m_i32, k_i32,
                 &alpha,
-                d_b_ptr, n_i32,
+                d_b.as_f32_ptr(), n_i32,
                 d_a.as_f32_ptr(), k_i32,
                 &beta,
                 d_c.as_f32_ptr(), n_i32,
@@ -3002,9 +3029,10 @@ impl RocmBackend {
         // `a` is the activation (ephemeral), `b` is the weight-shaped
         // operand — cache `b`, upload `a` into scratch.
         let d_a = self.scratch_lease(m * k * 4)?;
+        let d_b = self.scratch_lease(b.len() * 4)?;
         let d_c = self.scratch_lease(m * n * 4)?;
-        let d_b_ptr = self.cached_weight_ptr(b)?;
         d_a.upload_f32(a)?;
+        d_b.upload_f32(b)?;
 
         let alpha: f32 = 1.0;
         let beta: f32 = 0.0;
@@ -3016,7 +3044,7 @@ impl RocmBackend {
                 ffi::HIPBLAS_OP_T, ffi::HIPBLAS_OP_N,
                 n_i32, m_i32, k_i32,
                 &alpha,
-                d_b_ptr, k_i32,
+                d_b.as_f32_ptr(), k_i32,
                 d_a.as_f32_ptr(), k_i32,
                 &beta,
                 d_c.as_f32_ptr(), n_i32,
@@ -3054,9 +3082,10 @@ impl RocmBackend {
         // `a` is the ephemeral gradient, `b` is the persistent
         // activation — cache `b`, upload `a` into scratch.
         let d_a = self.scratch_lease(k * m * 4)?;
+        let d_b = self.scratch_lease(b.len() * 4)?;
         let d_c = self.scratch_lease(m * n * 4)?;
-        let d_b_ptr = self.cached_weight_ptr(b)?;
         d_a.upload_f32(a)?;
+        d_b.upload_f32(b)?;
 
         let alpha: f32 = 1.0;
         let beta: f32 = 0.0;
@@ -3068,7 +3097,7 @@ impl RocmBackend {
                 ffi::HIPBLAS_OP_N, ffi::HIPBLAS_OP_T,
                 n_i32, m_i32, k_i32,
                 &alpha,
-                d_b_ptr, n_i32,
+                d_b.as_f32_ptr(), n_i32,
                 d_a.as_f32_ptr(), m_i32,
                 &beta,
                 d_c.as_f32_ptr(), n_i32,

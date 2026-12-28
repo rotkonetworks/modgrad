@@ -210,6 +210,15 @@ fn compile_hipcc_kernels(rocm: &str) {
         "kernels/super_linear_batched.hip",
     ];
 
+    let arch_env = std::env::var("ROCM_ARCH").unwrap_or_else(|_| "gfx1102,gfx1201".to_string());
+    let arch_stamp = format!("{out_dir}/rocm_arch.stamp");
+    let arch_changed = std::fs::read_to_string(&arch_stamp)
+        .map(|prev| prev.trim() != arch_env.trim())
+        .unwrap_or(true);
+    if arch_changed {
+        let _ = std::fs::write(&arch_stamp, arch_env.trim());
+    }
+
     let mut object_files: Vec<String> = Vec::with_capacity(kernel_sources.len());
     for src in kernel_sources {
         if !Path::new(src).exists() {
@@ -227,11 +236,13 @@ fn compile_hipcc_kernels(rocm: &str) {
             .expect("kernel src has utf-8 file stem");
         let obj = format!("{out_dir}/{stem}.o");
         // Skip objects that are newer than their source (build.rs reruns for
-        // ANY kernel edit; recompiling all of them costs minutes).
-        let fresh = match (std::fs::metadata(src), std::fs::metadata(&obj)) {
-            (Ok(s), Ok(o)) => matches!((s.modified(), o.modified()), (Ok(sm), Ok(om)) if om > sm),
-            _ => false,
-        };
+        // ANY kernel edit; recompiling all of them costs minutes), unless
+        // ROCM_ARCH changed.
+        let fresh = !arch_changed
+            && match (std::fs::metadata(src), std::fs::metadata(&obj)) {
+                (Ok(s), Ok(o)) => matches!((s.modified(), o.modified()), (Ok(sm), Ok(om)) if om > sm),
+                _ => false,
+            };
         if fresh {
             object_files.push(obj);
             continue;
@@ -241,7 +252,6 @@ fn compile_hipcc_kernels(rocm: &str) {
         // the HIP include dir and fails with "hip/hip_runtime.h file
         // not found", which silently disables every custom kernel.
         let rocm_path_arg = format!("--rocm-path={rocm}");
-        let arch_env = std::env::var("ROCM_ARCH").unwrap_or_else(|_| "gfx1102,gfx1201".to_string());
         let arch_args: Vec<String> = arch_env
             .split(',')
             .map(str::trim)
