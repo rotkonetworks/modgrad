@@ -60,15 +60,8 @@ pub fn bmm(a: &Tensor, b: &Tensor, e: usize, n: usize, k: usize, m: usize, trans
     assert_eq!(a.data.len(), e * n * k, "bmm: a size");
     assert_eq!(b.data.len(), e * k * m, "bmm: b size");
     let mut out = vec![0.0f32; e * n * m];
-    for p in 0..e {
-        let ab = &a.data[p * n * k..(p + 1) * n * k];
-        let bb = &b.data[p * k * m..(p + 1) * k * m];
-        let ob = &mut out[p * n * m..(p + 1) * n * m];
-        if trans_b {
-            dops::matmul_nt(ab, bb, ob, None, n, k, m).expect("bmm: matmul_nt");
-        } else {
-            dops::matmul_nn(ab, bb, ob, None, n, k, m).expect("bmm: matmul_nn");
-        }
+    if e > 0 && n > 0 && k > 0 && m > 0 {
+        dops::bmm(&a.data, &b.data, &mut out, e, n, k, m, false, trans_b).expect("bmm");
     }
     owned(out, e * n, m)
 }
@@ -133,16 +126,9 @@ pub fn grouped_linear(x: &Tensor, w: &Tensor, b: &Tensor, g: usize, ki: usize, k
     assert_eq!(w.data.len(), g * ko * ki, "grouped_linear: w size");
     assert_eq!(b.data.len(), g * ko, "grouped_linear: b size");
     let mut out = vec![0.0f32; n * g * ko];
-    for r in 0..n {
-        for q in 0..g {
-            let xr = &x.data[r * g * ki + q * ki..r * g * ki + (q + 1) * ki];
-            for o in 0..ko {
-                let wr = &w.data[(q * ko + o) * ki..(q * ko + o + 1) * ki];
-                let mut acc = b.data[q * ko + o];
-                for t in 0..ki { acc += xr[t] * wr[t]; }
-                out[r * g * ko + q * ko + o] = acc;
-            }
-        }
+    if n > 0 && g > 0 && ki > 0 && ko > 0 {
+        dops::grouped_linear_fwd(&x.data, &w.data, &b.data, &mut out, n, g, ki, ko)
+            .expect("grouped_linear");
     }
     owned(out, n, g * ko)
 }
@@ -158,13 +144,8 @@ pub fn grouped_glu(x: &Tensor, g: usize, h: usize) -> Tensor {
     let n = x.rows;
     assert_eq!(x.cols, g * 2 * h, "grouped_glu: x cols");
     let mut out = vec![0.0f32; n * g * h];
-    for r in 0..n {
-        for q in 0..g {
-            let base = r * g * 2 * h + q * 2 * h;
-            for j in 0..h {
-                out[r * g * h + q * h + j] = x.data[base + j] * sigmoid_scalar(x.data[base + h + j]);
-            }
-        }
+    if n > 0 && g > 0 && h > 0 {
+        dops::grouped_glu_fwd(&x.data, &mut out, n, g, h).expect("grouped_glu");
     }
     owned(out, n, g * h)
 }

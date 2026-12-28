@@ -1221,6 +1221,66 @@ pub fn bmv_mm_backward(
     Ok(())
 }
 
+/// Batched GEMM over `e` row-major blocks. See [`Op::Bmm`](super::Op::Bmm).
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn bmm(
+    a: &[f32], b: &[f32], out: &mut [f32],
+    e: usize, n: usize, k: usize, m: usize,
+    trans_a: bool, trans_b: bool,
+) -> Result<(), BackendError> {
+    let mut op = Op::Bmm { a, b, out, e, n, k, m, trans_a, trans_b };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
+/// Batched grouped linear forward. See [`Op::GroupedLinearFwd`](super::Op::GroupedLinearFwd).
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn grouped_linear_fwd(
+    x: &[f32], w: &[f32], b: &[f32], out: &mut [f32],
+    n: usize, g: usize, ki: usize, ko: usize,
+) -> Result<(), BackendError> {
+    let mut op = Op::GroupedLinearFwd { x, w, b, out, n, g, ki, ko };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
+/// Accumulating batched grouped linear backward. See [`Op::GroupedLinearBwd`](super::Op::GroupedLinearBwd).
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn grouped_linear_bwd(
+    dy: &[f32], x: &[f32], w: &[f32],
+    dx: &mut [f32], dw: &mut [f32], db: &mut [f32],
+    n: usize, g: usize, ki: usize, ko: usize,
+) -> Result<(), BackendError> {
+    let mut op = Op::GroupedLinearBwd { dy, x, w, dx, dw, db, n, g, ki, ko };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
+/// Batched grouped GLU forward. See [`Op::GroupedGluFwd`](super::Op::GroupedGluFwd).
+#[inline]
+pub fn grouped_glu_fwd(
+    x: &[f32], out: &mut [f32],
+    n: usize, g: usize, h: usize,
+) -> Result<(), BackendError> {
+    let mut op = Op::GroupedGluFwd { x, out, n, g, h };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
+/// Accumulating batched grouped GLU backward. See [`Op::GroupedGluBwd`](super::Op::GroupedGluBwd).
+#[inline]
+pub fn grouped_glu_bwd(
+    x: &[f32], dy: &[f32], dx: &mut [f32],
+    n: usize, g: usize, h: usize,
+) -> Result<(), BackendError> {
+    let mut op = Op::GroupedGluBwd { x, dy, dx, n, g, h };
+    super::registry().dispatch(&mut op)?;
+    Ok(())
+}
+
 /// Device-resident [`gather_rows`].
 ///
 /// # Safety

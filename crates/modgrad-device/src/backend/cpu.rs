@@ -366,6 +366,88 @@ impl Backend for CpuBackend {
                 }
                 Ok(())
             }
+            Op::Bmm { a, b, out, e, n, k, m, trans_a, trans_b } => {
+                let (e, n, k, m, ta, tb) = (*e, *n, *k, *m, *trans_a, *trans_b);
+                for p in 0..e {
+                    let ao = p * n * k;
+                    let bo = p * k * m;
+                    let oo = p * n * m;
+                    for i in 0..n {
+                        for j in 0..m {
+                            let mut acc = 0.0f32;
+                            for t in 0..k {
+                                let av = if ta { a[ao + t * n + i] } else { a[ao + i * k + t] };
+                                let bv = if tb { b[bo + j * k + t] } else { b[bo + t * m + j] };
+                                acc += av * bv;
+                            }
+                            out[oo + i * m + j] = acc;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Op::GroupedLinearFwd { x, w, b, out, n, g, ki, ko } => {
+                super_linear_fwd_batched(x, w, b, out, *n, *g, *ki, *ko);
+                Ok(())
+            }
+            Op::GroupedLinearBwd { dy, x, w, dx, dw, db, n, g, ki, ko } => {
+                let (n, g, ki, ko) = (*n, *g, *ki, *ko);
+                for r in 0..n {
+                    for q in 0..g {
+                        let xo = (r * g + q) * ki;
+                        let go = (r * g + q) * ko;
+                        let xr = &x[xo..xo + ki];
+                        let gr = &dy[go..go + ko];
+                        for o in 0..ko {
+                            let gv = gr[o];
+                            if gv == 0.0 { continue; }
+                            db[q * ko + o] += gv;
+                            let wo = (q * ko + o) * ki;
+                            let wr = &w[wo..wo + ki];
+                            let dwr = &mut dw[wo..wo + ki];
+                            let dxr = &mut dx[xo..xo + ki];
+                            for t in 0..ki {
+                                dxr[t] += gv * wr[t];
+                                dwr[t] += gv * xr[t];
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Op::GroupedGluFwd { x, out, n, g, h } => {
+                let (n, g, h) = (*n, *g, *h);
+                let sig = |v: f32| if v >= 0.0 { 1.0 / (1.0 + (-v).exp()) } else { let e = v.exp(); e / (1.0 + e) };
+                for r in 0..n {
+                    for q in 0..g {
+                        let base = (r * g + q) * 2 * h;
+                        let ob = (r * g + q) * h;
+                        for j in 0..h {
+                            let v = x[base + j];
+                            let s = sig(x[base + h + j]);
+                            out[ob + j] = v * s;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Op::GroupedGluBwd { x, dy, dx, n, g, h } => {
+                let (n, g, h) = (*n, *g, *h);
+                let sig = |v: f32| if v >= 0.0 { 1.0 / (1.0 + (-v).exp()) } else { let e = v.exp(); e / (1.0 + e) };
+                for r in 0..n {
+                    for q in 0..g {
+                        let base = (r * g + q) * 2 * h;
+                        let go = (r * g + q) * h;
+                        for j in 0..h {
+                            let gv = dy[go + j];
+                            let s = sig(x[base + h + j]);
+                            dx[base + j] += gv * s;
+                            dx[base + h + j] += gv * x[base + j] * s * (1.0 - s);
+                        }
+                    }
+                }
+                Ok(())
+            }
             Op::GatherRowsResident { .. }
             | Op::ScatterAddRowsResident { .. }
             | Op::BmvMmResident { .. }

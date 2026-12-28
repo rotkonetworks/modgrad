@@ -506,19 +506,18 @@ impl Tape {
                     //   B [k×m] (tb = false): dA = g·Bᵀ (nt), dB = Aᵀ·g (tn)
                     //   B [m×k] (tb = true):  dA = g·B  (nn), dB = gᵀ·A (tn)
                     let (va, vb) = (&self.vals[a].data, &self.vals[b].data);
-                    let (mut da, mut db) = (vec![0.0f32; n * k], vec![0.0f32; k * m]);
-                    for p in 0..e {
-                        let (ao, bo, go) = (p * n * k, p * k * m, p * n * m);
-                        let (ab, bb, g) = (&va[ao..ao + n * k], &vb[bo..bo + k * m], &gi[go..go + n * m]);
+                    let mut da_all = vec![0.0f32; e * n * k];
+                    let mut db_all = vec![0.0f32; e * k * m];
+                    if e > 0 && n > 0 && k > 0 && m > 0 {
                         if tb {
-                            dops::matmul_nn(g, bb, &mut da, None, n, m, k).expect("bmm bwd: matmul_nn");
-                            dops::matmul_tn(g, ab, &mut db, None, m, n, k).expect("bmm bwd: matmul_tn");
+                            dops::bmm(gi, vb, &mut da_all, e, n, m, k, false, false).expect("bmm bwd dA");
+                            dops::bmm(gi, va, &mut db_all, e, m, n, k, true, false).expect("bmm bwd dB");
                         } else {
-                            dops::matmul_nt(g, bb, &mut da, None, n, m, k).expect("bmm bwd: matmul_nt");
-                            dops::matmul_tn(ab, g, &mut db, None, k, n, m).expect("bmm bwd: matmul_tn");
+                            dops::bmm(gi, vb, &mut da_all, e, n, m, k, false, true).expect("bmm bwd dA");
+                            dops::bmm(va, gi, &mut db_all, e, k, n, m, true, false).expect("bmm bwd dB");
                         }
-                        for (d, s) in lo[a].data[ao..ao + n * k].iter_mut().zip(&da) { *d += s; }
-                        for (d, s) in lo[b].data[bo..bo + k * m].iter_mut().zip(&db) { *d += s; }
+                        for (d, &s) in lo[a].data.iter_mut().zip(&da_all) { *d += s; }
+                        for (d, &s) in lo[b].data.iter_mut().zip(&db_all) { *d += s; }
                     }
                 }
                 Node::Permute4 { x, dims, perm } => {
@@ -548,49 +547,20 @@ impl Tape {
                     }
                 }
                 Node::GroupedLinear { x, w, b, g, ki, ko } => {
-                    // Slice-based (bounds checks hoisted); identical loop
-                    // order, so accumulation is bit-identical.
                     let (vx, vw) = (&self.vals[x].data, &self.vals[w].data);
                     let n = self.vals[x].rows;
                     let [lx, lw, lb] = three_mut(lo, x, w, b);
-                    for r in 0..n {
-                        for q in 0..g {
-                            let xo = r * g * ki + q * ki;
-                            let xr = &vx[xo..xo + ki];
-                            let gr = &gi[r * g * ko + q * ko..r * g * ko + (q + 1) * ko];
-                            for o in 0..ko {
-                                let gv = gr[o];
-                                if gv == 0.0 { continue; }
-                                lb[q * ko + o] += gv;
-                                let wo = (q * ko + o) * ki;
-                                let wr = &vw[wo..wo + ki];
-                                let dw = &mut lw[wo..wo + ki];
-                                let dx = &mut lx[xo..xo + ki];
-                                for t in 0..ki {
-                                    dx[t] += gv * wr[t];
-                                    dw[t] += gv * xr[t];
-                                }
-                            }
-                        }
+                    if n > 0 && g > 0 && ki > 0 && ko > 0 {
+                        dops::grouped_linear_bwd(gi, vx, vw, lx, lw, lb, n, g, ki, ko)
+                            .expect("grouped_linear_bwd");
                     }
                 }
                 Node::GroupedGlu { x, g, h } => {
                     let vx = &self.vals[x].data;
                     let n = self.vals[x].rows;
                     let lx = &mut lo[x].data;
-                    for r in 0..n {
-                        for q in 0..g {
-                            let base = r * g * 2 * h + q * 2 * h;
-                            let gr = &gi[r * g * h + q * h..r * g * h + (q + 1) * h];
-                            let (xa, xc) = vx[base..base + 2 * h].split_at(h);
-                            let (da, dc) = lx[base..base + 2 * h].split_at_mut(h);
-                            for j in 0..h {
-                                let gv = gr[j];
-                                let s = crate::kernels::sigmoid_scalar(xc[j]);
-                                da[j] += gv * s;
-                                dc[j] += gv * xa[j] * s * (1.0 - s);
-                            }
-                        }
+                    if n > 0 && g > 0 && h > 0 {
+                        dops::grouped_glu_bwd(vx, gi, lx, n, g, h).expect("grouped_glu_bwd");
                     }
                 }
                 Node::MulRow { x, r } => {

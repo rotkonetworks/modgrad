@@ -1626,11 +1626,24 @@ impl Backend for RocmBackend {
                 // RoPE backward lives in the same archive — same gate.
                 Op::RopeBackwardResident { .. } => rms_norm_kernel_present(),
                 Op::MatmulNN { m, k, n, .. }
-                    if *m >= 64 && *k >= 64 && *n >= 64 => true,
+                    if *m > 0 && *k > 0 && *n > 0 && (*m as u64) * (*k as u64) * (*n as u64) >= 131_072 => true,
                 Op::MatmulNT { m, k, n, .. }
-                    if *m >= 64 && *k >= 64 && *n >= 64 => true,
+                    if *m > 0 && *k > 0 && *n > 0 && (*m as u64) * (*k as u64) * (*n as u64) >= 131_072 => true,
                 Op::MatmulTN { m, k, n, .. }
-                    if *m >= 64 && *k >= 64 && *n >= 64 => true,
+                    if *m > 0 && *k > 0 && *n > 0 && (*m as u64) * (*k as u64) * (*n as u64) >= 131_072 => true,
+                Op::Bmm { e, n, k, m, .. }
+                    if *e > 0 && *n > 0 && *k > 0 && *m > 0
+                        && (*e as u64) * (*n as u64) * (*k as u64) * (*m as u64) >= 32_768 => true,
+                Op::GroupedLinearFwd { n, g, ki, ko, .. }
+                | Op::GroupedLinearBwd { n, g, ki, ko, .. }
+                    if rms_norm_kernel_present()
+                        && *n > 0 && *g > 0 && *ki > 0 && *ko > 0
+                        && (*n as u64) * (*g as u64) * (*ki as u64) * (*ko as u64) >= 16_384 => true,
+                Op::GroupedGluFwd { n, g, h, .. }
+                | Op::GroupedGluBwd { n, g, h, .. }
+                    if rms_norm_kernel_present()
+                        && *n > 0 && *g > 0 && *h > 0
+                        && (*n as u64) * (*g as u64) * (*h as u64) >= 8_192 => true,
                 // MIOpen-backed resident ops — supported only when
                 // the MIOpen handle was created successfully. Same
                 // "no per-call malloc/memcpy" argument as
@@ -1897,6 +1910,21 @@ impl Backend for RocmBackend {
                 },
                 Op::BmvMmBackwardResident { x_dev, w_dev, g_dev, dx_dev, dw_dev, e, m, k } => unsafe {
                     super::sheaf_hip::bmv_bwd(*x_dev, *w_dev, *g_dev, *dx_dev, *dw_dev, *e, *m, *k)
+                },
+                Op::Bmm { a, b, out, e, n, k, m, trans_a, trans_b } => {
+                    self.bmm_f32(a, b, out, *e, *n, *k, *m, *trans_a, *trans_b)
+                },
+                Op::GroupedLinearFwd { x, w, b, out, n, g, ki, ko } => {
+                    self.grouped_linear_fwd_f32(x, w, b, out, *n, *g, *ki, *ko)
+                },
+                Op::GroupedLinearBwd { dy, x, w, dx, dw, db, n, g, ki, ko } => {
+                    self.grouped_linear_bwd_f32(dy, x, w, dx, dw, db, *n, *g, *ki, *ko)
+                },
+                Op::GroupedGluFwd { x, out, n, g, h } => {
+                    self.grouped_glu_fwd_f32(x, out, *n, *g, *h)
+                },
+                Op::GroupedGluBwd { x, dy, dx, n, g, h } => {
+                    self.grouped_glu_bwd_f32(x, dy, dx, *n, *g, *h)
                 },
                 Op::OpTensorResident {
                     a_dev, b_dev, c_dev, n,
@@ -2687,7 +2715,267 @@ impl RocmBackend {
         d_c.download_f32(out)
     }
 
-    /// `C[m×n] = A[m×k] @ B[n×k]^T`, row-major. `a` is scratch-uploaded
+    /// Host-slice strided batched GEMM via a single `hipblasSgemmStridedBatched` launch.
+    #[allow(clippy::too_many_arguments)]
+    fn bmm_f32(
+        &self,
+        a: &[f32],
+        b: &[f32],
+        out: &mut [f32],
+        e: usize,
+        n: usize,
+        k: usize,
+        m: usize,
+        trans_a: bool,
+        trans_b: bool,
+    ) -> Result<(), BackendError> {
+        let e_i32 = as_i32(e, "e")?;
+        let n_i32 = as_i32(n, "n")?;
+        let k_i32 = as_i32(k, "k")?;
+        let m_i32 = as_i32(m, "m")?;
+
+        let d_a = self.scratch_lease(e * n * k * 4)?;
+        let d_b = self.scratch_lease(e * k * m * 4)?;
+        let d_c = self.scratch_lease(e * n * m * 4)?;
+        d_a.upload_f32(a)?;
+        d_b.upload_f32(b)?;
+
+        let (transa_col, lda_col, stride_a_col) = if !trans_b {
+            (ffi::HIPBLAS_OP_N, m_i32, (k * m) as i64)
+        } else {
+            (ffi::HIPBLAS_OP_T, k_i32, (m * k) as i64)
+        };
+        let (transb_col, ldb_col, stride_b_col) = if !trans_a {
+            (ffi::HIPBLAS_OP_N, k_i32, (n * k) as i64)
+        } else {
+            (ffi::HIPBLAS_OP_T, n_i32, (k * n) as i64)
+        };
+        let alpha: f32 = 1.0;
+        let beta: f32 = 0.0;
+        let handle = self.handle.lock()
+            .map_err(|_| BackendError::Runtime("rocm: hipblas handle poisoned".into()))?;
+        let status = unsafe {
+            ffi::hipblasSgemmStridedBatched(
+                *handle,
+                transa_col,
+                transb_col,
+                m_i32,
+                n_i32,
+                k_i32,
+                &alpha,
+                d_b.as_f32_ptr(),
+                lda_col,
+                stride_a_col,
+                d_a.as_f32_ptr(),
+                ldb_col,
+                stride_b_col,
+                &beta,
+                d_c.as_f32_ptr(),
+                m_i32,
+                (n * m) as i64,
+                e_i32,
+            )
+        };
+        drop(handle);
+        if status != 0 {
+            return Err(BackendError::Runtime(format!(
+                "hipblasSgemmStridedBatched (bmm ta={trans_a} tb={trans_b}): status {status}"
+            )));
+        }
+        d_c.download_f32(out)
+    }
+
+    #[cfg(modgrad_hipcc_kernels)]
+    #[allow(clippy::too_many_arguments)]
+    fn grouped_linear_fwd_f32(
+        &self,
+        x: &[f32],
+        w: &[f32],
+        b: &[f32],
+        out: &mut [f32],
+        n: usize,
+        g: usize,
+        ki: usize,
+        ko: usize,
+    ) -> Result<(), BackendError> {
+        let d_x = self.scratch_lease(n * g * ki * 4)?;
+        let d_w = self.scratch_lease(g * ko * ki * 4)?;
+        let d_b = self.scratch_lease(g * ko * 4)?;
+        let d_out = self.scratch_lease(n * g * ko * 4)?;
+        d_x.upload_f32(x)?;
+        d_w.upload_f32(w)?;
+        d_b.upload_f32(b)?;
+        let err = unsafe {
+            ffi::launch_super_linear_fwd_batched(
+                d_x.as_f32_ptr(),
+                d_w.as_f32_ptr(),
+                d_b.as_f32_ptr(),
+                d_out.as_f32_ptr(),
+                as_i32(n, "n")?,
+                as_i32(g, "g")?,
+                as_i32(ki, "ki")?,
+                as_i32(ko, "ko")?,
+            )
+        };
+        if err != 0 {
+            return Err(BackendError::Runtime(format!(
+                "launch_super_linear_fwd_batched: {}", ffi::hip_err_str(err)
+            )));
+        }
+        d_out.download_f32(out)
+    }
+
+    #[cfg(not(modgrad_hipcc_kernels))]
+    #[allow(clippy::too_many_arguments)]
+    fn grouped_linear_fwd_f32(
+        &self, _x: &[f32], _w: &[f32], _b: &[f32], _out: &mut [f32],
+        _n: usize, _g: usize, _ki: usize, _ko: usize,
+    ) -> Result<(), BackendError> {
+        Err(BackendError::Unsupported { op: "grouped_linear_fwd", backend: "rocm" })
+    }
+
+    #[cfg(modgrad_hipcc_kernels)]
+    #[allow(clippy::too_many_arguments)]
+    fn grouped_linear_bwd_f32(
+        &self,
+        dy: &[f32],
+        x: &[f32],
+        w: &[f32],
+        dx: &mut [f32],
+        dw: &mut [f32],
+        db: &mut [f32],
+        n: usize,
+        g: usize,
+        ki: usize,
+        ko: usize,
+    ) -> Result<(), BackendError> {
+        unsafe extern "C" {
+            fn hipMemset(dst: *mut std::os::raw::c_void, value: std::os::raw::c_int, size: usize) -> i32;
+        }
+        let d_dy = self.scratch_lease(n * g * ko * 4)?;
+        let d_x = self.scratch_lease(n * g * ki * 4)?;
+        let d_w = self.scratch_lease(g * ko * ki * 4)?;
+        let d_dx = self.scratch_lease(n * g * ki * 4)?;
+        let d_dw = self.scratch_lease(g * ko * ki * 4)?;
+        d_dy.upload_f32(dy)?;
+        d_x.upload_f32(x)?;
+        d_w.upload_f32(w)?;
+        let zerr = unsafe { hipMemset(d_dw.as_f32_ptr() as *mut std::os::raw::c_void, 0, g * ko * ki * 4) };
+        if zerr != 0 {
+            return Err(BackendError::Runtime(format!("hipMemset d_dw: {}", ffi::hip_err_str(zerr))));
+        }
+        let (n_i, g_i, ki_i, ko_i) = (as_i32(n, "n")?, as_i32(g, "g")?, as_i32(ki, "ki")?, as_i32(ko, "ko")?);
+        let e1 = unsafe {
+            ffi::launch_super_linear_bwd_dx_batched(d_dy.as_f32_ptr(), d_w.as_f32_ptr(), d_dx.as_f32_ptr(), n_i, g_i, ki_i, ko_i)
+        };
+        if e1 != 0 {
+            return Err(BackendError::Runtime(format!("launch_super_linear_bwd_dx_batched: {}", ffi::hip_err_str(e1))));
+        }
+        let e2 = unsafe {
+            ffi::launch_super_linear_bwd_dw_batched(d_dy.as_f32_ptr(), d_x.as_f32_ptr(), d_dw.as_f32_ptr(), n_i, g_i, ki_i, ko_i)
+        };
+        if e2 != 0 {
+            return Err(BackendError::Runtime(format!("launch_super_linear_bwd_dw_batched: {}", ffi::hip_err_str(e2))));
+        }
+        let mut dx_tmp = vec![0.0f32; n * g * ki];
+        let mut dw_tmp = vec![0.0f32; g * ko * ki];
+        d_dx.download_f32(&mut dx_tmp)?;
+        d_dw.download_f32(&mut dw_tmp)?;
+        for (dst, &src) in dx.iter_mut().zip(&dx_tmp) { *dst += src; }
+        for (dst, &src) in dw.iter_mut().zip(&dw_tmp) { *dst += src; }
+        for r in 0..n {
+            let row = &dy[r * g * ko..(r + 1) * g * ko];
+            for (dst, &src) in db.iter_mut().zip(row) { *dst += src; }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(modgrad_hipcc_kernels))]
+    #[allow(clippy::too_many_arguments)]
+    fn grouped_linear_bwd_f32(
+        &self, _dy: &[f32], _x: &[f32], _w: &[f32],
+        _dx: &mut [f32], _dw: &mut [f32], _db: &mut [f32],
+        _n: usize, _g: usize, _ki: usize, _ko: usize,
+    ) -> Result<(), BackendError> {
+        Err(BackendError::Unsupported { op: "grouped_linear_bwd", backend: "rocm" })
+    }
+
+    #[cfg(modgrad_hipcc_kernels)]
+    fn grouped_glu_fwd_f32(
+        &self,
+        x: &[f32],
+        out: &mut [f32],
+        n: usize,
+        g: usize,
+        h: usize,
+    ) -> Result<(), BackendError> {
+        let d_x = self.scratch_lease(n * g * 2 * h * 4)?;
+        let d_out = self.scratch_lease(n * g * h * 4)?;
+        d_x.upload_f32(x)?;
+        let err = unsafe {
+            ffi::launch_per_neuron_glu_batched(
+                d_x.as_f32_ptr(),
+                d_out.as_f32_ptr(),
+                as_i32(n * g, "n_neurons")?,
+                as_i32(h, "h")?,
+            )
+        };
+        if err != 0 {
+            return Err(BackendError::Runtime(format!(
+                "launch_per_neuron_glu_batched: {}", ffi::hip_err_str(err)
+            )));
+        }
+        d_out.download_f32(out)
+    }
+
+    #[cfg(not(modgrad_hipcc_kernels))]
+    fn grouped_glu_fwd_f32(
+        &self, _x: &[f32], _out: &mut [f32], _n: usize, _g: usize, _h: usize,
+    ) -> Result<(), BackendError> {
+        Err(BackendError::Unsupported { op: "grouped_glu_fwd", backend: "rocm" })
+    }
+
+    #[cfg(modgrad_hipcc_kernels)]
+    fn grouped_glu_bwd_f32(
+        &self,
+        x: &[f32],
+        dy: &[f32],
+        dx: &mut [f32],
+        n: usize,
+        g: usize,
+        h: usize,
+    ) -> Result<(), BackendError> {
+        let d_x = self.scratch_lease(n * g * 2 * h * 4)?;
+        let d_dy = self.scratch_lease(n * g * h * 4)?;
+        let d_dx = self.scratch_lease(n * g * 2 * h * 4)?;
+        d_x.upload_f32(x)?;
+        d_dy.upload_f32(dy)?;
+        let err = unsafe {
+            ffi::launch_per_neuron_glu_bwd_batched(
+                d_x.as_f32_ptr(),
+                d_dy.as_f32_ptr(),
+                d_dx.as_f32_ptr(),
+                as_i32(n * g, "n_neurons")?,
+                as_i32(h, "h")?,
+            )
+        };
+        if err != 0 {
+            return Err(BackendError::Runtime(format!(
+                "launch_per_neuron_glu_bwd_batched: {}", ffi::hip_err_str(err)
+            )));
+        }
+        let mut dx_tmp = vec![0.0f32; n * g * 2 * h];
+        d_dx.download_f32(&mut dx_tmp)?;
+        for (dst, &src) in dx.iter_mut().zip(&dx_tmp) { *dst += src; }
+        Ok(())
+    }
+
+    #[cfg(not(modgrad_hipcc_kernels))]
+    fn grouped_glu_bwd_f32(
+        &self, _x: &[f32], _dy: &[f32], _dx: &mut [f32], _n: usize, _g: usize, _h: usize,
+    ) -> Result<(), BackendError> {
+        Err(BackendError::Unsupported { op: "grouped_glu_bwd", backend: "rocm" })
+    }
     /// per dispatch; `b` (weight-shaped, e.g. `dW = activation @
     /// grad^T`) is served from the weight cache.
     ///
@@ -4487,5 +4775,72 @@ mod tests {
         pb.copy_to_host(&mut got).unwrap();
         // 1e-4 abs on ~O(1) params after 3 steps (f32 powf/sqrtf rounding).
         assert!(max_abs_err(&got, &cp) <= 1e-4, "adamw err={}", max_abs_err(&got, &cp));
+    }
+
+    #[cfg(feature = "rocm")]
+    #[test]
+    fn bmm_host_all_trans_parity() {
+        if !gpu_ok() {
+            return;
+        }
+        let rocm = RocmBackend::try_new().expect("rocm init");
+        let cpu = crate::backend::cpu::CpuBackend::new();
+        let (e, n, k, m) = (16usize, 8usize, 16usize, 16usize);
+        let a: Vec<f32> = (0..e * n * k).map(|i| ((i * 7 + 3) as f32 * 0.031).sin()).collect();
+        let b: Vec<f32> = (0..e * k * m).map(|i| ((i * 5 + 1) as f32 * 0.037).cos()).collect();
+        for &(ta, tb) in &[(false, false), (false, true), (true, false), (true, true)] {
+            let mut out_cpu = vec![0.0f32; e * n * m];
+            let mut out_gpu = vec![0.0f32; e * n * m];
+            let mut op_cpu = Op::Bmm { a: &a, b: &b, out: &mut out_cpu, e, n, k, m, trans_a: ta, trans_b: tb };
+            let mut op_gpu = Op::Bmm { a: &a, b: &b, out: &mut out_gpu, e, n, k, m, trans_a: ta, trans_b: tb };
+            assert!(rocm.supports(&op_gpu));
+            cpu.dispatch(&mut op_cpu).unwrap();
+            rocm.dispatch(&mut op_gpu).unwrap();
+            let err = max_abs_err(&out_gpu, &out_cpu);
+            assert!(err <= 1e-4, "bmm ta={ta} tb={tb} max_abs_err={err}");
+        }
+    }
+
+    #[cfg(all(feature = "rocm", modgrad_hipcc_kernels))]
+    #[test]
+    fn grouped_linear_and_glu_host_parity() {
+        if !gpu_ok() {
+            return;
+        }
+        let rocm = RocmBackend::try_new().expect("rocm init");
+        let cpu = crate::backend::cpu::CpuBackend::new();
+        let (n, g, ki, ko, h) = (32usize, 16usize, 8usize, 8usize, 16usize);
+        let x: Vec<f32> = (0..n * g * ki).map(|i| ((i * 11 + 1) as f32 * 0.029).sin()).collect();
+        let w: Vec<f32> = (0..g * ko * ki).map(|i| ((i * 3 + 7) as f32 * 0.043).cos()).collect();
+        let b: Vec<f32> = (0..g * ko).map(|i| ((i * 5 + 2) as f32 * 0.05).sin()).collect();
+        let dy: Vec<f32> = (0..n * g * ko).map(|i| ((i * 13 + 4) as f32 * 0.019).cos()).collect();
+
+        let (mut oc, mut og) = (vec![0.0f32; n * g * ko], vec![0.0f32; n * g * ko]);
+        cpu.dispatch(&mut Op::GroupedLinearFwd { x: &x, w: &w, b: &b, out: &mut oc, n, g, ki, ko }).unwrap();
+        let mut op_g = Op::GroupedLinearFwd { x: &x, w: &w, b: &b, out: &mut og, n, g, ki, ko };
+        assert!(rocm.supports(&op_g));
+        rocm.dispatch(&mut op_g).unwrap();
+        assert!(max_abs_err(&og, &oc) <= 1e-4, "gl_fwd err={}", max_abs_err(&og, &oc));
+
+        let (mut dxc, mut dwc, mut dbc) = (vec![0.25f32; n * g * ki], vec![-0.1f32; g * ko * ki], vec![0.5f32; g * ko]);
+        let (mut dxg, mut dwg, mut dbg) = (dxc.clone(), dwc.clone(), dbc.clone());
+        cpu.dispatch(&mut Op::GroupedLinearBwd { dy: &dy, x: &x, w: &w, dx: &mut dxc, dw: &mut dwc, db: &mut dbc, n, g, ki, ko }).unwrap();
+        rocm.dispatch(&mut Op::GroupedLinearBwd { dy: &dy, x: &x, w: &w, dx: &mut dxg, dw: &mut dwg, db: &mut dbg, n, g, ki, ko }).unwrap();
+        assert!(max_abs_err(&dxg, &dxc) <= 1e-4, "gl_bwd dx err={}", max_abs_err(&dxg, &dxc));
+        assert!(max_abs_err(&dwg, &dwc) <= 1e-4, "gl_bwd dw err={}", max_abs_err(&dwg, &dwc));
+        assert!(max_abs_err(&dbg, &dbc) <= 1e-5, "gl_bwd db err={}", max_abs_err(&dbg, &dbc));
+
+        let gx: Vec<f32> = (0..n * g * 2 * h).map(|i| ((i * 7 + 5) as f32 * 0.033).sin()).collect();
+        let gdy: Vec<f32> = (0..n * g * h).map(|i| ((i * 9 + 1) as f32 * 0.027).cos()).collect();
+        let (mut goc, mut gog) = (vec![0.0f32; n * g * h], vec![0.0f32; n * g * h]);
+        cpu.dispatch(&mut Op::GroupedGluFwd { x: &gx, out: &mut goc, n, g, h }).unwrap();
+        rocm.dispatch(&mut Op::GroupedGluFwd { x: &gx, out: &mut gog, n, g, h }).unwrap();
+        assert!(max_abs_err(&gog, &goc) <= 1e-4, "gglu_fwd err={}", max_abs_err(&gog, &goc));
+
+        let mut gdxc = vec![0.15f32; n * g * 2 * h];
+        let mut gdxg = gdxc.clone();
+        cpu.dispatch(&mut Op::GroupedGluBwd { x: &gx, dy: &gdy, dx: &mut gdxc, n, g, h }).unwrap();
+        rocm.dispatch(&mut Op::GroupedGluBwd { x: &gx, dy: &gdy, dx: &mut gdxg, n, g, h }).unwrap();
+        assert!(max_abs_err(&gdxg, &gdxc) <= 1e-4, "gglu_bwd err={}", max_abs_err(&gdxg, &gdxc));
     }
 }

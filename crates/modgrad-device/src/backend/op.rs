@@ -1215,6 +1215,65 @@ pub enum Op<'a> {
         m: usize,
         k: usize,
     },
+
+    // ─── batched host-slice CTM ops (routed to GPU hipBLAS / hipcc) ───
+
+    /// Batched GEMM over `e` row-major blocks: `out[p] = opA(a[p]) · opB(b[p])`,
+    /// where `opA(a[p])` is `[n, k]`, `opB(b[p])` is `[k, m]`, and `out[p]` is `[n, m]`.
+    Bmm {
+        a: &'a [f32],
+        b: &'a [f32],
+        out: &'a mut [f32],
+        e: usize,
+        n: usize,
+        k: usize,
+        m: usize,
+        trans_a: bool,
+        trans_b: bool,
+    },
+    /// Batched grouped ("SuperLinear") forward: `x [n, g·ki]`, `w [g, ko, ki]`,
+    /// `b [g, ko]` → `out [n, g·ko]`.
+    GroupedLinearFwd {
+        x: &'a [f32],
+        w: &'a [f32],
+        b: &'a [f32],
+        out: &'a mut [f32],
+        n: usize,
+        g: usize,
+        ki: usize,
+        ko: usize,
+    },
+    /// Batched grouped ("SuperLinear") backward — **accumulating** (`+=`) into
+    /// `dx`, `dw`, `db`.
+    GroupedLinearBwd {
+        dy: &'a [f32],
+        x: &'a [f32],
+        w: &'a [f32],
+        dx: &'a mut [f32],
+        dw: &'a mut [f32],
+        db: &'a mut [f32],
+        n: usize,
+        g: usize,
+        ki: usize,
+        ko: usize,
+    },
+    /// Batched grouped GLU forward: `x [n, g·2h]` → `out [n, g·h]`.
+    GroupedGluFwd {
+        x: &'a [f32],
+        out: &'a mut [f32],
+        n: usize,
+        g: usize,
+        h: usize,
+    },
+    /// Batched grouped GLU backward — **accumulating** (`+=`) into `dx`.
+    GroupedGluBwd {
+        x: &'a [f32],
+        dy: &'a [f32],
+        dx: &'a mut [f32],
+        n: usize,
+        g: usize,
+        h: usize,
+    },
 }
 
 impl<'a> Op<'a> {
@@ -1286,6 +1345,11 @@ impl<'a> Op<'a> {
             Op::ScatterAddRowsResident { .. } => "scatter_add_rows_resident",
             Op::BmvMmResident { .. } => "bmv_mm_resident",
             Op::BmvMmBackwardResident { .. } => "bmv_mm_backward_resident",
+            Op::Bmm { .. } => "bmm",
+            Op::GroupedLinearFwd { .. } => "grouped_linear_fwd",
+            Op::GroupedLinearBwd { .. } => "grouped_linear_bwd",
+            Op::GroupedGluFwd { .. } => "grouped_glu_fwd",
+            Op::GroupedGluBwd { .. } => "grouped_glu_bwd",
         }
     }
 }
