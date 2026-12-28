@@ -44,6 +44,7 @@ fn main() {
     println!("cargo:rerun-if-changed=kernels/matvec_q6k.hip");
     println!("cargo:rerun-if-changed=kernels/matvec_q6k_dp4a.hip");
     println!("cargo:rerun-if-changed=kernels/transformer_ops.hip");
+    println!("cargo:rerun-if-changed=kernels/cmm_ops.hip");
     println!("cargo:rerun-if-changed=kernels/sdpa_decode.hip");
     println!("cargo:rerun-if-changed=kernels/sdpa_decode_flash.hip");
     println!("cargo:rerun-if-changed=kernels/per_neuron_glu_batched.hip");
@@ -203,6 +204,7 @@ fn compile_hipcc_kernels(rocm: &str) {
         "kernels/sdpa_decode.hip",
         "kernels/sdpa_decode_flash.hip",
         "kernels/per_neuron_glu_batched.hip",
+        "kernels/cmm_ops.hip",
         "kernels/adamw.hip",
         "kernels/rope_backward.hip",
         "kernels/super_linear_batched.hip",

@@ -441,6 +441,29 @@ pub mod ffi {
             eps: f32,
         ) -> hipError_t;
 
+        // Fused CMM kernels (`kernels/cmm_ops.hip`, SPEC-04 Phase 1).
+        pub fn launch_silu_fwd(x: *const f32, y: *mut f32, n: c_int) -> hipError_t;
+        pub fn launch_silu_bwd(
+            dy: *const f32, x: *const f32, dx: *mut f32, n: c_int,
+        ) -> hipError_t;
+        pub fn launch_layernorm_fwd(
+            x: *const f32, gamma: *const f32, beta: *const f32, y: *mut f32,
+            mean_out: *mut f32, rstd_out: *mut f32, n: c_int, hidden: c_int,
+            eps: f32,
+        ) -> hipError_t;
+        pub fn launch_layernorm_bwd(
+            dy: *const f32, x: *const f32, gamma: *const f32, mean_in: *const f32,
+            rstd_in: *const f32, dx: *mut f32, dgamma: *mut f32, dbeta: *mut f32,
+            n: c_int, hidden: c_int,
+        ) -> hipError_t;
+        pub fn launch_elementwise_op(
+            a: *const f32, b: *const f32, out: *mut f32, n: c_int, mode: c_int,
+        ) -> hipError_t;
+        pub fn launch_adamw_step_resident(
+            p: *mut f32, m: *mut f32, v: *mut f32, g: *const f32, n: c_int,
+            lr: f32, beta1: f32, beta2: f32, eps: f32, wd: f32, t: c_int,
+        ) -> hipError_t;
+
         // Q4_K_M dequantize. `q4k` is `n_blocks * 144` bytes of GGUF
         // Q4_K format; `fp32_out` receives `n_blocks * 256` fp32
         // values. See `kernels/dequant_q4k.hip` for the kernel.
@@ -1442,6 +1465,17 @@ pub struct RocmBackend {
     ///   lookup/insert; dispatches do not hold it across the hipBLAS
     ///   call.
     cache: std::sync::Mutex<std::collections::HashMap<(usize, usize), (u64, HipBuffer)>>,
+    /// Grow-only scratch pool for ephemeral GEMM operands (x/y in
+    /// `matvec_f32`; a/b/c in `matmul_{nn,nt,tn}_f32`). Buffers are
+    /// never shrunk or trimmed: a lease returns its buffer to the pool
+    /// on drop, and a request reuses the first pooled buffer with
+    /// `bytes() >= need`, otherwise `hipMalloc`s a new one. Sequential
+    /// dispatch means at most a few buffers ever accumulate, keyed by
+    /// size class. SAFETY: pooled buffers are disjoint from `cache`
+    /// entries (never freed by `invalidate_cache` / eviction), and a
+    /// lease is dropped before the next dispatch, so no pointer into
+    /// the pool outlives the call that borrowed it.
+    scratch: std::sync::Mutex<Vec<HipBuffer>>,
 }
 
 #[cfg(not(feature = "rocm"))]
@@ -1469,6 +1503,7 @@ impl RocmBackend {
                 handle: std::sync::Mutex::new(handle),
                 miopen,
                 cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+                scratch: std::sync::Mutex::new(Vec::new()),
             })
         }
         #[cfg(not(feature = "rocm"))]
@@ -1934,6 +1969,49 @@ fn weight_fingerprint(w: &[f32]) -> u64 {
 }
 
 #[cfg(feature = "rocm")]
+/// RAII lease on a scratch-pool buffer. Dropping the lease returns
+/// the buffer to `self.scratch` (grow-only: never freed until the
+/// backend itself drops). `bytes()` is the capacity; callers must
+/// only upload/download up to the requested size.
+struct ScratchLease<'a> {
+    pool: &'a std::sync::Mutex<Vec<HipBuffer>>,
+    buf: HipBuffer,
+}
+
+#[cfg(feature = "rocm")]
+impl Drop for ScratchLease<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pool) = self.pool.lock() {
+            pool.push(std::mem::replace(
+                &mut self.buf,
+                // SAFETY: the replacement buffer is never inspected
+                // after drop — its field is replaced before `buf`
+                // is moved out. `HipBuffer::alloc(0)` would run
+                // hipMalloc(0); avoid that by using a null
+                // placeholder with 0 bytes and never calling into it.
+                HipBuffer {
+                    ptr: std::ptr::null_mut(),
+                    bytes: 0,
+                },
+            ));
+        }
+        // If the pool mutex is poisoned, `buf` is dropped here
+        // instead — the device memory is freed, losing at most one
+        // scratch buffer rather than corrupting the pool.
+    }
+}
+
+#[cfg(feature = "rocm")]
+impl ScratchLease<'_> {
+    fn as_f32_ptr(&self) -> *mut f32 { self.buf.as_f32_ptr() }
+    fn upload_f32(&self, src: &[f32]) -> Result<(), BackendError> {
+        self.buf.upload_f32(src)
+    }
+    fn download_f32(&self, dst: &mut [f32]) -> Result<(), BackendError> {
+        self.buf.download_f32(dst)
+    }
+}
+#[cfg(feature = "rocm")]
 impl RocmBackend {
     /// Hard upper bounds on the host-slice -> VRAM weight mirror cache.
     /// Ephemeral autograd/backward slices have fresh heap pointers every step;
@@ -1941,6 +2019,29 @@ impl RocmBackend {
     /// callers omit `registry().invalidate_caches()`.
     const WEIGHT_CACHE_MAX_ENTRIES: usize = 128;
     const WEIGHT_CACHE_MAX_BYTES: usize = 512 * 1024 * 1024; // 512 MiB
+
+
+    /// Borrow a grow-only scratch buffer of at least `bytes` bytes,
+    /// reusing a pooled buffer if one is large enough.
+    ///
+    /// SAFETY INVARIANT (same as `alloc_or_evict`): call this BEFORE
+    /// `cached_weight_ptr`, never after holding its raw pointer —
+    /// although the pool itself never evicts, a fresh `hipMalloc`
+    /// here goes through `alloc_or_evict`'s cache-clear fallback.
+    fn scratch_lease(&self, bytes: usize) -> Result<ScratchLease<'_>, BackendError> {
+        if let Ok(mut pool) = self.scratch.lock() {
+            if let Some(pos) = pool.iter().position(|b| b.bytes() >= bytes) {
+                return Ok(ScratchLease {
+                    pool: &self.scratch,
+                    buf: pool.swap_remove(pos),
+                });
+            }
+        }
+        Ok(ScratchLease {
+            pool: &self.scratch,
+            buf: self.alloc_or_evict(bytes)?,
+        })
+    }
 
     /// Allocate a device buffer, clearing the weight cache and retrying once
     /// on `hipMalloc` failure.
@@ -2041,10 +2142,11 @@ impl RocmBackend {
         let in_dim_i32 = as_i32(in_dim, "in_dim")?;
         let out_dim_i32 = as_i32(out_dim, "out_dim")?;
 
-        // Allocate ephemeral buffers before cached_weight_ptr so an OOM
+        // Lease scratch buffers before cached_weight_ptr so an OOM
         // eviction inside alloc_or_evict cannot invalidate d_w_ptr.
-        let d_x = self.alloc_or_evict(x.len() * 4)?;
-        let d_y = self.alloc_or_evict(out_dim * 4)?;
+        // Leases return to the grow-only pool on drop (fn end).
+        let d_x = self.scratch_lease(x.len() * 4)?;
+        let d_y = self.scratch_lease(out_dim * 4)?;
         // Weight reuses the VRAM cache — keyed on pointer identity so
         // hot training loops amortise the upload cost across steps.
         let d_w_ptr = self.cached_weight_ptr(weight)?;
@@ -2545,17 +2647,16 @@ impl RocmBackend {
         let k_i32 = as_i32(k, "k")?;
         let n_i32 = as_i32(n, "n")?;
 
-        // Allocate ephemeral buffers before cached_weight_ptr so an OOM
-        // eviction inside alloc_or_evict cannot invalidate d_a_ptr.
-        let d_b = self.alloc_or_evict(k * n * 4)?;
-        let d_c = self.alloc_or_evict(m * n * 4)?;
-        // `a` is the weight-shaped operand in training dispatch — reuse
-        // the VRAM cache. `b` is typically the freshly-materialised input
-        // activation, which wouldn't cache-hit, so we keep it on the
-        // per-dispatch alloc/upload/free path.
-        let d_a_ptr = self.cached_weight_ptr(a)?;
+        // Lease scratch buffers before cached_weight_ptr so an OOM
+        // eviction inside alloc_or_evict cannot invalidate d_b_ptr.
+        // `a` is the freshly-materialised gradient (ephemeral in
+        // backward dispatch), while `b` is the persistent weight /
+        // activation — cache `b`, upload `a` into scratch.
+        let d_a = self.scratch_lease(m * k * 4)?;
+        let d_c = self.scratch_lease(m * n * 4)?;
+        let d_b_ptr = self.cached_weight_ptr(b)?;
 
-        d_b.upload_f32(b)?;
+        d_a.upload_f32(a)?;
 
         let alpha: f32 = 1.0;
         let beta: f32 = 0.0;
@@ -2567,8 +2668,8 @@ impl RocmBackend {
                 ffi::HIPBLAS_OP_N, ffi::HIPBLAS_OP_N,
                 n_i32, m_i32, k_i32,
                 &alpha,
-                d_b.as_f32_ptr(), n_i32,
-                d_a_ptr, k_i32,
+                d_b_ptr, n_i32,
+                d_a.as_f32_ptr(), k_i32,
                 &beta,
                 d_c.as_f32_ptr(), n_i32,
             )
@@ -2586,12 +2687,9 @@ impl RocmBackend {
         d_c.download_f32(out)
     }
 
-    /// `C[m×n] = A[m×k] @ B[n×k]^T`, row-major. Both operands are
-    /// treated as per-dispatch ephemerals (neither is assumed to be a
-    /// stable weight buffer, matching how NT is typically called from
-    /// gradient computations — `dW = activation @ grad^T`). If a caller
-    /// wants the cache for a weight-like arg here, adapt similarly to
-    /// `matmul_nn_f32`'s `cached_weight_ptr` usage.
+    /// `C[m×n] = A[m×k] @ B[n×k]^T`, row-major. `a` is scratch-uploaded
+    /// per dispatch; `b` (weight-shaped, e.g. `dW = activation @
+    /// grad^T`) is served from the weight cache.
     ///
     /// Derivation: row-major C[m,n] has the same bytes as col-major
     /// C^T[n,m]. Computing C^T = B · A^T in column-major via hipBLAS
@@ -2611,11 +2709,14 @@ impl RocmBackend {
         let k_i32 = as_i32(k, "k")?;
         let n_i32 = as_i32(n, "n")?;
 
-        let d_a = self.alloc_or_evict(m * k * 4)?;
-        let d_b = self.alloc_or_evict(n * k * 4)?;
-        let d_c = self.alloc_or_evict(m * n * 4)?;
+        // Lease scratch buffers before cached_weight_ptr so an OOM
+        // eviction inside alloc_or_evict cannot invalidate d_b_ptr.
+        // `a` is the activation (ephemeral), `b` is the weight-shaped
+        // operand — cache `b`, upload `a` into scratch.
+        let d_a = self.scratch_lease(m * k * 4)?;
+        let d_c = self.scratch_lease(m * n * 4)?;
+        let d_b_ptr = self.cached_weight_ptr(b)?;
         d_a.upload_f32(a)?;
-        d_b.upload_f32(b)?;
 
         let alpha: f32 = 1.0;
         let beta: f32 = 0.0;
@@ -2627,7 +2728,7 @@ impl RocmBackend {
                 ffi::HIPBLAS_OP_T, ffi::HIPBLAS_OP_N,
                 n_i32, m_i32, k_i32,
                 &alpha,
-                d_b.as_f32_ptr(), k_i32,
+                d_b_ptr, k_i32,
                 d_a.as_f32_ptr(), k_i32,
                 &beta,
                 d_c.as_f32_ptr(), n_i32,
@@ -2640,9 +2741,9 @@ impl RocmBackend {
         d_c.download_f32(out)
     }
 
-    /// `C[m×n] = A[k×m]^T @ B[k×n]`, row-major. `a` is assumed to be
-    /// the weight-shaped operand (same convention as `matmul_nn_f32`) —
-    /// reuses the weight cache. `b` is uploaded fresh per dispatch.
+    /// `C[m×n] = A[k×m]^T @ B[k×n]`, row-major. `a` is the ephemeral
+    /// gradient — scratch-uploaded per dispatch; `b` is persistent —
+    /// served from the weight cache.
     ///
     /// Derivation: same trick as NN/NT; here the transpose flag is on
     /// the second SGEMM arg so A's row-major [k,m] storage
@@ -2660,12 +2761,14 @@ impl RocmBackend {
         let k_i32 = as_i32(k, "k")?;
         let n_i32 = as_i32(n, "n")?;
 
-        // Allocate ephemeral buffers before cached_weight_ptr so an OOM
-        // eviction inside alloc_or_evict cannot invalidate d_a_ptr.
-        let d_b = self.alloc_or_evict(k * n * 4)?;
-        let d_c = self.alloc_or_evict(m * n * 4)?;
-        let d_a_ptr = self.cached_weight_ptr(a)?;
-        d_b.upload_f32(b)?;
+        // Lease scratch buffers before cached_weight_ptr so an OOM
+        // eviction inside alloc_or_evict cannot invalidate d_b_ptr.
+        // `a` is the ephemeral gradient, `b` is the persistent
+        // activation — cache `b`, upload `a` into scratch.
+        let d_a = self.scratch_lease(k * m * 4)?;
+        let d_c = self.scratch_lease(m * n * 4)?;
+        let d_b_ptr = self.cached_weight_ptr(b)?;
+        d_a.upload_f32(a)?;
 
         let alpha: f32 = 1.0;
         let beta: f32 = 0.0;
@@ -2677,8 +2780,8 @@ impl RocmBackend {
                 ffi::HIPBLAS_OP_N, ffi::HIPBLAS_OP_T,
                 n_i32, m_i32, k_i32,
                 &alpha,
-                d_b.as_f32_ptr(), n_i32,
-                d_a_ptr, m_i32,
+                d_b_ptr, n_i32,
+                d_a.as_f32_ptr(), m_i32,
                 &beta,
                 d_c.as_f32_ptr(), n_i32,
             )
@@ -4048,6 +4151,92 @@ impl ComputeCtx<RocmBackend> {
     pub fn flush(&self) {}
 }
 
+/// VRAM bump arena (SPEC-04 Phase 1): one pre-allocated `HipBuffer`
+/// capped at 256 MiB; allocations are 256-byte-aligned bump offsets,
+/// `reset()` is O(1) (just zeroes the bump pointer — safe at step
+/// boundaries when all slices from the step are dead).
+#[cfg(feature = "rocm")]
+pub struct RocmArena {
+    buf: HipBuffer,
+    used: usize,
+}
+
+#[cfg(feature = "rocm")]
+unsafe impl Send for RocmArena {}
+#[cfg(feature = "rocm")]
+unsafe impl Sync for RocmArena {}
+
+#[cfg(feature = "rocm")]
+impl RocmArena {
+    /// Coexist-safe cap (SPEC-04): leaves the rest of VRAM for Glimmer.
+    pub const MAX_BYTES: usize = 256 * 1024 * 1024;
+    pub const ALIGNMENT: usize = 256;
+
+    pub fn new() -> Result<Self, BackendError> {
+        Self::with_capacity(Self::MAX_BYTES)
+    }
+
+    pub fn with_capacity(bytes: usize) -> Result<Self, BackendError> {
+        if bytes == 0 || bytes > Self::MAX_BYTES {
+            return Err(BackendError::Runtime(format!(
+                "RocmArena: capacity {bytes} outside (0, {}]",
+                Self::MAX_BYTES
+            )));
+        }
+        Ok(Self {
+            buf: HipBuffer::new(bytes)?,
+            used: 0,
+        })
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.buf.bytes()
+    }
+
+    pub fn used_bytes(&self) -> usize {
+        self.used
+    }
+
+    pub fn remaining_bytes(&self) -> usize {
+        self.capacity().saturating_sub(self.used)
+    }
+
+    pub fn base_ptr(&self) -> *mut std::os::raw::c_void {
+        self.buf.device_ptr()
+    }
+
+    /// Bump-allocate `bytes` (256-byte aligned). No free; use `reset()`.
+    pub fn alloc(&mut self, bytes: usize) -> Result<*mut std::os::raw::c_void, BackendError> {
+        if bytes == 0 {
+            return Err(BackendError::Runtime("RocmArena::alloc(0)".into()));
+        }
+        let off = self.used.div_ceil(Self::ALIGNMENT) * Self::ALIGNMENT;
+        let end = off.checked_add(bytes).ok_or_else(|| {
+            BackendError::Runtime("RocmArena::alloc overflow".into())
+        })?;
+        if end > self.capacity() {
+            return Err(BackendError::Runtime(format!(
+                "RocmArena OOM: need {} bytes, {} remaining (cap {})",
+                bytes,
+                self.remaining_bytes(),
+                self.capacity()
+            )));
+        }
+        self.used = end;
+        Ok(unsafe { self.buf.device_ptr().add(off) })
+    }
+
+    pub fn alloc_f32(&mut self, n: usize) -> Result<*mut f32, BackendError> {
+        Ok(self.alloc(n * 4)? as *mut f32)
+    }
+
+    /// O(1) reset: rewind the bump pointer. Callers must not use any
+    /// pointer handed out before the reset.
+    pub fn reset(&mut self) {
+        self.used = 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4056,5 +4245,247 @@ mod tests {
     fn try_new_is_safe_without_rocm() {
         // Must not panic whether or not the rocm feature is enabled.
         let _ = RocmBackend::try_new();
+    }
+
+    // -- SPEC-04 Phase 1: CPU-parity tests for fused CMM kernels + arena.
+    // Gated on the `rocm` feature and the hipcc-built kernel archive;
+    // skip cleanly when no GPU is reachable.
+
+    #[cfg(all(feature = "rocm", modgrad_hipcc_kernels))]
+    fn gpu_ok() -> bool {
+        HipBuffer::new(4).is_ok()
+    }
+
+    #[cfg(all(feature = "rocm", modgrad_hipcc_kernels))]
+    fn sync() {
+        let _ = unsafe { ffi::hipDeviceSynchronize() };
+    }
+
+    #[cfg(all(feature = "rocm", modgrad_hipcc_kernels))]
+    fn max_abs_err(a: &[f32], b: &[f32]) -> f32 {
+        a.iter()
+            .zip(b.iter())
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0f32, f32::max)
+    }
+
+    #[cfg(all(feature = "rocm", modgrad_hipcc_kernels))]
+    #[test]
+    fn arena_bump_reset_and_cap() {
+        if !gpu_ok() {
+            return;
+        }
+        let mut arena = RocmArena::with_capacity(1024).unwrap();
+        let p1 = arena.alloc(4).unwrap();
+        let p2 = arena.alloc(4).unwrap();
+        assert_ne!(p1, p2);
+        // 256-byte alignment: second alloc starts at offset 256.
+        assert_eq!(
+            (p2 as usize - p1 as usize) % RocmArena::ALIGNMENT,
+            0
+        );
+        assert!(arena.alloc(RocmArena::MAX_BYTES).is_err()); // OOM, no abort
+        arena.reset(); // O(1)
+        assert_eq!(arena.used_bytes(), 0);
+        assert_eq!(arena.alloc(4).unwrap(), p1); // reuse from base
+        assert!(RocmArena::with_capacity(RocmArena::MAX_BYTES + 1).is_err());
+        assert!(RocmArena::with_capacity(0).is_err());
+    }
+
+    #[cfg(all(feature = "rocm", modgrad_hipcc_kernels))]
+    #[test]
+    fn silu_fwd_bwd_parity() {
+        if !gpu_ok() {
+            return;
+        }
+        let x: Vec<f32> = (-8..=8).map(|i| i as f32 * 0.37).collect();
+        let sig = |v: f32| 1.0 / (1.0 + (-v).exp());
+        let expect: Vec<f32> = x.iter().map(|&v| v * sig(v)).collect();
+        let exp_dx: Vec<f32> =
+            x.iter().map(|&v| sig(v) * (1.0 + v * (1.0 - sig(v)))).collect();
+        let (xb, yb) = (HipBuffer::new(x.len() * 4).unwrap(),
+                        HipBuffer::new(x.len() * 4).unwrap());
+        xb.copy_from_host(&x).unwrap();
+        let e = unsafe {
+            ffi::launch_silu_fwd(xb.device_ptr() as *const f32, yb.device_ptr() as *mut f32, x.len() as _)
+        };
+        assert_eq!(e, 0, "launch_silu_fwd: {}", ffi::hip_err_str(e));
+        sync();
+        let mut got = vec![0.0f32; x.len()];
+        yb.copy_to_host(&mut got).unwrap();
+        assert!(max_abs_err(&got, &expect) <= 1e-4, "silu_fwd err={}", max_abs_err(&got, &expect));
+        // backward with dy = 1
+        let (dyb, dxb) = (HipBuffer::new(x.len() * 4).unwrap(),
+                          HipBuffer::new(x.len() * 4).unwrap());
+        dyb.copy_from_host(&vec![1.0; x.len()]).unwrap();
+        let e = unsafe {
+            ffi::launch_silu_bwd(dyb.device_ptr() as *const f32, xb.device_ptr() as *const f32,
+                                 dxb.device_ptr() as *mut f32, x.len() as _)
+        };
+        assert_eq!(e, 0, "launch_silu_bwd: {}", ffi::hip_err_str(e));
+        sync();
+        dxb.copy_to_host(&mut got).unwrap();
+        assert!(max_abs_err(&got, &exp_dx) <= 1e-4, "silu_bwd err={}", max_abs_err(&got, &exp_dx));
+    }
+
+    #[cfg(all(feature = "rocm", modgrad_hipcc_kernels))]
+    #[test]
+    fn layernorm_fwd_bwd_parity() {
+        if !gpu_ok() {
+            return;
+        }
+        let (n, hidden, eps) = (3usize, 8usize, 1e-5f32);
+        let x: Vec<f32> = (0..n * hidden).map(|i| (i as f32 * 0.31 - 1.0)).collect();
+        let gamma: Vec<f32> = (0..hidden).map(|i| 1.0 + 0.1 * i as f32).collect();
+        let beta: Vec<f32> = (0..hidden).map(|i| 0.05 * i as f32 - 0.1).collect();
+        let mut expect = vec![0.0f32; n * hidden];
+        let mut means = vec![0.0f32; n];
+        let mut rstds = vec![0.0f32; n];
+        for r in 0..n {
+            let row = &x[r * hidden..(r + 1) * hidden];
+            let mean = row.iter().sum::<f32>() / hidden as f32;
+            let var = row.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / hidden as f32;
+            let rs = 1.0 / (var + eps).sqrt();
+            means[r] = mean;
+            rstds[r] = rs;
+            for c in 0..hidden {
+                expect[r * hidden + c] = (row[c] - mean) * rs * gamma[c] + beta[c];
+            }
+        }
+        let mk = |v: &[f32]| {
+            let b = HipBuffer::new(v.len() * 4).unwrap();
+            b.copy_from_host(v).unwrap();
+            b
+        };
+        let (xb, gb, bb) = (mk(&x), mk(&gamma), mk(&beta));
+        let (yb, mb, rb) = (
+            HipBuffer::new(n * hidden * 4).unwrap(),
+            HipBuffer::new(n * 4).unwrap(),
+            HipBuffer::new(n * 4).unwrap(),
+        );
+        let e = unsafe {
+            ffi::launch_layernorm_fwd(xb.device_ptr() as *const f32, gb.device_ptr() as *const f32,
+                bb.device_ptr() as *const f32, yb.device_ptr() as *mut f32,
+                mb.device_ptr() as *mut f32, rb.device_ptr() as *mut f32,
+                n as _, hidden as _, eps)
+        };
+        assert_eq!(e, 0, "launch_layernorm_fwd: {}", ffi::hip_err_str(e));
+        sync();
+        let mut got = vec![0.0f32; n * hidden];
+        yb.copy_to_host(&mut got).unwrap();
+        assert!(max_abs_err(&got, &expect) <= 1e-4, "ln_fwd err={}", max_abs_err(&got, &expect));
+        let mut got_m = vec![0.0f32; n];
+        mb.copy_to_host(&mut got_m).unwrap();
+        assert!(max_abs_err(&got_m, &means) <= 1e-4);
+        // backward: dy = 1 everywhere
+        let dy = vec![1.0f32; n * hidden];
+        let (dyb, dxb) = (mk(&dy), HipBuffer::new(n * hidden * 4).unwrap());
+        let (dg, db) = (HipBuffer::new(hidden * 4).unwrap(), HipBuffer::new(hidden * 4).unwrap());
+        let e = unsafe {
+            ffi::launch_layernorm_bwd(dyb.device_ptr() as *const f32, xb.device_ptr() as *const f32,
+                gb.device_ptr() as *const f32, mb.device_ptr() as *const f32,
+                rb.device_ptr() as *const f32, dxb.device_ptr() as *mut f32,
+                dg.device_ptr() as *mut f32, db.device_ptr() as *mut f32, n as _, hidden as _)
+        };
+        assert_eq!(e, 0, "launch_layernorm_bwd: {}", ffi::hip_err_str(e));
+        sync();
+        // CPU reference backward (chain rule through mean/var).
+        let mut exp_dx = vec![0.0f32; n * hidden];
+        let mut exp_dg = vec![0.0f32; hidden];
+        let mut exp_db = vec![0.0f32; hidden];
+        for r in 0..n {
+            let mut s_dyhat = 0.0f32;
+            let mut s_dyhat_xhat = 0.0f32;
+            for c in 0..hidden {
+                let xhat = (x[r * hidden + c] - means[r]) * rstds[r];
+                s_dyhat += gamma[c];
+                s_dyhat_xhat += gamma[c] * xhat;
+                exp_dg[c] += xhat;
+                exp_db[c] += 1.0;
+            }
+            for c in 0..hidden {
+                let xhat = (x[r * hidden + c] - means[r]) * rstds[r];
+                exp_dx[r * hidden + c] = rstds[r]
+                    * (gamma[c] - s_dyhat / hidden as f32 - xhat * s_dyhat_xhat / hidden as f32);
+            }
+        }
+        dxb.copy_to_host(&mut got).unwrap();
+        assert!(max_abs_err(&got, &exp_dx) <= 1e-4, "ln_bwd dx err={}", max_abs_err(&got, &exp_dx));
+        let mut g = vec![0.0f32; hidden];
+        dg.copy_to_host(&mut g).unwrap();
+        assert!(max_abs_err(&g, &exp_dg) <= 1e-4, "ln_bwd dgamma err={}", max_abs_err(&g, &exp_dg));
+        db.copy_to_host(&mut g).unwrap();
+        assert!(max_abs_err(&g, &exp_db) <= 1e-4, "ln_bwd dbeta err={}", max_abs_err(&g, &exp_db));
+    }
+
+    #[cfg(all(feature = "rocm", modgrad_hipcc_kernels))]
+    #[test]
+    fn elementwise_add_mul_sub_parity() {
+        if !gpu_ok() {
+            return;
+        }
+        let a: Vec<f32> = (0..64).map(|i| i as f32 * 0.13 - 2.0).collect();
+        let b: Vec<f32> = (0..64).map(|i| (i % 7) as f32 * 0.29).collect();
+        let mk = |v: &[f32]| {
+            let buf = HipBuffer::new(v.len() * 4).unwrap();
+            buf.copy_from_host(v).unwrap();
+            buf
+        };
+        let (ab, bb, ob) = (mk(&a), mk(&b), HipBuffer::new(a.len() * 4).unwrap());
+        for mode in [0i32, 1, 2] {
+            let e = unsafe {
+                ffi::launch_elementwise_op(ab.device_ptr() as *const f32, bb.device_ptr() as *const f32,
+                    ob.device_ptr() as *mut f32, a.len() as _, mode)
+            };
+            assert_eq!(e, 0, "launch_elementwise_op({mode}): {}", ffi::hip_err_str(e));
+            sync();
+            let mut got = vec![0.0f32; a.len()];
+            ob.copy_to_host(&mut got).unwrap();
+            let exp: Vec<f32> = a.iter().zip(&b).map(|(x, y)| match mode {
+                0 => x + y, 1 => x - y, _ => x * y,
+            }).collect();
+            assert!(max_abs_err(&got, &exp) <= 1e-4, "elem mode {mode} err={}", max_abs_err(&got, &exp));
+        }
+    }
+
+    #[cfg(all(feature = "rocm", modgrad_hipcc_kernels))]
+    #[test]
+    fn adamw_step_resident_parity() {
+        if !gpu_ok() {
+            return;
+        }
+        let p0: Vec<f32> = (0..16).map(|i| (i as f32 * 0.11 - 0.5)).collect();
+        let g: Vec<f32> = (0..16).map(|i| (i % 5) as f32 * 0.2 - 0.4).collect();
+        let (lr, b1, b2, eps, wd) = (0.01f32, 0.9f32, 0.999f32, 1e-8f32, 0.01f32);
+        // 3 CPU steps, resident p/m/v starting at zero moments.
+        let (mut cp, mut cm, mut cv) = (p0.clone(), vec![0.0f32; 16], vec![0.0f32; 16]);
+        for t in 1..=3u32 {
+            let bc1 = 1.0 - b1.powi(t as i32);
+            let bc2 = 1.0 - b2.powi(t as i32);
+            for i in 0..16 {
+                cm[i] = b1 * cm[i] + (1.0 - b1) * g[i];
+                cv[i] = b2 * cv[i] + (1.0 - b2) * g[i] * g[i];
+                cp[i] -= lr * wd * cp[i] + lr * (cm[i] / bc1) / ((cv[i] / bc2).sqrt() + eps);
+            }
+        }
+        let mk = |v: &[f32]| {
+            let buf = HipBuffer::new(v.len() * 4).unwrap();
+            buf.copy_from_host(v).unwrap();
+            buf
+        };
+        let (pb, mb, vb, gb) = (mk(&p0), mk(&vec![0.0; 16]), mk(&vec![0.0; 16]), mk(&g));
+        for t in 1..=3i32 {
+            let e = unsafe {
+                ffi::launch_adamw_step_resident(pb.device_ptr() as *mut f32,
+                    mb.device_ptr() as *mut f32, vb.device_ptr() as *mut f32,
+                    gb.device_ptr() as *const f32, 16, lr, b1, b2, eps, wd, t)
+            };
+            assert_eq!(e, 0, "launch_adamw_step_resident({t}): {}", ffi::hip_err_str(e));
+        }
+        sync();
+        let mut got = vec![0.0f32; 16];
+        pb.copy_to_host(&mut got).unwrap();
+        // 1e-4 abs on ~O(1) params after 3 steps (f32 powf/sqrtf rounding).
+        assert!(max_abs_err(&got, &cp) <= 1e-4, "adamw err={}", max_abs_err(&got, &cp));
     }
 }
