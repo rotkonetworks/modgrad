@@ -1935,6 +1935,39 @@ fn weight_fingerprint(w: &[f32]) -> u64 {
 
 #[cfg(feature = "rocm")]
 impl RocmBackend {
+    /// Hard upper bounds on the host-slice -> VRAM weight mirror cache.
+    /// Ephemeral autograd/backward slices have fresh heap pointers every step;
+    /// capping entries & total bytes prevents unbounded VRAM growth even when
+    /// callers omit `registry().invalidate_caches()`.
+    const WEIGHT_CACHE_MAX_ENTRIES: usize = 128;
+    const WEIGHT_CACHE_MAX_BYTES: usize = 512 * 1024 * 1024; // 512 MiB
+
+    /// Allocate a device buffer, clearing the weight cache and retrying once
+    /// on `hipMalloc` failure.
+    ///
+    /// SAFETY INVARIANT: never call this after obtaining a raw device pointer
+    /// from `cached_weight_ptr`, because clearing `self.cache` drops and frees
+    /// cached buffers. Always allocate ephemeral buffers first.
+    fn alloc_or_evict(&self, bytes: usize) -> Result<HipBuffer, BackendError> {
+        match HipBuffer::alloc(bytes) {
+            Ok(buf) => Ok(buf),
+            Err(first_err) => {
+                let evicted = if let Ok(mut cache) = self.cache.lock() {
+                    let was_empty = cache.is_empty();
+                    cache.clear();
+                    !was_empty
+                } else {
+                    false
+                };
+                if evicted {
+                    HipBuffer::alloc(bytes)
+                } else {
+                    Err(first_err)
+                }
+            }
+        }
+    }
+
     /// Look up the weight VRAM mirror, or upload it if the fingerprint
     /// mismatches (or the entry is missing). Returns the cached device
     /// pointer.
@@ -1959,10 +1992,24 @@ impl RocmBackend {
                 return Ok(buf.as_f32_ptr());
             }
         }
-        // Miss or fingerprint mismatch: upload fresh. Dropping the old
-        // HipBuffer on replace runs hipFree automatically so VRAM stays
-        // bounded to one entry per live weight slot.
-        let buf = HipBuffer::alloc(weight.len() * 4)?;
+        // Miss or fingerprint mismatch: free any stale buffer for this slot
+        // before allocating its replacement so VRAM never doubles up.
+        cache.remove(&key);
+        let need_bytes = weight.len() * 4;
+        let cached_bytes: usize = cache.values().map(|(_, b)| b.bytes()).sum();
+        if cache.len() >= Self::WEIGHT_CACHE_MAX_ENTRIES
+            || cached_bytes.saturating_add(need_bytes) > Self::WEIGHT_CACHE_MAX_BYTES
+        {
+            cache.clear();
+        }
+        let buf = match HipBuffer::alloc(need_bytes) {
+            Ok(b) => b,
+            Err(_) if !cache.is_empty() => {
+                cache.clear();
+                HipBuffer::alloc(need_bytes)?
+            }
+            Err(e) => return Err(e),
+        };
         buf.upload_f32(weight)?;
         let ptr = buf.as_f32_ptr();
         cache.insert(key, (fingerprint, buf));
@@ -1994,11 +2041,13 @@ impl RocmBackend {
         let in_dim_i32 = as_i32(in_dim, "in_dim")?;
         let out_dim_i32 = as_i32(out_dim, "out_dim")?;
 
+        // Allocate ephemeral buffers before cached_weight_ptr so an OOM
+        // eviction inside alloc_or_evict cannot invalidate d_w_ptr.
+        let d_x = self.alloc_or_evict(x.len() * 4)?;
+        let d_y = self.alloc_or_evict(out_dim * 4)?;
         // Weight reuses the VRAM cache — keyed on pointer identity so
         // hot training loops amortise the upload cost across steps.
         let d_w_ptr = self.cached_weight_ptr(weight)?;
-        let d_x = HipBuffer::alloc(x.len() * 4)?;
-        let d_y = HipBuffer::alloc(out_dim * 4)?;
 
         d_x.upload_f32(x)?;
         d_y.upload_f32(bias)?; // seed y with bias; SGEMV adds into it.
@@ -2496,13 +2545,15 @@ impl RocmBackend {
         let k_i32 = as_i32(k, "k")?;
         let n_i32 = as_i32(n, "n")?;
 
+        // Allocate ephemeral buffers before cached_weight_ptr so an OOM
+        // eviction inside alloc_or_evict cannot invalidate d_a_ptr.
+        let d_b = self.alloc_or_evict(k * n * 4)?;
+        let d_c = self.alloc_or_evict(m * n * 4)?;
         // `a` is the weight-shaped operand in training dispatch — reuse
         // the VRAM cache. `b` is typically the freshly-materialised input
         // activation, which wouldn't cache-hit, so we keep it on the
         // per-dispatch alloc/upload/free path.
         let d_a_ptr = self.cached_weight_ptr(a)?;
-        let d_b = HipBuffer::alloc(k * n * 4)?;
-        let d_c = HipBuffer::alloc(m * n * 4)?;
 
         d_b.upload_f32(b)?;
 
@@ -2560,9 +2611,9 @@ impl RocmBackend {
         let k_i32 = as_i32(k, "k")?;
         let n_i32 = as_i32(n, "n")?;
 
-        let d_a = HipBuffer::alloc(m * k * 4)?;
-        let d_b = HipBuffer::alloc(n * k * 4)?;
-        let d_c = HipBuffer::alloc(m * n * 4)?;
+        let d_a = self.alloc_or_evict(m * k * 4)?;
+        let d_b = self.alloc_or_evict(n * k * 4)?;
+        let d_c = self.alloc_or_evict(m * n * 4)?;
         d_a.upload_f32(a)?;
         d_b.upload_f32(b)?;
 
@@ -2609,9 +2660,11 @@ impl RocmBackend {
         let k_i32 = as_i32(k, "k")?;
         let n_i32 = as_i32(n, "n")?;
 
+        // Allocate ephemeral buffers before cached_weight_ptr so an OOM
+        // eviction inside alloc_or_evict cannot invalidate d_a_ptr.
+        let d_b = self.alloc_or_evict(k * n * 4)?;
+        let d_c = self.alloc_or_evict(m * n * 4)?;
         let d_a_ptr = self.cached_weight_ptr(a)?;
-        let d_b = HipBuffer::alloc(k * n * 4)?;
-        let d_c = HipBuffer::alloc(m * n * 4)?;
         d_b.upload_f32(b)?;
 
         let alpha: f32 = 1.0;
@@ -3339,8 +3392,8 @@ impl RocmBackend {
         // mean and rstd outputs — allocated and dropped per dispatch.
         // They're discarded for inference paths but the MIOpen API
         // requires non-null pointers.
-        let mean_buf = HipBuffer::alloc(n * 4)?;
-        let rstd_buf = HipBuffer::alloc(n * 4)?;
+        let mean_buf = self.alloc_or_evict(n * 4)?;
+        let rstd_buf = self.alloc_or_evict(n * 4)?;
 
         let handle = ctx.handle.lock()
             .map_err(|_| BackendError::Runtime("miopen: handle mutex poisoned".into()))?;
@@ -3756,7 +3809,7 @@ impl RocmBackend {
                 // SiLU: y = x * sigmoid(x). Let s = sigmoid(x). Then
                 // dy/dx = s + x * s * (1 - s).  We need a scratch for
                 // `s`.  Compute s = sigmoid(x) via miopenActivationForward.
-                let scratch = HipBuffer::alloc(n * 4)?;
+                let scratch = self.alloc_or_evict(n * 4)?;
                 let activ_desc = ctx.activation_desc(ffi::MIOPEN_ACTIVATION_LOGISTIC)?;
                 let handle_g = ctx.handle.lock()
                     .map_err(|_| BackendError::Runtime("miopen: handle mutex poisoned".into()))?;
@@ -3803,12 +3856,12 @@ impl RocmBackend {
                 //
                 // Cleanest: ADD with a scratch ones-buffer. Allocate once
                 // here per dispatch (small).
-                let ones = HipBuffer::alloc(n * 4)?;
+                let ones = self.alloc_or_evict(n * 4)?;
                 {
                     let host_ones: Vec<f32> = vec![1.0; n];
                     ones.copy_from_host(&host_ones)?;
                 }
-                let one_minus_s = HipBuffer::alloc(n * 4)?;
+                let one_minus_s = self.alloc_or_evict(n * 4)?;
                 // one_minus_s = 1.0 * ones + (-1.0) * s
                 self.op_tensor_resident_f32(
                     ones.device_ptr() as *const f32,
@@ -3817,7 +3870,7 @@ impl RocmBackend {
                     n, 1.0, -1.0, 0.0, BinaryOpKind::Add,
                 )?;
                 // tmp_a = s * (1 - s)
-                let tmp_a = HipBuffer::alloc(n * 4)?;
+                let tmp_a = self.alloc_or_evict(n * 4)?;
                 self.op_tensor_resident_f32(
                     scratch.device_ptr() as *const f32,
                     one_minus_s.device_ptr() as *const f32,
@@ -3825,7 +3878,7 @@ impl RocmBackend {
                     n, 1.0, 1.0, 0.0, BinaryOpKind::Mul,
                 )?;
                 // tmp_b = x * tmp_a
-                let tmp_b = HipBuffer::alloc(n * 4)?;
+                let tmp_b = self.alloc_or_evict(n * 4)?;
                 self.op_tensor_resident_f32(
                     x_dev,
                     tmp_a.device_ptr() as *const f32,
@@ -3837,7 +3890,7 @@ impl RocmBackend {
                 // because OpTensor's docs allow aliasing but doing so on
                 // some MIOpen versions has read/write hazards on partial
                 // updates; pay the alloc cost for safety.
-                let tmp_c = HipBuffer::alloc(n * 4)?;
+                let tmp_c = self.alloc_or_evict(n * 4)?;
                 self.op_tensor_resident_f32(
                     scratch.device_ptr() as *const f32,
                     tmp_b.device_ptr() as *const f32,
