@@ -166,4 +166,37 @@ impl ParamStore {
         }
         shapes
     }
+
+    /// Zero-copy views of a pinned [`GpuParamSlab`] matching `self.entries`.
+    #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+    pub fn lift_gpu_slab_eager(&self, slab: &modgrad_autograd::GpuParamSlab) -> Vec<modgrad_autograd::DevBuf> {
+        self.entries
+            .iter()
+            .map(|e| slab.slice(e.offset, e.rows, e.cols))
+            .collect()
+    }
+
+    /// Register zero-copy leaves on a [`RocmTape`] backed by a pinned [`GpuParamSlab`].
+    #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+    pub fn lift_gpu_slab_tape(
+        &self,
+        tape: &mut modgrad_autograd::RocmTape<'_>,
+        slab: &modgrad_autograd::GpuParamSlab,
+    ) -> Vec<modgrad_autograd::Var> {
+        self.entries
+            .iter()
+            .map(|e| tape.leaf_view(slab.slice(e.offset, e.rows, e.cols)))
+            .collect()
+    }
+
+    /// Map lifted leaf `Var`s to their flat byte/element offsets inside the `ParamStore` gradient slab.
+    #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+    pub fn leaf_targets(&self, leaves: &[modgrad_autograd::Var]) -> Vec<(modgrad_autograd::Var, usize)> {
+        debug_assert_eq!(self.entries.len(), leaves.len());
+        self.entries
+            .iter()
+            .zip(leaves.iter())
+            .map(|(e, &v)| (v, e.offset))
+            .collect()
+    }
 }

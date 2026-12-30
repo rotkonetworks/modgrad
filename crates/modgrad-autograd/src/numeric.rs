@@ -27,6 +27,8 @@ pub trait Ops {
     fn sub(&mut self, a: &Self::Val, b: &Self::Val) -> Self::Val;
     fn mul(&mut self, a: &Self::Val, b: &Self::Val) -> Self::Val;
     fn scalar_mul(&mut self, a: &Self::Val, s: f32) -> Self::Val;
+    fn minimum(&mut self, a: &Self::Val, b: &Self::Val) -> Self::Val;
+    fn clamp(&mut self, x: &Self::Val, lo: f32, hi: f32) -> Self::Val;
     fn gelu(&mut self, a: &Self::Val) -> Self::Val;
     fn relu(&mut self, a: &Self::Val) -> Self::Val;
     fn sum(&mut self, a: &Self::Val) -> Self::Val;
@@ -110,6 +112,13 @@ impl Ops for Eager {
     }
     fn scalar_mul(&mut self, a: &Tensor, s: f32) -> Tensor {
         owned(a.data.iter().map(|x| x * s).collect(), a.rows, a.cols)
+    }
+    fn minimum(&mut self, a: &Tensor, b: &Tensor) -> Tensor {
+        assert_eq!((a.rows, a.cols), (b.rows, b.cols), "minimum shape mismatch");
+        owned(a.data.iter().zip(&b.data).map(|(x, y)| x.min(*y)).collect(), a.rows, a.cols)
+    }
+    fn clamp(&mut self, x: &Tensor, lo: f32, hi: f32) -> Tensor {
+        owned(x.data.iter().map(|&v| v.clamp(lo, hi)).collect(), x.rows, x.cols)
     }
     fn gelu(&mut self, a: &Tensor) -> Tensor {
         owned(a.data.iter().map(|&x| gelu_scalar(x)).collect(), a.rows, a.cols)
@@ -206,6 +215,12 @@ impl Ops for Tape {
     }
     fn scalar_mul(&mut self, a: &Var, s: f32) -> Var {
         Tape::scalar_mul(self, *a, s)
+    }
+    fn minimum(&mut self, a: &Var, b: &Var) -> Var {
+        Tape::minimum(self, *a, *b)
+    }
+    fn clamp(&mut self, x: &Var, lo: f32, hi: f32) -> Var {
+        Tape::clamp(self, *x, lo, hi)
     }
     fn gelu(&mut self, a: &Var) -> Var {
         Tape::gelu(self, *a)

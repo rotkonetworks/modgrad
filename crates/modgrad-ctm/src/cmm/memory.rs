@@ -87,6 +87,14 @@ pub trait WorkingMemory {
         trace: Option<&mut MemoryAttnTrace>,
     ) -> Vec<O::Val>;
 
+    /// Read-only memory lookup on non-write ticks (`t % cadence != 0`).
+    /// Defaults to identity (returning `stm` unchanged).
+    fn read<O: Ops>(
+        &self, _o: &mut O, _p: &[O::Val], _state: &Self::State<O::Val>, stm: &[O::Val], _batch: usize,
+    ) -> Vec<O::Val> {
+        stm.to_vec()
+    }
+
     /// Map every value of a state through `f` (e.g. off a tape and back).
     fn map_state<A: Clone, B: Clone>(s: &Self::State<A>, f: &mut dyn FnMut(&A) -> B) -> Self::State<B>;
 
@@ -175,6 +183,16 @@ pub struct CmmConfig {
     /// exact baseline parameter layout (no `cmm.pos_e` registered).
     #[serde(default)]
     pub recall_k: usize,
+    /// On non-write ticks (`t % cadence != 0`), run read-only cross-attention
+    /// from `STM` into frozen `[sink; B; (E)]` reusing `blocks[0]`'s attention
+    /// weights (zero extra params, zero LTM overwrite).
+    #[serde(default)]
+    pub read_every_tick: bool,
+    /// Gate each Matrix LTM slot write with a learned multi-timescale gate
+    /// `B <- LN((1 - g) * B_old + g * LN(B_tilde))` initialized with linearly
+    /// spaced negative biases `-0.5 .. -4.5` across `0..M_L`.
+    #[serde(default)]
+    pub ltm_slot_gate: bool,
 }
 
 fn one_step() -> usize { 1 }
@@ -194,6 +212,8 @@ impl Default for CmmConfig {
             recurrent_steps: 1,
             sandwich_norm: false,
             recall_k: 0,
+            read_every_tick: false,
+            ltm_slot_gate: false,
         }
     }
 }
@@ -229,6 +249,7 @@ pub struct CmmMemory {
     out_ln_g: P, out_ln_b: P,
     seed_alpha: P,
     pos_e: Option<P>,
+    ltm_gate: Option<(P, P)>,
 }
 
 /// Read-only episodic recall tokens attached to `[sink; B; E; A]`.
@@ -476,7 +497,17 @@ impl WorkingMemory for CmmMemory {
         let out_ln_b = st.add("cmm.out_ln.b", 1, d, Init::Zeros, rng);
         let seed_alpha = st.add("cmm.seed_alpha", 1, 1, Init::Zeros, rng);
         let pos_e = (cfg.recall_k > 0).then(|| st.add("cmm.pos_e", 1, d, Init::Normal(0.02), rng));
-        CmmMemory { cfg: cfg.clone(), d, m_s, b0, sink, pos, blocks, res_out, out_ln_g, out_ln_b, seed_alpha, pos_e }
+        let ltm_gate = cfg.ltm_slot_gate.then(|| {
+            let gw = st.add("cmm.ltm_gate.w", 1, d, Init::Normal(0.02), rng);
+            let gb = st.add("cmm.ltm_gate.b", cfg.m_l, 1, Init::Zeros, rng);
+            let gb_off = st.entries[gb.0].offset;
+            let denom = cfg.m_l.saturating_sub(1).max(1) as f32;
+            for i in 0..cfg.m_l {
+                st.data[gb_off + i] = -0.5 - 4.0 * (i as f32 / denom);
+            }
+            (gw, gb)
+        });
+        CmmMemory { cfg: cfg.clone(), d, m_s, b0, sink, pos, blocks, res_out, out_ln_g, out_ln_b, seed_alpha, pos_e, ltm_gate }
     }
 
     fn init<O: Ops>(&self, o: &mut O, p: &[O::Val], batch: usize, reset: &Reset<'_>) -> CmmState<O::Val> {
@@ -547,10 +578,142 @@ impl WorkingMemory for CmmMemory {
         if let Some(ar) = &self.res_out {
             x = ar.mix(o, p, &history, s_tok * batch);
         }
-        // B ← LN(B̃); E discarded (read-only); Ã → NLMs.
+        // B ← LN(B̃) (or per-slot multi-timescale gated blend); E discarded (read-only); Ã → NLMs.
         let bt = o.slice_rows(&x, batch, m_l * batch);
-        state.b = o.layer_norm(&bt, &p[self.out_ln_g.0], &p[self.out_ln_b.0], 1e-5);
+        let bt_ln = o.layer_norm(&bt, &p[self.out_ln_g.0], &p[self.out_ln_b.0], 1e-5);
+        state.b = if let Some((gw, gb)) = self.ltm_gate {
+            let g_lin = o.linear(&bt_ln, &p[gw.0], None);
+            let gb_rep = o.repeat_rows(&p[gb.0], batch);
+            let g_pre = o.add(&g_lin, &gb_rep);
+            let g = o.sigmoid(&g_pre);
+            let ones_d = o.constant(Tensor::from_slice(&vec![1.0f32; d], 1, d));
+            let g_mat = o.matmul(&g, &ones_d);
+            let neg_g = o.scalar_mul(&g_mat, -1.0);
+            let one_minus_g = o.add_scalar(&neg_g, 1.0);
+            let keep = o.mul(&one_minus_g, &state.b);
+            let write = o.mul(&g_mat, &bt_ln);
+            let blended = o.add(&keep, &write);
+            o.layer_norm(&blended, &p[self.out_ln_g.0], &p[self.out_ln_b.0], 1e-5)
+        } else {
+            bt_ln
+        };
         (0..m_s).map(|t| o.slice_rows(&x, (1 + m_l + k_act + t) * batch, batch)).collect()
+    }
+
+    fn read<O: Ops>(
+        &self, o: &mut O, p: &[O::Val], state: &CmmState<O::Val>, stm: &[O::Val], batch: usize,
+    ) -> Vec<O::Val> {
+        if !self.cfg.read_every_tick || self.blocks.is_empty() {
+            return stm.to_vec();
+        }
+        let (m_l, m_s, d, h) = (self.cfg.m_l, self.m_s, self.d, self.cfg.heads);
+        let dh = d / h;
+        let blk = &self.blocks[0];
+        let sink = o.repeat_rows(&p[self.sink.0], batch);
+        let (kv_x, kv_pos, kv_vmask, kv_amask, kv_tok) = match state.recalled.as_ref().filter(|_| self.cfg.recall_k > 0) {
+            None => {
+                let kv_tok = 1 + m_l;
+                let kv_x = o.vcat(&[sink, state.b.clone()]);
+                let pos_sb = o.slice_rows(&p[self.pos.0], 0, kv_tok);
+                let kv_pos = o.repeat_rows(&pos_sb, batch);
+                let mut vm = vec![1.0f32; kv_tok * batch * d];
+                for v in vm[..batch * d].iter_mut() { *v = 0.0; }
+                let kv_vmask = o.constant(Tensor::from_slice(&vm, kv_tok * batch, d));
+                (kv_x, kv_pos, kv_vmask, None, kv_tok)
+            }
+            Some(rec) => {
+                let pe_idx = self.pos_e.expect("CmmMemory::read: recall_k > 0 requires cmm.pos_e");
+                assert!(batch >= 1, "CmmMemory::read: batch must be >= 1");
+                let k_act = rec.filled.len() / batch;
+                let kv_tok = 1 + m_l + k_act;
+                let kv_x = o.vcat(&[sink, state.b.clone(), rec.tokens.clone()]);
+                let pos_sb_base = o.slice_rows(&p[self.pos.0], 0, 1 + m_l);
+                let pos_sb = o.repeat_rows(&pos_sb_base, batch);
+                let pos_e = o.repeat_rows(&p[pe_idx.0], k_act * batch);
+                let kv_pos = o.vcat(&[pos_sb, pos_e]);
+                let mut vm = vec![1.0f32; kv_tok * batch * d];
+                for v in vm[..batch * d].iter_mut() { *v = 0.0; }
+                let e_base = (1 + m_l) * batch;
+                for (i, &ok) in rec.filled.iter().enumerate() {
+                    if !ok {
+                        let row = e_base + i;
+                        for v in vm[row * d..(row + 1) * d].iter_mut() { *v = 0.0; }
+                    }
+                }
+                let kv_vmask = o.constant(Tensor::from_slice(&vm, kv_tok * batch, d));
+                let amask = if rec.filled.iter().all(|&ok| ok) {
+                    None
+                } else {
+                    let mut m = vec![0.0f32; batch * h * m_s * kv_tok];
+                    for b in 0..batch {
+                        for slot in 0..k_act {
+                            if !rec.filled[slot * batch + b] {
+                                let ki = 1 + m_l + slot;
+                                for hd in 0..h {
+                                    let bh = (b * h + hd) * m_s;
+                                    for qi in 0..m_s {
+                                        m[(bh + qi) * kv_tok + ki] = -1e4;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Some(o.constant(Tensor::from_slice(&m, batch * h * m_s, kv_tok)))
+                };
+                (kv_x, kv_pos, kv_vmask, amask, kv_tok)
+            }
+        };
+
+        let q_x = o.vcat(stm);
+        let q_pos_base = o.slice_rows(&p[self.pos.0], 1 + m_l, m_s);
+        let q_pos = o.repeat_rows(&q_pos_base, batch);
+        let q_xb = o.layer_norm(&q_x, &p[blk.ln1_g.0], &p[blk.ln1_b.0], 1e-5);
+        let kv_xb = o.layer_norm(&kv_x, &p[blk.ln1_g.0], &p[blk.ln1_b.0], 1e-5);
+        let q_xp = o.add(&q_xb, &q_pos);
+        let kv_xp = o.add(&kv_xb, &kv_pos);
+        let q = o.linear(&q_xp, &p[blk.wq.0], None);
+        let k = o.linear(&kv_xp, &p[blk.wk.0], None);
+        let v_lin = o.linear(&kv_xb, &p[blk.wv.0], None);
+        let v = o.mul(&v_lin, &kv_vmask);
+
+        let to_heads = [1, 2, 0, 3];
+        let qh = o.permute4(&q, [m_s, batch, h, dh], to_heads);
+        let kh = o.permute4(&k, [kv_tok, batch, h, dh], to_heads);
+        let vh = o.permute4(&v, [kv_tok, batch, h, dh], to_heads);
+        let (qh, kh) = match blk.qk_norm {
+            Some((qg, kg)) => (
+                o.rms_norm(&qh, &p[qg.0], 1e-6),
+                o.rms_norm(&kh, &p[kg.0], 1e-6),
+            ),
+            None => (qh, kh),
+        };
+        let e = batch * h;
+        let sc_raw = o.bmm(&qh, &kh, e, m_s, dh, kv_tok, true);
+        let sc = o.scalar_mul(&sc_raw, 1.0 / (dh as f32).sqrt());
+        let sc = match kv_amask.as_ref() {
+            Some(m) => o.add(&sc, m),
+            None => sc,
+        };
+        let att = o.softmax_rows(&sc);
+        let oh = o.bmm(&att, &vh, e, m_s, kv_tok, dh, false);
+        let ot_p = o.permute4(&oh, [batch, h, m_s, dh], [2, 0, 1, 3]);
+        let ot = o.reshape(&ot_p, m_s * batch, d);
+        let ot = match blk.wg {
+            Some(wg) => {
+                let g_lin = o.linear(&q_xb, &p[wg.0], None);
+                let g = o.sigmoid(&g_lin);
+                o.mul(&ot, &g)
+            }
+            None => ot,
+        };
+        let a = o.linear(&ot, &p[blk.wo.0], None);
+        let a = match blk.post_ln1 {
+            Some((g, b)) => o.layer_norm(&a, &p[g.0], &p[b.0], 1e-5),
+            None => a,
+        };
+        let a = match blk.gamma { Some(g) => o.scale_by(&a, &p[g.0]), None => a };
+        let out = o.add(&q_x, &a);
+        (0..m_s).map(|t| o.slice_rows(&out, t * batch, batch)).collect()
     }
 
     fn map_state<A: Clone, B: Clone>(s: &CmmState<A>, f: &mut dyn FnMut(&A) -> B) -> CmmState<B> {
@@ -661,6 +824,7 @@ mod tests {
             recurrent_steps: 1,
             sandwich_norm: false,
             recall_k: 0,
+            ..Default::default()
         };
         let ctm = Ctm::<CmmMemory>::build_with("k3", cfg, CoreOptions::cmm_v4(1), &mem, &mut store, &mut rng);
         init_log_spaced_decay(&mut store, 0.35, 3.0);
@@ -947,5 +1111,98 @@ mod tests {
             worst = worst.max(rel);
         }
         assert!(worst < 5e-2, "Recall CMM FD mismatch: worst rel={worst}");
+    }
+
+    #[test]
+    fn read_every_tick_reads_ltm_without_overwriting_and_slot_gate_is_multitimescale() {
+        use super::super::ctm::{CoreOptions, Ctm, CtmCoreConfig};
+        let cfg = CtmCoreConfig { d_in: 4, d: 8, m_s: 3, nlm_hidden: 4, n_sync: 6, out_dims: 3, syn_depth: 1 };
+
+        // 1. read_every_tick: odd tick changes with state.b while leaving state.b bit-identical
+        let mut store = ParamStore::new();
+        let mut rng = SimpleRng::new(71);
+        let mem = CmmConfig {
+            m_l: 4,
+            blocks: 1,
+            heads: 2,
+            residual: Residual::Gated,
+            cadence: NonZeroU32::new(2).unwrap(),
+            read_every_tick: true,
+            ..Default::default()
+        };
+        let ctm = Ctm::<CmmMemory>::build_with("ret", cfg.clone(), CoreOptions::cmm_v4(1), &mem, &mut store, &mut rng);
+        for e in &store.entries.clone() {
+            if e.name.ends_with("gamma") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.4; }
+            }
+        }
+        let pe = store.lift(&mut Eager);
+        let x0 = Ctm::<CmmMemory>::input(&mut Eager, &[0.2, -0.3, 0.5, 0.1], 1, 4);
+        let x1 = Ctm::<CmmMemory>::input(&mut Eager, &[-0.1, 0.4, -0.2, 0.6], 1, 4);
+        let mut st_a = ctm.init(&mut Eager, &pe, 1, &Reset::Learned);
+        let _ = ctm.step(&mut Eager, &pe, &mut st_a, &x0, 1); // t=0 -> write tick
+        assert_eq!(st_a.ticks(), 1);
+        let mut st_b = st_a.clone();
+        let perturbed: Vec<f32> = st_b.memory().b.data.iter().enumerate().map(|(i, v)| v + (i as f32 * 0.9).sin() * 0.7).collect();
+        st_b.memory_mut().b = Tensor::from_slice(&perturbed, 4, 8);
+        let b_before_a = st_a.memory().b.data.clone();
+        let b_before_b = st_b.memory().b.data.clone();
+        let ya = ctm.step(&mut Eager, &pe, &mut st_a, &x1, 1); // t=1 -> read-only tick
+        let yb = ctm.step(&mut Eager, &pe, &mut st_b, &x1, 1);
+        assert_eq!(st_a.memory().b.data, b_before_a, "odd tick must not overwrite LTM");
+        assert_eq!(st_b.memory().b.data, b_before_b, "odd tick must not overwrite LTM");
+        let diff: f32 = ya.data.iter().zip(&yb.data).map(|(a, b)| (a - b).abs()).sum();
+        assert!(diff > 1e-4, "odd tick with read_every_tick must depend on LTM state.b (diff={diff})");
+
+        // Backward check through read-only tick
+        let mut tape = Tape::new();
+        let pt = store.lift_tape(&mut tape);
+        let mut st_t = ctm.init(&mut tape, &pt, 1, &Reset::Learned);
+        let xt0 = Ctm::<CmmMemory>::input(&mut tape, &[0.2, -0.3, 0.5, 0.1], 1, 4);
+        let xt1 = Ctm::<CmmMemory>::input(&mut tape, &[-0.1, 0.4, -0.2, 0.6], 1, 4);
+        let _ = ctm.step(&mut tape, &pt, &mut st_t, &xt0, 1);
+        let y1 = ctm.step(&mut tape, &pt, &mut st_t, &xt1, 1);
+        let loss = tape.softmax_cross_entropy(y1, vec![1]);
+        let g = store.collect_grads(&tape.backward(loss), &pt);
+        assert!(g.iter().all(|v| v.is_finite()), "read_every_tick produced non-finite grad");
+
+        // 2. ltm_slot_gate: monotonic biases -0.5..-4.5, slot 0 updates faster than last slot, finite non-zero grads
+        let mut store2 = ParamStore::new();
+        let mut rng2 = SimpleRng::new(97);
+        let mem_g = CmmConfig {
+            m_l: 4,
+            blocks: 1,
+            heads: 2,
+            residual: Residual::Gated,
+            cadence: NonZeroU32::MIN,
+            ltm_slot_gate: true,
+            ..Default::default()
+        };
+        let ctm_g = Ctm::<CmmMemory>::build_with("sg", cfg, CoreOptions::cmm_v4(1), &mem_g, &mut store2, &mut rng2);
+        let gb_e = store2.entries.iter().find(|e| e.name == "cmm.ltm_gate.b").unwrap();
+        let gb_vals = &store2.data[gb_e.offset..gb_e.offset + 4];
+        assert!((gb_vals[0] - (-0.5)).abs() < 1e-6);
+        assert!((gb_vals[3] - (-4.5)).abs() < 1e-6);
+        assert!(gb_vals[0] > gb_vals[1] && gb_vals[1] > gb_vals[2] && gb_vals[2] > gb_vals[3]);
+        for e in &store2.entries.clone() {
+            if e.name.ends_with("gamma") {
+                for k in 0..(e.rows * e.cols) { store2.data[e.offset + k] = 0.5; }
+            }
+        }
+        let mut t2 = Tape::new();
+        let p2 = store2.lift_tape(&mut t2);
+        let mut st2 = ctm_g.init(&mut t2, &p2, 1, &Reset::Learned);
+        let x2_0 = Ctm::<CmmMemory>::input(&mut t2, &[0.3, -0.5, 0.7, 0.2], 1, 4);
+        let x2_1 = Ctm::<CmmMemory>::input(&mut t2, &[-0.4, 0.2, 0.8, -0.1], 1, 4);
+        let _ = ctm_g.step(&mut t2, &p2, &mut st2, &x2_0, 1);
+        let y2 = ctm_g.step(&mut t2, &p2, &mut st2, &x2_1, 1);
+        let l2 = t2.softmax_cross_entropy(y2, vec![0]);
+        let g2 = store2.collect_grads(&t2.backward(l2), &p2);
+        assert!(g2.iter().all(|v| v.is_finite()), "ltm_slot_gate produced non-finite grad");
+        for pname in ["cmm.ltm_gate.w", "cmm.ltm_gate.b"] {
+            let e = store2.entries.iter().find(|e| e.name == pname).unwrap();
+            let norm: f32 = g2[e.offset..e.offset + e.rows * e.cols].iter().map(|v| v * v).sum::<f32>().sqrt();
+            assert!(norm > 0.0 && norm.is_finite(), "{pname} grad norm={norm}");
+        }
     }
 }

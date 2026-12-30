@@ -315,6 +315,19 @@ impl<MS> BlockState<Tensor, MS> {
 }
 
 impl<V: Clone> BlockState<V, CmmState<V>> {
+    /// Construct a CMM block state from raw components (e.g. from a GPU rollout pool).
+    pub fn from_cmm_parts(
+        z: V,
+        stm: Vec<V>,
+        alpha: Option<V>,
+        beta: Option<V>,
+        r: V,
+        mem_b: V,
+        t: usize,
+    ) -> Self {
+        Self { z, stm, alpha, beta, r, mem: CmmState { b: mem_b, recalled: None }, t }
+    }
+
     /// Attach read-only episodic recall tokens for subsequent memory updates.
     pub fn set_recall(&mut self, recall: Option<Recall<V>>) {
         self.mem.recalled = recall;
@@ -370,6 +383,82 @@ impl BlockState<Tensor, CmmState<Tensor>> {
             };
             CmmState { b: Tensor { data: mb, rows: m_l * b, cols: d }, recalled }
         })
+    }
+
+    /// Split a `[B, ...]` batched CMM host state back into `B` single-sample
+    /// (`batch == 1`) host states. Inverse of [`Self::stack_cmm`].
+    pub fn unstack_cmm(&self) -> Vec<Self> {
+        let b = self.z.rows;
+        let d = self.z.cols;
+        assert!(b >= 1, "unstack_cmm: batch must be >= 1");
+        assert_eq!(self.mem.b.rows % b, 0, "unstack_cmm: mem.b rows not divisible by batch");
+        let m_l = self.mem.b.rows / b;
+        let mut out = Vec::with_capacity(b);
+        for row in 0..b {
+            let z = Tensor {
+                data: self.z.data[row * d..(row + 1) * d].to_vec(),
+                rows: 1,
+                cols: d,
+            };
+            let stm = self.stm.iter().map(|s| Tensor {
+                data: s.data[row * d..(row + 1) * d].to_vec(),
+                rows: 1,
+                cols: d,
+            }).collect();
+            let alpha = self.alpha.as_ref().map(|a| {
+                let r = if a.rows == 1 { 0 } else { row };
+                Tensor {
+                    data: a.data[r * a.cols..(r + 1) * a.cols].to_vec(),
+                    rows: 1,
+                    cols: a.cols,
+                }
+            });
+            let beta = self.beta.as_ref().map(|be| {
+                let r = if be.rows == 1 { 0 } else { row };
+                Tensor {
+                    data: be.data[r * be.cols..(r + 1) * be.cols].to_vec(),
+                    rows: 1,
+                    cols: be.cols,
+                }
+            });
+            let mut mb = Vec::with_capacity(m_l * d);
+            for tok in 0..m_l {
+                let off = (tok * b + row) * d;
+                mb.extend_from_slice(&self.mem.b.data[off..off + d]);
+            }
+            let recalled = self.mem.recalled.as_ref().and_then(|rec| {
+                assert_eq!(rec.filled.len() % b, 0, "unstack_cmm: recall filled len not divisible by batch");
+                let k = rec.filled.len() / b;
+                let mut tok_data = Vec::with_capacity(k * d);
+                let mut filled = Vec::with_capacity(k);
+                for slot in 0..k {
+                    let src = slot * b + row;
+                    filled.push(rec.filled[src]);
+                    tok_data.extend_from_slice(&rec.tokens.data[src * d..(src + 1) * d]);
+                }
+                if filled.iter().any(|&ok| ok) {
+                    Some(Recall {
+                        tokens: Tensor { data: tok_data, rows: k, cols: d },
+                        filled,
+                    })
+                } else {
+                    None
+                }
+            });
+            out.push(Self {
+                z,
+                stm,
+                alpha,
+                beta,
+                r: self.r.clone(),
+                mem: CmmState {
+                    b: Tensor { data: mb, rows: m_l, cols: d },
+                    recalled,
+                },
+                t: self.t,
+            });
+        }
+        out
     }
 
     /// Extract strictly pure internal CMM state tokens for batch row `row`,
@@ -630,7 +719,7 @@ impl<M: WorkingMemory> Ctm<M> {
         let read = if st.t % self.mem.cadence().get() as usize == 0 {
             self.mem.update(o, p, &mut st.mem, &st.stm, batch, None)
         } else {
-            st.stm.clone()
+            self.mem.read(o, p, &st.mem, &st.stm, batch)
         };
         st.t += 1;
         // [batch, M_S·d] time-major → [batch, d·M_S] neuron-major.
@@ -762,6 +851,11 @@ impl<M: WorkingMemory> Ctm<M> {
         (last, max_k, 1.0)
     }
 
+    /// Project a precomputed sync vector `[batch, n_sync]` through the readout head.
+    pub fn project_sync<O: Ops>(&self, o: &mut O, p: &[O::Val], sync: &O::Val) -> O::Val {
+        o.linear(sync, &p[self.out_w.0], Some(&p[self.out_b.0]))
+    }
+
     /// One tick, then the sync accumulation; returns the (normalised) sync
     /// vector `[batch, n_sync]` the readout reads, without the output
     /// projection. Same state update as [`Self::step`].
@@ -881,6 +975,11 @@ impl<M: WorkingMemory> Ctm<M> {
         let mut s = self.map_state(st, &mut |t: &Tensor| o.constant(t.clone()));
         s.r = o.exp_neg_clamp(&p[self.decay.0], 0.0, 15.0);
         s
+    }
+
+    /// Recompute `st.r` from `p[self.decay]` on backend `o`.
+    pub fn recompute_decay<O: Ops>(&self, o: &mut O, p: &[O::Val], st: &mut BlockState<O::Val, M::State<O::Val>>) {
+        st.r = o.exp_neg_clamp(&p[self.decay.0], 0.0, 15.0);
     }
 
     /// Number of f32 values in a state (invariant: constant over time).
@@ -1291,6 +1390,7 @@ mod tests {
             recurrent_steps: 1,
             sandwich_norm: false,
             recall_k: 0,
+            ..Default::default()
         };
         let mut store = ParamStore::new();
         let mut rng = SimpleRng::new(7);
@@ -1364,5 +1464,194 @@ mod tests {
             assert!((y0.data[i] - yb.data[i]).abs() < 1e-5, "row 0 mismatch: {} vs {}", y0.data[i], yb.data[i]);
             assert!((y1.data[i] - yb.data[3 + i]).abs() < 1e-5, "row 1 mismatch: {} vs {}", y1.data[i], yb.data[3 + i]);
         }
+    }
+
+    #[test]
+    fn unstack_cmm_matches_single_sample_steps() {
+        use std::num::NonZeroU32;
+        use super::super::memory::{CmmConfig, CmmMemory, Reset, Residual};
+        let cfg = CtmCoreConfig { d_in: 4, d: 8, m_s: 2, nlm_hidden: 2, n_sync: 8, out_dims: 3, syn_depth: 1 };
+        let mem_cfg = CmmConfig {
+            m_l: 3,
+            blocks: 1,
+            heads: 2,
+            residual: Residual::Gated,
+            cadence: NonZeroU32::new(2).unwrap(),
+            recurrent_steps: 2,
+            sandwich_norm: true,
+            read_every_tick: true,
+            ltm_slot_gate: true,
+            ..Default::default()
+        };
+        let mut store = ParamStore::new();
+        let mut rng = SimpleRng::new(99);
+        let ctm: Ctm<CmmMemory> = Ctm::build_with("ust", cfg, CoreOptions::cmm_v4(1), &mem_cfg, &mut store, &mut rng);
+        for e in &store.entries.clone() {
+            if e.name.ends_with("gamma") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.35; }
+            }
+        }
+        let mut ea = Eager;
+        let p = store.lift(&mut ea);
+        let mut singles: Vec<BlockState<Tensor, CmmState<Tensor>>> =
+            (0..3).map(|_| ctm.init(&mut ea, &p, 1, &Reset::Learned)).collect();
+        let mut via_batch: Vec<BlockState<Tensor, CmmState<Tensor>>> =
+            singles.iter().cloned().collect();
+
+        let mut max_y = 0.0f32;
+        let mut max_z = 0.0f32;
+        let mut max_b = 0.0f32;
+        for tick in 0..5 {
+            let mut xb_data = Vec::with_capacity(3 * 4);
+            let mut ys = Vec::with_capacity(3);
+            for row in 0..3 {
+                let x_row: Vec<f32> = (0..4).map(|j| ((tick * 11 + row * 7 + j * 3) as f32 * 0.29).sin()).collect();
+                xb_data.extend_from_slice(&x_row);
+                let x1 = Tensor::from_slice(&x_row, 1, 4);
+                ys.push(ctm.step(&mut ea, &p, &mut singles[row], &x1, 1));
+            }
+            let refs: Vec<&BlockState<Tensor, CmmState<Tensor>>> = via_batch.iter().collect();
+            let mut sb = BlockState::stack_cmm(&refs);
+            let xb = Tensor::from_slice(&xb_data, 3, 4);
+            let yb = ctm.step(&mut ea, &p, &mut sb, &xb, 3);
+            via_batch = sb.unstack_cmm();
+            assert_eq!(via_batch.len(), 3);
+
+            for row in 0..3 {
+                for k in 0..3 {
+                    max_y = max_y.max((ys[row].data[k] - yb.data[row * 3 + k]).abs());
+                }
+                for (&a, &b) in singles[row].z.data.iter().zip(via_batch[row].z.data.iter()) {
+                    max_z = max_z.max((a - b).abs());
+                }
+                for (&a, &b) in singles[row].memory().b.data.iter().zip(via_batch[row].memory().b.data.iter()) {
+                    max_b = max_b.max((a - b).abs());
+                }
+            }
+        }
+        assert!(max_y < 1e-5, "max_y diff = {max_y}");
+        assert!(max_z < 1e-5, "max_z diff = {max_z}");
+        assert!(max_b < 1e-5, "max_b diff = {max_b}");
+    }
+
+    #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+    #[test]
+    fn rocm_tape_ctm_cmm_bptt_matches_cpu_tape() {
+        use std::num::NonZeroU32;
+        use modgrad_autograd::{GpuGradBuf, GpuParamSlab, RocmCtx, RocmTape, Var};
+        use super::super::lejepa::{self, EppsPulleyGrid};
+        use super::super::memory::{CmmConfig, CmmMemory, Reset, Residual};
+
+        let mut ctx = match RocmCtx::new(64 * 1024 * 1024, 32 * 1024 * 1024) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("skipping rocm_tape_ctm_cmm_bptt_matches_cpu_tape: {e}");
+                return;
+            }
+        };
+        let cfg = CtmCoreConfig { d_in: 12, d: 64, m_s: 4, nlm_hidden: 4, n_sync: 32, out_dims: 10, syn_depth: 4 };
+        let mem_cfg = CmmConfig {
+            m_l: 4,
+            blocks: 1,
+            heads: 4,
+            residual: Residual::Gated,
+            cadence: NonZeroU32::new(2).unwrap(),
+            recurrent_steps: 2,
+            sandwich_norm: true,
+            read_every_tick: true,
+            ltm_slot_gate: true,
+            ..Default::default()
+        };
+        let mut store = ParamStore::new();
+        let mut rng = SimpleRng::new(777);
+        let ctm: Ctm<CmmMemory> = Ctm::build_with("rcm", cfg, CoreOptions::cmm_v4(4), &mem_cfg, &mut store, &mut rng);
+        for e in &store.entries.clone() {
+            if e.name.ends_with("gamma") {
+                for k in 0..(e.rows * e.cols) { store.data[e.offset + k] = 0.25; }
+            }
+        }
+        init_log_spaced_decay(&mut store, 0.35, 4.5);
+        let batch = 8usize;
+        let ticks = 6usize;
+        let xs: Vec<Tensor> = (0..ticks).map(|t| {
+            Tensor {
+                data: (0..batch * 12).map(|i| ((t * 31 + i * 7) as f32 * 0.17).sin() * 0.4).collect(),
+                rows: batch,
+                cols: 12,
+            }
+        }).collect();
+        let mut drng = SimpleRng::new(999);
+        let dirs = lejepa::random_directions(64, 8, &mut drng);
+        let grid = EppsPulleyGrid::lejepa();
+
+        // CPU reference
+        let mut cpu_tape = Tape::new();
+        let cp = store.lift_tape(&mut cpu_tape);
+        let mut cst = ctm.init(&mut cpu_tape, &cp, batch, &Reset::Learned);
+        let mut czs = Vec::with_capacity(ticks);
+        let mut cacc: Option<Var> = None;
+        for t in 0..ticks {
+            let x = cpu_tape.leaf(xs[t].clone());
+            let y = ctm.step(&mut cpu_tape, &cp, &mut cst, &x, batch);
+            let l = cpu_tape.sum(y);
+            cacc = Some(match cacc { None => l, Some(prev) => cpu_tape.add(prev, l) });
+            if t > 0 {
+                let sp = settle_penalty(&mut cpu_tape, &czs[t - 1], &cst.z, 0.01);
+                cacc = Some(cpu_tape.add(cacc.unwrap(), sp));
+            }
+            czs.push(cst.z);
+        }
+        let czmat = cpu_tape.vcat(&czs);
+        let csig = lejepa::sigreg(&mut cpu_tape, &czmat, &dirs, &grid);
+        let csig_s = cpu_tape.scalar_mul(csig, 0.02);
+        let closs = cpu_tape.add(cacc.unwrap(), csig_s);
+        let closs_val = cpu_tape.val(closs).data[0];
+        let cgrads = store.collect_grads(&cpu_tape.backward(closs), &cp);
+
+        // GPU RocmTape
+        let slab = GpuParamSlab::new(&store.data).expect("GpuParamSlab::new");
+        let mut gacc_buf = GpuGradBuf::new(store.len()).expect("GpuGradBuf::new");
+        let gloss_val = {
+            let mut gtape = RocmTape::new(&mut ctx);
+            let gp = store.lift_gpu_slab_tape(&mut gtape, &slab);
+            let mut gst = ctm.init(&mut gtape, &gp, batch, &Reset::Learned);
+            let mut gzs = Vec::with_capacity(ticks);
+            let mut gacc: Option<Var> = None;
+            for t in 0..ticks {
+                let x = gtape.leaf(xs[t].clone());
+                let y = ctm.step(&mut gtape, &gp, &mut gst, &x, batch);
+                let l = gtape.sum(&y);
+                gacc = Some(match gacc { None => l, Some(prev) => gtape.add(&prev, &l) });
+                if t > 0 {
+                    let sp = settle_penalty(&mut gtape, &gzs[t - 1], &gst.z, 0.01);
+                    let prev = gacc.unwrap();
+                    gacc = Some(gtape.add(&prev, &sp));
+                }
+                gzs.push(gst.z);
+            }
+            let gzmat = gtape.vcat(&gzs);
+            let gsig = lejepa::sigreg(&mut gtape, &gzmat, &dirs, &grid);
+            let g_sig_s = gtape.scalar_mul(&gsig, 0.02);
+            let prev = gacc.unwrap();
+            let gloss = gtape.add(&prev, &g_sig_s);
+            let lv = gtape.val(gloss).data[0];
+            let targets = store.leaf_targets(&gp);
+            gtape.backward_into(gloss, &targets, &mut gacc_buf);
+            lv
+        };
+        let mut ggrads = vec![0.0f32; store.len()];
+        gacc_buf.download(&mut ggrads).expect("download gpu grads");
+
+        assert!((closs_val - gloss_val).abs() < 1e-2, "loss diff: cpu={closs_val} gpu={gloss_val}");
+        let mut max_d = 0.0f32;
+        let mut worst = String::new();
+        for e in &store.entries {
+            let mut ed = 0.0f32;
+            for k in 0..(e.rows * e.cols) {
+                ed = ed.max((cgrads[e.offset + k] - ggrads[e.offset + k]).abs());
+            }
+            if ed > max_d { max_d = ed; worst = e.name.clone(); }
+        }
+        assert!(max_d < 5e-3, "CMM BPTT grad mismatch: max_d={max_d} in {worst}");
     }
 }

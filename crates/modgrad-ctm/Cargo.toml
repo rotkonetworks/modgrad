@@ -24,6 +24,7 @@ default = []
 wasm-threads = ["dep:rayon"]
 kfd = ["modgrad-device/kfd"]
 rocm = [
+    "modgrad-autograd/rocm",
     "modgrad-device/rocm",
     "modgrad-compute/rocm",
     "dep:modgrad-transformer",

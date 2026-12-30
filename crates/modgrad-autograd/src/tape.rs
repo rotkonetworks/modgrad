@@ -101,6 +101,8 @@ pub enum Node {
     Ln(usize),
     /// `exp(-clamp(x, lo, hi))`.
     ExpNegClamp { x: usize, lo: f32, hi: f32 },
+    /// Elementwise `clamp(x, lo, hi)` with inclusive straight-through gradient.
+    Clamp { x: usize, lo: f32, hi: f32 },
     /// Row-block concat; inputs in `Tape.varlists[list]`.
     VCat { list: usize },
     /// Each row repeated `times` times consecutively.
@@ -597,6 +599,12 @@ impl Tape {
                         // Inclusive like torch.clamp: a parameter initialised AT a
                         // bound (CTM sync decay starts at 0) must still get gradient.
                         if vx[t] >= l && vx[t] <= hi { lo[x].data[t] -= gi[t] * y[t]; }
+                    }
+                }
+                Node::Clamp { x, lo: l, hi } => {
+                    let vx = &self.vals[x].data;
+                    for t in 0..gi.len() {
+                        if vx[t] >= l && vx[t] <= hi { lo[x].data[t] += gi[t]; }
                     }
                 }
                 Node::VCat { list } => {

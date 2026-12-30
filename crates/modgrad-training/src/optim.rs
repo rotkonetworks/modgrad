@@ -290,28 +290,37 @@ pub fn newton_schulz5(mat: &mut [f32], rows: usize, cols: usize, steps: usize) {
                 gram[j * r + i] = dot;
             }
         }
-        // gram2 = gram · gram  [r, r]
+        // gram2 = gram · gram  [r, r] (contiguous i-k-j for SIMD auto-vectorization)
+        gram2.fill(0.0);
         for i in 0..r {
-            for j in 0..r {
-                let mut s = 0.0f32;
-                for k in 0..r {
-                    s += gram[i * r + k] * gram[k * r + j];
+            let g2_row = &mut gram2[i * r..(i + 1) * r];
+            let gi = &gram[i * r..(i + 1) * r];
+            for k in 0..r {
+                let aik = gi[k];
+                let gk = &gram[k * r..(k + 1) * r];
+                for j in 0..r {
+                    g2_row[j] += aik * gk[j];
                 }
-                gram2[i * r + j] = s;
             }
         }
         // poly = B · gram + C · gram2  [r, r]
         for idx in 0..(r * r) {
             poly[idx] = B * gram[idx] + C * gram2[idx];
         }
-        // next = A · X + poly · X  [r, c]
+        // next = A · X + poly · X  [r, c] (contiguous i-k-j for SIMD auto-vectorization)
         for i in 0..r {
+            let nx_row = &mut next[i * c..(i + 1) * c];
+            let xi = &x[i * c..(i + 1) * c];
             for j in 0..c {
-                let mut s = A * x[i * c + j];
-                for k in 0..r {
-                    s += poly[i * r + k] * x[k * c + j];
+                nx_row[j] = A * xi[j];
+            }
+            let pi = &poly[i * r..(i + 1) * r];
+            for k in 0..r {
+                let pik = pi[k];
+                let xk = &x[k * c..(k + 1) * c];
+                for j in 0..c {
+                    nx_row[j] += pik * xk[j];
                 }
-                next[i * c + j] = s;
             }
         }
         std::mem::swap(&mut x, &mut next);
@@ -402,20 +411,25 @@ impl Muon {
         let scale = clip_scale(grads, grad_clip);
         let cfg = &state.config;
         let (bc1_inv, bc2_inv) = adam_bias_correction(cfg.adam_beta1, cfg.adam_beta2, state.t as u32);
-        let wd = cfg.weight_decay;
-        let beta = cfg.momentum;
-        let mut scratch = Vec::new();
 
-        for &(offset, rows, cols) in shapes {
+        #[allow(clippy::too_many_arguments)]
+        fn update_slice(
+            w: &mut [f32],
+            g: &[f32],
+            m: &mut [f32],
+            v: &mut [f32],
+            rows: usize,
+            cols: usize,
+            cfg: &MuonConfig,
+            lr: f32,
+            bc1_inv: f32,
+            bc2_inv: f32,
+            scale: f32,
+            scratch: &mut Vec<f32>,
+        ) {
             let len = rows * cols;
-            if len == 0 || offset + len > weights.len() || offset + len > grads.len() {
-                continue;
-            }
-            let w = &mut weights[offset..offset + len];
-            let g = &grads[offset..offset + len];
-            let m = &mut state.m[offset..offset + len];
-            let v = &mut state.v[offset..offset + len];
-
+            let wd = cfg.weight_decay;
+            let beta = cfg.momentum;
             if rows >= 2 && cols >= 2 {
                 scratch.resize(len, 0.0);
                 for i in 0..len {
@@ -423,7 +437,7 @@ impl Muon {
                     m[i] = beta * m[i] + gi;
                     scratch[i] = if cfg.nesterov { gi + beta * m[i] } else { m[i] };
                 }
-                newton_schulz5(&mut scratch, rows, cols, cfg.ns_steps);
+                newton_schulz5(scratch, rows, cols, cfg.ns_steps);
                 // Moonlight RMS-matched LR scaling (0.2 * sqrt(max(r, c))) so Muon
                 // shares AdamW's learning rate scale across arbitrary matrix shapes.
                 let rms_scale = 0.2 * (rows.max(cols) as f32).sqrt();
@@ -447,6 +461,81 @@ impl Muon {
                     scale,
                 );
             }
+        }
+
+        #[cfg(feature = "full")]
+        {
+            let mut valid: Vec<(usize, usize, usize)> = shapes
+                .iter()
+                .copied()
+                .filter(|&(offset, rows, cols)| {
+                    let len = rows * cols;
+                    len > 0
+                        && offset + len <= weights.len()
+                        && offset + len <= grads.len()
+                        && offset + len <= state.m.len()
+                        && offset + len <= state.v.len()
+                })
+                .collect();
+            valid.sort_unstable_by_key(|&(offset, _, _)| offset);
+            let disjoint = valid
+                .windows(2)
+                .all(|pair| pair[0].0 + pair[0].1 * pair[0].2 <= pair[1].0);
+            if disjoint && valid.len() > 1 {
+                use rayon::prelude::*;
+                let mut rem_w = weights;
+                let mut rem_m = state.m.as_mut_slice();
+                let mut rem_v = state.v.as_mut_slice();
+                let mut cursor = 0usize;
+                let mut slices = Vec::with_capacity(valid.len());
+                for (offset, rows, cols) in valid {
+                    let len = rows * cols;
+                    let skip = offset - cursor;
+                    let (_, tail_w) = rem_w.split_at_mut(skip);
+                    let (w_sl, rest_w) = tail_w.split_at_mut(len);
+                    rem_w = rest_w;
+                    let (_, tail_m) = rem_m.split_at_mut(skip);
+                    let (m_sl, rest_m) = tail_m.split_at_mut(len);
+                    rem_m = rest_m;
+                    let (_, tail_v) = rem_v.split_at_mut(skip);
+                    let (v_sl, rest_v) = tail_v.split_at_mut(len);
+                    rem_v = rest_v;
+                    let g_sl = &grads[offset..offset + len];
+                    slices.push((w_sl, g_sl, m_sl, v_sl, rows, cols));
+                    cursor = offset + len;
+                }
+                slices.into_par_iter().for_each_init(
+                    Vec::new,
+                    |scratch, (w, g, m, v, rows, cols)| {
+                        update_slice(
+                            w, g, m, v, rows, cols, cfg, lr, bc1_inv, bc2_inv, scale, scratch,
+                        );
+                    },
+                );
+                return state;
+            }
+        }
+
+        let mut scratch = Vec::new();
+        for &(offset, rows, cols) in shapes {
+            let len = rows * cols;
+            if len == 0 || offset + len > weights.len() || offset + len > grads.len() {
+                continue;
+            }
+            update_slice(
+                &mut weights[offset..offset + len],
+                &grads[offset..offset + len],
+                &mut state.m[offset..offset + len],
+                &mut state.v[offset..offset + len],
+                rows,
+                cols,
+                cfg,
+                lr,
+                bc1_inv,
+                bc2_inv,
+                scale,
+                &mut scratch,
+            );
         }
         state
     }

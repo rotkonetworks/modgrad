@@ -23,6 +23,7 @@ full = [
     "dep:wincode-derive",
     "dep:bincode",
     "dep:ctrlc",
+    "dep:rayon",
 ]
 
 [dependencies]
@@ -41,6 +42,7 @@ bincode = { version = "1", optional = true }
 # Ctrl+C handling for graceful-save on SIGINT. One install per runtime,
 # shared across the Trainer family. Native-only (no wasm signal handling).
 ctrlc = { version = "3", optional = true }
+rayon = { version = "1", optional = true }
 
 [dev-dependencies]
 # `weighted_mle` tests compare against `seq::cross_entropy_rows` (CPU-only:

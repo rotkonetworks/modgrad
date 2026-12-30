@@ -35,6 +35,7 @@ pub mod ffi {
     /// hipMemcpyKind enumeration.
     pub const HIP_MEMCPY_HOST_TO_DEVICE: c_int = 1;
     pub const HIP_MEMCPY_DEVICE_TO_HOST: c_int = 2;
+    pub const HIP_MEMCPY_DEVICE_TO_DEVICE: c_int = 3;
 
     /// hipblasOperation_t.
     pub const HIPBLAS_OP_N: c_int = 111;
@@ -65,6 +66,19 @@ pub mod ffi {
             src: *const c_void,
             size: usize,
             kind: c_int,
+        ) -> hipError_t;
+        pub fn hipMemcpyAsync(
+            dst: *mut c_void,
+            src: *const c_void,
+            size: usize,
+            kind: c_int,
+            stream: hipStream_t,
+        ) -> hipError_t;
+        pub fn hipMemsetAsync(
+            dst: *mut c_void,
+            value: c_int,
+            size: usize,
+            stream: hipStream_t,
         ) -> hipError_t;
         pub fn hipDeviceSynchronize() -> hipError_t;
         pub fn hipGetErrorString(error: hipError_t) -> *const c_char;
@@ -890,7 +904,7 @@ impl HipBuffer {
     /// the device allocation — release builds previously over-read
     /// host memory and silently truncated. The check is a hot-path
     /// branch but cheaper than the kernel launch it precedes.
-    fn upload_f32(&self, src: &[f32]) -> Result<(), BackendError> {
+    pub fn upload_f32(&self, src: &[f32]) -> Result<(), BackendError> {
         let nbytes = src.len() * 4;
         if nbytes > self.bytes {
             return Err(BackendError::Runtime(format!(
@@ -919,7 +933,7 @@ impl HipBuffer {
     /// device allocation — release builds previously short-wrote and
     /// left tail garbage. The check is a hot-path branch but cheaper
     /// than the kernel sync it precedes.
-    fn download_f32(&self, dst: &mut [f32]) -> Result<(), BackendError> {
+    pub fn download_f32(&self, dst: &mut [f32]) -> Result<(), BackendError> {
         let nbytes = dst.len() * 4;
         if nbytes > self.bytes {
             return Err(BackendError::Runtime(format!(
@@ -944,7 +958,7 @@ impl HipBuffer {
     }
 
     /// Raw device pointer as f32* (for BLAS calls).
-    fn as_f32_ptr(&self) -> *mut f32 {
+    pub fn as_f32_ptr(&self) -> *mut f32 {
         self.ptr as *mut f32
     }
 
@@ -2032,10 +2046,10 @@ impl Drop for ScratchLease<'_> {
 #[cfg(feature = "rocm")]
 impl ScratchLease<'_> {
     fn as_f32_ptr(&self) -> *mut f32 { self.buf.as_f32_ptr() }
-    fn upload_f32(&self, src: &[f32]) -> Result<(), BackendError> {
+    pub fn upload_f32(&self, src: &[f32]) -> Result<(), BackendError> {
         self.buf.upload_f32(src)
     }
-    fn download_f32(&self, dst: &mut [f32]) -> Result<(), BackendError> {
+    pub fn download_f32(&self, dst: &mut [f32]) -> Result<(), BackendError> {
         self.buf.download_f32(dst)
     }
 }
@@ -4485,12 +4499,14 @@ unsafe impl Sync for RocmArena {}
 
 #[cfg(feature = "rocm")]
 impl RocmArena {
-    /// Coexist-safe cap (SPEC-04): leaves the rest of VRAM for Glimmer.
-    pub const MAX_BYTES: usize = 256 * 1024 * 1024;
+    /// Default arena size (256 MiB, coexist-safe with Glimmer/exl3).
+    pub const DEFAULT_BYTES: usize = 256 * 1024 * 1024;
+    /// Hard cap for explicit `with_capacity` requests (8 GiB).
+    pub const MAX_BYTES: usize = 8 * 1024 * 1024 * 1024;
     pub const ALIGNMENT: usize = 256;
 
     pub fn new() -> Result<Self, BackendError> {
-        Self::with_capacity(Self::MAX_BYTES)
+        Self::with_capacity(Self::DEFAULT_BYTES)
     }
 
     pub fn with_capacity(bytes: usize) -> Result<Self, BackendError> {

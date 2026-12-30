@@ -40,6 +40,9 @@ pub mod quant_hip;
 /// Sequence transformer kernels (RMSNorm, RoPE, SwiGLU, causal GQA, fused CE), runtime-loaded code object.
 #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
 pub mod seq_hip;
+/// Complete VRAM-resident `modgrad_autograd::Ops` kernels (fwd + bwd_acc), runtime-loaded code object.
+#[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+pub mod ops_hip;
 /// Path C — JAX-style location-aware tensor (`Tensor<Cpu>`,
 /// `Tensor<Rocm>`). Type system enforces same-device ops, no
 /// hidden PCIe round-trips. v0 implements matvec only; cascade

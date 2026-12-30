@@ -24,11 +24,17 @@ mod tape;
 mod tensor;
 mod transform;
 
+#[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+pub mod gpu;
+
 pub use fixed_point::{value_and_grad_fixed_point, FixedPointOpts, FixedPointResult};
 pub use numeric::{Eager, Ops};
 pub use tape::{Grads, Node, Tape, Var};
 pub use tensor::Tensor;
 pub use transform::{grad, value_and_grad};
+
+#[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+pub use gpu::{DevBuf, DevIdxBuf, GpuGradBuf, GpuParamSlab, GpuTensor, RocmCtx, RocmEager, RocmTape};
 
 /// Central finite-difference gradient check: perturbs each entry of `x` and
 /// compares the numeric gradient of `loss(x)` to `analytic`. Returns the max

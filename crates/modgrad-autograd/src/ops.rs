@@ -180,6 +180,13 @@ impl Tape {
         self.push(owned(data, r, c), Node::Minimum(a.0, b.0))
     }
 
+    /// Elementwise `clamp(x, lo, hi)` (straight-through gradient inside `[lo, hi]`).
+    pub fn clamp(&mut self, a: Var, lo: f32, hi: f32) -> Var {
+        let (r, c) = (self.vals[a.0].rows, self.vals[a.0].cols);
+        let data = self.vals[a.0].data.iter().map(|&x| x.clamp(lo, hi)).collect();
+        self.push(owned(data, r, c), Node::Clamp { x: a.0, lo, hi })
+    }
+
     /// Elementwise natural log `ln(max(x, 1e-12))`.
     pub fn ln(&mut self, a: Var) -> Var {
         let (r, c) = (self.vals[a.0].rows, self.vals[a.0].cols);
