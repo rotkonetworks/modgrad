@@ -28,7 +28,7 @@ Keep three caveats in view when reading the tables below:
 - **Schedule:** `steps=600`, `batch_imgs=8` (`1568 rows/step`), `lr=0.001`, `seed=20261229`
 - **DINOv3 Prelude Cost:** `13.20 ms/img` (shared across Arms 1–3; `0 ms` for Arm 0)
 
-| Arm | Val Ang (°) ↓ | Test Ang (°) ↓ | Edge MAE ↓ | Zone Acc (%) ↑ | JPEG Drop (°) ↓ | T=8 Ang (°) ↓ | `||z8||/||z4||` |
+| Arm | Val Ang (°) ↓ | Test Ang (°) ↓ | Edge MAE ↓ | Zone Acc (%) ↑ | JPEG Drop (°) ↓ | T=8 Ang (°) ↓ | `‖z8‖/‖z4‖` |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `blind_local_cmm` | 10.34 | 15.96 | 0.1157 | 93.4% | +3.77 | — | — |
 | `dinov3_flat_mlp` | 12.69 | 16.54 | 0.1033 | 93.7% | +0.79 | — | — |
@@ -60,6 +60,6 @@ Keep three caveats in view when reading the tables below:
 
 | Finding | `modgrad` symbol / commit | Measured signal | Status / caveat |
 |---|---|---|---|
-| Residual Prelude + per-tick injection + 3×3/global spatial mixing + STARS scale `<= 0.5` | `modgrad_ctm::cmm::loop_spatial::LoopSpatialCtm` | Held-out test angle `16.42° → 11.72°` (`-28.6%`), `T=8` drift `33.21° → 20.55°`, `||z8||/||z4|| = 1.002×` | Single seed; bundled ablation |
+| Residual Prelude + per-tick injection + 3×3/global spatial mixing + STARS scale `<= 0.5` | `modgrad_ctm::cmm::loop_spatial::LoopSpatialCtm` | Held-out test angle `16.42° → 11.72°` (`-28.6%`), `T=8` drift `33.21° → 20.55°`, `‖z8‖/‖z4‖ = 1.002×` | Single seed; bundled ablation |
 | Entropy-regularized Stage I exit training + Q-exit halting | `modgrad_ctm::cmm::loop_exit::{loop_stage1_loss, q_exit_step}` | `3.79 / 4` avg ticks (`5.3%` compute saved), `11.71°` vs `11.72°` | Modest savings at `T=4`; may widen at larger `T` |
 | ROCm arena + batched BMM + scratch lease | Commits `9b4c61f6`, `b309b545`, `8929393c` | Enabled `564 MB` peak VRAM and `~33 ms/img` end-to-end RX 9070 XT inference | Hardware-specific timings |
