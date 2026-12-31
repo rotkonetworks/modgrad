@@ -28,6 +28,7 @@ members = [
     "crates/modgrad-mouth",
     "crates/modgrad-chess",
     "crates/modgrad-tasks",
+    "crates/modgrad-embroider",
     "isis",
     "isis/runtime",
     "examples/minictm",
