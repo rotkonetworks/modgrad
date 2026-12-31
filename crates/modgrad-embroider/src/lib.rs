@@ -15,6 +15,7 @@
 //! Stage-2 entry point: starting from the caller's labels it merges only
 //! via the two-thread blend fit.
 
+pub mod graph_merge;
 pub mod watershed;
 
 use std::collections::HashMap;
