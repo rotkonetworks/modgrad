@@ -16,6 +16,7 @@
 //! via the two-thread blend fit.
 
 pub mod graph_merge;
+pub mod ridges;
 pub mod watershed;
 
 use std::collections::HashMap;
