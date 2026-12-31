@@ -15,6 +15,7 @@
 //! Stage-2 entry point: starting from the caller's labels it merges only
 //! via the two-thread blend fit.
 
+pub mod direction_field;
 pub mod graph_merge;
 pub mod ridges;
 pub mod watershed;
@@ -135,7 +136,11 @@ pub fn blend_residual(lab: &[[f64; 3]], pix_a: &[usize], pix_b: &[usize]) -> f64
         .chain(pix_b.iter())
         .map(|&p| {
             let (r, g, bl) = lab_to_srgb(lab[p]);
-            [1.0 - r as f64 / 255.0, 1.0 - g as f64 / 255.0, 1.0 - bl as f64 / 255.0]
+            [
+                1.0 - r as f64 / 255.0,
+                1.0 - g as f64 / 255.0,
+                1.0 - bl as f64 / 255.0,
+            ]
         })
         .collect();
     let m = px.len().max(1) as f64;
@@ -183,7 +188,11 @@ pub fn blend_residual(lab: &[[f64; 3]], pix_a: &[usize], pix_b: &[usize]) -> f64
     let end1 = [mu[0] + t1 * v[0], mu[1] + t1 * v[1], mu[2] + t1 * v[2]];
     let mut sum = 0.0;
     for (i, t) in ts.into_iter().enumerate() {
-        let d = if span < 1e-9 { 0.0 } else { ((t - t0) / span).clamp(0.0, 1.0) };
+        let d = if span < 1e-9 {
+            0.0
+        } else {
+            ((t - t0) / span).clamp(0.0, 1.0)
+        };
         let blend = [
             end0[0] + d * (end1[0] - end0[0]),
             end0[1] + d * (end1[1] - end0[1]),
