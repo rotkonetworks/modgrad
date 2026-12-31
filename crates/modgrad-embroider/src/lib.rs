@@ -15,6 +15,8 @@
 //! Stage-2 entry point: starting from the caller's labels it merges only
 //! via the two-thread blend fit.
 
+pub mod watershed;
+
 use std::collections::HashMap;
 
 /// Default `tau_c` (mean CIE76 dE) from the doc table.
