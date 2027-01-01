@@ -115,6 +115,7 @@ All results are reported with caveats, including negative results and pre-regist
 | `modgrad-blt` | Byte-latent transformer (entropy patcher, local encoder/decoder, patch cross-attention) |
 | `modgrad-lm-memory` | Language-model memory harness and benchmarks (`modgrad-lm-memory-bench`) |
 | `modgrad-codec` · `modgrad-data` · `modgrad-ffn` · `modgrad-sheaf` · `modgrad-serve` · `isis` | Codecs, lazy data streaming, SwiGLU priors, sheaf-ADMM maze solver, local REST/MCP server, optional 8-region runtime |
+| `modgrad-embroider` | EmbroiderAnything (`arXiv:2612.17744`) CPU reference kernels (graph/blend merge, ridges, direction fields, chaining) |
 
 ## Docs
 
