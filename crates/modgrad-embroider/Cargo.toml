@@ -10,3 +10,4 @@ homepage = "https://modgrad.com"
 [dependencies]
 
 [dev-dependencies]
+modgrad-codec = { version = "0.1.0", path = "../modgrad-codec" }

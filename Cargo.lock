@@ -2993,6 +2993,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "modgrad-embroider"
+version = "0.1.0"
+dependencies = [
+ "modgrad-codec",
+]
+
+[[package]]
 name = "modgrad-ffn"
 version = "0.1.0"
 dependencies = [
