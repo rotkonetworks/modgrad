@@ -15,9 +15,13 @@
 //! Stage-2 entry point: starting from the caller's labels it merges only
 //! via the two-thread blend fit.
 
+pub mod barycentric;
+pub mod chaining;
 pub mod direction_field;
 pub mod graph_merge;
+pub mod persistence;
 pub mod ridges;
+pub mod scale_space_ridges;
 pub mod watershed;
 
 use std::collections::HashMap;
