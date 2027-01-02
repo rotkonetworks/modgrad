@@ -48,6 +48,8 @@ pub mod rdna4_cpu;
 /// RDNA 4 (`gfx1201`) Wave32 Glimmer inference kernels (Q4_K/IQ4 GEMV+WMMA, KV Flash-Decode, DeltaNet, lm_head, DFlash-2, FP64 RoPE).
 #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
 pub mod rdna4_hip;
+/// Unified runtime dispatcher (`Rdna4Device::auto()`) selecting `rdna4_hip` when available and falling back to `rdna4_cpu`.
+pub mod rdna4_ops;
 /// Path C — JAX-style location-aware tensor (`Tensor<Cpu>`,
 /// `Tensor<Rocm>`). Type system enforces same-device ops, no
 /// hidden PCIe round-trips. v0 implements matvec only; cascade

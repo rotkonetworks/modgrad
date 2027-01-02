@@ -801,9 +801,12 @@ extern "C" __global__ __launch_bounds__(kLmThreads) void rdna4_lm_head_stage1_q8
     float* __restrict__ cand_vals,
     int vocab_size, int hidden_dim, int top_k)
 {
-    __shared__ float s_x[kMaxSharedX];
+    __align__(16) __shared__ float s_x[kMaxSharedX];
     __shared__ float s_wval[kLmWarps][kMaxTopK];
     __shared__ int32_t s_wid[kLmWarps][kMaxTopK];
+    __shared__ float s_red_val[kLmWarps];
+    __shared__ int32_t s_red_id[kLmWarps];
+    __shared__ int32_t s_red_idx[kLmWarps];
 
     const int tid = threadIdx.x, wid = tid >> 5, lane = tid & 31;
     const bool use_sx = (hidden_dim <= kMaxSharedX);
@@ -811,18 +814,20 @@ extern "C" __global__ __launch_bounds__(kLmThreads) void rdna4_lm_head_stage1_q8
     if (use_sx) {
         if (x_vec16) {
             const uint4* xv = reinterpret_cast<const uint4*>(x_f16);
+            float4* sx4 = reinterpret_cast<float4*>(s_x);
             const int nxv = hidden_dim >> 3;
             for (int vi = tid; vi < nxv; vi += kLmThreads) {
                 const uint4 x = xv[vi];
-                const int c = vi << 3;
-                s_x[c + 0] = f16_to_f32(static_cast<uint16_t>(x.x & 0xFFFFu));
-                s_x[c + 1] = f16_to_f32(static_cast<uint16_t>(x.x >> 16));
-                s_x[c + 2] = f16_to_f32(static_cast<uint16_t>(x.y & 0xFFFFu));
-                s_x[c + 3] = f16_to_f32(static_cast<uint16_t>(x.y >> 16));
-                s_x[c + 4] = f16_to_f32(static_cast<uint16_t>(x.z & 0xFFFFu));
-                s_x[c + 5] = f16_to_f32(static_cast<uint16_t>(x.z >> 16));
-                s_x[c + 6] = f16_to_f32(static_cast<uint16_t>(x.w & 0xFFFFu));
-                s_x[c + 7] = f16_to_f32(static_cast<uint16_t>(x.w >> 16));
+                sx4[(vi << 1) + 0] = make_float4(
+                    f16_to_f32(static_cast<uint16_t>(x.x & 0xFFFFu)),
+                    f16_to_f32(static_cast<uint16_t>(x.x >> 16)),
+                    f16_to_f32(static_cast<uint16_t>(x.y & 0xFFFFu)),
+                    f16_to_f32(static_cast<uint16_t>(x.y >> 16)));
+                sx4[(vi << 1) + 1] = make_float4(
+                    f16_to_f32(static_cast<uint16_t>(x.z & 0xFFFFu)),
+                    f16_to_f32(static_cast<uint16_t>(x.z >> 16)),
+                    f16_to_f32(static_cast<uint16_t>(x.w & 0xFFFFu)),
+                    f16_to_f32(static_cast<uint16_t>(x.w >> 16)));
             }
         } else {
             for (int c = tid; c < hidden_dim; c += kLmThreads) s_x[c] = f16_to_f32(x_f16[c]);
@@ -834,9 +839,33 @@ extern "C" __global__ __launch_bounds__(kLmThreads) void rdna4_lm_head_stage1_q8
     }
     __syncthreads();
 
+    #define DOT_I8X4_F4(word, sv, acc_v)                                                        \
+        do {                                                                                    \
+            const uint32_t _w = (word);                                                         \
+            (acc_v) = fmaf(static_cast<float>(static_cast<int8_t>(_w & 0xFFu)), (sv).x, acc_v); \
+            (acc_v) = fmaf(static_cast<float>(static_cast<int8_t>((_w >> 8) & 0xFFu)), (sv).y, acc_v); \
+            (acc_v) = fmaf(static_cast<float>(static_cast<int8_t>((_w >> 16) & 0xFFu)), (sv).z, acc_v); \
+            (acc_v) = fmaf(static_cast<float>(static_cast<int8_t>(_w >> 24)), (sv).w, acc_v);   \
+        } while (0)
+
+    #define DOT_I8X8_U4(w0, w1, xv, acc_v)                                                      \
+        do {                                                                                    \
+            const uint32_t _a = (w0);                                                           \
+            const uint32_t _b = (w1);                                                           \
+            (acc_v) = fmaf(static_cast<float>(static_cast<int8_t>(_a & 0xFFu)), f16_to_f32(static_cast<uint16_t>((xv).x & 0xFFFFu)), acc_v); \
+            (acc_v) = fmaf(static_cast<float>(static_cast<int8_t>((_a >> 8) & 0xFFu)), f16_to_f32(static_cast<uint16_t>((xv).x >> 16)), acc_v); \
+            (acc_v) = fmaf(static_cast<float>(static_cast<int8_t>((_a >> 16) & 0xFFu)), f16_to_f32(static_cast<uint16_t>((xv).y & 0xFFFFu)), acc_v); \
+            (acc_v) = fmaf(static_cast<float>(static_cast<int8_t>(_a >> 24)), f16_to_f32(static_cast<uint16_t>((xv).y >> 16)), acc_v); \
+            (acc_v) = fmaf(static_cast<float>(static_cast<int8_t>(_b & 0xFFu)), f16_to_f32(static_cast<uint16_t>((xv).z & 0xFFFFu)), acc_v); \
+            (acc_v) = fmaf(static_cast<float>(static_cast<int8_t>((_b >> 8) & 0xFFu)), f16_to_f32(static_cast<uint16_t>((xv).z >> 16)), acc_v); \
+            (acc_v) = fmaf(static_cast<float>(static_cast<int8_t>((_b >> 16) & 0xFFu)), f16_to_f32(static_cast<uint16_t>((xv).w & 0xFFFFu)), acc_v); \
+            (acc_v) = fmaf(static_cast<float>(static_cast<int8_t>(_b >> 24)), f16_to_f32(static_cast<uint16_t>((xv).w >> 16)), acc_v); \
+        } while (0)
+
     const bool vec16 = (((reinterpret_cast<uintptr_t>(w_q8)) & 15u) == 0u) && ((hidden_dim & 15) == 0);
     const int gwarp = blockIdx.x * kLmWarps + wid;
     const int twarps = gridDim.x * kLmWarps;
+    const float4* sx4 = reinterpret_cast<const float4*>(s_x);
     int wp = 0;
     float wv = neg_inf();
     int32_t wi = -1;
@@ -845,50 +874,80 @@ extern "C" __global__ __launch_bounds__(kLmThreads) void rdna4_lm_head_stage1_q8
         const int8_t* row = w_q8 + static_cast<int64_t>(v) * hidden_dim;
         float acc = 0.0f;
         if (vec16) {
-            const uint4* rv = reinterpret_cast<const uint4*>(row);
+            const int4* rv = reinterpret_cast<const int4*>(row);
             const int nv = hidden_dim >> 4;
-            if (lane < nv) {
-                uint4 q = rv[lane];
+            if (use_sx) {
+                float acc0 = 0.0f;
+                float acc1 = 0.0f;
+                int vi = lane;
+                for (; vi + kWave < nv; vi += (kWave << 1)) {
+                    const int4 q0 = rv[vi];
+                    const int4 q1 = rv[vi + kWave];
+                    const int s0 = vi << 2;
+                    const int s1 = (vi + kWave) << 2;
+                    const float4 x00 = sx4[s0 + 0];
+                    const float4 x01 = sx4[s0 + 1];
+                    const float4 x02 = sx4[s0 + 2];
+                    const float4 x03 = sx4[s0 + 3];
+                    const float4 x10 = sx4[s1 + 0];
+                    const float4 x11 = sx4[s1 + 1];
+                    const float4 x12 = sx4[s1 + 2];
+                    const float4 x13 = sx4[s1 + 3];
+                    DOT_I8X4_F4(static_cast<uint32_t>(q0.x), x00, acc0);
+                    DOT_I8X4_F4(static_cast<uint32_t>(q0.y), x01, acc0);
+                    DOT_I8X4_F4(static_cast<uint32_t>(q0.z), x02, acc0);
+                    DOT_I8X4_F4(static_cast<uint32_t>(q0.w), x03, acc0);
+                    DOT_I8X4_F4(static_cast<uint32_t>(q1.x), x10, acc1);
+                    DOT_I8X4_F4(static_cast<uint32_t>(q1.y), x11, acc1);
+                    DOT_I8X4_F4(static_cast<uint32_t>(q1.z), x12, acc1);
+                    DOT_I8X4_F4(static_cast<uint32_t>(q1.w), x13, acc1);
+                }
+                if (vi < nv) {
+                    const int4 q0 = rv[vi];
+                    const int s0 = vi << 2;
+                    DOT_I8X4_F4(static_cast<uint32_t>(q0.x), sx4[s0 + 0], acc0);
+                    DOT_I8X4_F4(static_cast<uint32_t>(q0.y), sx4[s0 + 1], acc0);
+                    DOT_I8X4_F4(static_cast<uint32_t>(q0.z), sx4[s0 + 2], acc0);
+                    DOT_I8X4_F4(static_cast<uint32_t>(q0.w), sx4[s0 + 3], acc0);
+                }
+                acc = acc0 + acc1;
+            } else if (x_vec16) {
+                const uint4* xvp = reinterpret_cast<const uint4*>(x_f16);
+                float acc0 = 0.0f;
+                float acc1 = 0.0f;
+                int vi = lane;
+                for (; vi + kWave < nv; vi += (kWave << 1)) {
+                    const int4 q0 = rv[vi];
+                    const int4 q1 = rv[vi + kWave];
+                    const int xi0 = vi << 1;
+                    const int xi1 = (vi + kWave) << 1;
+                    const uint4 x00 = xvp[xi0 + 0];
+                    const uint4 x01 = xvp[xi0 + 1];
+                    const uint4 x10 = xvp[xi1 + 0];
+                    const uint4 x11 = xvp[xi1 + 1];
+                    DOT_I8X8_U4(static_cast<uint32_t>(q0.x), static_cast<uint32_t>(q0.y), x00, acc0);
+                    DOT_I8X8_U4(static_cast<uint32_t>(q0.z), static_cast<uint32_t>(q0.w), x01, acc0);
+                    DOT_I8X8_U4(static_cast<uint32_t>(q1.x), static_cast<uint32_t>(q1.y), x10, acc1);
+                    DOT_I8X8_U4(static_cast<uint32_t>(q1.z), static_cast<uint32_t>(q1.w), x11, acc1);
+                }
+                if (vi < nv) {
+                    const int4 q0 = rv[vi];
+                    const int xi0 = vi << 1;
+                    const uint4 x00 = xvp[xi0 + 0];
+                    const uint4 x01 = xvp[xi0 + 1];
+                    DOT_I8X8_U4(static_cast<uint32_t>(q0.x), static_cast<uint32_t>(q0.y), x00, acc0);
+                    DOT_I8X8_U4(static_cast<uint32_t>(q0.z), static_cast<uint32_t>(q0.w), x01, acc0);
+                }
+                acc = acc0 + acc1;
+            } else {
                 for (int vi = lane; vi < nv; vi += kWave) {
-                    const int next_vi = vi + kWave;
-                    uint4 q_next{};
-                    if (next_vi < nv) {
-                        q_next = rv[next_vi];
-                    }
+                    const int4 q = rv[vi];
                     const int8_t* qb = reinterpret_cast<const int8_t*>(&q);
                     const int bc = vi << 4;
-                    if (use_sx) {
-                        #pragma unroll
-                        for (int j = 0; j < 16; ++j) {
-                            acc = fmaf(static_cast<float>(qb[j]), s_x[bc + j], acc);
-                        }
-                    } else if (x_vec16) {
-                        const uint4* xvp = reinterpret_cast<const uint4*>(x_f16 + bc);
-                        const uint4 x0 = xvp[0];
-                        const uint4 x1 = xvp[1];
-                        acc = fmaf(static_cast<float>(qb[0]), f16_to_f32(static_cast<uint16_t>(x0.x & 0xFFFFu)), acc);
-                        acc = fmaf(static_cast<float>(qb[1]), f16_to_f32(static_cast<uint16_t>(x0.x >> 16)), acc);
-                        acc = fmaf(static_cast<float>(qb[2]), f16_to_f32(static_cast<uint16_t>(x0.y & 0xFFFFu)), acc);
-                        acc = fmaf(static_cast<float>(qb[3]), f16_to_f32(static_cast<uint16_t>(x0.y >> 16)), acc);
-                        acc = fmaf(static_cast<float>(qb[4]), f16_to_f32(static_cast<uint16_t>(x0.z & 0xFFFFu)), acc);
-                        acc = fmaf(static_cast<float>(qb[5]), f16_to_f32(static_cast<uint16_t>(x0.z >> 16)), acc);
-                        acc = fmaf(static_cast<float>(qb[6]), f16_to_f32(static_cast<uint16_t>(x0.w & 0xFFFFu)), acc);
-                        acc = fmaf(static_cast<float>(qb[7]), f16_to_f32(static_cast<uint16_t>(x0.w >> 16)), acc);
-                        acc = fmaf(static_cast<float>(qb[8]), f16_to_f32(static_cast<uint16_t>(x1.x & 0xFFFFu)), acc);
-                        acc = fmaf(static_cast<float>(qb[9]), f16_to_f32(static_cast<uint16_t>(x1.x >> 16)), acc);
-                        acc = fmaf(static_cast<float>(qb[10]), f16_to_f32(static_cast<uint16_t>(x1.y & 0xFFFFu)), acc);
-                        acc = fmaf(static_cast<float>(qb[11]), f16_to_f32(static_cast<uint16_t>(x1.y >> 16)), acc);
-                        acc = fmaf(static_cast<float>(qb[12]), f16_to_f32(static_cast<uint16_t>(x1.z & 0xFFFFu)), acc);
-                        acc = fmaf(static_cast<float>(qb[13]), f16_to_f32(static_cast<uint16_t>(x1.z >> 16)), acc);
-                        acc = fmaf(static_cast<float>(qb[14]), f16_to_f32(static_cast<uint16_t>(x1.w & 0xFFFFu)), acc);
-                        acc = fmaf(static_cast<float>(qb[15]), f16_to_f32(static_cast<uint16_t>(x1.w >> 16)), acc);
-                    } else {
-                        #pragma unroll
-                        for (int j = 0; j < 16; ++j) {
-                            acc = fmaf(static_cast<float>(qb[j]), f16_to_f32(x_f16[bc + j]), acc);
-                        }
+                    #pragma unroll
+                    for (int j = 0; j < 16; ++j) {
+                        acc = fmaf(static_cast<float>(qb[j]), f16_to_f32(x_f16[bc + j]), acc);
                     }
-                    q = q_next;
                 }
             }
         } else {
@@ -899,48 +958,115 @@ extern "C" __global__ __launch_bounds__(kLmThreads) void rdna4_lm_head_stage1_q8
                     acc);
             }
         }
-        float dot = wave_sum_down(acc);
-        if (lane == 0) {
-            float logit = f16_to_f32(w_scale_f16[v]) * dot;
-            if (better(logit, v, wv, wi)) {
+        const float dot = wave_sum_down(acc);
+        const float logit = (lane == 0) ? (f16_to_f32(w_scale_f16[v]) * dot) : neg_inf();
+        const int hit = __shfl(static_cast<int>(lane == 0 && better(logit, v, wv, wi)), 0, kWave);
+        if (hit) {
+            if (lane == 0) {
                 s_wval[wid][wp] = logit;
                 s_wid[wid][wp] = v;
-                wp = worst_slot(s_wval[wid], s_wid[wid], top_k);
-                wv = s_wval[wid][wp];
-                wi = s_wid[wid][wp];
             }
+            asm volatile("" ::: "memory");
+            float my_v = neg_inf();
+            int32_t my_id = -1;
+            int my_idx = -1;
+            for (int i = lane; i < top_k; i += kWave) {
+                const float cv = s_wval[wid][i];
+                const int32_t cid = s_wid[wid][i];
+                if (my_idx < 0 || better(my_v, my_id, cv, cid)) {
+                    my_v = cv;
+                    my_id = cid;
+                    my_idx = i;
+                }
+            }
+            #pragma unroll
+            for (int off = 16; off > 0; off >>= 1) {
+                const float ov = __shfl_down(my_v, off, kWave);
+                const int32_t oi = __shfl_down(my_id, off, kWave);
+                const int oidx = __shfl_down(my_idx, off, kWave);
+                if (oidx >= 0 && (my_idx < 0 || better(my_v, my_id, ov, oi))) {
+                    my_v = ov;
+                    my_id = oi;
+                    my_idx = oidx;
+                }
+            }
+            wp = __shfl(my_idx, 0, kWave);
+            wv = __shfl(my_v, 0, kWave);
+            wi = __shfl(my_id, 0, kWave);
         }
     }
+
+    #undef DOT_I8X8_U4
+    #undef DOT_I8X4_F4
+
     __syncthreads();
 
-    if (tid == 0) {
-        float bv[kMaxTopK];
-        int32_t bi[kMaxTopK];
-        for (int i = 0; i < top_k; ++i) {
-            bv[i] = neg_inf();
-            bi[i] = -1;
-        }
-        int bp = 0;
-        float bmin = neg_inf();
-        int32_t bmini = -1;
-        for (int w = 0; w < kLmWarps; ++w) {
-            for (int i = 0; i < top_k; ++i) {
-                int32_t cid = s_wid[w][i];
-                float cv = s_wval[w][i];
-                if (cid >= 0 && better(cv, cid, bmin, bmini)) {
-                    bv[bp] = cv;
-                    bi[bp] = cid;
-                    bp = worst_slot(bv, bi, top_k);
-                    bmin = bv[bp];
-                    bmini = bi[bp];
+    // Parallel block top-k reduction across all 256 threads in LDS.
+    // Emits the block's top-k candidates in descending order with exact tie-break
+    // (smaller token ID wins).
+    const int total_warp_cands = kLmWarps * top_k;
+    const int base = blockIdx.x * top_k;
+    for (int r = 0; r < top_k; ++r) {
+        float bv = neg_inf();
+        int32_t bi = -1;
+        int bidx = -1;
+        for (int idx = tid; idx < total_warp_cands; idx += kLmThreads) {
+            const int w = idx / top_k;
+            const int i = idx - w * top_k;
+            const int32_t cid = s_wid[w][i];
+            if (cid >= 0) {
+                const float cv = s_wval[w][i];
+                if (bidx < 0 || better(cv, cid, bv, bi)) {
+                    bv = cv;
+                    bi = cid;
+                    bidx = idx;
                 }
             }
         }
-        int base = blockIdx.x * top_k;
-        for (int i = 0; i < top_k; ++i) {
-            cand_ids[base + i] = bi[i];
-            cand_vals[base + i] = bv[i];
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            const float ov = __shfl_down(bv, off, kWave);
+            const int32_t oi = __shfl_down(bi, off, kWave);
+            const int oidx = __shfl_down(bidx, off, kWave);
+            if (oidx >= 0 && (bidx < 0 || better(ov, oi, bv, bi))) {
+                bv = ov;
+                bi = oi;
+                bidx = oidx;
+            }
         }
+        if (lane == 0) {
+            s_red_val[wid] = bv;
+            s_red_id[wid] = bi;
+            s_red_idx[wid] = bidx;
+        }
+        __syncthreads();
+
+        if (wid == 0) {
+            float gv = (lane < kLmWarps) ? s_red_val[lane] : neg_inf();
+            int32_t gi = (lane < kLmWarps) ? s_red_id[lane] : -1;
+            int gidx = (lane < kLmWarps) ? s_red_idx[lane] : -1;
+            #pragma unroll
+            for (int off = kLmWarps / 2; off > 0; off >>= 1) {
+                const float ov = __shfl_down(gv, off, kWave);
+                const int32_t oi = __shfl_down(gi, off, kWave);
+                const int oidx = __shfl_down(gidx, off, kWave);
+                if (oidx >= 0 && (gidx < 0 || better(ov, oi, gv, gi))) {
+                    gv = ov;
+                    gi = oi;
+                    gidx = oidx;
+                }
+            }
+            if (lane == 0) {
+                cand_ids[base + r] = gi;
+                cand_vals[base + r] = gv;
+                if (gidx >= 0) {
+                    const int w = gidx / top_k;
+                    const int i = gidx - w * top_k;
+                    s_wid[w][i] = -1;
+                }
+            }
+        }
+        __syncthreads();
     }
 }
 
@@ -951,42 +1077,72 @@ extern "C" __global__ __launch_bounds__(kLmThreads) void rdna4_lm_head_stage2_to
     float* __restrict__ out_logits,
     int total_cands, int top_k)
 {
-    if (threadIdx.x != 0) return;
-    float fv[kMaxTopK];
-    int32_t fi[kMaxTopK];
-    for (int i = 0; i < top_k; ++i) {
-        fv[i] = neg_inf();
-        fi[i] = -1;
-    }
-    int wp = 0;
-    float wv = neg_inf();
-    int32_t wi = -1;
-    for (int idx = 0; idx < total_cands; ++idx) {
-        int32_t cid = cand_ids[idx];
-        float cv = cand_vals[idx];
-        if (cid >= 0 && better(cv, cid, wv, wi)) {
-            fv[wp] = cv;
-            fi[wp] = cid;
-            wp = worst_slot(fv, fi, top_k);
-            wv = fv[wp];
-            wi = fi[wp];
+    __shared__ float s_red_val[kLmWarps];
+    __shared__ int32_t s_red_id[kLmWarps];
+    __shared__ float s_prev_val;
+    __shared__ int32_t s_prev_id;
+
+    const int tid = threadIdx.x;
+    const int wid = tid >> 5;
+    const int lane = tid & 31;
+
+    float prev_val = neg_inf();
+    int32_t prev_id = -1;
+
+    // Parallel block top-k selection across all 256 threads in LDS.
+    // Stage 1 assigns each token ID to exactly one global warp, so valid
+    // candidate IDs are unique; strict `better(prev, cand)` yields exact
+    // descending order with smaller token ID winning ties.
+    for (int r = 0; r < top_k; ++r) {
+        float bv = neg_inf();
+        int32_t bi = -1;
+        for (int idx = tid; idx < total_cands; idx += kLmThreads) {
+            const int32_t cid = cand_ids[idx];
+            if (cid >= 0) {
+                const float cv = cand_vals[idx];
+                if ((r == 0 || better(prev_val, prev_id, cv, cid)) && better(cv, cid, bv, bi)) {
+                    bv = cv;
+                    bi = cid;
+                }
+            }
         }
-    }
-    for (int i = 1; i < top_k; ++i) {
-        float kv = fv[i];
-        int32_t ki = fi[i];
-        int j = i - 1;
-        while (j >= 0 && better(kv, ki, fv[j], fi[j])) {
-            fv[j + 1] = fv[j];
-            fi[j + 1] = fi[j];
-            --j;
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            const float ov = __shfl_down(bv, off, kWave);
+            const int32_t oi = __shfl_down(bi, off, kWave);
+            if (better(ov, oi, bv, bi)) {
+                bv = ov;
+                bi = oi;
+            }
         }
-        fv[j + 1] = kv;
-        fi[j + 1] = ki;
-    }
-    for (int i = 0; i < top_k; ++i) {
-        out_ids[i] = fi[i];
-        out_logits[i] = fv[i];
+        if (lane == 0) {
+            s_red_val[wid] = bv;
+            s_red_id[wid] = bi;
+        }
+        __syncthreads();
+
+        if (wid == 0) {
+            float gv = (lane < kLmWarps) ? s_red_val[lane] : neg_inf();
+            int32_t gi = (lane < kLmWarps) ? s_red_id[lane] : -1;
+            #pragma unroll
+            for (int off = kLmWarps / 2; off > 0; off >>= 1) {
+                const float ov = __shfl_down(gv, off, kWave);
+                const int32_t oi = __shfl_down(gi, off, kWave);
+                if (better(ov, oi, gv, gi)) {
+                    gv = ov;
+                    gi = oi;
+                }
+            }
+            if (lane == 0) {
+                out_ids[r] = gi;
+                out_logits[r] = gv;
+                s_prev_val = gv;
+                s_prev_id = gi;
+            }
+        }
+        __syncthreads();
+        prev_val = s_prev_val;
+        prev_id = s_prev_id;
     }
 }
 
