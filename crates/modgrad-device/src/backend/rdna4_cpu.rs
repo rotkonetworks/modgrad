@@ -6,6 +6,11 @@
 
 use std::cmp::Ordering;
 
+#[cfg(not(target_arch = "wasm32"))]
+use rayon::prelude::*;
+
+const PAR_WORK_THRESHOLD: usize = 32_768;
+
 #[inline]
 fn f16_bits_to_f32(h: u16) -> f32 {
     let sign = ((h & 0x8000) as u32) << 16;
@@ -40,6 +45,61 @@ fn unpack_nibble(row: &[u8], k: usize) -> u8 {
     }
 }
 
+#[inline]
+fn q4k_dot_row(
+    w_row: &[u8],
+    s_row: &[u16],
+    m_row: &[u16],
+    x_row: &[u16],
+    k: usize,
+    nblk: usize,
+) -> f32 {
+    let mut acc = 0.0_f32;
+    for blk in 0..nblk {
+        let d = f16_bits_to_f32(s_row[blk]);
+        let mn = f16_bits_to_f32(m_row[blk]);
+        let k0 = blk * 32;
+        let k1 = (k0 + 32).min(k);
+        let mut ki = k0;
+        while ki + 1 < k1 {
+            let b = w_row[ki >> 1];
+            let w0 = d * (b & 0x0F) as f32 - mn;
+            let w1 = d * ((b >> 4) & 0x0F) as f32 - mn;
+            acc = w0.mul_add(f16_bits_to_f32(x_row[ki]), acc);
+            acc = w1.mul_add(f16_bits_to_f32(x_row[ki + 1]), acc);
+            ki += 2;
+        }
+    }
+    acc
+}
+
+#[inline]
+fn iq4_dot_row(
+    w_row: &[u8],
+    s_row: &[u16],
+    lut16: &[f32; 16],
+    x_row: &[u16],
+    k: usize,
+    nblk: usize,
+) -> f32 {
+    let mut acc = 0.0_f32;
+    for blk in 0..nblk {
+        let d = f16_bits_to_f32(s_row[blk]);
+        let k0 = blk * 32;
+        let k1 = (k0 + 32).min(k);
+        let mut ki = k0;
+        while ki + 1 < k1 {
+            let b = w_row[ki >> 1];
+            let w0 = d * lut16[(b & 0x0F) as usize];
+            let w1 = d * lut16[((b >> 4) & 0x0F) as usize];
+            acc = w0.mul_add(f16_bits_to_f32(x_row[ki]), acc);
+            acc = w1.mul_add(f16_bits_to_f32(x_row[ki + 1]), acc);
+            ki += 2;
+        }
+    }
+    acc
+}
+
 /// Compute packed 4-bit Q4_K GEMV/GEMM (`y = x * W^T`) on CPU.
 ///
 /// `w_qs` holds `[n, k / 2]` packed nibbles; `w_scales_f16` and `w_mins_f16` hold
@@ -69,21 +129,26 @@ pub fn q4k_gemv_f16(
         return Err("q4k_gemv_f16: buffer length mismatch".into());
     }
 
+    let use_par = n >= 64 && n.saturating_mul(k) >= PAR_WORK_THRESHOLD;
     for mi in 0..m {
         let x_row = &x_f16[mi * k..(mi + 1) * k];
-        for ni in 0..n {
+        let y_row = &mut y_f32[mi * n..(mi + 1) * n];
+        #[cfg(not(target_arch = "wasm32"))]
+        if use_par {
+            y_row.par_iter_mut().enumerate().for_each(|(ni, out)| {
+                let w_row = &w_qs[ni * row_bytes..(ni + 1) * row_bytes];
+                let s_row = &w_scales_f16[ni * nblk..(ni + 1) * nblk];
+                let m_row = &w_mins_f16[ni * nblk..(ni + 1) * nblk];
+                *out = q4k_dot_row(w_row, s_row, m_row, x_row, k, nblk);
+            });
+            continue;
+        }
+        let _ = use_par;
+        for (ni, out) in y_row.iter_mut().enumerate() {
             let w_row = &w_qs[ni * row_bytes..(ni + 1) * row_bytes];
             let s_row = &w_scales_f16[ni * nblk..(ni + 1) * nblk];
             let m_row = &w_mins_f16[ni * nblk..(ni + 1) * nblk];
-            let mut acc = 0.0_f32;
-            for ki in 0..k {
-                let blk = ki >> 5;
-                let d = f16_bits_to_f32(s_row[blk]);
-                let mn = f16_bits_to_f32(m_row[blk]);
-                let nib = unpack_nibble(w_row, ki) as f32;
-                acc = (d * nib - mn).mul_add(f16_bits_to_f32(x_row[ki]), acc);
-            }
-            y_f32[mi * n + ni] = acc;
+            *out = q4k_dot_row(w_row, s_row, m_row, x_row, k, nblk);
         }
     }
     Ok(())
@@ -115,18 +180,24 @@ pub fn iq4_gemv_f16(
         return Err("iq4_gemv_f16: buffer length mismatch".into());
     }
 
+    let use_par = n >= 64 && n.saturating_mul(k) >= PAR_WORK_THRESHOLD;
     for mi in 0..m {
         let x_row = &x_f16[mi * k..(mi + 1) * k];
-        for ni in 0..n {
+        let y_row = &mut y_f32[mi * n..(mi + 1) * n];
+        #[cfg(not(target_arch = "wasm32"))]
+        if use_par {
+            y_row.par_iter_mut().enumerate().for_each(|(ni, out)| {
+                let w_row = &w_qs[ni * row_bytes..(ni + 1) * row_bytes];
+                let s_row = &w_scales_f16[ni * nblk..(ni + 1) * nblk];
+                *out = iq4_dot_row(w_row, s_row, lut16, x_row, k, nblk);
+            });
+            continue;
+        }
+        let _ = use_par;
+        for (ni, out) in y_row.iter_mut().enumerate() {
             let w_row = &w_qs[ni * row_bytes..(ni + 1) * row_bytes];
             let s_row = &w_scales_f16[ni * nblk..(ni + 1) * nblk];
-            let mut acc = 0.0_f32;
-            for ki in 0..k {
-                let d = f16_bits_to_f32(s_row[ki >> 5]);
-                let w = d * lut16[unpack_nibble(w_row, ki) as usize];
-                acc = w.mul_add(f16_bits_to_f32(x_row[ki]), acc);
-            }
-            y_f32[mi * n + ni] = acc;
+            *out = iq4_dot_row(w_row, s_row, lut16, x_row, k, nblk);
         }
     }
     Ok(())
@@ -417,6 +488,95 @@ pub fn lm_head_q8_topk(
         || out_logits.len() < top_k
     {
         return Err("lm_head_q8_topk: invalid dimensions or buffer length".into());
+    }
+
+    #[inline]
+    fn better_cand(va: f32, ia: i32, vb: f32, ib: i32) -> bool {
+        if ib < 0 {
+            return ia >= 0;
+        }
+        if ia < 0 {
+            return false;
+        }
+        match va.total_cmp(&vb) {
+            Ordering::Greater => true,
+            Ordering::Equal => ia < ib,
+            Ordering::Less => false,
+        }
+    }
+
+    #[inline]
+    fn insert_topk<const K: usize>(ids: &mut [i32; K], vals: &mut [f32; K], top_k: usize, id: i32, val: f32) {
+        if id < 0 || !better_cand(val, id, vals[top_k - 1], ids[top_k - 1]) {
+            return;
+        }
+        let mut pos = top_k - 1;
+        while pos > 0 && better_cand(val, id, vals[pos - 1], ids[pos - 1]) {
+            ids[pos] = ids[pos - 1];
+            vals[pos] = vals[pos - 1];
+            pos -= 1;
+        }
+        ids[pos] = id;
+        vals[pos] = val;
+    }
+
+    if top_k <= 64 {
+        let dot_row = |v: usize| -> (i32, f32) {
+            let row = &w_q8[v * hidden_dim..(v + 1) * hidden_dim];
+            let mut dot = 0.0_f32;
+            for c in 0..hidden_dim {
+                dot = (row[c] as f32).mul_add(f16_bits_to_f32(x_f16[c]), dot);
+            }
+            (v as i32, dot * f16_bits_to_f32(w_scale_f16[v]))
+        };
+
+        let mut best_ids = [-1_i32; 64];
+        let mut best_vals = [f32::NEG_INFINITY; 64];
+
+        let use_par = vocab_size >= 64 && vocab_size.saturating_mul(hidden_dim) >= PAR_WORK_THRESHOLD;
+        #[cfg(not(target_arch = "wasm32"))]
+        if use_par {
+            let (ids, vals) = (0..vocab_size)
+                .into_par_iter()
+                .fold(
+                    || ([-1_i32; 64], [f32::NEG_INFINITY; 64]),
+                    |(mut ids, mut vals), v| {
+                        let (id, val) = dot_row(v);
+                        insert_topk(&mut ids, &mut vals, top_k, id, val);
+                        (ids, vals)
+                    },
+                )
+                .reduce(
+                    || ([-1_i32; 64], [f32::NEG_INFINITY; 64]),
+                    |(mut a_ids, mut a_vals), (b_ids, b_vals)| {
+                        for i in 0..top_k {
+                            if b_ids[i] >= 0 {
+                                insert_topk(&mut a_ids, &mut a_vals, top_k, b_ids[i], b_vals[i]);
+                            }
+                        }
+                        (a_ids, a_vals)
+                    },
+                );
+            best_ids = ids;
+            best_vals = vals;
+        } else {
+            for v in 0..vocab_size {
+                let (id, val) = dot_row(v);
+                insert_topk(&mut best_ids, &mut best_vals, top_k, id, val);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = use_par;
+            for v in 0..vocab_size {
+                let (id, val) = dot_row(v);
+                insert_topk(&mut best_ids, &mut best_vals, top_k, id, val);
+            }
+        }
+
+        out_ids[..top_k].copy_from_slice(&best_ids[..top_k]);
+        out_logits[..top_k].copy_from_slice(&best_vals[..top_k]);
+        return Ok(());
     }
 
     let mut scores: Vec<(i32, f32)> = (0..vocab_size)

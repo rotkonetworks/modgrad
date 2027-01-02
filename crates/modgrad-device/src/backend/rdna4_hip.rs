@@ -1476,4 +1476,182 @@ mod tests {
         }
         println!("lm_head_q8_topk_parity: exact top-{top_k} match ids={got_ids:?}");
     }
+
+    type HipEvent = *mut c_void;
+
+    #[link(name = "amdhip64")]
+    unsafe extern "C" {
+        fn hipEventCreate(event: *mut HipEvent) -> ffi::hipError_t;
+        fn hipEventRecord(event: HipEvent, stream: ffi::hipStream_t) -> ffi::hipError_t;
+        fn hipEventSynchronize(event: HipEvent) -> ffi::hipError_t;
+        fn hipEventElapsedTime(ms: *mut f32, start: HipEvent, stop: HipEvent) -> ffi::hipError_t;
+        fn hipEventDestroy(event: HipEvent) -> ffi::hipError_t;
+    }
+
+    struct HipTimer {
+        start: HipEvent,
+        stop: HipEvent,
+    }
+
+    impl HipTimer {
+        fn new() -> Result<Self, BackendError> {
+            let mut start: HipEvent = std::ptr::null_mut();
+            let mut stop: HipEvent = std::ptr::null_mut();
+            chk(unsafe { hipEventCreate(&mut start) }, "hipEventCreate(start)")?;
+            if let Err(e) = chk(unsafe { hipEventCreate(&mut stop) }, "hipEventCreate(stop)") {
+                unsafe {
+                    let _ = hipEventDestroy(start);
+                }
+                return Err(e);
+            }
+            Ok(Self { start, stop })
+        }
+
+        fn time_ms<F: FnMut()>(&self, warmup: usize, iters: usize, mut f: F) -> Result<f32, BackendError> {
+            for _ in 0..warmup {
+                f();
+            }
+            chk(unsafe { ffi::hipDeviceSynchronize() }, "hipDeviceSynchronize(warmup)")?;
+            chk(unsafe { hipEventRecord(self.start, std::ptr::null_mut()) }, "hipEventRecord(start)")?;
+            for _ in 0..iters {
+                f();
+            }
+            chk(unsafe { hipEventRecord(self.stop, std::ptr::null_mut()) }, "hipEventRecord(stop)")?;
+            chk(unsafe { hipEventSynchronize(self.stop) }, "hipEventSynchronize(stop)")?;
+            let mut ms: f32 = 0.0;
+            chk(unsafe { hipEventElapsedTime(&mut ms, self.start, self.stop) }, "hipEventElapsedTime")?;
+            Ok(ms / (iters as f32))
+        }
+    }
+
+    impl Drop for HipTimer {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.start.is_null() {
+                    let _ = hipEventDestroy(self.start);
+                }
+                if !self.stop.is_null() {
+                    let _ = hipEventDestroy(self.stop);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_rdna4_bandwidth() {
+        let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !has_gpu() {
+            eprintln!("skipping bench_rdna4_bandwidth: no GPU/code object");
+            return;
+        }
+        let timer = HipTimer::new().unwrap();
+
+        // 1. q4k_gemv_m1 (M=1, N=6656, K=6656)
+        {
+            let (m, n, k) = (1usize, 6656usize, 6656usize);
+            let nblk = (k + 31) / 32;
+            let w_qs = vec![0x53_u8; n * (k / 2)];
+            let w_scales = vec![f32_to_f16_bits(0.05); n * nblk];
+            let w_mins = vec![f32_to_f16_bits(0.1); n * nblk];
+            let x = vec![f32_to_f16_bits(0.25); m * k];
+            let d_w = DevBuf::upload(&w_qs).unwrap();
+            let d_s = DevBuf::upload(&w_scales).unwrap();
+            let d_m = DevBuf::upload(&w_mins).unwrap();
+            let d_x = DevBuf::upload(&x).unwrap();
+            let d_y = DevBuf::zeros(m * n * 4).unwrap();
+            let bytes = (w_qs.len() + (w_scales.len() + w_mins.len() + x.len()) * 2 + m * n * 4) as f64;
+            let avg_ms = timer
+                .time_ms(5, 50, || unsafe {
+                    launch_q4k_gemv_f16(
+                        d_w.ptr,
+                        d_s.ptr,
+                        d_m.ptr,
+                        d_x.ptr,
+                        d_y.ptr,
+                        m as c_int,
+                        n as c_int,
+                        k as c_int,
+                        std::ptr::null_mut(),
+                    )
+                    .unwrap();
+                })
+                .unwrap();
+            let gbps = bytes / (avg_ms as f64 * 1e6);
+            println!("bench_rdna4_bandwidth q4k_gemv_m1 (M=1,N=6656,K=6656): {avg_ms:.4} ms, {gbps:.1} GB/s");
+        }
+
+        // 2. deltanet_step_52x128
+        {
+            let (num_heads, head_dim) = (52usize, 128usize);
+            let state = vec![0.01_f32; num_heads * head_dim * head_dim];
+            let q = vec![0.1_f32; num_heads * head_dim];
+            let k = vec![0.1_f32; num_heads * head_dim];
+            let v = vec![0.1_f32; num_heads * head_dim];
+            let gate = vec![0.95_f32; num_heads];
+            let beta = vec![0.35_f32; num_heads];
+            let d_state = DevBuf::upload(&state).unwrap();
+            let d_q = DevBuf::upload(&q).unwrap();
+            let d_k = DevBuf::upload(&k).unwrap();
+            let d_v = DevBuf::upload(&v).unwrap();
+            let d_g = DevBuf::upload(&gate).unwrap();
+            let d_b = DevBuf::upload(&beta).unwrap();
+            let d_out = DevBuf::zeros(num_heads * head_dim * 4).unwrap();
+            let bytes = ((2 * state.len() + q.len() + k.len() + v.len() + num_heads * head_dim + gate.len() + beta.len()) * 4) as f64;
+            let avg_ms = timer
+                .time_ms(5, 50, || unsafe {
+                    launch_deltanet_step_f32(
+                        d_state.ptr,
+                        d_q.ptr,
+                        d_k.ptr,
+                        d_v.ptr,
+                        d_g.ptr,
+                        d_b.ptr,
+                        d_out.ptr,
+                        num_heads as c_int,
+                        head_dim as c_int,
+                        std::ptr::null_mut(),
+                    )
+                    .unwrap();
+                })
+                .unwrap();
+            let gbps = bytes / (avg_ms as f64 * 1e6);
+            println!("bench_rdna4_bandwidth deltanet_step_52x128: {avg_ms:.4} ms, {gbps:.1} GB/s");
+        }
+
+        // 3. lm_head_q8_topk (V=32768, H=4096, K=16)
+        {
+            let (vocab, hidden, top_k) = (32_768usize, 4096usize, 16usize);
+            let w_q8 = vec![1_i8; vocab * hidden];
+            let w_scale = vec![f32_to_f16_bits(0.02); vocab];
+            let x_f16 = vec![f32_to_f16_bits(0.1); hidden];
+            let scratch = LmHeadScratch::new(top_k as i32).unwrap();
+            let d_w = DevBuf::upload(&w_q8).unwrap();
+            let d_s = DevBuf::upload(&w_scale).unwrap();
+            let d_x = DevBuf::upload(&x_f16).unwrap();
+            let d_out_ids = DevBuf::zeros(top_k * 4).unwrap();
+            let d_out_vals = DevBuf::zeros(top_k * 4).unwrap();
+            let bytes = (w_q8.len() + (w_scale.len() + x_f16.len()) * 2 + top_k * 8) as f64;
+            let avg_ms = timer
+                .time_ms(3, 20, || unsafe {
+                    launch_lm_head_q8_topk(
+                        d_w.ptr,
+                        d_s.ptr,
+                        d_x.ptr,
+                        scratch.cand_ids_ptr(),
+                        scratch.cand_vals_ptr(),
+                        d_out_ids.ptr,
+                        d_out_vals.ptr,
+                        vocab as c_int,
+                        hidden as c_int,
+                        top_k as c_int,
+                        std::ptr::null_mut(),
+                    )
+                    .unwrap();
+                })
+                .unwrap();
+            let gbps = bytes / (avg_ms as f64 * 1e6);
+            println!("bench_rdna4_bandwidth lm_head_q8_topk (V=32768,H=4096,K=16): {avg_ms:.4} ms, {gbps:.1} GB/s");
+        }
+    }
 }

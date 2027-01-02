@@ -129,35 +129,77 @@ __device__ __forceinline__ void quant_gemv_fma_impl(
         if (use_vec16 && (K & 31) == 0) {
             const uint4* wv = reinterpret_cast<const uint4*>(w_row);
             const int nblk = K >> 5;
-            for (int blk = lane; blk < nblk; blk += kWave) {
-                const uint4 qv = wv[blk];
-                const float d = f16_to_f32(s_row[blk]);
-                const float mn = IS_IQ4 ? 0.0f : f16_to_f32(m_row[blk]);
-                const uint32_t words[4] = { qv.x, qv.y, qv.z, qv.w };
-                float w_reg[32];
-                #pragma unroll
-                for (int wi = 0; wi < 4; ++wi) {
-                    uint32_t p = words[wi];
+            const bool x_aligned = ((reinterpret_cast<uintptr_t>(x_f16) & 15u) == 0u);
+            if (lane < nblk) {
+                uint4 qv = wv[lane];
+                float d = f16_to_f32(s_row[lane]);
+                float mn = IS_IQ4 ? 0.0f : f16_to_f32(m_row[lane]);
+                for (int blk = lane; blk < nblk; blk += kWave) {
+                    const int next_blk = blk + kWave;
+                    uint4 qv_next{};
+                    float d_next = 0.0f;
+                    float mn_next = 0.0f;
+                    if (next_blk < nblk) {
+                        qv_next = wv[next_blk];
+                        d_next = f16_to_f32(s_row[next_blk]);
+                        mn_next = IS_IQ4 ? 0.0f : f16_to_f32(m_row[next_blk]);
+                    }
+                    const uint32_t words[4] = { qv.x, qv.y, qv.z, qv.w };
+                    float w_reg[32];
                     #pragma unroll
-                    for (int bi = 0; bi < 4; ++bi) {
-                        uint8_t b = static_cast<uint8_t>((p >> (bi * 8)) & 0xFFu);
-                        int idx = (wi << 3) + (bi << 1);
-                        if constexpr (IS_IQ4) {
-                            w_reg[idx] = d * s_lut[b & 0x0Fu];
-                            w_reg[idx + 1] = d * s_lut[(b >> 4) & 0x0Fu];
-                        } else {
-                            w_reg[idx] = d * static_cast<float>(b & 0x0Fu) - mn;
-                            w_reg[idx + 1] = d * static_cast<float>((b >> 4) & 0x0Fu) - mn;
+                    for (int wi = 0; wi < 4; ++wi) {
+                        uint32_t p = words[wi];
+                        #pragma unroll
+                        for (int bi = 0; bi < 4; ++bi) {
+                            uint8_t b = static_cast<uint8_t>((p >> (bi * 8)) & 0xFFu);
+                            int idx = (wi << 3) + (bi << 1);
+                            if constexpr (IS_IQ4) {
+                                w_reg[idx] = d * s_lut[b & 0x0Fu];
+                                w_reg[idx + 1] = d * s_lut[(b >> 4) & 0x0Fu];
+                            } else {
+                                w_reg[idx] = d * static_cast<float>(b & 0x0Fu) - mn;
+                                w_reg[idx + 1] = d * static_cast<float>((b >> 4) & 0x0Fu) - mn;
+                            }
                         }
                     }
-                }
-                const int kb = blk << 5;
-                for (int mi = 0; mi < mc; ++mi) {
-                    const uint16_t* xp = x_f16 + static_cast<size_t>(m0 + mi) * K + kb;
-                    float s = acc[mi];
-                    #pragma unroll
-                    for (int j = 0; j < 32; ++j) s = fmaf(w_reg[j], f16_to_f32(xp[j]), s);
-                    acc[mi] = s;
+                    const int kb = blk << 5;
+                    if (x_aligned) {
+                        for (int mi = 0; mi < mc; ++mi) {
+                            const uint4* xvp = reinterpret_cast<const uint4*>(
+                                x_f16 + static_cast<size_t>(m0 + mi) * K + kb);
+                            const uint4 x0 = xvp[0];
+                            const uint4 x1 = xvp[1];
+                            const uint4 x2 = xvp[2];
+                            const uint4 x3 = xvp[3];
+                            const uint4 xv_arr[4] = { x0, x1, x2, x3 };
+                            float s = acc[mi];
+                            #pragma unroll
+                            for (int vi = 0; vi < 4; ++vi) {
+                                const uint4 xv = xv_arr[vi];
+                                const int base = vi << 3;
+                                s = fmaf(w_reg[base + 0], f16_to_f32(static_cast<uint16_t>(xv.x & 0xFFFFu)), s);
+                                s = fmaf(w_reg[base + 1], f16_to_f32(static_cast<uint16_t>(xv.x >> 16)), s);
+                                s = fmaf(w_reg[base + 2], f16_to_f32(static_cast<uint16_t>(xv.y & 0xFFFFu)), s);
+                                s = fmaf(w_reg[base + 3], f16_to_f32(static_cast<uint16_t>(xv.y >> 16)), s);
+                                s = fmaf(w_reg[base + 4], f16_to_f32(static_cast<uint16_t>(xv.z & 0xFFFFu)), s);
+                                s = fmaf(w_reg[base + 5], f16_to_f32(static_cast<uint16_t>(xv.z >> 16)), s);
+                                s = fmaf(w_reg[base + 6], f16_to_f32(static_cast<uint16_t>(xv.w & 0xFFFFu)), s);
+                                s = fmaf(w_reg[base + 7], f16_to_f32(static_cast<uint16_t>(xv.w >> 16)), s);
+                            }
+                            acc[mi] = s;
+                        }
+                    } else {
+                        for (int mi = 0; mi < mc; ++mi) {
+                            const uint16_t* xp = x_f16 + static_cast<size_t>(m0 + mi) * K + kb;
+                            float s = acc[mi];
+                            #pragma unroll
+                            for (int j = 0; j < 32; ++j) s = fmaf(w_reg[j], f16_to_f32(xp[j]), s);
+                            acc[mi] = s;
+                        }
+                    }
+                    qv = qv_next;
+                    d = d_next;
+                    mn = mn_next;
                 }
             }
         } else {
@@ -765,8 +807,26 @@ extern "C" __global__ __launch_bounds__(kLmThreads) void rdna4_lm_head_stage1_q8
 
     const int tid = threadIdx.x, wid = tid >> 5, lane = tid & 31;
     const bool use_sx = (hidden_dim <= kMaxSharedX);
+    const bool x_vec16 = ((reinterpret_cast<uintptr_t>(x_f16) & 15u) == 0u) && ((hidden_dim & 7) == 0);
     if (use_sx) {
-        for (int c = tid; c < hidden_dim; c += kLmThreads) s_x[c] = f16_to_f32(x_f16[c]);
+        if (x_vec16) {
+            const uint4* xv = reinterpret_cast<const uint4*>(x_f16);
+            const int nxv = hidden_dim >> 3;
+            for (int vi = tid; vi < nxv; vi += kLmThreads) {
+                const uint4 x = xv[vi];
+                const int c = vi << 3;
+                s_x[c + 0] = f16_to_f32(static_cast<uint16_t>(x.x & 0xFFFFu));
+                s_x[c + 1] = f16_to_f32(static_cast<uint16_t>(x.x >> 16));
+                s_x[c + 2] = f16_to_f32(static_cast<uint16_t>(x.y & 0xFFFFu));
+                s_x[c + 3] = f16_to_f32(static_cast<uint16_t>(x.y >> 16));
+                s_x[c + 4] = f16_to_f32(static_cast<uint16_t>(x.z & 0xFFFFu));
+                s_x[c + 5] = f16_to_f32(static_cast<uint16_t>(x.z >> 16));
+                s_x[c + 6] = f16_to_f32(static_cast<uint16_t>(x.w & 0xFFFFu));
+                s_x[c + 7] = f16_to_f32(static_cast<uint16_t>(x.w >> 16));
+            }
+        } else {
+            for (int c = tid; c < hidden_dim; c += kLmThreads) s_x[c] = f16_to_f32(x_f16[c]);
+        }
     }
     for (int i = lane; i < top_k; i += kWave) {
         s_wval[wid][i] = neg_inf();
@@ -785,18 +845,50 @@ extern "C" __global__ __launch_bounds__(kLmThreads) void rdna4_lm_head_stage1_q8
         const int8_t* row = w_q8 + static_cast<int64_t>(v) * hidden_dim;
         float acc = 0.0f;
         if (vec16) {
-            const int4* rv = reinterpret_cast<const int4*>(row);
+            const uint4* rv = reinterpret_cast<const uint4*>(row);
             const int nv = hidden_dim >> 4;
-            for (int vi = lane; vi < nv; vi += kWave) {
-                int4 q = rv[vi];
-                const int8_t* qb = reinterpret_cast<const int8_t*>(&q);
-                int bc = vi << 4;
-                #pragma unroll
-                for (int j = 0; j < 16; ++j) {
-                    acc = fmaf(
-                        static_cast<float>(qb[j]),
-                        use_sx ? s_x[bc + j] : f16_to_f32(x_f16[bc + j]),
-                        acc);
+            if (lane < nv) {
+                uint4 q = rv[lane];
+                for (int vi = lane; vi < nv; vi += kWave) {
+                    const int next_vi = vi + kWave;
+                    uint4 q_next{};
+                    if (next_vi < nv) {
+                        q_next = rv[next_vi];
+                    }
+                    const int8_t* qb = reinterpret_cast<const int8_t*>(&q);
+                    const int bc = vi << 4;
+                    if (use_sx) {
+                        #pragma unroll
+                        for (int j = 0; j < 16; ++j) {
+                            acc = fmaf(static_cast<float>(qb[j]), s_x[bc + j], acc);
+                        }
+                    } else if (x_vec16) {
+                        const uint4* xvp = reinterpret_cast<const uint4*>(x_f16 + bc);
+                        const uint4 x0 = xvp[0];
+                        const uint4 x1 = xvp[1];
+                        acc = fmaf(static_cast<float>(qb[0]), f16_to_f32(static_cast<uint16_t>(x0.x & 0xFFFFu)), acc);
+                        acc = fmaf(static_cast<float>(qb[1]), f16_to_f32(static_cast<uint16_t>(x0.x >> 16)), acc);
+                        acc = fmaf(static_cast<float>(qb[2]), f16_to_f32(static_cast<uint16_t>(x0.y & 0xFFFFu)), acc);
+                        acc = fmaf(static_cast<float>(qb[3]), f16_to_f32(static_cast<uint16_t>(x0.y >> 16)), acc);
+                        acc = fmaf(static_cast<float>(qb[4]), f16_to_f32(static_cast<uint16_t>(x0.z & 0xFFFFu)), acc);
+                        acc = fmaf(static_cast<float>(qb[5]), f16_to_f32(static_cast<uint16_t>(x0.z >> 16)), acc);
+                        acc = fmaf(static_cast<float>(qb[6]), f16_to_f32(static_cast<uint16_t>(x0.w & 0xFFFFu)), acc);
+                        acc = fmaf(static_cast<float>(qb[7]), f16_to_f32(static_cast<uint16_t>(x0.w >> 16)), acc);
+                        acc = fmaf(static_cast<float>(qb[8]), f16_to_f32(static_cast<uint16_t>(x1.x & 0xFFFFu)), acc);
+                        acc = fmaf(static_cast<float>(qb[9]), f16_to_f32(static_cast<uint16_t>(x1.x >> 16)), acc);
+                        acc = fmaf(static_cast<float>(qb[10]), f16_to_f32(static_cast<uint16_t>(x1.y & 0xFFFFu)), acc);
+                        acc = fmaf(static_cast<float>(qb[11]), f16_to_f32(static_cast<uint16_t>(x1.y >> 16)), acc);
+                        acc = fmaf(static_cast<float>(qb[12]), f16_to_f32(static_cast<uint16_t>(x1.z & 0xFFFFu)), acc);
+                        acc = fmaf(static_cast<float>(qb[13]), f16_to_f32(static_cast<uint16_t>(x1.z >> 16)), acc);
+                        acc = fmaf(static_cast<float>(qb[14]), f16_to_f32(static_cast<uint16_t>(x1.w & 0xFFFFu)), acc);
+                        acc = fmaf(static_cast<float>(qb[15]), f16_to_f32(static_cast<uint16_t>(x1.w >> 16)), acc);
+                    } else {
+                        #pragma unroll
+                        for (int j = 0; j < 16; ++j) {
+                            acc = fmaf(static_cast<float>(qb[j]), f16_to_f32(x_f16[bc + j]), acc);
+                        }
+                    }
+                    q = q_next;
                 }
             }
         } else {
