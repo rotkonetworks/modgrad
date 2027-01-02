@@ -1,0 +1,664 @@
+//! Portable CPU fallback implementations for the RDNA 4 / Wave32 Glimmer kernels.
+//!
+//! Always compiled (no ROCm or GPU required) so `modgrad-device` delivers
+//! identical semantics on CPU-only machines and serves as the reference oracle
+//! for `rdna4_hip` parity checks.
+
+use std::cmp::Ordering;
+
+#[inline]
+fn f16_bits_to_f32(h: u16) -> f32 {
+    let sign = ((h & 0x8000) as u32) << 16;
+    let exp = ((h >> 10) & 0x1F) as i32;
+    let mant = (h & 0x03FF) as u32;
+    if exp == 0 {
+        if mant == 0 {
+            return f32::from_bits(sign);
+        }
+        let mut m = mant;
+        let mut e = -14;
+        while (m & 0x0400) == 0 {
+            m <<= 1;
+            e -= 1;
+        }
+        m &= 0x03FF;
+        return f32::from_bits(sign | (((e + 127) as u32) << 23) | (m << 13));
+    }
+    if exp == 31 {
+        return f32::from_bits(sign | 0x7F80_0000 | (mant << 13));
+    }
+    f32::from_bits(sign | (((exp - 15 + 127) as u32) << 23) | (mant << 13))
+}
+
+#[inline]
+fn unpack_nibble(row: &[u8], k: usize) -> u8 {
+    let b = row[k >> 1];
+    if (k & 1) == 0 {
+        b & 0x0F
+    } else {
+        (b >> 4) & 0x0F
+    }
+}
+
+/// Compute packed 4-bit Q4_K GEMV/GEMM (`y = x * W^T`) on CPU.
+///
+/// `w_qs` holds `[n, k / 2]` packed nibbles; `w_scales_f16` and `w_mins_f16` hold
+/// `[n, (k + 31) / 32]` IEEE-754 half-precision block scales and mins; `x_f16`
+/// holds `[m, k]` activations; `y_f32` receives `[m, n]` outputs.
+pub fn q4k_gemv_f16(
+    w_qs: &[u8],
+    w_scales_f16: &[u16],
+    w_mins_f16: &[u16],
+    x_f16: &[u16],
+    y_f32: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+) -> Result<(), String> {
+    if (k & 1) != 0 {
+        return Err("q4k_gemv_f16: k must be even".into());
+    }
+    let row_bytes = k / 2;
+    let nblk = (k + 31) / 32;
+    if w_qs.len() < n * row_bytes
+        || w_scales_f16.len() < n * nblk
+        || w_mins_f16.len() < n * nblk
+        || x_f16.len() < m * k
+        || y_f32.len() < m * n
+    {
+        return Err("q4k_gemv_f16: buffer length mismatch".into());
+    }
+
+    for mi in 0..m {
+        let x_row = &x_f16[mi * k..(mi + 1) * k];
+        for ni in 0..n {
+            let w_row = &w_qs[ni * row_bytes..(ni + 1) * row_bytes];
+            let s_row = &w_scales_f16[ni * nblk..(ni + 1) * nblk];
+            let m_row = &w_mins_f16[ni * nblk..(ni + 1) * nblk];
+            let mut acc = 0.0_f32;
+            for ki in 0..k {
+                let blk = ki >> 5;
+                let d = f16_bits_to_f32(s_row[blk]);
+                let mn = f16_bits_to_f32(m_row[blk]);
+                let nib = unpack_nibble(w_row, ki) as f32;
+                acc = (d * nib - mn).mul_add(f16_bits_to_f32(x_row[ki]), acc);
+            }
+            y_f32[mi * n + ni] = acc;
+        }
+    }
+    Ok(())
+}
+
+/// Compute packed 4-bit IQ4-LUT GEMV/GEMM (`y = x * W^T`) on CPU.
+///
+/// `lut16` holds the 16-entry float lookup table indexed by each 4-bit weight nibble.
+pub fn iq4_gemv_f16(
+    w_qs: &[u8],
+    w_scales_f16: &[u16],
+    lut16: &[f32; 16],
+    x_f16: &[u16],
+    y_f32: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+) -> Result<(), String> {
+    if (k & 1) != 0 {
+        return Err("iq4_gemv_f16: k must be even".into());
+    }
+    let row_bytes = k / 2;
+    let nblk = (k + 31) / 32;
+    if w_qs.len() < n * row_bytes
+        || w_scales_f16.len() < n * nblk
+        || x_f16.len() < m * k
+        || y_f32.len() < m * n
+    {
+        return Err("iq4_gemv_f16: buffer length mismatch".into());
+    }
+
+    for mi in 0..m {
+        let x_row = &x_f16[mi * k..(mi + 1) * k];
+        for ni in 0..n {
+            let w_row = &w_qs[ni * row_bytes..(ni + 1) * row_bytes];
+            let s_row = &w_scales_f16[ni * nblk..(ni + 1) * nblk];
+            let mut acc = 0.0_f32;
+            for ki in 0..k {
+                let d = f16_bits_to_f32(s_row[ki >> 5]);
+                let w = d * lut16[unpack_nibble(w_row, ki) as usize];
+                acc = w.mul_add(f16_bits_to_f32(x_row[ki]), acc);
+            }
+            y_f32[mi * n + ni] = acc;
+        }
+    }
+    Ok(())
+}
+
+/// Compute INT8 KV cache Flash-Decoding attention on CPU.
+///
+/// Supports grouped-query attention (`num_q_heads % num_kv_heads == 0`), causal
+/// masking aligned at `kv_len - q_len`, and optional sliding window (`0` = full).
+pub fn q8_kv_flash_decode_f16(
+    q_f16: &[u16],
+    k_q8: &[i8],
+    k_scale_f16: &[u16],
+    v_q8: &[i8],
+    v_scale_f16: &[u16],
+    out_f32: &mut [f32],
+    q_len: usize,
+    kv_len: usize,
+    num_q_heads: usize,
+    num_kv_heads: usize,
+    head_dim: usize,
+    sliding_window: usize,
+    sm_scale: f32,
+) -> Result<(), String> {
+    if q_len == 0
+        || kv_len < q_len
+        || num_q_heads == 0
+        || num_kv_heads == 0
+        || num_q_heads % num_kv_heads != 0
+        || head_dim == 0
+    {
+        return Err("q8_kv_flash_decode_f16: invalid dimensions".into());
+    }
+    if q_f16.len() < q_len * num_q_heads * head_dim
+        || k_q8.len() < kv_len * num_kv_heads * head_dim
+        || v_q8.len() < kv_len * num_kv_heads * head_dim
+        || k_scale_f16.len() < kv_len * num_kv_heads
+        || v_scale_f16.len() < kv_len * num_kv_heads
+        || out_f32.len() < q_len * num_q_heads * head_dim
+    {
+        return Err("q8_kv_flash_decode_f16: buffer length mismatch".into());
+    }
+
+    let gqa = num_q_heads / num_kv_heads;
+    let mut scores = vec![0.0_f32; kv_len];
+
+    for qi in 0..q_len {
+        let q_pos = kv_len - q_len + qi;
+        let t0 = if sliding_window > 0 && q_pos + 1 > sliding_window {
+            q_pos + 1 - sliding_window
+        } else {
+            0
+        };
+        let t1 = q_pos + 1;
+        for qh in 0..num_q_heads {
+            let kvh = qh / gqa;
+            let q_base = (qi * num_q_heads + qh) * head_dim;
+            let mut max_s = f32::NEG_INFINITY;
+            for t in t0..t1 {
+                let k_base = (t * num_kv_heads + kvh) * head_dim;
+                let ks = f16_bits_to_f32(k_scale_f16[t * num_kv_heads + kvh]);
+                let mut dot = 0.0_f32;
+                for d in 0..head_dim {
+                    dot = f16_bits_to_f32(q_f16[q_base + d])
+                        .mul_add(k_q8[k_base + d] as f32 * ks, dot);
+                }
+                let s = dot * sm_scale;
+                scores[t] = s;
+                if s > max_s {
+                    max_s = s;
+                }
+            }
+            let mut sum = 0.0_f32;
+            for score in &mut scores[t0..t1] {
+                let p = (*score - max_s).exp();
+                *score = p;
+                sum += p;
+            }
+            let inv_sum = if sum > 0.0 { 1.0 / sum } else { 0.0 };
+            for d in 0..head_dim {
+                let mut acc = 0.0_f32;
+                for t in t0..t1 {
+                    let v_base = (t * num_kv_heads + kvh) * head_dim;
+                    let vs = f16_bits_to_f32(v_scale_f16[t * num_kv_heads + kvh]);
+                    acc = (scores[t] * inv_sum).mul_add(v_q8[v_base + d] as f32 * vs, acc);
+                }
+                out_f32[q_base + d] = acc;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Compute packed 4-bit KV cache Flash-Decoding attention on CPU.
+///
+/// Uses per-(token, kv_head) affine dequantization `scale * nibble - min`.
+pub fn q4_kv_flash_decode_f16(
+    q_f16: &[u16],
+    k_q4: &[u8],
+    k_scale_f16: &[u16],
+    k_min_f16: &[u16],
+    v_q4: &[u8],
+    v_scale_f16: &[u16],
+    v_min_f16: &[u16],
+    out_f32: &mut [f32],
+    q_len: usize,
+    kv_len: usize,
+    num_q_heads: usize,
+    num_kv_heads: usize,
+    head_dim: usize,
+    sliding_window: usize,
+    sm_scale: f32,
+) -> Result<(), String> {
+    if q_len == 0
+        || kv_len < q_len
+        || num_q_heads == 0
+        || num_kv_heads == 0
+        || num_q_heads % num_kv_heads != 0
+        || head_dim == 0
+        || (head_dim & 1) != 0
+    {
+        return Err("q4_kv_flash_decode_f16: invalid dimensions".into());
+    }
+    let d_stride = head_dim / 2;
+    if q_f16.len() < q_len * num_q_heads * head_dim
+        || k_q4.len() < kv_len * num_kv_heads * d_stride
+        || v_q4.len() < kv_len * num_kv_heads * d_stride
+        || k_scale_f16.len() < kv_len * num_kv_heads
+        || k_min_f16.len() < kv_len * num_kv_heads
+        || v_scale_f16.len() < kv_len * num_kv_heads
+        || v_min_f16.len() < kv_len * num_kv_heads
+        || out_f32.len() < q_len * num_q_heads * head_dim
+    {
+        return Err("q4_kv_flash_decode_f16: buffer length mismatch".into());
+    }
+
+    let gqa = num_q_heads / num_kv_heads;
+    let mut scores = vec![0.0_f32; kv_len];
+
+    for qi in 0..q_len {
+        let q_pos = kv_len - q_len + qi;
+        let t0 = if sliding_window > 0 && q_pos + 1 > sliding_window {
+            q_pos + 1 - sliding_window
+        } else {
+            0
+        };
+        let t1 = q_pos + 1;
+        for qh in 0..num_q_heads {
+            let kvh = qh / gqa;
+            let q_base = (qi * num_q_heads + qh) * head_dim;
+            let mut max_s = f32::NEG_INFINITY;
+            for t in t0..t1 {
+                let si = t * num_kv_heads + kvh;
+                let k_row = &k_q4[si * d_stride..(si + 1) * d_stride];
+                let ks = f16_bits_to_f32(k_scale_f16[si]);
+                let km = f16_bits_to_f32(k_min_f16[si]);
+                let mut dot = 0.0_f32;
+                for d in 0..head_dim {
+                    let kv = ks * unpack_nibble(k_row, d) as f32 - km;
+                    dot = f16_bits_to_f32(q_f16[q_base + d]).mul_add(kv, dot);
+                }
+                let s = dot * sm_scale;
+                scores[t] = s;
+                if s > max_s {
+                    max_s = s;
+                }
+            }
+            let mut sum = 0.0_f32;
+            for score in &mut scores[t0..t1] {
+                let p = (*score - max_s).exp();
+                *score = p;
+                sum += p;
+            }
+            let inv_sum = if sum > 0.0 { 1.0 / sum } else { 0.0 };
+            for d in 0..head_dim {
+                let mut acc = 0.0_f32;
+                for t in t0..t1 {
+                    let si = t * num_kv_heads + kvh;
+                    let v_row = &v_q4[si * d_stride..(si + 1) * d_stride];
+                    let vs = f16_bits_to_f32(v_scale_f16[si]);
+                    let vm = f16_bits_to_f32(v_min_f16[si]);
+                    let vv = vs * unpack_nibble(v_row, d) as f32 - vm;
+                    acc = (scores[t] * inv_sum).mul_add(vv, acc);
+                }
+                out_f32[q_base + d] = acc;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Update Gated DeltaNet recurrent state across `chunk_len` tokens on CPU.
+///
+/// `state` is `[num_heads, head_dim, head_dim]` updated in place.
+pub fn deltanet_chunk_f32(
+    state: &mut [f32],
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    gate: &[f32],
+    beta: &[f32],
+    out: &mut [f32],
+    chunk_len: usize,
+    num_heads: usize,
+    head_dim: usize,
+) -> Result<(), String> {
+    let vec_len = chunk_len * num_heads * head_dim;
+    let state_len = num_heads * head_dim * head_dim;
+    if chunk_len == 0
+        || num_heads == 0
+        || head_dim == 0
+        || state.len() < state_len
+        || q.len() < vec_len
+        || k.len() < vec_len
+        || v.len() < vec_len
+        || gate.len() < chunk_len * num_heads
+        || beta.len() < chunk_len * num_heads
+        || out.len() < vec_len
+    {
+        return Err("deltanet_chunk_f32: invalid dimensions or buffer length".into());
+    }
+
+    let head_stride = num_heads * head_dim;
+    for t in 0..chunk_len {
+        for h in 0..num_heads {
+            let gt = gate[t * num_heads + h];
+            let bt = beta[t * num_heads + h];
+            let s_base = h * head_dim * head_dim;
+            let v_base = t * head_stride + h * head_dim;
+            for i in 0..head_dim {
+                let row = s_base + i * head_dim;
+                let mut vp = 0.0_f32;
+                for j in 0..head_dim {
+                    let s = state[row + j] * gt;
+                    state[row + j] = s;
+                    vp = s.mul_add(k[v_base + j], vp);
+                }
+                let delta = bt * (v[v_base + i] - vp);
+                let mut o = 0.0_f32;
+                for j in 0..head_dim {
+                    let s = delta.mul_add(k[v_base + j], state[row + j]);
+                    state[row + j] = s;
+                    o = s.mul_add(q[v_base + j], o);
+                }
+                out[v_base + i] = o;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Update Gated DeltaNet recurrent state for a single token (`chunk_len = 1`) on CPU.
+pub fn deltanet_step_f32(
+    state: &mut [f32],
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    gate: &[f32],
+    beta: &[f32],
+    out: &mut [f32],
+    num_heads: usize,
+    head_dim: usize,
+) -> Result<(), String> {
+    deltanet_chunk_f32(state, q, k, v, gate, beta, out, 1, num_heads, head_dim)
+}
+
+/// Compute INT8 `lm_head` logits and return the descending `top_k` IDs and logits on CPU.
+///
+/// Ties break toward the smaller token index, matching `rdna4_lm_head_stage2_topk`.
+pub fn lm_head_q8_topk(
+    w_q8: &[i8],
+    w_scale_f16: &[u16],
+    x_f16: &[u16],
+    out_ids: &mut [i32],
+    out_logits: &mut [f32],
+    vocab_size: usize,
+    hidden_dim: usize,
+    top_k: usize,
+) -> Result<(), String> {
+    if vocab_size == 0
+        || hidden_dim == 0
+        || top_k == 0
+        || top_k > vocab_size
+        || w_q8.len() < vocab_size * hidden_dim
+        || w_scale_f16.len() < vocab_size
+        || x_f16.len() < hidden_dim
+        || out_ids.len() < top_k
+        || out_logits.len() < top_k
+    {
+        return Err("lm_head_q8_topk: invalid dimensions or buffer length".into());
+    }
+
+    let mut scores: Vec<(i32, f32)> = (0..vocab_size)
+        .map(|v| {
+            let row = &w_q8[v * hidden_dim..(v + 1) * hidden_dim];
+            let mut dot = 0.0_f32;
+            for c in 0..hidden_dim {
+                dot = (row[c] as f32).mul_add(f16_bits_to_f32(x_f16[c]), dot);
+            }
+            (v as i32, dot * f16_bits_to_f32(w_scale_f16[v]))
+        })
+        .collect();
+
+    scores.sort_by(|a, b| match b.1.total_cmp(&a.1) {
+        Ordering::Equal => a.0.cmp(&b.0),
+        other => other,
+    });
+
+    for i in 0..top_k {
+        out_ids[i] = scores[i].0;
+        out_logits[i] = scores[i].1;
+    }
+    Ok(())
+}
+
+/// Verify a DFlash-2 speculative draft tree on CPU and emit the longest accepted path plus bonus token.
+pub fn dflash2_verify_tree(
+    draft_tokens: &[i32],
+    parent_idx: &[i32],
+    target_argmax: &[i32],
+    target_probs: Option<&[f32]>,
+    draft_probs: Option<&[f32]>,
+    rand_u: Option<&[f32]>,
+    out_accepted_tokens: &mut [i32],
+    greedy: bool,
+) -> Result<usize, String> {
+    let num_nodes = draft_tokens.len();
+    if num_nodes == 0
+        || parent_idx.len() < num_nodes
+        || target_argmax.len() < num_nodes
+        || out_accepted_tokens.len() < num_nodes
+    {
+        return Err("dflash2_verify_tree: invalid buffer lengths".into());
+    }
+    if !greedy && (target_probs.is_none() || draft_probs.is_none() || rand_u.is_none()) {
+        return Err("dflash2_verify_tree: stochastic verify requires probs and rand_u".into());
+    }
+
+    let mut ok = vec![false; num_nodes];
+    ok[0] = true;
+    for i in 1..num_nodes {
+        let p = parent_idx[i];
+        if p < 0 || (p as usize) >= num_nodes || (p as usize) == i {
+            ok[i] = false;
+        } else if greedy {
+            ok[i] = draft_tokens[i] == target_argmax[p as usize];
+        } else {
+            let tp = target_probs.unwrap()[i];
+            let dp = draft_probs.unwrap()[i].max(1e-12);
+            let u = rand_u.unwrap()[i];
+            ok[i] = u <= (tp / dp).min(1.0);
+        }
+    }
+
+    let mut best = 0usize;
+    let mut best_depth = 0usize;
+    for i in 1..num_nodes {
+        let mut cur = i;
+        let mut depth = 0usize;
+        let mut reach = true;
+        for _ in 0..num_nodes {
+            if cur == 0 {
+                break;
+            }
+            if !ok[cur] {
+                reach = false;
+                break;
+            }
+            let p = parent_idx[cur];
+            if p < 0 || (p as usize) >= num_nodes || (p as usize) == cur {
+                reach = false;
+                break;
+            }
+            cur = p as usize;
+            depth += 1;
+        }
+        if reach && cur == 0 && depth > best_depth {
+            best = i;
+            best_depth = depth;
+        }
+    }
+
+    let mut cur = best;
+    for k in (0..best_depth).rev() {
+        out_accepted_tokens[k] = draft_tokens[cur];
+        cur = parent_idx[cur] as usize;
+    }
+    out_accepted_tokens[best_depth] = target_argmax[best];
+    Ok(best_depth + 1)
+}
+
+/// Apply FP64-precision NeoX RoPE in place on `[num_tokens, num_heads, head_dim]` on CPU.
+pub fn rope_fp64(
+    qk: &mut [f32],
+    positions: &[i32],
+    num_tokens: usize,
+    num_heads: usize,
+    head_dim: usize,
+    rope_theta: f64,
+    freq_scale: f64,
+) -> Result<(), String> {
+    if (head_dim & 1) != 0 {
+        return Err("rope_fp64: head_dim must be even".into());
+    }
+    if positions.len() < num_tokens || qk.len() < num_tokens * num_heads * head_dim {
+        return Err("rope_fp64: buffer length mismatch".into());
+    }
+    if num_tokens == 0 || num_heads == 0 || head_dim == 0 {
+        return Ok(());
+    }
+
+    let half = head_dim / 2;
+    let inv_hd = 1.0_f64 / head_dim as f64;
+    for t in 0..num_tokens {
+        let pos = positions[t] as f64 * freq_scale;
+        for h in 0..num_heads {
+            let base = (t * num_heads + h) * head_dim;
+            for d in 0..half {
+                let inv_freq = 1.0_f64 / rope_theta.powf((2.0 * d as f64) * inv_hd);
+                let (s, c) = (pos * inv_freq).sin_cos();
+                let x0 = qk[base + d] as f64;
+                let x1 = qk[base + d + half] as f64;
+                qk[base + d] = (x0 * c - x1 * s) as f32;
+                qk[base + d + half] = (x0 * s + x1 * c) as f32;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn f32_to_f16_bits(v: f32) -> u16 {
+        let bits = v.to_bits();
+        let sign = ((bits >> 16) & 0x8000) as u16;
+        let exp = ((bits >> 23) & 0xFF) as i32;
+        let mant = bits & 0x007F_FFFF;
+        if exp == 0 {
+            return sign;
+        }
+        if exp == 0xFF {
+            return sign | 0x7C00 | if mant != 0 { 0x0200 } else { 0 };
+        }
+        let e = exp - 127 + 15;
+        if e >= 31 {
+            return sign | 0x7C00;
+        }
+        if e <= 0 {
+            return sign;
+        }
+        sign | ((e as u16) << 10) | ((mant >> 13) as u16)
+    }
+
+    #[test]
+    fn cpu_q4k_and_iq4_gemv_smoke() {
+        let m = 2;
+        let n = 4;
+        let k = 64;
+        let nblk = k / 32;
+        let w_qs: Vec<u8> = (0..n * (k / 2)).map(|i| ((i * 19 + 5) & 0xFF) as u8).collect();
+        let scales = vec![f32_to_f16_bits(0.1); n * nblk];
+        let mins = vec![f32_to_f16_bits(0.5); n * nblk];
+        let x: Vec<u16> = (0..m * k).map(|i| f32_to_f16_bits((i % 5) as f32 * 0.25)).collect();
+        let mut y_q4k = vec![0.0; m * n];
+        let mut y_iq4 = vec![0.0; m * n];
+        let lut: [f32; 16] = std::array::from_fn(|i| i as f32 - 7.5);
+        q4k_gemv_f16(&w_qs, &scales, &mins, &x, &mut y_q4k, m, n, k).unwrap();
+        iq4_gemv_f16(&w_qs, &scales, &lut, &x, &mut y_iq4, m, n, k).unwrap();
+        assert!(y_q4k.iter().all(|v| v.is_finite()));
+        assert!(y_iq4.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn cpu_q8_and_q4_kv_flash_decode_smoke() {
+        let q_len = 2;
+        let kv_len = 8;
+        let nqh = 4;
+        let nkvh = 2;
+        let hd = 16;
+        let q = vec![f32_to_f16_bits(0.25); q_len * nqh * hd];
+        let k_q8 = vec![3_i8; kv_len * nkvh * hd];
+        let v_q8 = vec![5_i8; kv_len * nkvh * hd];
+        let k_q4 = vec![0x32_u8; kv_len * nkvh * (hd / 2)];
+        let v_q4 = vec![0x41_u8; kv_len * nkvh * (hd / 2)];
+        let scales = vec![f32_to_f16_bits(0.1); kv_len * nkvh];
+        let mins = vec![f32_to_f16_bits(0.05); kv_len * nkvh];
+        let mut out8 = vec![0.0; q_len * nqh * hd];
+        let mut out4 = vec![0.0; q_len * nqh * hd];
+        let sm = 1.0 / (hd as f32).sqrt();
+        q8_kv_flash_decode_f16(&q, &k_q8, &scales, &v_q8, &scales, &mut out8, q_len, kv_len, nqh, nkvh, hd, 4, sm).unwrap();
+        q4_kv_flash_decode_f16(&q, &k_q4, &scales, &mins, &v_q4, &scales, &mins, &mut out4, q_len, kv_len, nqh, nkvh, hd, 4, sm).unwrap();
+        assert!(out8.iter().all(|v| (*v - 0.5).abs() < 1e-3));
+        assert!(out4.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn cpu_deltanet_lm_head_dflash2_rope_smoke() {
+        let mut state = vec![0.0_f32; 2 * 4 * 4];
+        let q = vec![0.5_f32; 2 * 4];
+        let k = vec![0.5_f32; 2 * 4];
+        let v = vec![1.0_f32; 2 * 4];
+        let gate = vec![0.9_f32; 2];
+        let beta = vec![0.5_f32; 2];
+        let mut out = vec![0.0_f32; 2 * 4];
+        deltanet_step_f32(&mut state, &q, &k, &v, &gate, &beta, &mut out, 2, 4).unwrap();
+        assert!(out.iter().all(|x| (*x - 0.5).abs() < 1e-5));
+
+        let w_q8 = vec![1_i8, 1, 2, 2, 3, 3, 0, 0];
+        let w_scale = vec![f32_to_f16_bits(1.0); 4];
+        let x = vec![f32_to_f16_bits(1.0); 2];
+        let mut ids = [0_i32; 2];
+        let mut logits = [0.0_f32; 2];
+        lm_head_q8_topk(&w_q8, &w_scale, &x, &mut ids, &mut logits, 4, 2, 2).unwrap();
+        assert_eq!(ids, [2, 1]);
+        assert!((logits[0] - 6.0).abs() < 1e-4);
+
+        let parent = [-1, 0, 0, 0, 2];
+        let draft = [10, 11, 12, 13, 14];
+        let mut target = [99_i32; 5];
+        target[0] = 12;
+        target[2] = 14;
+        target[4] = 42;
+        let mut accepted = [0_i32; 5];
+        let len = dflash2_verify_tree(&draft, &parent, &target, None, None, None, &mut accepted, true).unwrap();
+        assert_eq!(len, 3);
+        assert_eq!(&accepted[..len], &[12, 14, 42]);
+
+        let mut qk = vec![1.0_f32, 0.0, 0.0, 1.0];
+        rope_fp64(&mut qk, &[500_000], 1, 1, 4, 500_000.0, 1.0).unwrap();
+        assert!(qk.iter().all(|x| x.is_finite()));
+        assert!(((qk[0] * qk[0] + qk[2] * qk[2]) - 1.0).abs() < 1e-6);
+    }
+}

@@ -43,6 +43,11 @@ pub mod seq_hip;
 /// Complete VRAM-resident `modgrad_autograd::Ops` kernels (fwd + bwd_acc), runtime-loaded code object.
 #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
 pub mod ops_hip;
+/// Portable CPU fallback implementations for the RDNA 4 / Wave32 Glimmer kernels.
+pub mod rdna4_cpu;
+/// RDNA 4 (`gfx1201`) Wave32 Glimmer inference kernels (Q4_K/IQ4 GEMV+WMMA, KV Flash-Decode, DeltaNet, lm_head, DFlash-2, FP64 RoPE).
+#[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+pub mod rdna4_hip;
 /// Path C — JAX-style location-aware tensor (`Tensor<Cpu>`,
 /// `Tensor<Rocm>`). Type system enforces same-device ops, no
 /// hidden PCIe round-trips. v0 implements matvec only; cascade
