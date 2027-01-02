@@ -567,97 +567,99 @@ fn dot_q6k_row(row: &[u8], xin: &[f32], n_blocks: usize) -> f32 {
 #[target_feature(enable = "avx512f,avx512bw,fma")]
 unsafe fn dot_q6k_row_avx512(row: &[u8], xin: &[f32], n_blocks: usize) -> f32 {
     use std::arch::x86_64::*;
-    let mut acc = _mm512_setzero_ps();
-    let mask4 = _mm512_set1_epi32(0x0F);
-    let mask2 = _mm512_set1_epi32(0x03);
-    let bias  = _mm512_set1_epi32(32);
+    unsafe {
+        let mut acc = _mm512_setzero_ps();
+        let mask4 = _mm512_set1_epi32(0x0F);
+        let mask2 = _mm512_set1_epi32(0x03);
+        let bias  = _mm512_set1_epi32(32);
 
-    for blk in 0..n_blocks {
-        let b_ptr = row.as_ptr().add(blk * 210);
-        let d_raw = u16::from_le_bytes([*b_ptr.add(208), *b_ptr.add(209)]);
-        let d = super::gguf::f16_to_f32(d_raw);
-        let d = if d.is_finite() { d } else { 0.0 };
+        for blk in 0..n_blocks {
+            let b_ptr = row.as_ptr().add(blk * 210);
+            let d_raw = u16::from_le_bytes([*b_ptr.add(208), *b_ptr.add(209)]);
+            let d = super::gguf::f16_to_f32(d_raw);
+            let d = if d.is_finite() { d } else { 0.0 };
 
-        let sc_ptr = b_ptr.add(192) as *const i8;
-        // Two halves of the 256-weight block — each with its own qh stride.
-        for grp in 0..2 {
-            let ql_grp = b_ptr.add(grp * 64);
-            let qh_grp = b_ptr.add(128 + grp * 32);
-            let sc_grp = sc_ptr.add(grp * 8);
-            let x_grp  = xin.as_ptr().add(blk * 256 + grp * 128);
+            let sc_ptr = b_ptr.add(192) as *const i8;
+            // Two halves of the 256-weight block — each with its own qh stride.
+            for grp in 0..2 {
+                let ql_grp = b_ptr.add(grp * 64);
+                let qh_grp = b_ptr.add(128 + grp * 32);
+                let sc_grp = sc_ptr.add(grp * 8);
+                let x_grp  = xin.as_ptr().add(blk * 256 + grp * 128);
 
-            // For each `l_chunk` we cover 16 of the 32 l-values per q_id.
-            for l_half in 0..2 {
-                let l_base = l_half * 16;
-                let scale_idx = l_half;
-                // Load 16 bytes of ql[l_base..l_base+16]    → low-half source
-                //  + 16 bytes of ql[l_base+32..l_base+48]   → high-half source
-                let ql_low_b  = _mm_loadu_si128(ql_grp.add(l_base) as *const __m128i);
-                let ql_high_b = _mm_loadu_si128(ql_grp.add(l_base + 32) as *const __m128i);
-                let qh_b      = _mm_loadu_si128(qh_grp.add(l_base) as *const __m128i);
+                // For each `l_chunk` we cover 16 of the 32 l-values per q_id.
+                for l_half in 0..2 {
+                    let l_base = l_half * 16;
+                    let scale_idx = l_half;
+                    // Load 16 bytes of ql[l_base..l_base+16]    → low-half source
+                    //  + 16 bytes of ql[l_base+32..l_base+48]   → high-half source
+                    let ql_low_b  = _mm_loadu_si128(ql_grp.add(l_base) as *const __m128i);
+                    let ql_high_b = _mm_loadu_si128(ql_grp.add(l_base + 32) as *const __m128i);
+                    let qh_b      = _mm_loadu_si128(qh_grp.add(l_base) as *const __m128i);
 
-                // Expand each 16-byte vector into 16 i32 lanes for arithmetic.
-                let ql_low  = _mm512_cvtepu8_epi32(ql_low_b);
-                let ql_high = _mm512_cvtepu8_epi32(ql_high_b);
-                let qh      = _mm512_cvtepu8_epi32(qh_b);
+                    // Expand each 16-byte vector into 16 i32 lanes for arithmetic.
+                    let ql_low  = _mm512_cvtepu8_epi32(ql_low_b);
+                    let ql_high = _mm512_cvtepu8_epi32(ql_high_b);
+                    let qh      = _mm512_cvtepu8_epi32(qh_b);
 
-                // q1 = (ql_low & 0xF) | ((qh & 3) << 4); then - 32
-                let q1 = _mm512_sub_epi32(
-                    _mm512_or_epi32(
-                        _mm512_and_epi32(ql_low, mask4),
-                        _mm512_slli_epi32::<4>(_mm512_and_epi32(qh, mask2)),
-                    ),
-                    bias,
-                );
-                // q2 = (ql_high & 0xF) | ((qh >> 2 & 3) << 4); - 32
-                let q2 = _mm512_sub_epi32(
-                    _mm512_or_epi32(
-                        _mm512_and_epi32(ql_high, mask4),
-                        _mm512_slli_epi32::<4>(_mm512_and_epi32(_mm512_srli_epi32::<2>(qh), mask2)),
-                    ),
-                    bias,
-                );
-                // q3 = (ql_low >> 4) | ((qh >> 4 & 3) << 4); - 32
-                let q3 = _mm512_sub_epi32(
-                    _mm512_or_epi32(
-                        _mm512_srli_epi32::<4>(ql_low),
-                        _mm512_slli_epi32::<4>(_mm512_and_epi32(_mm512_srli_epi32::<4>(qh), mask2)),
-                    ),
-                    bias,
-                );
-                // q4 = (ql_high >> 4) | ((qh >> 6 & 3) << 4); - 32
-                let q4 = _mm512_sub_epi32(
-                    _mm512_or_epi32(
-                        _mm512_srli_epi32::<4>(ql_high),
-                        _mm512_slli_epi32::<4>(_mm512_and_epi32(_mm512_srli_epi32::<6>(qh), mask2)),
-                    ),
-                    bias,
-                );
+                    // q1 = (ql_low & 0xF) | ((qh & 3) << 4); then - 32
+                    let q1 = _mm512_sub_epi32(
+                        _mm512_or_epi32(
+                            _mm512_and_epi32(ql_low, mask4),
+                            _mm512_slli_epi32::<4>(_mm512_and_epi32(qh, mask2)),
+                        ),
+                        bias,
+                    );
+                    // q2 = (ql_high & 0xF) | ((qh >> 2 & 3) << 4); - 32
+                    let q2 = _mm512_sub_epi32(
+                        _mm512_or_epi32(
+                            _mm512_and_epi32(ql_high, mask4),
+                            _mm512_slli_epi32::<4>(_mm512_and_epi32(_mm512_srli_epi32::<2>(qh), mask2)),
+                        ),
+                        bias,
+                    );
+                    // q3 = (ql_low >> 4) | ((qh >> 4 & 3) << 4); - 32
+                    let q3 = _mm512_sub_epi32(
+                        _mm512_or_epi32(
+                            _mm512_srli_epi32::<4>(ql_low),
+                            _mm512_slli_epi32::<4>(_mm512_and_epi32(_mm512_srli_epi32::<4>(qh), mask2)),
+                        ),
+                        bias,
+                    );
+                    // q4 = (ql_high >> 4) | ((qh >> 6 & 3) << 4); - 32
+                    let q4 = _mm512_sub_epi32(
+                        _mm512_or_epi32(
+                            _mm512_srli_epi32::<4>(ql_high),
+                            _mm512_slli_epi32::<4>(_mm512_and_epi32(_mm512_srli_epi32::<6>(qh), mask2)),
+                        ),
+                        bias,
+                    );
 
-                let scl = |off: isize| _mm512_set1_ps(d * (*sc_grp.offset(scale_idx as isize + off)) as f32);
-                let s1 = scl(0);
-                let s2 = scl(2);
-                let s3 = scl(4);
-                let s4 = scl(6);
+                    let scl = |off: isize| _mm512_set1_ps(d * (*sc_grp.offset(scale_idx as isize + off)) as f32);
+                    let s1 = scl(0);
+                    let s2 = scl(2);
+                    let s3 = scl(4);
+                    let s4 = scl(6);
 
-                let w1 = _mm512_mul_ps(_mm512_cvtepi32_ps(q1), s1);
-                let w2 = _mm512_mul_ps(_mm512_cvtepi32_ps(q2), s2);
-                let w3 = _mm512_mul_ps(_mm512_cvtepi32_ps(q3), s3);
-                let w4 = _mm512_mul_ps(_mm512_cvtepi32_ps(q4), s4);
+                    let w1 = _mm512_mul_ps(_mm512_cvtepi32_ps(q1), s1);
+                    let w2 = _mm512_mul_ps(_mm512_cvtepi32_ps(q2), s2);
+                    let w3 = _mm512_mul_ps(_mm512_cvtepi32_ps(q3), s3);
+                    let w4 = _mm512_mul_ps(_mm512_cvtepi32_ps(q4), s4);
 
-                let x1 = _mm512_loadu_ps(x_grp.offset(l_base as isize));
-                let x2 = _mm512_loadu_ps(x_grp.offset(l_base as isize + 32));
-                let x3 = _mm512_loadu_ps(x_grp.offset(l_base as isize + 64));
-                let x4 = _mm512_loadu_ps(x_grp.offset(l_base as isize + 96));
+                    let x1 = _mm512_loadu_ps(x_grp.offset(l_base as isize));
+                    let x2 = _mm512_loadu_ps(x_grp.offset(l_base as isize + 32));
+                    let x3 = _mm512_loadu_ps(x_grp.offset(l_base as isize + 64));
+                    let x4 = _mm512_loadu_ps(x_grp.offset(l_base as isize + 96));
 
-                acc = _mm512_fmadd_ps(w1, x1, acc);
-                acc = _mm512_fmadd_ps(w2, x2, acc);
-                acc = _mm512_fmadd_ps(w3, x3, acc);
-                acc = _mm512_fmadd_ps(w4, x4, acc);
+                    acc = _mm512_fmadd_ps(w1, x1, acc);
+                    acc = _mm512_fmadd_ps(w2, x2, acc);
+                    acc = _mm512_fmadd_ps(w3, x3, acc);
+                    acc = _mm512_fmadd_ps(w4, x4, acc);
+                }
             }
         }
+        _mm512_reduce_add_ps(acc)
     }
-    _mm512_reduce_add_ps(acc)
 }
 
 /// Fused Q4_K dot product: `sum_i (W[i] * x[i])` where W is dequantized
@@ -736,61 +738,63 @@ fn dot_q4k_row_scalar(row: &[u8], xin: &[f32], n_blocks: usize) -> f32 {
 unsafe fn dot_q4k_row_avx512(row: &[u8], xin: &[f32], n_blocks: usize) -> f32 {
     use super::gguf::{Q4K_BLOCK_BYTES, Q4K_BLOCK_ELEMS, q4k_get_scale_min_k4};
     use std::arch::x86_64::*;
-    let mut sum_lo = _mm512_setzero_ps();
-    let mut sum_hi = _mm512_setzero_ps();
-    let mask_byte = _mm256_set1_epi8(0x0F);
-    for blk in 0..n_blocks {
-        let b_ptr = row.as_ptr().add(blk * Q4K_BLOCK_BYTES);
-        let d_raw = u16::from_le_bytes([*b_ptr, *b_ptr.add(1)]);
-        let dmin_raw = u16::from_le_bytes([*b_ptr.add(2), *b_ptr.add(3)]);
-        let d = super::gguf::f16_to_f32(d_raw);
-        let dmin = super::gguf::f16_to_f32(dmin_raw);
-        let d = if d.is_finite() { d } else { 0.0 };
-        let dmin = if dmin.is_finite() { dmin } else { 0.0 };
-        let scales = std::slice::from_raw_parts(b_ptr.add(4), 12);
-        let qs_ptr = b_ptr.add(16);
-        let xptr = xin.as_ptr().add(blk * Q4K_BLOCK_ELEMS);
+    unsafe {
+        let mut sum_lo = _mm512_setzero_ps();
+        let mut sum_hi = _mm512_setzero_ps();
+        let mask_byte = _mm256_set1_epi8(0x0F);
+        for blk in 0..n_blocks {
+            let b_ptr = row.as_ptr().add(blk * Q4K_BLOCK_BYTES);
+            let d_raw = u16::from_le_bytes([*b_ptr, *b_ptr.add(1)]);
+            let dmin_raw = u16::from_le_bytes([*b_ptr.add(2), *b_ptr.add(3)]);
+            let d = super::gguf::f16_to_f32(d_raw);
+            let dmin = super::gguf::f16_to_f32(dmin_raw);
+            let d = if d.is_finite() { d } else { 0.0 };
+            let dmin = if dmin.is_finite() { dmin } else { 0.0 };
+            let scales = std::slice::from_raw_parts(b_ptr.add(4), 12);
+            let qs_ptr = b_ptr.add(16);
+            let xptr = xin.as_ptr().add(blk * Q4K_BLOCK_ELEMS);
 
-        let mut is: usize = 0;
-        // 4 outer iterations: each consumes 32 bytes of qs and emits 64 weights
-        // (32 low-nibble, 32 high-nibble — two sub-blocks).
-        for j_blk in 0..4 {
-            let j = j_blk * 32;
-            let qs_chunk = _mm256_loadu_si256(qs_ptr.add(j) as *const __m256i);
-            let nibbles_lo = _mm256_and_si256(qs_chunk, mask_byte);
-            let nibbles_hi = _mm256_and_si256(_mm256_srli_epi16::<4>(qs_chunk), mask_byte);
+            let mut is: usize = 0;
+            // 4 outer iterations: each consumes 32 bytes of qs and emits 64 weights
+            // (32 low-nibble, 32 high-nibble — two sub-blocks).
+            for j_blk in 0..4 {
+                let j = j_blk * 32;
+                let qs_chunk = _mm256_loadu_si256(qs_ptr.add(j) as *const __m256i);
+                let nibbles_lo = _mm256_and_si256(qs_chunk, mask_byte);
+                let nibbles_hi = _mm256_and_si256(_mm256_srli_epi16::<4>(qs_chunk), mask_byte);
 
-            // Low-nibble sub-block: 32 weights at offset is*32 in the dequantised row.
-            let (sc, m) = q4k_get_scale_min_k4(is, scales);
-            let scale_v  = _mm512_set1_ps(d * sc as f32);
-            let offset_v = _mm512_set1_ps(dmin * m as f32);
-            let lo_p0 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm256_castsi256_si128(nibbles_lo)));
-            let lo_p1 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm256_extracti128_si256::<1>(nibbles_lo)));
-            let w0 = _mm512_fmsub_ps(lo_p0, scale_v, offset_v);
-            let w1 = _mm512_fmsub_ps(lo_p1, scale_v, offset_v);
-            let x_off = (j_blk * 64) as isize;
-            let x0 = _mm512_loadu_ps(xptr.offset(x_off));
-            let x1 = _mm512_loadu_ps(xptr.offset(x_off + 16));
-            sum_lo = _mm512_fmadd_ps(w0, x0, sum_lo);
-            sum_hi = _mm512_fmadd_ps(w1, x1, sum_hi);
-            is += 1;
+                // Low-nibble sub-block: 32 weights at offset is*32 in the dequantised row.
+                let (sc, m) = q4k_get_scale_min_k4(is, scales);
+                let scale_v  = _mm512_set1_ps(d * sc as f32);
+                let offset_v = _mm512_set1_ps(dmin * m as f32);
+                let lo_p0 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm256_castsi256_si128(nibbles_lo)));
+                let lo_p1 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm256_extracti128_si256::<1>(nibbles_lo)));
+                let w0 = _mm512_fmsub_ps(lo_p0, scale_v, offset_v);
+                let w1 = _mm512_fmsub_ps(lo_p1, scale_v, offset_v);
+                let x_off = (j_blk * 64) as isize;
+                let x0 = _mm512_loadu_ps(xptr.offset(x_off));
+                let x1 = _mm512_loadu_ps(xptr.offset(x_off + 16));
+                sum_lo = _mm512_fmadd_ps(w0, x0, sum_lo);
+                sum_hi = _mm512_fmadd_ps(w1, x1, sum_hi);
+                is += 1;
 
-            // High-nibble sub-block: next 32 weights.
-            let (sc, m) = q4k_get_scale_min_k4(is, scales);
-            let scale_v  = _mm512_set1_ps(d * sc as f32);
-            let offset_v = _mm512_set1_ps(dmin * m as f32);
-            let hi_p0 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm256_castsi256_si128(nibbles_hi)));
-            let hi_p1 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm256_extracti128_si256::<1>(nibbles_hi)));
-            let w0 = _mm512_fmsub_ps(hi_p0, scale_v, offset_v);
-            let w1 = _mm512_fmsub_ps(hi_p1, scale_v, offset_v);
-            let x0 = _mm512_loadu_ps(xptr.offset(x_off + 32));
-            let x1 = _mm512_loadu_ps(xptr.offset(x_off + 48));
-            sum_lo = _mm512_fmadd_ps(w0, x0, sum_lo);
-            sum_hi = _mm512_fmadd_ps(w1, x1, sum_hi);
-            is += 1;
+                // High-nibble sub-block: next 32 weights.
+                let (sc, m) = q4k_get_scale_min_k4(is, scales);
+                let scale_v  = _mm512_set1_ps(d * sc as f32);
+                let offset_v = _mm512_set1_ps(dmin * m as f32);
+                let hi_p0 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm256_castsi256_si128(nibbles_hi)));
+                let hi_p1 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm256_extracti128_si256::<1>(nibbles_hi)));
+                let w0 = _mm512_fmsub_ps(hi_p0, scale_v, offset_v);
+                let w1 = _mm512_fmsub_ps(hi_p1, scale_v, offset_v);
+                let x0 = _mm512_loadu_ps(xptr.offset(x_off + 32));
+                let x1 = _mm512_loadu_ps(xptr.offset(x_off + 48));
+                sum_lo = _mm512_fmadd_ps(w0, x0, sum_lo);
+                sum_hi = _mm512_fmadd_ps(w1, x1, sum_hi);
+                is += 1;
+            }
         }
+        _mm512_reduce_add_ps(_mm512_add_ps(sum_lo, sum_hi))
     }
-    _mm512_reduce_add_ps(_mm512_add_ps(sum_lo, sum_hi))
 }
 
 /// Embedding lookup: one row of `token_embd.weight` for the given token ID.
@@ -975,7 +979,6 @@ unsafe fn swiglu_inplace_avx512(gate: &mut [f32], up: &[f32]) {
     use std::arch::x86_64::*;
     let n = gate.len();
     let chunks = n / 16;
-    let one = _mm512_set1_ps(1.0);
     // Coefficients for sigmoid via a degree-7 odd Padé-style approximation
     // applied to x/2:
     //   sigmoid(x) = 0.5 + 0.5 * tanh(x/2)
@@ -983,31 +986,33 @@ unsafe fn swiglu_inplace_avx512(gate: &mut [f32], up: &[f32]) {
     //            / (e + x² * (f + x² * (g + x² * h)))
     // Coeffs from glibc's vector tanh, accurate ~5e-4 over [-10, 10]; SiLU
     // saturates to its asymptotes outside that range so we clamp instead.
-    let tanh_xmax = _mm512_set1_ps(8.0);
-    for c in 0..chunks {
-        let g = _mm512_loadu_ps(gate.as_ptr().add(c * 16));
-        let u = _mm512_loadu_ps(up.as_ptr().add(c * 16));
-        // sigmoid(g) using tanh: sigmoid(g) = 0.5 + 0.5*tanh(g/2)
-        let half_g = _mm512_mul_ps(g, _mm512_set1_ps(0.5));
-        // Clamp |half_g| ≤ 8 (saturate beyond).
-        let clamped = _mm512_max_ps(_mm512_set1_ps(-8.0),
-                                     _mm512_min_ps(tanh_xmax, half_g));
-        // Pade approximation: tanh(x) ≈ x*(135135 + x²*(17325 + x²*(378 + x²)))
-        //                              / (135135 + x²*(62370 + x²*(3150 + x²*28)))
-        let x2 = _mm512_mul_ps(clamped, clamped);
-        let num = _mm512_fmadd_ps(x2, _mm512_set1_ps(1.0),    _mm512_set1_ps(378.0));
-        let num = _mm512_fmadd_ps(x2, num,                     _mm512_set1_ps(17325.0));
-        let num = _mm512_fmadd_ps(x2, num,                     _mm512_set1_ps(135135.0));
-        let num = _mm512_mul_ps(num, clamped);
-        let den = _mm512_fmadd_ps(x2, _mm512_set1_ps(28.0),   _mm512_set1_ps(3150.0));
-        let den = _mm512_fmadd_ps(x2, den,                     _mm512_set1_ps(62370.0));
-        let den = _mm512_fmadd_ps(x2, den,                     _mm512_set1_ps(135135.0));
-        let tanh = _mm512_div_ps(num, den);
-        let sigmoid = _mm512_fmadd_ps(_mm512_set1_ps(0.5), tanh, _mm512_set1_ps(0.5));
-        // silu(g) * up = (g * sigmoid) * up
-        let silu = _mm512_mul_ps(g, sigmoid);
-        let out  = _mm512_mul_ps(silu, u);
-        _mm512_storeu_ps(gate.as_mut_ptr().add(c * 16), out);
+    unsafe {
+        let tanh_xmax = _mm512_set1_ps(8.0);
+        for c in 0..chunks {
+            let g = _mm512_loadu_ps(gate.as_ptr().add(c * 16));
+            let u = _mm512_loadu_ps(up.as_ptr().add(c * 16));
+            // sigmoid(g) using tanh: sigmoid(g) = 0.5 + 0.5*tanh(g/2)
+            let half_g = _mm512_mul_ps(g, _mm512_set1_ps(0.5));
+            // Clamp |half_g| ≤ 8 (saturate beyond).
+            let clamped = _mm512_max_ps(_mm512_set1_ps(-8.0),
+                                         _mm512_min_ps(tanh_xmax, half_g));
+            // Pade approximation: tanh(x) ≈ x*(135135 + x²*(17325 + x²*(378 + x²)))
+            //                              / (135135 + x²*(62370 + x²*(3150 + x²*28)))
+            let x2 = _mm512_mul_ps(clamped, clamped);
+            let num = _mm512_fmadd_ps(x2, _mm512_set1_ps(1.0),    _mm512_set1_ps(378.0));
+            let num = _mm512_fmadd_ps(x2, num,                     _mm512_set1_ps(17325.0));
+            let num = _mm512_fmadd_ps(x2, num,                     _mm512_set1_ps(135135.0));
+            let num = _mm512_mul_ps(num, clamped);
+            let den = _mm512_fmadd_ps(x2, _mm512_set1_ps(28.0),   _mm512_set1_ps(3150.0));
+            let den = _mm512_fmadd_ps(x2, den,                     _mm512_set1_ps(62370.0));
+            let den = _mm512_fmadd_ps(x2, den,                     _mm512_set1_ps(135135.0));
+            let tanh = _mm512_div_ps(num, den);
+            let sigmoid = _mm512_fmadd_ps(_mm512_set1_ps(0.5), tanh, _mm512_set1_ps(0.5));
+            // silu(g) * up = (g * sigmoid) * up
+            let silu = _mm512_mul_ps(g, sigmoid);
+            let out  = _mm512_mul_ps(silu, u);
+            _mm512_storeu_ps(gate.as_mut_ptr().add(c * 16), out);
+        }
     }
     // Scalar tail
     for i in (chunks * 16)..n {

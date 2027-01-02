@@ -1244,3 +1244,207 @@ extern "C" __global__ __launch_bounds__(256) void rdna4_rope_fp64_kernel(
         qk[base + d + half_d] = static_cast<float>(x0 * s + x1 * c);
     }
 }
+
+extern "C" __global__ __launch_bounds__(256) void rdna4_sandwich_rmsnorm_quant_i8(
+    const float* __restrict__ x,
+    float* __restrict__ residual,
+    const float* __restrict__ w_post,
+    const float* __restrict__ w_norm,
+    int8_t* __restrict__ q_out,
+    float* __restrict__ scales_out,
+    int rows,
+    int hidden,
+    float eps_post,
+    float eps_norm)
+{
+    const int r = static_cast<int>(blockIdx.x);
+    if (r >= rows || hidden <= 0) return;
+
+    __shared__ float s_red[8];
+    __shared__ float s_gmax[2][4];
+
+    const int tid = static_cast<int>(threadIdx.x);
+    const int wid = tid >> 5;
+    const int lane = tid & 31;
+
+    const size_t row_off = static_cast<size_t>(r) * static_cast<size_t>(hidden);
+    const float* x_row = x + row_off;
+    float* res_row = residual + row_off;
+    int8_t* q_row = q_out + row_off;
+    const int num_groups = (hidden + 127) >> 7;
+    float* scales_row = scales_out + static_cast<size_t>(r) * static_cast<size_t>(num_groups);
+
+    const bool use_vec4 = ((hidden & 3) == 0) &&
+        (((reinterpret_cast<uintptr_t>(x_row) |
+           reinterpret_cast<uintptr_t>(res_row) |
+           reinterpret_cast<uintptr_t>(w_post) |
+           reinterpret_cast<uintptr_t>(w_norm)) & 15u) == 0u);
+    const int n4 = hidden >> 2;
+
+    // Pass 1: sum_sq(x) for post-norm RMS.
+    float sum_sq_x = 0.0f;
+    if (use_vec4) {
+        const float4* x4 = reinterpret_cast<const float4*>(x_row);
+        for (int i = tid; i < n4; i += 256) {
+            const float4 v = x4[i];
+            sum_sq_x = fma32(v.x, v.x, sum_sq_x);
+            sum_sq_x = fma32(v.y, v.y, sum_sq_x);
+            sum_sq_x = fma32(v.z, v.z, sum_sq_x);
+            sum_sq_x = fma32(v.w, v.w, sum_sq_x);
+        }
+    } else {
+        for (int i = tid; i < hidden; i += 256) {
+            const float v = x_row[i];
+            sum_sq_x = fma32(v, v, sum_sq_x);
+        }
+    }
+    sum_sq_x = wave_sum_down(sum_sq_x);
+    if (lane == 0) s_red[wid] = sum_sq_x;
+    __syncthreads();
+    if (wid == 0) {
+        float v = (lane < 8) ? s_red[lane] : 0.0f;
+        #pragma unroll
+        for (int off = 4; off > 0; off >>= 1) {
+            v += __shfl_down(v, off, kWave);
+        }
+        if (lane == 0) s_red[0] = v;
+    }
+    __syncthreads();
+    const float inv_rms_post = rsqrtf(s_red[0] / static_cast<float>(hidden) + eps_post);
+
+    // Pass 2: in-place h = residual + rmsnorm(x, w_post, eps_post) and sum_sq(h).
+    float sum_sq_h = 0.0f;
+    if (use_vec4) {
+        const float4* x4 = reinterpret_cast<const float4*>(x_row);
+        const float4* wp4 = reinterpret_cast<const float4*>(w_post);
+        float4* r4 = reinterpret_cast<float4*>(res_row);
+        for (int i = tid; i < n4; i += 256) {
+            const float4 xv = x4[i];
+            const float4 wpv = wp4[i];
+            float4 hv = r4[i];
+            hv.x = fma32(xv.x * inv_rms_post, wpv.x, hv.x);
+            hv.y = fma32(xv.y * inv_rms_post, wpv.y, hv.y);
+            hv.z = fma32(xv.z * inv_rms_post, wpv.z, hv.z);
+            hv.w = fma32(xv.w * inv_rms_post, wpv.w, hv.w);
+            r4[i] = hv;
+            sum_sq_h = fma32(hv.x, hv.x, sum_sq_h);
+            sum_sq_h = fma32(hv.y, hv.y, sum_sq_h);
+            sum_sq_h = fma32(hv.z, hv.z, sum_sq_h);
+            sum_sq_h = fma32(hv.w, hv.w, sum_sq_h);
+        }
+    } else {
+        for (int i = tid; i < hidden; i += 256) {
+            const float hv = fma32(x_row[i] * inv_rms_post, w_post[i], res_row[i]);
+            res_row[i] = hv;
+            sum_sq_h = fma32(hv, hv, sum_sq_h);
+        }
+    }
+    sum_sq_h = wave_sum_down(sum_sq_h);
+    if (lane == 0) s_red[wid] = sum_sq_h;
+    __syncthreads();
+    if (wid == 0) {
+        float v = (lane < 8) ? s_red[lane] : 0.0f;
+        #pragma unroll
+        for (int off = 4; off > 0; off >>= 1) {
+            v += __shfl_down(v, off, kWave);
+        }
+        if (lane == 0) s_red[0] = v;
+    }
+    __syncthreads();
+    const float inv_rms_norm = rsqrtf(s_red[0] / static_cast<float>(hidden) + eps_norm);
+
+    // Pass 3: y = rmsnorm(h, w_norm, eps_norm) + per-128 symmetric int8 quant.
+    // Two 128-thread halves process two 128-element groups concurrently (1 float/thread).
+    const int half_id = tid >> 7;
+    const int local_i = tid & 127;
+    const int sub_wave = (tid >> 5) & 3;
+    for (int g_base = 0; g_base < num_groups; g_base += 2) {
+        const int g = g_base + half_id;
+        const int c = (g << 7) + local_i;
+        float y_val = 0.0f;
+        if (g < num_groups && c < hidden) {
+            y_val = (res_row[c] * inv_rms_norm) * w_norm[c];
+        }
+        float abs_y = fabsf(y_val);
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            abs_y = fmaxf(abs_y, __shfl_down(abs_y, off, kWave));
+        }
+        if (lane == 0) {
+            s_gmax[half_id][sub_wave] = abs_y;
+        }
+        __syncthreads();
+        const float max_abs = fmaxf(
+            fmaxf(s_gmax[half_id][0], s_gmax[half_id][1]),
+            fmaxf(s_gmax[half_id][2], s_gmax[half_id][3]));
+        const float scale = max_abs / 127.0f;
+        if (g < num_groups && local_i == 0) {
+            scales_row[g] = scale;
+        }
+        if (g < num_groups && c < hidden) {
+            const float inv_scale = (scale > 0.0f) ? (1.0f / scale) : 0.0f;
+            int q = static_cast<int>(roundf(y_val * inv_scale));
+            q = (q < -127) ? -127 : ((q > 127) ? 127 : q);
+            q_row[c] = static_cast<int8_t>(q);
+        }
+        __syncthreads();
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256) void rdna4_swiglu_quant_i8(
+    const float* __restrict__ gate,
+    const float* __restrict__ up,
+    int8_t* __restrict__ q_out,
+    float* __restrict__ scales_out,
+    int rows,
+    int inter)
+{
+    const int r = static_cast<int>(blockIdx.y);
+    if (r >= rows || inter <= 0) return;
+
+    __shared__ float s_gmax[2][4];
+
+    const int tid = static_cast<int>(threadIdx.x);
+    const int half_id = tid >> 7;
+    const int local_i = tid & 127;
+    const int sub_wave = (tid >> 5) & 3;
+    const int lane = tid & 31;
+
+    const int num_groups = (inter + 127) >> 7;
+    const int g = (static_cast<int>(blockIdx.x) << 1) + half_id;
+    const int c = (g << 7) + local_i;
+    const size_t row_off = static_cast<size_t>(r) * static_cast<size_t>(inter);
+
+    float y_val = 0.0f;
+    if (g < num_groups && c < inter) {
+        const size_t idx = row_off + static_cast<size_t>(c);
+        const float gv = gate[idx];
+        const float uv = up[idx];
+        const float sig = 1.0f / (1.0f + expf(-gv));
+        y_val = (gv * sig) * uv;
+    }
+
+    float abs_y = fabsf(y_val);
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) {
+        abs_y = fmaxf(abs_y, __shfl_down(abs_y, off, kWave));
+    }
+    if (lane == 0) {
+        s_gmax[half_id][sub_wave] = abs_y;
+    }
+    __syncthreads();
+
+    const float max_abs = fmaxf(
+        fmaxf(s_gmax[half_id][0], s_gmax[half_id][1]),
+        fmaxf(s_gmax[half_id][2], s_gmax[half_id][3]));
+    const float scale = max_abs / 127.0f;
+    if (g < num_groups && local_i == 0) {
+        scales_out[static_cast<size_t>(r) * static_cast<size_t>(num_groups) + g] = scale;
+    }
+    if (g < num_groups && c < inter) {
+        const float inv_scale = (scale > 0.0f) ? (1.0f / scale) : 0.0f;
+        int q = static_cast<int>(roundf(y_val * inv_scale));
+        q = (q < -127) ? -127 : ((q > 127) ? 127 : q);
+        q_out[row_off + static_cast<size_t>(c)] = static_cast<int8_t>(q);
+    }
+}

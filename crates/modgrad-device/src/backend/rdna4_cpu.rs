@@ -717,6 +717,285 @@ pub fn rope_fp64(
     Ok(())
 }
 
+#[inline]
+fn sandwich_rmsnorm_quant_i8_row(
+    x_row: &[f32],
+    res_row: &mut [f32],
+    w_post: &[f32],
+    w_norm: &[f32],
+    q_row: &mut [i8],
+    scales_row: &mut [f32],
+    eps_post: f32,
+    eps_norm: f32,
+) {
+    let n = x_row.len();
+
+    // Pass 1: sum_sq(x) with 8-wide autovec lanes.
+    let mut acc_x = [0.0_f32; 8];
+    let mut i = 0;
+    while i + 8 <= n {
+        for k in 0..8 {
+            let v = x_row[i + k];
+            acc_x[k] = v.mul_add(v, acc_x[k]);
+        }
+        i += 8;
+    }
+    let mut sum_sq_x =
+        (acc_x[0] + acc_x[1]) + (acc_x[2] + acc_x[3]) + (acc_x[4] + acc_x[5]) + (acc_x[6] + acc_x[7]);
+    while i < n {
+        let v = x_row[i];
+        sum_sq_x = v.mul_add(v, sum_sq_x);
+        i += 1;
+    }
+    let inv_rms_post = 1.0_f32 / (sum_sq_x / (n as f32) + eps_post).sqrt();
+
+    // Pass 2: in-place h = residual + rmsnorm(x, w_post, eps_post) and sum_sq(h).
+    let mut acc_h = [0.0_f32; 8];
+    let mut i = 0;
+    while i + 8 <= n {
+        for k in 0..8 {
+            let h = (x_row[i + k] * inv_rms_post).mul_add(w_post[i + k], res_row[i + k]);
+            res_row[i + k] = h;
+            acc_h[k] = h.mul_add(h, acc_h[k]);
+        }
+        i += 8;
+    }
+    let mut sum_sq_h =
+        (acc_h[0] + acc_h[1]) + (acc_h[2] + acc_h[3]) + (acc_h[4] + acc_h[5]) + (acc_h[6] + acc_h[7]);
+    while i < n {
+        let h = (x_row[i] * inv_rms_post).mul_add(w_post[i], res_row[i]);
+        res_row[i] = h;
+        sum_sq_h = h.mul_add(h, sum_sq_h);
+        i += 1;
+    }
+    let inv_rms_norm = 1.0_f32 / (sum_sq_h / (n as f32) + eps_norm).sqrt();
+
+    // Pass 3: y = rmsnorm(h, w_norm, eps_norm) + per-128 symmetric int8 quant.
+    let mut y_buf = [0.0_f32; 128];
+    for (g, scale_slot) in scales_row.iter_mut().enumerate() {
+        let start = g * 128;
+        let end = (start + 128).min(n);
+        let len = end - start;
+
+        let mut max_v = [0.0_f32; 8];
+        let mut j = 0;
+        while j + 8 <= len {
+            for k in 0..8 {
+                let y = (res_row[start + j + k] * inv_rms_norm) * w_norm[start + j + k];
+                y_buf[j + k] = y;
+                max_v[k] = max_v[k].max(y.abs());
+            }
+            j += 8;
+        }
+        let mut max_abs = max_v[0]
+            .max(max_v[1])
+            .max(max_v[2].max(max_v[3]))
+            .max(max_v[4].max(max_v[5]).max(max_v[6].max(max_v[7])));
+        while j < len {
+            let y = (res_row[start + j] * inv_rms_norm) * w_norm[start + j];
+            y_buf[j] = y;
+            max_abs = max_abs.max(y.abs());
+            j += 1;
+        }
+
+        let scale = max_abs / 127.0_f32;
+        *scale_slot = scale;
+        let inv_scale = if scale > 0.0_f32 { 1.0_f32 / scale } else { 0.0_f32 };
+        let q_grp = &mut q_row[start..end];
+        let mut j = 0;
+        while j + 8 <= len {
+            for k in 0..8 {
+                q_grp[j + k] = (y_buf[j + k] * inv_scale)
+                    .round()
+                    .clamp(-127.0_f32, 127.0_f32) as i8;
+            }
+            j += 8;
+        }
+        while j < len {
+            q_grp[j] = (y_buf[j] * inv_scale)
+                .round()
+                .clamp(-127.0_f32, 127.0_f32) as i8;
+            j += 1;
+        }
+    }
+}
+
+/// Fused sandwich RMSNorm + in-place residual add + per-128 symmetric INT8 quantization on CPU.
+#[allow(clippy::too_many_arguments)]
+pub fn sandwich_rmsnorm_quant_i8(
+    x: &[f32],
+    residual: &mut [f32],
+    w_post: &[f32],
+    w_norm: &[f32],
+    q_out: &mut [i8],
+    scales_out: &mut [f32],
+    rows: usize,
+    hidden: usize,
+    eps_post: f32,
+    eps_norm: f32,
+) -> Result<(), String> {
+    if rows == 0 || hidden == 0 {
+        return Ok(());
+    }
+    let num_groups = hidden.div_ceil(128);
+    if x.len() < rows * hidden
+        || residual.len() < rows * hidden
+        || w_post.len() < hidden
+        || w_norm.len() < hidden
+        || q_out.len() < rows * hidden
+        || scales_out.len() < rows * num_groups
+    {
+        return Err("sandwich_rmsnorm_quant_i8: buffer length mismatch".into());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if rows >= 4 {
+        residual[..rows * hidden]
+            .par_chunks_mut(hidden)
+            .zip(q_out[..rows * hidden].par_chunks_mut(hidden))
+            .zip(scales_out[..rows * num_groups].par_chunks_mut(num_groups))
+            .enumerate()
+            .for_each(|(r, ((res_row, q_row), scales_row))| {
+                let x_row = &x[r * hidden..(r + 1) * hidden];
+                sandwich_rmsnorm_quant_i8_row(
+                    x_row,
+                    res_row,
+                    w_post,
+                    w_norm,
+                    q_row,
+                    scales_row,
+                    eps_post,
+                    eps_norm,
+                );
+            });
+        return Ok(());
+    }
+
+    for r in 0..rows {
+        let x_row = &x[r * hidden..(r + 1) * hidden];
+        let res_row = &mut residual[r * hidden..(r + 1) * hidden];
+        let q_row = &mut q_out[r * hidden..(r + 1) * hidden];
+        let scales_row = &mut scales_out[r * num_groups..(r + 1) * num_groups];
+        sandwich_rmsnorm_quant_i8_row(
+            x_row,
+            res_row,
+            w_post,
+            w_norm,
+            q_row,
+            scales_row,
+            eps_post,
+            eps_norm,
+        );
+    }
+    Ok(())
+}
+
+#[inline]
+fn swiglu_quant_i8_row(
+    gate_row: &[f32],
+    up_row: &[f32],
+    q_row: &mut [i8],
+    scales_row: &mut [f32],
+) {
+    let n = gate_row.len();
+    let mut y_buf = [0.0_f32; 128];
+    for (g, scale_slot) in scales_row.iter_mut().enumerate() {
+        let start = g * 128;
+        let end = (start + 128).min(n);
+        let len = end - start;
+
+        let mut max_v = [0.0_f32; 8];
+        let mut j = 0;
+        while j + 8 <= len {
+            for k in 0..8 {
+                let gv = gate_row[start + j + k];
+                let sig = 1.0_f32 / (1.0_f32 + (-gv).exp());
+                let y = (gv * sig) * up_row[start + j + k];
+                y_buf[j + k] = y;
+                max_v[k] = max_v[k].max(y.abs());
+            }
+            j += 8;
+        }
+        let mut max_abs = max_v[0]
+            .max(max_v[1])
+            .max(max_v[2].max(max_v[3]))
+            .max(max_v[4].max(max_v[5]).max(max_v[6].max(max_v[7])));
+        while j < len {
+            let gv = gate_row[start + j];
+            let sig = 1.0_f32 / (1.0_f32 + (-gv).exp());
+            let y = (gv * sig) * up_row[start + j];
+            y_buf[j] = y;
+            max_abs = max_abs.max(y.abs());
+            j += 1;
+        }
+
+        let scale = max_abs / 127.0_f32;
+        *scale_slot = scale;
+        let inv_scale = if scale > 0.0_f32 { 1.0_f32 / scale } else { 0.0_f32 };
+        let q_grp = &mut q_row[start..end];
+        let mut j = 0;
+        while j + 8 <= len {
+            for k in 0..8 {
+                q_grp[j + k] = (y_buf[j + k] * inv_scale)
+                    .round()
+                    .clamp(-127.0_f32, 127.0_f32) as i8;
+            }
+            j += 8;
+        }
+        while j < len {
+            q_grp[j] = (y_buf[j] * inv_scale)
+                .round()
+                .clamp(-127.0_f32, 127.0_f32) as i8;
+            j += 1;
+        }
+    }
+}
+
+/// Fused single-pass SwiGLU (`silu(gate) * up`) + per-128 symmetric INT8 quantization on CPU.
+pub fn swiglu_quant_i8(
+    gate: &[f32],
+    up: &[f32],
+    q_out: &mut [i8],
+    scales_out: &mut [f32],
+    rows: usize,
+    inter: usize,
+) -> Result<(), String> {
+    if rows == 0 || inter == 0 {
+        return Ok(());
+    }
+    let num_groups = inter.div_ceil(128);
+    if gate.len() < rows * inter
+        || up.len() < rows * inter
+        || q_out.len() < rows * inter
+        || scales_out.len() < rows * num_groups
+    {
+        return Err("swiglu_quant_i8: buffer length mismatch".into());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if rows >= 4 {
+        q_out[..rows * inter]
+            .par_chunks_mut(inter)
+            .zip(scales_out[..rows * num_groups].par_chunks_mut(num_groups))
+            .enumerate()
+            .for_each(|(r, (q_row, scales_row))| {
+                let gate_row = &gate[r * inter..(r + 1) * inter];
+                let up_row = &up[r * inter..(r + 1) * inter];
+                swiglu_quant_i8_row(gate_row, up_row, q_row, scales_row);
+            });
+        return Ok(());
+    }
+
+    for r in 0..rows {
+        let gate_row = &gate[r * inter..(r + 1) * inter];
+        let up_row = &up[r * inter..(r + 1) * inter];
+        let q_row = &mut q_out[r * inter..(r + 1) * inter];
+        let scales_row = &mut scales_out[r * num_groups..(r + 1) * num_groups];
+        swiglu_quant_i8_row(gate_row, up_row, q_row, scales_row);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

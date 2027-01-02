@@ -79,6 +79,8 @@ pub struct Rdna4Kernels {
     lm_head_stage2: HipFunction,
     dflash2_verify: HipFunction,
     rope_fp64: HipFunction,
+    sandwich_rmsnorm_quant_i8: HipFunction,
+    swiglu_quant_i8: HipFunction,
 }
 
 unsafe impl Send for Rdna4Kernels {}
@@ -150,6 +152,8 @@ pub fn kernels() -> Result<&'static Rdna4Kernels, BackendError> {
             lm_head_stage2: load_req(module, "rdna4_lm_head_stage2_topk")?,
             dflash2_verify: load_req(module, "rdna4_dflash2_verify_tree_kernel")?,
             rope_fp64: load_req(module, "rdna4_rope_fp64_kernel")?,
+            sandwich_rmsnorm_quant_i8: load_req(module, "rdna4_sandwich_rmsnorm_quant_i8")?,
+            swiglu_quant_i8: load_req(module, "rdna4_swiglu_quant_i8")?,
         })
     });
     match r {
@@ -928,6 +932,123 @@ pub unsafe fn launch_rope_fp64(
     }
 }
 
+/// Launch fused sandwich RMSNorm + in-place residual add + per-128 symmetric INT8 quant.
+pub unsafe fn launch_sandwich_rmsnorm_quant_i8(
+    x: *const c_void,
+    residual: *mut c_void,
+    w_post: *const c_void,
+    w_norm: *const c_void,
+    q_out: *mut c_void,
+    scales_out: *mut c_void,
+    mut rows: c_int,
+    mut hidden: c_int,
+    mut eps_post: f32,
+    mut eps_norm: f32,
+    stream: ffi::hipStream_t,
+) -> Result<(), BackendError> {
+    if x.is_null()
+        || residual.is_null()
+        || w_post.is_null()
+        || w_norm.is_null()
+        || q_out.is_null()
+        || scales_out.is_null()
+        || rows < 0
+        || hidden < 0
+    {
+        return Err(BackendError::Runtime(
+            "invalid args for launch_sandwich_rmsnorm_quant_i8".into(),
+        ));
+    }
+    if rows == 0 || hidden == 0 {
+        return Ok(());
+    }
+    let ks = kernels()?;
+    let mut x = x;
+    let mut residual = residual;
+    let mut w_post = w_post;
+    let mut w_norm = w_norm;
+    let mut q_out = q_out;
+    let mut scales_out = scales_out;
+    let mut args = [
+        &mut x as *mut _ as *mut c_void,
+        &mut residual as *mut _ as *mut c_void,
+        &mut w_post as *mut _ as *mut c_void,
+        &mut w_norm as *mut _ as *mut c_void,
+        &mut q_out as *mut _ as *mut c_void,
+        &mut scales_out as *mut _ as *mut c_void,
+        &mut rows as *mut _ as *mut c_void,
+        &mut hidden as *mut _ as *mut c_void,
+        &mut eps_post as *mut _ as *mut c_void,
+        &mut eps_norm as *mut _ as *mut c_void,
+    ];
+    unsafe {
+        launch(
+            ks.sandwich_rmsnorm_quant_i8,
+            rows as u32,
+            1,
+            256,
+            0,
+            stream,
+            &mut args,
+            "rdna4_sandwich_rmsnorm_quant_i8",
+        )
+    }
+}
+
+/// Launch single-pass fused SwiGLU + per-128 symmetric INT8 quant.
+pub unsafe fn launch_swiglu_quant_i8(
+    gate: *const c_void,
+    up: *const c_void,
+    q_out: *mut c_void,
+    scales_out: *mut c_void,
+    mut rows: c_int,
+    mut inter: c_int,
+    stream: ffi::hipStream_t,
+) -> Result<(), BackendError> {
+    if gate.is_null()
+        || up.is_null()
+        || q_out.is_null()
+        || scales_out.is_null()
+        || rows < 0
+        || inter < 0
+    {
+        return Err(BackendError::Runtime(
+            "invalid args for launch_swiglu_quant_i8".into(),
+        ));
+    }
+    if rows == 0 || inter == 0 {
+        return Ok(());
+    }
+    let ks = kernels()?;
+    let num_groups = (inter + 127) / 128;
+    let gx = ((num_groups + 1) / 2).max(1) as u32;
+    let mut gate = gate;
+    let mut up = up;
+    let mut q_out = q_out;
+    let mut scales_out = scales_out;
+    let mut args = [
+        &mut gate as *mut _ as *mut c_void,
+        &mut up as *mut _ as *mut c_void,
+        &mut q_out as *mut _ as *mut c_void,
+        &mut scales_out as *mut _ as *mut c_void,
+        &mut rows as *mut _ as *mut c_void,
+        &mut inter as *mut _ as *mut c_void,
+    ];
+    unsafe {
+        launch(
+            ks.swiglu_quant_i8,
+            gx,
+            rows as u32,
+            256,
+            0,
+            stream,
+            &mut args,
+            "rdna4_swiglu_quant_i8",
+        )
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1477,6 +1598,163 @@ mod tests {
         println!("lm_head_q8_topk_parity: exact top-{top_k} match ids={got_ids:?}");
     }
 
+    #[test]
+    fn sandwich_rmsnorm_quant_i8_parity() {
+        let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !has_gpu() {
+            eprintln!("skipping sandwich_rmsnorm_quant_i8_parity: no GPU/code object");
+            return;
+        }
+        for &(rows, hidden) in &[(4usize, 256usize), (2usize, 130usize)] {
+            let ngrp = (hidden + 127) / 128;
+            let x: Vec<f32> = (0..rows * hidden)
+                .map(|i| (((i * 29 + 7) % 101) as f32 - 50.0) * 0.03)
+                .collect();
+            let residual_init: Vec<f32> = (0..rows * hidden)
+                .map(|i| (((i * 17 + 3) % 83) as f32 - 41.0) * 0.02)
+                .collect();
+            let w_post: Vec<f32> = (0..hidden)
+                .map(|i| 0.8 + ((i % 13) as f32) * 0.04)
+                .collect();
+            let w_norm: Vec<f32> = (0..hidden)
+                .map(|i| 0.9 + ((i % 11) as f32) * 0.03)
+                .collect();
+            let eps_post = 1e-6_f32;
+            let eps_norm = 1e-5_f32;
+
+            let mut ref_res = residual_init.clone();
+            let mut ref_q = vec![0_i8; rows * hidden];
+            let mut ref_s = vec![0.0_f32; rows * ngrp];
+            super::super::rdna4_cpu::sandwich_rmsnorm_quant_i8(
+                &x,
+                &mut ref_res,
+                &w_post,
+                &w_norm,
+                &mut ref_q,
+                &mut ref_s,
+                rows,
+                hidden,
+                eps_post,
+                eps_norm,
+            )
+            .unwrap();
+
+            let d_x = DevBuf::upload(&x).unwrap();
+            let d_res = DevBuf::upload(&residual_init).unwrap();
+            let d_wp = DevBuf::upload(&w_post).unwrap();
+            let d_wn = DevBuf::upload(&w_norm).unwrap();
+            let d_q = DevBuf::zeros(rows * hidden).unwrap();
+            let d_s = DevBuf::zeros(rows * ngrp * 4).unwrap();
+            unsafe {
+                launch_sandwich_rmsnorm_quant_i8(
+                    d_x.ptr,
+                    d_res.ptr,
+                    d_wp.ptr,
+                    d_wn.ptr,
+                    d_q.ptr,
+                    d_s.ptr,
+                    rows as c_int,
+                    hidden as c_int,
+                    eps_post,
+                    eps_norm,
+                    std::ptr::null_mut(),
+                )
+                .unwrap();
+            }
+            sync_gpu();
+            let got_res: Vec<f32> = d_res.download(rows * hidden).unwrap();
+            let got_q: Vec<i8> = d_q.download(rows * hidden).unwrap();
+            let got_s: Vec<f32> = d_s.download(rows * ngrp).unwrap();
+
+            let res_err = ref_res
+                .iter()
+                .zip(&got_res)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0_f32, f32::max);
+            let scale_err = ref_s
+                .iter()
+                .zip(&got_s)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0_f32, f32::max);
+            let q_diff = ref_q
+                .iter()
+                .zip(&got_q)
+                .map(|(&a, &b)| (a as i32 - b as i32).abs())
+                .max()
+                .unwrap_or(0);
+            println!("sandwich_rmsnorm_quant_i8_parity({rows}x{hidden}): res_err={res_err:.3e} scale_err={scale_err:.3e} q_diff={q_diff}");
+            assert!(res_err < 1e-4, "res_err={res_err}");
+            assert!(scale_err < 1e-5, "scale_err={scale_err}");
+            assert!(q_diff <= 1, "q_diff={q_diff}");
+        }
+    }
+
+    #[test]
+    fn swiglu_quant_i8_parity() {
+        let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !has_gpu() {
+            eprintln!("skipping swiglu_quant_i8_parity: no GPU/code object");
+            return;
+        }
+        for &(rows, inter) in &[(4usize, 512usize), (2usize, 260usize)] {
+            let ngrp = (inter + 127) / 128;
+            let gate: Vec<f32> = (0..rows * inter)
+                .map(|i| (((i * 31 + 5) % 97) as f32 - 48.0) * 0.06)
+                .collect();
+            let up: Vec<f32> = (0..rows * inter)
+                .map(|i| (((i * 19 + 11) % 89) as f32 - 44.0) * 0.05)
+                .collect();
+
+            let mut ref_q = vec![0_i8; rows * inter];
+            let mut ref_s = vec![0.0_f32; rows * ngrp];
+            super::super::rdna4_cpu::swiglu_quant_i8(
+                &gate,
+                &up,
+                &mut ref_q,
+                &mut ref_s,
+                rows,
+                inter,
+            )
+            .unwrap();
+
+            let d_g = DevBuf::upload(&gate).unwrap();
+            let d_u = DevBuf::upload(&up).unwrap();
+            let d_q = DevBuf::zeros(rows * inter).unwrap();
+            let d_s = DevBuf::zeros(rows * ngrp * 4).unwrap();
+            unsafe {
+                launch_swiglu_quant_i8(
+                    d_g.ptr,
+                    d_u.ptr,
+                    d_q.ptr,
+                    d_s.ptr,
+                    rows as c_int,
+                    inter as c_int,
+                    std::ptr::null_mut(),
+                )
+                .unwrap();
+            }
+            sync_gpu();
+            let got_q: Vec<i8> = d_q.download(rows * inter).unwrap();
+            let got_s: Vec<f32> = d_s.download(rows * ngrp).unwrap();
+
+            let scale_err = ref_s
+                .iter()
+                .zip(&got_s)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0_f32, f32::max);
+            let q_diff = ref_q
+                .iter()
+                .zip(&got_q)
+                .map(|(&a, &b)| (a as i32 - b as i32).abs())
+                .max()
+                .unwrap_or(0);
+            println!("swiglu_quant_i8_parity({rows}x{inter}): scale_err={scale_err:.3e} q_diff={q_diff}");
+            assert!(scale_err < 1e-5, "scale_err={scale_err}");
+            assert!(q_diff <= 1, "q_diff={q_diff}");
+        }
+    }
+
+
     type HipEvent = *mut c_void;
 
     #[link(name = "amdhip64")]
@@ -1653,5 +1931,72 @@ mod tests {
             let gbps = bytes / (avg_ms as f64 * 1e6);
             println!("bench_rdna4_bandwidth lm_head_q8_topk (V=32768,H=4096,K=16): {avg_ms:.4} ms, {gbps:.1} GB/s");
         }
+
+        // 4. sandwich_rmsnorm_quant_i8 (rows=16, hidden=6656)
+        {
+            let (rows, hidden) = (16usize, 6656usize);
+            let ngrp = (hidden + 127) / 128;
+            let x = vec![0.25_f32; rows * hidden];
+            let residual = vec![0.1_f32; rows * hidden];
+            let w_post = vec![1.0_f32; hidden];
+            let w_norm = vec![1.0_f32; hidden];
+            let d_x = DevBuf::upload(&x).unwrap();
+            let d_res = DevBuf::upload(&residual).unwrap();
+            let d_wp = DevBuf::upload(&w_post).unwrap();
+            let d_wn = DevBuf::upload(&w_norm).unwrap();
+            let d_q = DevBuf::zeros(rows * hidden).unwrap();
+            let d_s = DevBuf::zeros(rows * ngrp * 4).unwrap();
+            let bytes = ((3 * rows * hidden + 2 * hidden + rows * ngrp) * 4 + rows * hidden) as f64;
+            let avg_ms = timer
+                .time_ms(5, 50, || unsafe {
+                    launch_sandwich_rmsnorm_quant_i8(
+                        d_x.ptr,
+                        d_res.ptr,
+                        d_wp.ptr,
+                        d_wn.ptr,
+                        d_q.ptr,
+                        d_s.ptr,
+                        rows as c_int,
+                        hidden as c_int,
+                        1e-6_f32,
+                        1e-6_f32,
+                        std::ptr::null_mut(),
+                    )
+                    .unwrap();
+                })
+                .unwrap();
+            let gbps = bytes / (avg_ms as f64 * 1e6);
+            println!("bench_rdna4_bandwidth sandwich_rmsnorm_quant_i8 (rows=16,hidden=6656): {avg_ms:.4} ms, {gbps:.1} GB/s");
+        }
+
+        // 5. swiglu_quant_i8 (rows=16, inter=17408)
+        {
+            let (rows, inter) = (16usize, 17_408usize);
+            let ngrp = (inter + 127) / 128;
+            let gate = vec![0.5_f32; rows * inter];
+            let up = vec![0.25_f32; rows * inter];
+            let d_g = DevBuf::upload(&gate).unwrap();
+            let d_u = DevBuf::upload(&up).unwrap();
+            let d_q = DevBuf::zeros(rows * inter).unwrap();
+            let d_s = DevBuf::zeros(rows * ngrp * 4).unwrap();
+            let bytes = ((2 * rows * inter + rows * ngrp) * 4 + rows * inter) as f64;
+            let avg_ms = timer
+                .time_ms(5, 50, || unsafe {
+                    launch_swiglu_quant_i8(
+                        d_g.ptr,
+                        d_u.ptr,
+                        d_q.ptr,
+                        d_s.ptr,
+                        rows as c_int,
+                        inter as c_int,
+                        std::ptr::null_mut(),
+                    )
+                    .unwrap();
+                })
+                .unwrap();
+            let gbps = bytes / (avg_ms as f64 * 1e6);
+            println!("bench_rdna4_bandwidth swiglu_quant_i8 (rows=16,inter=17408): {avg_ms:.4} ms, {gbps:.1} GB/s");
+        }
+
     }
 }

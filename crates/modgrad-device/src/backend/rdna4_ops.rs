@@ -405,6 +405,53 @@ impl Rdna4Device {
         )
         .map_err(BackendError::Runtime)
     }
+
+    /// Fused sandwich RMSNorm + in-place residual add + per-128 symmetric INT8 quantization.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sandwich_rmsnorm_quant_i8(
+        &self,
+        x: &[f32],
+        residual: &mut [f32],
+        w_post: &[f32],
+        w_norm: &[f32],
+        q_out: &mut [i8],
+        scales_out: &mut [f32],
+        rows: usize,
+        hidden: usize,
+        eps_post: f32,
+        eps_norm: f32,
+    ) -> Result<(), BackendError> {
+        #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+        if self.backend == Rdna4Backend::RocmHip
+            && gpu::can_run_sandwich_rmsnorm_quant_i8(rows, hidden)
+        {
+            return gpu::sandwich_rmsnorm_quant_i8(
+                x, residual, w_post, w_norm, q_out, scales_out, rows, hidden, eps_post, eps_norm,
+            );
+        }
+        rdna4_cpu::sandwich_rmsnorm_quant_i8(
+            x, residual, w_post, w_norm, q_out, scales_out, rows, hidden, eps_post, eps_norm,
+        )
+        .map_err(BackendError::Runtime)
+    }
+
+    /// Fused single-pass SwiGLU (`silu(gate) * up`) + per-128 symmetric INT8 quantization.
+    pub fn swiglu_quant_i8(
+        &self,
+        gate: &[f32],
+        up: &[f32],
+        q_out: &mut [i8],
+        scales_out: &mut [f32],
+        rows: usize,
+        inter: usize,
+    ) -> Result<(), BackendError> {
+        #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+        if self.backend == Rdna4Backend::RocmHip && gpu::can_run_swiglu_quant_i8(rows, inter) {
+            return gpu::swiglu_quant_i8(gate, up, q_out, scales_out, rows, inter);
+        }
+        rdna4_cpu::swiglu_quant_i8(gate, up, q_out, scales_out, rows, inter)
+            .map_err(BackendError::Runtime)
+    }
 }
 
 #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
@@ -490,6 +537,15 @@ mod gpu {
             && c_int::try_from(num_heads).is_ok()
             && c_int::try_from(head_dim).is_ok()
     }
+
+    pub(super) fn can_run_sandwich_rmsnorm_quant_i8(rows: usize, hidden: usize) -> bool {
+        c_int::try_from(rows).is_ok() && c_int::try_from(hidden).is_ok()
+    }
+
+    pub(super) fn can_run_swiglu_quant_i8(rows: usize, inter: usize) -> bool {
+        c_int::try_from(rows).is_ok() && c_int::try_from(inter).is_ok()
+    }
+
 
     fn chk(e: ffi::hipError_t, what: &str) -> Result<(), BackendError> {
         if e == 0 {
@@ -1014,6 +1070,104 @@ mod gpu {
         chk(unsafe { ffi::hipDeviceSynchronize() }, "hipDeviceSynchronize")?;
         d_qk.download_into(&mut qk[..total])
     }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn sandwich_rmsnorm_quant_i8(
+        x: &[f32],
+        residual: &mut [f32],
+        w_post: &[f32],
+        w_norm: &[f32],
+        q_out: &mut [i8],
+        scales_out: &mut [f32],
+        rows: usize,
+        hidden: usize,
+        eps_post: f32,
+        eps_norm: f32,
+    ) -> Result<(), BackendError> {
+        if rows == 0 || hidden == 0 {
+            return Ok(());
+        }
+        let num_groups = hidden.div_ceil(128);
+        let elems = rows * hidden;
+        if x.len() < elems
+            || residual.len() < elems
+            || w_post.len() < hidden
+            || w_norm.len() < hidden
+            || q_out.len() < elems
+            || scales_out.len() < rows * num_groups
+        {
+            return Err(BackendError::Runtime(
+                "sandwich_rmsnorm_quant_i8: buffer length mismatch".into(),
+            ));
+        }
+        let d_x = DevBuf::upload(&x[..elems])?;
+        let d_res = DevBuf::upload(&residual[..elems])?;
+        let d_wp = DevBuf::upload(&w_post[..hidden])?;
+        let d_wn = DevBuf::upload(&w_norm[..hidden])?;
+        let d_q = DevBuf::alloc(elems)?;
+        let d_s = DevBuf::alloc(rows * num_groups * std::mem::size_of::<f32>())?;
+        unsafe {
+            rdna4_hip::launch_sandwich_rmsnorm_quant_i8(
+                d_x.ptr,
+                d_res.ptr,
+                d_wp.ptr,
+                d_wn.ptr,
+                d_q.ptr,
+                d_s.ptr,
+                rows as c_int,
+                hidden as c_int,
+                eps_post,
+                eps_norm,
+                std::ptr::null_mut(),
+            )?;
+        }
+        chk(unsafe { ffi::hipDeviceSynchronize() }, "hipDeviceSynchronize")?;
+        d_res.download_into(&mut residual[..elems])?;
+        d_q.download_into(&mut q_out[..elems])?;
+        d_s.download_into(&mut scales_out[..rows * num_groups])
+    }
+
+    pub(super) fn swiglu_quant_i8(
+        gate: &[f32],
+        up: &[f32],
+        q_out: &mut [i8],
+        scales_out: &mut [f32],
+        rows: usize,
+        inter: usize,
+    ) -> Result<(), BackendError> {
+        if rows == 0 || inter == 0 {
+            return Ok(());
+        }
+        let num_groups = inter.div_ceil(128);
+        let elems = rows * inter;
+        if gate.len() < elems
+            || up.len() < elems
+            || q_out.len() < elems
+            || scales_out.len() < rows * num_groups
+        {
+            return Err(BackendError::Runtime(
+                "swiglu_quant_i8: buffer length mismatch".into(),
+            ));
+        }
+        let d_g = DevBuf::upload(&gate[..elems])?;
+        let d_u = DevBuf::upload(&up[..elems])?;
+        let d_q = DevBuf::alloc(elems)?;
+        let d_s = DevBuf::alloc(rows * num_groups * std::mem::size_of::<f32>())?;
+        unsafe {
+            rdna4_hip::launch_swiglu_quant_i8(
+                d_g.ptr,
+                d_u.ptr,
+                d_q.ptr,
+                d_s.ptr,
+                rows as c_int,
+                inter as c_int,
+                std::ptr::null_mut(),
+            )?;
+        }
+        chk(unsafe { ffi::hipDeviceSynchronize() }, "hipDeviceSynchronize")?;
+        d_q.download_into(&mut q_out[..elems])?;
+        d_s.download_into(&mut scales_out[..rows * num_groups])
+    }
 }
 
 #[cfg(test)]
@@ -1183,5 +1337,123 @@ mod tests {
                 .unwrap();
             assert_eq!(ids, vec![0, 1, 2, 3], "backend={}", dev.backend_name());
         }
+    }
+
+    #[test]
+    fn rdna4_device_sandwich_rmsnorm_quant_i8() {
+        let rows = 4usize;
+        let hidden = 256usize;
+        let ngrp = hidden.div_ceil(128);
+        let x: Vec<f32> = (0..rows * hidden)
+            .map(|i| (((i * 23 + 7) % 101) as f32 - 50.0) * 0.03)
+            .collect();
+        let res_init: Vec<f32> = (0..rows * hidden)
+            .map(|i| (((i * 13 + 5) % 83) as f32 - 41.0) * 0.02)
+            .collect();
+        let w_post: Vec<f32> = (0..hidden)
+            .map(|i| 0.8 + ((i % 13) as f32) * 0.03)
+            .collect();
+        let w_norm: Vec<f32> = (0..hidden)
+            .map(|i| 0.9 + ((i % 11) as f32) * 0.025)
+            .collect();
+
+        let cpu = Rdna4Device::cpu();
+        let auto = Rdna4Device::auto();
+
+        let mut cpu_res = res_init.clone();
+        let mut cpu_q = vec![0_i8; rows * hidden];
+        let mut cpu_s = vec![0.0_f32; rows * ngrp];
+        cpu.sandwich_rmsnorm_quant_i8(
+            &x,
+            &mut cpu_res,
+            &w_post,
+            &w_norm,
+            &mut cpu_q,
+            &mut cpu_s,
+            rows,
+            hidden,
+            1e-6,
+            1e-5,
+        )
+        .unwrap();
+
+        let mut auto_res = res_init;
+        let mut auto_q = vec![0_i8; rows * hidden];
+        let mut auto_s = vec![0.0_f32; rows * ngrp];
+        auto.sandwich_rmsnorm_quant_i8(
+            &x,
+            &mut auto_res,
+            &w_post,
+            &w_norm,
+            &mut auto_q,
+            &mut auto_s,
+            rows,
+            hidden,
+            1e-6,
+            1e-5,
+        )
+        .unwrap();
+
+        assert!(cpu_s.iter().all(|s| *s > 0.0 && s.is_finite()));
+        let res_err = cpu_res
+            .iter()
+            .zip(&auto_res)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        let scale_err = cpu_s
+            .iter()
+            .zip(&auto_s)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        let q_diff = cpu_q
+            .iter()
+            .zip(&auto_q)
+            .map(|(&a, &b)| (a as i32 - b as i32).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(res_err < 1e-4, "res_err={res_err}");
+        assert!(scale_err < 1e-5, "scale_err={scale_err}");
+        assert!(q_diff <= 1, "q_diff={q_diff}");
+    }
+
+    #[test]
+    fn rdna4_device_swiglu_quant_i8() {
+        let rows = 4usize;
+        let inter = 512usize;
+        let ngrp = inter.div_ceil(128);
+        let gate: Vec<f32> = (0..rows * inter)
+            .map(|i| (((i * 29 + 3) % 97) as f32 - 48.0) * 0.05)
+            .collect();
+        let up: Vec<f32> = (0..rows * inter)
+            .map(|i| (((i * 19 + 11) % 89) as f32 - 44.0) * 0.04)
+            .collect();
+
+        let cpu = Rdna4Device::cpu();
+        let auto = Rdna4Device::auto();
+
+        let mut cpu_q = vec![0_i8; rows * inter];
+        let mut cpu_s = vec![0.0_f32; rows * ngrp];
+        cpu.swiglu_quant_i8(&gate, &up, &mut cpu_q, &mut cpu_s, rows, inter)
+            .unwrap();
+
+        let mut auto_q = vec![0_i8; rows * inter];
+        let mut auto_s = vec![0.0_f32; rows * ngrp];
+        auto.swiglu_quant_i8(&gate, &up, &mut auto_q, &mut auto_s, rows, inter)
+            .unwrap();
+
+        assert!(cpu_s.iter().all(|s| *s > 0.0 && s.is_finite()));
+        let scale_err = cpu_s
+            .iter()
+            .zip(&auto_s)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        let q_diff = cpu_q
+            .iter()
+            .zip(&auto_q)
+            .map(|(&a, &b)| (a as i32 - b as i32).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(scale_err < 1e-5, "scale_err={scale_err}");
+        assert!(q_diff <= 1, "q_diff={q_diff}");
     }
 }
