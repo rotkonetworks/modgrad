@@ -996,7 +996,100 @@ pub fn swiglu_quant_i8(
     Ok(())
 }
 
+#[inline]
+fn w8a8_dot_row(
+    w_row: &[i8],
+    ws_row: &[f32],
+    x_row: &[i8],
+    xs_row: &[f32],
+    k: usize,
+) -> f32 {
+    let num_groups = k.div_ceil(128);
+    let mut acc = 0.0_f32;
+    for g in 0..num_groups {
+        let start = g * 128;
+        let end = (start + 128).min(k);
+        let w_grp = &w_row[start..end];
+        let x_grp = &x_row[start..end];
+        let len = w_grp.len();
+        let mut s = [0_i32; 8];
+        let mut j = 0;
+        while j + 8 <= len {
+            s[0] += (w_grp[j] as i32) * (x_grp[j] as i32);
+            s[1] += (w_grp[j + 1] as i32) * (x_grp[j + 1] as i32);
+            s[2] += (w_grp[j + 2] as i32) * (x_grp[j + 2] as i32);
+            s[3] += (w_grp[j + 3] as i32) * (x_grp[j + 3] as i32);
+            s[4] += (w_grp[j + 4] as i32) * (x_grp[j + 4] as i32);
+            s[5] += (w_grp[j + 5] as i32) * (x_grp[j + 5] as i32);
+            s[6] += (w_grp[j + 6] as i32) * (x_grp[j + 6] as i32);
+            s[7] += (w_grp[j + 7] as i32) * (x_grp[j + 7] as i32);
+            j += 8;
+        }
+        let mut idot = ((s[0] + s[1]) + (s[2] + s[3])) + ((s[4] + s[5]) + (s[6] + s[7]));
+        while j < len {
+            idot += (w_grp[j] as i32) * (x_grp[j] as i32);
+            j += 1;
+        }
+        acc = (idot as f32).mul_add(ws_row[g] * xs_row[g], acc);
+    }
+    acc
+}
+
+/// W8A8 per-128 symmetric INT8 GEMV/GEMM (`y = x * W^T`) on CPU.
+#[allow(clippy::too_many_arguments)]
+pub fn w8a8_gemv_i8(
+    w_q8: &[i8],
+    w_scales: &[f32],
+    x_q8: &[i8],
+    x_scales: &[f32],
+    y_out: &mut [f32],
+    m: usize,
+    n: usize,
+    k: usize,
+) -> Result<(), String> {
+    if m == 0 || n == 0 || k == 0 {
+        return Ok(());
+    }
+    let num_groups = k.div_ceil(128);
+    if w_q8.len() < n * k
+        || w_scales.len() < n * num_groups
+        || x_q8.len() < m * k
+        || x_scales.len() < m * num_groups
+        || y_out.len() < m * n
+    {
+        return Err("w8a8_gemv_i8: buffer length mismatch".into());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if m * n >= 64 {
+        for mi in 0..m {
+            let x_row = &x_q8[mi * k..(mi + 1) * k];
+            let xs_row = &x_scales[mi * num_groups..(mi + 1) * num_groups];
+            let y_row = &mut y_out[mi * n..(mi + 1) * n];
+            y_row.par_iter_mut().enumerate().for_each(|(ni, out)| {
+                let w_row = &w_q8[ni * k..(ni + 1) * k];
+                let ws_row = &w_scales[ni * num_groups..(ni + 1) * num_groups];
+                *out = w8a8_dot_row(w_row, ws_row, x_row, xs_row, k);
+            });
+        }
+        return Ok(());
+    }
+
+    for mi in 0..m {
+        let x_row = &x_q8[mi * k..(mi + 1) * k];
+        let xs_row = &x_scales[mi * num_groups..(mi + 1) * num_groups];
+        let y_row = &mut y_out[mi * n..(mi + 1) * n];
+        for (ni, out) in y_row.iter_mut().enumerate() {
+            let w_row = &w_q8[ni * k..(ni + 1) * k];
+            let ws_row = &w_scales[ni * num_groups..(ni + 1) * num_groups];
+            *out = w8a8_dot_row(w_row, ws_row, x_row, xs_row, k);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
+
 mod tests {
     use super::*;
 
@@ -1099,5 +1192,30 @@ mod tests {
         rope_fp64(&mut qk, &[500_000], 1, 1, 4, 500_000.0, 1.0).unwrap();
         assert!(qk.iter().all(|x| x.is_finite()));
         assert!(((qk[0] * qk[0] + qk[2] * qk[2]) - 1.0).abs() < 1e-6);
+    }
+    #[test]
+    fn cpu_w8a8_gemv_i8_smoke() {
+        let (m, n, k) = (2, 4, 256);
+        let ngrp = k / 128;
+        let w_q8: Vec<i8> = (0..n * k).map(|i| ((i % 7) as i8) - 3).collect();
+        let w_scales = vec![0.05_f32; n * ngrp];
+        let x_q8: Vec<i8> = (0..m * k).map(|i| ((i % 5) as i8) - 2).collect();
+        let x_scales = vec![0.1_f32; m * ngrp];
+        let mut y = vec![0.0_f32; m * n];
+        w8a8_gemv_i8(&w_q8, &w_scales, &x_q8, &x_scales, &mut y, m, n, k).unwrap();
+        assert!(y.iter().all(|v| v.is_finite()));
+        for mi in 0..m {
+            for ni in 0..n {
+                let mut ref_v = 0.0_f32;
+                for g in 0..ngrp {
+                    let mut idot = 0_i32;
+                    for j in 0..128 {
+                        idot += (w_q8[ni * k + g * 128 + j] as i32) * (x_q8[mi * k + g * 128 + j] as i32);
+                    }
+                    ref_v += (idot as f32) * w_scales[ni * ngrp + g] * x_scales[mi * ngrp + g];
+                }
+                assert!((y[mi * n + ni] - ref_v).abs() < 1e-4);
+            }
+        }
     }
 }

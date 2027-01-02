@@ -17,6 +17,7 @@ use super::BackendError;
 
 type HipModule = *mut c_void;
 type HipFunction = *mut c_void;
+type HipEvent = *mut c_void;
 
 /// Maximum `top_k` supported by `launch_lm_head_q8_topk`.
 pub const MAX_TOP_K: i32 = 64;
@@ -51,6 +52,11 @@ unsafe extern "C" {
         params: *mut *mut c_void,
         extra: *mut *mut c_void,
     ) -> ffi::hipError_t;
+    fn hipEventCreate(event: *mut HipEvent) -> ffi::hipError_t;
+    fn hipEventRecord(event: HipEvent, stream: ffi::hipStream_t) -> ffi::hipError_t;
+    fn hipEventSynchronize(event: HipEvent) -> ffi::hipError_t;
+    fn hipEventElapsedTime(ms: *mut f32, start: HipEvent, stop: HipEvent) -> ffi::hipError_t;
+    fn hipEventDestroy(event: HipEvent) -> ffi::hipError_t;
 }
 
 #[cfg(modgrad_rdna4_co)]
@@ -81,6 +87,7 @@ pub struct Rdna4Kernels {
     rope_fp64: HipFunction,
     sandwich_rmsnorm_quant_i8: HipFunction,
     swiglu_quant_i8: HipFunction,
+    w8a8_gemv_i8: HipFunction,
 }
 
 unsafe impl Send for Rdna4Kernels {}
@@ -154,6 +161,7 @@ pub fn kernels() -> Result<&'static Rdna4Kernels, BackendError> {
             rope_fp64: load_req(module, "rdna4_rope_fp64_kernel")?,
             sandwich_rmsnorm_quant_i8: load_req(module, "rdna4_sandwich_rmsnorm_quant_i8")?,
             swiglu_quant_i8: load_req(module, "rdna4_swiglu_quant_i8")?,
+            w8a8_gemv_i8: load_req(module, "rdna4_w8a8_gemv_i8")?,
         })
     });
     match r {
@@ -232,7 +240,190 @@ impl Drop for LmHeadScratch {
     }
 }
 
+/// Safe RAII wrapper around a captured and instantiated HIP Graph plus its stream.
+pub struct Rdna4HipGraph {
+    stream: ffi::hipStream_t,
+    graph: ffi::hipGraph_t,
+    exec: ffi::hipGraphExec_t,
+}
+
+unsafe impl Send for Rdna4HipGraph {}
+unsafe impl Sync for Rdna4HipGraph {}
+
+impl Rdna4HipGraph {
+    /// Create a dedicated HIP stream, capture all launches emitted by `f(stream)`,
+    /// and instantiate an executable HIP Graph for low-overhead replay.
+    pub fn capture<F>(f: F) -> Result<Self, BackendError>
+    where
+        F: FnOnce(ffi::hipStream_t) -> Result<(), BackendError>,
+    {
+        let mut stream: ffi::hipStream_t = std::ptr::null_mut();
+        chk(unsafe { ffi::hipStreamCreate(&mut stream) }, "hipStreamCreate")?;
+
+        // hipStreamCaptureModeGlobal = 0
+        if let Err(e) = chk(
+            unsafe { ffi::hipStreamBeginCapture(stream, 0) },
+            "hipStreamBeginCapture",
+        ) {
+            unsafe {
+                let _ = ffi::hipStreamDestroy(stream);
+            }
+            return Err(e);
+        }
+
+        let body_res = f(stream);
+
+        let mut graph: ffi::hipGraph_t = std::ptr::null_mut();
+        let end_err = unsafe { ffi::hipStreamEndCapture(stream, &mut graph) };
+        if let Err(e) = body_res {
+            unsafe {
+                if !graph.is_null() {
+                    let _ = ffi::hipGraphDestroy(graph);
+                }
+                let _ = ffi::hipStreamDestroy(stream);
+            }
+            return Err(e);
+        }
+        if let Err(e) = chk(end_err, "hipStreamEndCapture") {
+            unsafe {
+                if !graph.is_null() {
+                    let _ = ffi::hipGraphDestroy(graph);
+                }
+                let _ = ffi::hipStreamDestroy(stream);
+            }
+            return Err(e);
+        }
+
+        let mut exec: ffi::hipGraphExec_t = std::ptr::null_mut();
+        if let Err(e) = chk(
+            unsafe {
+                ffi::hipGraphInstantiate(
+                    &mut exec,
+                    graph,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    0,
+                )
+            },
+            "hipGraphInstantiate",
+        ) {
+            unsafe {
+                let _ = ffi::hipGraphDestroy(graph);
+                let _ = ffi::hipStreamDestroy(stream);
+            }
+            return Err(e);
+        }
+
+        Ok(Self {
+            stream,
+            graph,
+            exec,
+        })
+    }
+
+    /// Return the stream associated with this captured graph.
+    pub fn stream(&self) -> ffi::hipStream_t {
+        self.stream
+    }
+
+    /// Replay the captured graph on its owned stream.
+    pub fn launch(&self) -> Result<(), BackendError> {
+        self.launch_on(self.stream)
+    }
+
+    /// Replay the captured graph on an explicit stream.
+    pub fn launch_on(&self, stream: ffi::hipStream_t) -> Result<(), BackendError> {
+        chk(unsafe { ffi::hipGraphLaunch(self.exec, stream) }, "hipGraphLaunch")
+    }
+
+    /// Synchronize the graph's owned stream.
+    pub fn synchronize(&self) -> Result<(), BackendError> {
+        chk(
+            unsafe { ffi::hipStreamSynchronize(self.stream) },
+            "hipStreamSynchronize",
+        )
+    }
+}
+
+impl Drop for Rdna4HipGraph {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.exec.is_null() {
+                let _ = ffi::hipGraphExecDestroy(self.exec);
+            }
+            if !self.graph.is_null() {
+                let _ = ffi::hipGraphDestroy(self.graph);
+            }
+            if !self.stream.is_null() {
+                let _ = ffi::hipStreamDestroy(self.stream);
+            }
+        }
+    }
+}
+
+/// Safe RAII HIP event timer usable on the default stream or a graph stream.
+pub(crate) struct HipEventTimer {
+    start: HipEvent,
+    stop: HipEvent,
+}
+
+impl HipEventTimer {
+    pub(crate) fn new() -> Result<Self, BackendError> {
+        let mut start: HipEvent = std::ptr::null_mut();
+        let mut stop: HipEvent = std::ptr::null_mut();
+        chk(unsafe { hipEventCreate(&mut start) }, "hipEventCreate(start)")?;
+        if let Err(e) = chk(unsafe { hipEventCreate(&mut stop) }, "hipEventCreate(stop)") {
+            unsafe {
+                let _ = hipEventDestroy(start);
+            }
+            return Err(e);
+        }
+        Ok(Self { start, stop })
+    }
+
+    pub(crate) fn time_stream_ms<F: FnMut() -> Result<(), BackendError>>(
+        &self,
+        stream: ffi::hipStream_t,
+        warmup: usize,
+        iters: usize,
+        mut f: F,
+    ) -> Result<f64, BackendError> {
+        let iters = iters.max(1);
+        for _ in 0..warmup {
+            f()?;
+        }
+        if stream.is_null() {
+            chk(unsafe { ffi::hipDeviceSynchronize() }, "hipDeviceSynchronize(warmup)")?;
+        } else {
+            chk(unsafe { ffi::hipStreamSynchronize(stream) }, "hipStreamSynchronize(warmup)")?;
+        }
+        chk(unsafe { hipEventRecord(self.start, stream) }, "hipEventRecord(start)")?;
+        for _ in 0..iters {
+            f()?;
+        }
+        chk(unsafe { hipEventRecord(self.stop, stream) }, "hipEventRecord(stop)")?;
+        chk(unsafe { hipEventSynchronize(self.stop) }, "hipEventSynchronize(stop)")?;
+        let mut ms: f32 = 0.0;
+        chk(unsafe { hipEventElapsedTime(&mut ms, self.start, self.stop) }, "hipEventElapsedTime")?;
+        Ok((ms as f64) / (iters as f64))
+    }
+}
+
+impl Drop for HipEventTimer {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.start.is_null() {
+                let _ = hipEventDestroy(self.start);
+            }
+            if !self.stop.is_null() {
+                let _ = hipEventDestroy(self.stop);
+            }
+        }
+    }
+}
+
 unsafe fn launch(
+
     f: HipFunction,
     gx: u32,
     gy: u32,
@@ -1021,7 +1212,7 @@ pub unsafe fn launch_swiglu_quant_i8(
     }
     let ks = kernels()?;
     let num_groups = (inter + 127) / 128;
-    let gx = ((num_groups + 1) / 2).max(1) as u32;
+    let gx = ((num_groups + 7) / 8).max(1) as u32;
     let mut gate = gate;
     let mut up = up;
     let mut q_out = q_out;
@@ -1049,7 +1240,69 @@ pub unsafe fn launch_swiglu_quant_i8(
 }
 
 
+/// Launch stateless Wave32 W8A8 DOT4 GEMV/small-M GEMM (`y = x * W^T`, per-128 int8 groups).
+pub unsafe fn launch_w8a8_gemv_i8(
+    w_q8: *const c_void,
+    w_scales: *const c_void,
+    x_q8: *const c_void,
+    x_scales: *const c_void,
+    y_out: *mut c_void,
+    mut m: c_int,
+    mut n: c_int,
+    mut k: c_int,
+    stream: ffi::hipStream_t,
+) -> Result<(), BackendError> {
+    if w_q8.is_null()
+        || w_scales.is_null()
+        || x_q8.is_null()
+        || x_scales.is_null()
+        || y_out.is_null()
+        || m < 0
+        || n < 0
+        || k < 0
+    {
+        return Err(BackendError::Runtime(
+            "invalid args for launch_w8a8_gemv_i8".into(),
+        ));
+    }
+    if m == 0 || n == 0 || k == 0 {
+        return Ok(());
+    }
+    let ks = kernels()?;
+    let gx = ((n + 15) / 16).max(1) as u32;
+    let gy = m as u32;
+    let mut w_q8 = w_q8;
+    let mut w_scales = w_scales;
+    let mut x_q8 = x_q8;
+    let mut x_scales = x_scales;
+    let mut y_out = y_out;
+    let mut args = [
+        &mut w_q8 as *mut _ as *mut c_void,
+        &mut w_scales as *mut _ as *mut c_void,
+        &mut x_q8 as *mut _ as *mut c_void,
+        &mut x_scales as *mut _ as *mut c_void,
+        &mut y_out as *mut _ as *mut c_void,
+        &mut m as *mut _ as *mut c_void,
+        &mut n as *mut _ as *mut c_void,
+        &mut k as *mut _ as *mut c_void,
+    ];
+    unsafe {
+        launch(
+            ks.w8a8_gemv_i8,
+            gx,
+            gy,
+            256,
+            0,
+            stream,
+            &mut args,
+            "rdna4_w8a8_gemv_i8",
+        )
+    }
+}
+
+
 #[cfg(test)]
+
 mod tests {
     use super::*;
     use std::sync::Mutex;
@@ -1755,16 +2008,160 @@ mod tests {
     }
 
 
-    type HipEvent = *mut c_void;
+    #[test]
+    fn w8a8_gemv_i8_parity() {
+        let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !has_gpu() {
+            return;
+        }
+        for &(m, n, k) in &[(1usize, 64usize, 128usize), (1, 256, 512), (4, 130, 384), (2, 33, 200)] {
+            let ngrp = k.div_ceil(128);
+            let w_q8: Vec<i8> = (0..n * k)
+                .map(|i| (((i * 37 + 11) % 251) as i32 - 125) as i8)
+                .collect();
+            let w_scales: Vec<f32> = (0..n * ngrp)
+                .map(|i| 0.01 + ((i * 17) % 100) as f32 * 0.001)
+                .collect();
+            let x_q8: Vec<i8> = (0..m * k)
+                .map(|i| (((i * 29 + 7) % 251) as i32 - 125) as i8)
+                .collect();
+            let x_scales: Vec<f32> = (0..m * ngrp)
+                .map(|i| 0.02 + ((i * 13) % 100) as f32 * 0.001)
+                .collect();
 
-    #[link(name = "amdhip64")]
-    unsafe extern "C" {
-        fn hipEventCreate(event: *mut HipEvent) -> ffi::hipError_t;
-        fn hipEventRecord(event: HipEvent, stream: ffi::hipStream_t) -> ffi::hipError_t;
-        fn hipEventSynchronize(event: HipEvent) -> ffi::hipError_t;
-        fn hipEventElapsedTime(ms: *mut f32, start: HipEvent, stop: HipEvent) -> ffi::hipError_t;
-        fn hipEventDestroy(event: HipEvent) -> ffi::hipError_t;
+            let mut cpu_y = vec![0.0_f32; m * n];
+            super::super::rdna4_cpu::w8a8_gemv_i8(
+                &w_q8,
+                &w_scales,
+                &x_q8,
+                &x_scales,
+                &mut cpu_y,
+                m,
+                n,
+                k,
+            )
+            .unwrap();
+
+            let d_w = DevBuf::upload(&w_q8).unwrap();
+            let d_ws = DevBuf::upload(&w_scales).unwrap();
+            let d_x = DevBuf::upload(&x_q8).unwrap();
+            let d_xs = DevBuf::upload(&x_scales).unwrap();
+            let d_y = DevBuf::zeros(m * n * 4).unwrap();
+            unsafe {
+                launch_w8a8_gemv_i8(
+                    d_w.ptr,
+                    d_ws.ptr,
+                    d_x.ptr,
+                    d_xs.ptr,
+                    d_y.ptr,
+                    m as c_int,
+                    n as c_int,
+                    k as c_int,
+                    std::ptr::null_mut(),
+                )
+                .unwrap();
+            }
+            chk(unsafe { ffi::hipDeviceSynchronize() }, "sync").unwrap();
+            let gpu_y: Vec<f32> = d_y.download(m * n).unwrap();
+
+            let max_rel_err = gpu_y
+                .iter()
+                .zip(cpu_y.iter())
+                .map(|(g, c)| (g - c).abs() / c.abs().max(1.0))
+                .fold(0.0_f32, f32::max);
+            println!("w8a8_gemv_i8_parity({m}x{n}x{k}): max_rel_err={max_rel_err:.3e}");
+            assert!(max_rel_err <= 1e-4, "max_rel_err={max_rel_err}");
+        }
     }
+
+    #[test]
+    fn rdna4_hip_graph_capture_replay_matches_direct() {
+        let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !has_gpu() {
+            return;
+        }
+        let (rows, inter, out_n) = (1usize, 512usize, 256usize);
+        let ngrp = inter / 128;
+        let gate: Vec<f32> = (0..rows * inter)
+            .map(|i| ((i % 31) as f32 - 15.0) * 0.1)
+            .collect();
+        let up: Vec<f32> = (0..rows * inter)
+            .map(|i| ((i % 23) as f32 - 11.0) * 0.1)
+            .collect();
+        let w_q8: Vec<i8> = (0..out_n * inter)
+            .map(|i| (((i * 19 + 3) % 127) as i32 - 63) as i8)
+            .collect();
+        let w_scales = vec![0.02_f32; out_n * ngrp];
+
+        let d_g = DevBuf::upload(&gate).unwrap();
+        let d_u = DevBuf::upload(&up).unwrap();
+        let d_w = DevBuf::upload(&w_q8).unwrap();
+        let d_ws = DevBuf::upload(&w_scales).unwrap();
+        let d_q_dir = DevBuf::zeros(rows * inter).unwrap();
+        let d_s_dir = DevBuf::zeros(rows * ngrp * 4).unwrap();
+        let d_y_dir = DevBuf::zeros(rows * out_n * 4).unwrap();
+        let d_q_grp = DevBuf::zeros(rows * inter).unwrap();
+        let d_s_grp = DevBuf::zeros(rows * ngrp * 4).unwrap();
+        let d_y_grp = DevBuf::zeros(rows * out_n * 4).unwrap();
+
+        unsafe {
+            launch_swiglu_quant_i8(
+                d_g.ptr,
+                d_u.ptr,
+                d_q_dir.ptr,
+                d_s_dir.ptr,
+                rows as c_int,
+                inter as c_int,
+                std::ptr::null_mut(),
+            )
+            .unwrap();
+            launch_w8a8_gemv_i8(
+                d_w.ptr,
+                d_ws.ptr,
+                d_q_dir.ptr,
+                d_s_dir.ptr,
+                d_y_dir.ptr,
+                rows as c_int,
+                out_n as c_int,
+                inter as c_int,
+                std::ptr::null_mut(),
+            )
+            .unwrap();
+        }
+        chk(unsafe { ffi::hipDeviceSynchronize() }, "sync direct").unwrap();
+
+        let graph = Rdna4HipGraph::capture(|stream| unsafe {
+            launch_swiglu_quant_i8(
+                d_g.ptr,
+                d_u.ptr,
+                d_q_grp.ptr,
+                d_s_grp.ptr,
+                rows as c_int,
+                inter as c_int,
+                stream,
+            )?;
+            launch_w8a8_gemv_i8(
+                d_w.ptr,
+                d_ws.ptr,
+                d_q_grp.ptr,
+                d_s_grp.ptr,
+                d_y_grp.ptr,
+                rows as c_int,
+                out_n as c_int,
+                inter as c_int,
+                stream,
+            )
+        })
+        .unwrap();
+        graph.launch().unwrap();
+        graph.synchronize().unwrap();
+
+        let y_dir: Vec<f32> = d_y_dir.download(rows * out_n).unwrap();
+        let y_grp: Vec<f32> = d_y_grp.download(rows * out_n).unwrap();
+        assert_eq!(y_dir, y_grp, "HIP graph replay diverged from direct launch");
+    }
+
+
 
     struct HipTimer {
         start: HipEvent,
@@ -1998,5 +2395,38 @@ mod tests {
             println!("bench_rdna4_bandwidth swiglu_quant_i8 (rows=16,inter=17408): {avg_ms:.4} ms, {gbps:.1} GB/s");
         }
 
+        // 6. w8a8_gemv_i8 (M=1, N=6656, K=6656)
+        {
+            let (m, n, k) = (1usize, 6656usize, 6656usize);
+            let ngrp = k.div_ceil(128);
+            let w_q8 = vec![17_i8; n * k];
+            let w_scales = vec![0.02_f32; n * ngrp];
+            let x_q8 = vec![9_i8; m * k];
+            let x_scales = vec![0.05_f32; m * ngrp];
+            let d_w = DevBuf::upload(&w_q8).unwrap();
+            let d_ws = DevBuf::upload(&w_scales).unwrap();
+            let d_x = DevBuf::upload(&x_q8).unwrap();
+            let d_xs = DevBuf::upload(&x_scales).unwrap();
+            let d_y = DevBuf::zeros(m * n * 4).unwrap();
+            let bytes = (w_q8.len() + x_q8.len() + (w_scales.len() + x_scales.len() + m * n) * 4) as f64;
+            let avg_ms = timer
+                .time_ms(5, 50, || unsafe {
+                    launch_w8a8_gemv_i8(
+                        d_w.ptr,
+                        d_ws.ptr,
+                        d_x.ptr,
+                        d_xs.ptr,
+                        d_y.ptr,
+                        m as c_int,
+                        n as c_int,
+                        k as c_int,
+                        std::ptr::null_mut(),
+                    )
+                    .unwrap();
+                })
+                .unwrap();
+            let gbps = bytes / (avg_ms as f64 * 1e6);
+            println!("bench_rdna4_bandwidth w8a8_gemv_i8 (M=1,N=6656,K=6656): {avg_ms:.4} ms, {gbps:.1} GB/s");
+        }
     }
 }

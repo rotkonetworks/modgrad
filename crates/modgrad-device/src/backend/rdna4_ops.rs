@@ -8,7 +8,16 @@
 
 use super::{rdna4_cpu, BackendError};
 
+/// Single benchmark row returned by [`Rdna4Device::bench_resident`] and [`bench_resident_kernels`].
+#[derive(Debug, Clone)]
+pub struct ResidentBenchRow {
+    pub name: String,
+    pub avg_ms: f64,
+    pub gbps: f64,
+}
+
 /// Active execution backend selected by [`Rdna4Device`].
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rdna4Backend {
     /// Portable CPU fallback (`rdna4_cpu`), rayon-parallelized for large work.
@@ -452,15 +461,236 @@ impl Rdna4Device {
         rdna4_cpu::swiglu_quant_i8(gate, up, q_out, scales_out, rows, inter)
             .map_err(BackendError::Runtime)
     }
+
+    /// W8A8 per-128 symmetric INT8 GEMV/GEMM (`y = x * W^T`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn w8a8_gemv_i8(
+        &self,
+        w_q8: &[i8],
+        w_scales: &[f32],
+        x_q8: &[i8],
+        x_scales: &[f32],
+        y_out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+    ) -> Result<(), BackendError> {
+        #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+        if self.backend == Rdna4Backend::RocmHip && gpu::can_run_w8a8_gemv(m, n, k) {
+            return gpu::w8a8_gemv_i8(w_q8, w_scales, x_q8, x_scales, y_out, m, n, k);
+        }
+        rdna4_cpu::w8a8_gemv_i8(w_q8, w_scales, x_q8, x_scales, y_out, m, n, k)
+            .map_err(BackendError::Runtime)
+    }
+
+    /// Benchmark VRAM-resident RDNA 4 kernels (plus a full Glimmer fused decode layer,
+    /// optionally captured in one HIP Graph when `use_graph` is `true`).
+    pub fn bench_resident(
+        &self,
+        iters: usize,
+        use_graph: bool,
+    ) -> Result<Vec<ResidentBenchRow>, BackendError> {
+        #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
+        if self.backend == Rdna4Backend::RocmHip {
+            return gpu::bench_resident_kernels(iters, use_graph);
+        }
+        let _ = use_graph;
+        cpu_bench_resident_kernels(iters)
+    }
 }
+
+/// Run the VRAM-resident RDNA 4 kernel benchmark suite on the auto-selected device.
+pub fn bench_resident_kernels(
+    iters: usize,
+    use_graph: bool,
+) -> Result<Vec<ResidentBenchRow>, BackendError> {
+    Rdna4Device::auto().bench_resident(iters, use_graph)
+}
+
+fn f32_to_f16_bits_bench(v: f32) -> u16 {
+    let bits = v.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xFF) as i32;
+    let mant = bits & 0x007F_FFFF;
+    if exp == 0 {
+        return sign;
+    }
+    if exp == 0xFF {
+        return sign | 0x7C00 | if mant != 0 { 0x0200 } else { 0 };
+    }
+    let e = exp - 127 + 15;
+    if e >= 31 {
+        return sign | 0x7C00;
+    }
+    if e <= 0 {
+        return sign;
+    }
+    sign | ((e as u16) << 10) | ((mant >> 13) as u16)
+}
+
+fn cpu_bench_resident_kernels(iters: usize) -> Result<Vec<ResidentBenchRow>, BackendError> {
+    use std::time::Instant;
+    let iters = iters.max(1);
+    let mut rows = Vec::with_capacity(7);
+
+    let time_cpu = |name: &str, bytes: f64, f: &mut dyn FnMut() -> Result<(), String>| -> Result<ResidentBenchRow, BackendError> {
+        f().map_err(BackendError::Runtime)?;
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            f().map_err(BackendError::Runtime)?;
+        }
+        let avg_ms = (t0.elapsed().as_secs_f64() * 1e3) / (iters as f64);
+        let gbps = if avg_ms > 0.0 { bytes / (avg_ms * 1e6) } else { 0.0 };
+        Ok(ResidentBenchRow {
+            name: name.to_string(),
+            avg_ms,
+            gbps,
+        })
+    };
+
+    // 1. q4k_gemv_m1 (M=1, N=6656, K=6656)
+    {
+        let (m, n, k) = (1usize, 6656usize, 6656usize);
+        let nblk = k.div_ceil(32);
+        let w_qs = vec![0x53_u8; n * (k / 2)];
+        let w_scales = vec![f32_to_f16_bits_bench(0.05); n * nblk];
+        let w_mins = vec![f32_to_f16_bits_bench(0.1); n * nblk];
+        let x = vec![f32_to_f16_bits_bench(0.25); m * k];
+        let mut y = vec![0.0_f32; m * n];
+        let bytes = (w_qs.len() + (w_scales.len() + w_mins.len() + x.len()) * 2 + m * n * 4) as f64;
+        rows.push(time_cpu("q4k_gemv_m1 (1,6656,6656)", bytes, &mut || {
+            rdna4_cpu::q4k_gemv_f16(&w_qs, &w_scales, &w_mins, &x, &mut y, m, n, k)
+        })?);
+    }
+
+    // 2. w8a8_gemv_i8 (M=1, N=6656, K=6656)
+    {
+        let (m, n, k) = (1usize, 6656usize, 6656usize);
+        let ngrp = k.div_ceil(128);
+        let w_q8 = vec![17_i8; n * k];
+        let w_scales = vec![0.02_f32; n * ngrp];
+        let x_q8 = vec![9_i8; m * k];
+        let x_scales = vec![0.05_f32; m * ngrp];
+        let mut y = vec![0.0_f32; m * n];
+        let bytes = (w_q8.len() + x_q8.len() + (w_scales.len() + x_scales.len() + m * n) * 4) as f64;
+        rows.push(time_cpu("w8a8_gemv_i8 (1,6656,6656)", bytes, &mut || {
+            rdna4_cpu::w8a8_gemv_i8(&w_q8, &w_scales, &x_q8, &x_scales, &mut y, m, n, k)
+        })?);
+    }
+
+    // 3. deltanet_step (52,128)
+    {
+        let (nh, hd) = (52usize, 128usize);
+        let mut state = vec![0.01_f32; nh * hd * hd];
+        let q = vec![0.1_f32; nh * hd];
+        let k = vec![0.1_f32; nh * hd];
+        let v = vec![0.1_f32; nh * hd];
+        let gate = vec![0.95_f32; nh];
+        let beta = vec![0.35_f32; nh];
+        let mut out = vec![0.0_f32; nh * hd];
+        let bytes = ((2 * state.len() + q.len() + k.len() + v.len() + out.len() + nh * 2) * 4) as f64;
+        rows.push(time_cpu("deltanet_step (52,128)", bytes, &mut || {
+            rdna4_cpu::deltanet_step_f32(&mut state, &q, &k, &v, &gate, &beta, &mut out, nh, hd)
+        })?);
+    }
+
+    // 4. sandwich_rmsnorm_quant_i8 (16,6656)
+    {
+        let (r, h) = (16usize, 6656usize);
+        let ngrp = h.div_ceil(128);
+        let x = vec![0.25_f32; r * h];
+        let mut res = vec![0.1_f32; r * h];
+        let wp = vec![1.0_f32; h];
+        let wn = vec![1.0_f32; h];
+        let mut q = vec![0_i8; r * h];
+        let mut s = vec![0.0_f32; r * ngrp];
+        let bytes = ((3 * r * h + 2 * h + r * ngrp) * 4 + r * h) as f64;
+        rows.push(time_cpu("sandwich_rmsnorm_quant_i8 (16,6656)", bytes, &mut || {
+            rdna4_cpu::sandwich_rmsnorm_quant_i8(&x, &mut res, &wp, &wn, &mut q, &mut s, r, h, 1e-6, 1e-6)
+        })?);
+    }
+
+    // 5. swiglu_quant_i8 (16,17408)
+    {
+        let (r, inter) = (16usize, 17_408usize);
+        let ngrp = inter.div_ceil(128);
+        let g = vec![0.5_f32; r * inter];
+        let u = vec![0.25_f32; r * inter];
+        let mut q = vec![0_i8; r * inter];
+        let mut s = vec![0.0_f32; r * ngrp];
+        let bytes = ((2 * r * inter + r * ngrp) * 4 + r * inter) as f64;
+        rows.push(time_cpu("swiglu_quant_i8 (16,17408)", bytes, &mut || {
+            rdna4_cpu::swiglu_quant_i8(&g, &u, &mut q, &mut s, r, inter)
+        })?);
+    }
+
+    // 6. lm_head_q8_topk (32768,4096,16)
+    {
+        let (v, h, tk) = (32_768usize, 4096usize, 16usize);
+        let w = vec![1_i8; v * h];
+        let ws = vec![f32_to_f16_bits_bench(0.02); v];
+        let x = vec![f32_to_f16_bits_bench(0.1); h];
+        let mut ids = vec![0_i32; tk];
+        let mut vals = vec![0.0_f32; tk];
+        let bytes = (w.len() + (ws.len() + x.len()) * 2 + tk * 8) as f64;
+        rows.push(time_cpu("lm_head_q8_topk (32768,4096,16)", bytes, &mut || {
+            rdna4_cpu::lm_head_q8_topk(&w, &ws, &x, &mut ids, &mut vals, v, h, tk)
+        })?);
+    }
+
+    // 7. glimmer_decode_layer (M=1, hidden=6656, inter=17408)
+    {
+        let (h, inter, nh, hd) = (6656usize, 17_408usize, 52usize, 128usize);
+        let ngrp_h = h.div_ceil(128);
+        let ngrp_i = inter.div_ceil(128);
+        let x = vec![0.25_f32; h];
+        let mut res = vec![0.1_f32; h];
+        let wp = vec![1.0_f32; h];
+        let wn = vec![1.0_f32; h];
+        let mut q_h = vec![0_i8; h];
+        let mut s_h = vec![0.0_f32; ngrp_h];
+        let w_hh = vec![11_i8; h * h];
+        let ws_hh = vec![0.02_f32; h * ngrp_h];
+        let mut y_h = vec![0.0_f32; h];
+        let mut state = vec![0.01_f32; nh * hd * hd];
+        let gate_dn = vec![0.95_f32; nh];
+        let beta_dn = vec![0.35_f32; nh];
+        let mut dn_out = vec![0.0_f32; h];
+        let w_ih = vec![11_i8; inter * h];
+        let ws_ih = vec![0.02_f32; inter * ngrp_h];
+        let mut ffn_g = vec![0.0_f32; inter];
+        let mut ffn_u = vec![0.0_f32; inter];
+        let mut q_i = vec![0_i8; inter];
+        let mut s_i = vec![0.0_f32; ngrp_i];
+        let w_hi = vec![11_i8; h * inter];
+        let ws_hi = vec![0.02_f32; h * ngrp_i];
+        let layer_bytes = (2 * w_hh.len() + 2 * w_ih.len() + w_hi.len() + 2 * state.len() * 4) as f64;
+        rows.push(time_cpu("glimmer_decode_layer (cpu)", layer_bytes, &mut || {
+            rdna4_cpu::sandwich_rmsnorm_quant_i8(&x, &mut res, &wp, &wn, &mut q_h, &mut s_h, 1, h, 1e-6, 1e-6)?;
+            rdna4_cpu::w8a8_gemv_i8(&w_hh, &ws_hh, &q_h, &s_h, &mut y_h, 1, h, h)?;
+            rdna4_cpu::deltanet_step_f32(&mut state, &y_h, &y_h, &y_h, &gate_dn, &beta_dn, &mut dn_out, nh, hd)?;
+            rdna4_cpu::w8a8_gemv_i8(&w_hh, &ws_hh, &q_h, &s_h, &mut y_h, 1, h, h)?;
+            rdna4_cpu::sandwich_rmsnorm_quant_i8(&y_h, &mut res, &wp, &wn, &mut q_h, &mut s_h, 1, h, 1e-6, 1e-6)?;
+            rdna4_cpu::w8a8_gemv_i8(&w_ih, &ws_ih, &q_h, &s_h, &mut ffn_g, 1, inter, h)?;
+            rdna4_cpu::w8a8_gemv_i8(&w_ih, &ws_ih, &q_h, &s_h, &mut ffn_u, 1, inter, h)?;
+            rdna4_cpu::swiglu_quant_i8(&ffn_g, &ffn_u, &mut q_i, &mut s_i, 1, inter)?;
+            rdna4_cpu::w8a8_gemv_i8(&w_hi, &ws_hi, &q_i, &s_i, &mut y_h, 1, h, inter)
+        })?);
+    }
+
+    Ok(rows)
+}
+
 
 #[cfg(all(feature = "rocm", not(target_arch = "wasm32")))]
 mod gpu {
     use std::os::raw::{c_int, c_void};
 
     use super::super::rdna4_hip::{
-        self, LmHeadScratch, MAX_DELTANET_CHUNK, MAX_TOP_K, MAX_TREE_NODES,
+        self, HipEventTimer, LmHeadScratch, Rdna4HipGraph, MAX_DELTANET_CHUNK, MAX_TOP_K,
+        MAX_TREE_NODES,
     };
+    use super::{f32_to_f16_bits_bench, ResidentBenchRow};
     use super::super::rocm::ffi;
     use super::super::BackendError;
 
@@ -544,6 +774,10 @@ mod gpu {
 
     pub(super) fn can_run_swiglu_quant_i8(rows: usize, inter: usize) -> bool {
         c_int::try_from(rows).is_ok() && c_int::try_from(inter).is_ok()
+    }
+
+    pub(super) fn can_run_w8a8_gemv(m: usize, n: usize, k: usize) -> bool {
+        c_int::try_from(m).is_ok() && c_int::try_from(n).is_ok() && c_int::try_from(k).is_ok()
     }
 
 
@@ -1168,9 +1402,326 @@ mod gpu {
         d_q.download_into(&mut q_out[..elems])?;
         d_s.download_into(&mut scales_out[..rows * num_groups])
     }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn w8a8_gemv_i8(
+        w_q8: &[i8],
+        w_scales: &[f32],
+        x_q8: &[i8],
+        x_scales: &[f32],
+        y_out: &mut [f32],
+        m: usize,
+        n: usize,
+        k: usize,
+    ) -> Result<(), BackendError> {
+        if m == 0 || n == 0 || k == 0 {
+            return Ok(());
+        }
+        let num_groups = k.div_ceil(128);
+        if w_q8.len() < n * k
+            || w_scales.len() < n * num_groups
+            || x_q8.len() < m * k
+            || x_scales.len() < m * num_groups
+            || y_out.len() < m * n
+        {
+            return Err(BackendError::Runtime(
+                "w8a8_gemv_i8: buffer length mismatch".into(),
+            ));
+        }
+        let d_w = DevBuf::upload(&w_q8[..n * k])?;
+        let d_ws = DevBuf::upload(&w_scales[..n * num_groups])?;
+        let d_x = DevBuf::upload(&x_q8[..m * k])?;
+        let d_xs = DevBuf::upload(&x_scales[..m * num_groups])?;
+        let d_y = DevBuf::alloc(m * n * std::mem::size_of::<f32>())?;
+        unsafe {
+            rdna4_hip::launch_w8a8_gemv_i8(
+                d_w.ptr,
+                d_ws.ptr,
+                d_x.ptr,
+                d_xs.ptr,
+                d_y.ptr,
+                m as c_int,
+                n as c_int,
+                k as c_int,
+                std::ptr::null_mut(),
+            )?;
+        }
+        chk(unsafe { ffi::hipDeviceSynchronize() }, "hipDeviceSynchronize")?;
+        d_y.download_into(&mut y_out[..m * n])
+    }
+
+    pub(super) fn bench_resident_kernels(
+        iters: usize,
+        use_graph: bool,
+    ) -> Result<Vec<ResidentBenchRow>, BackendError> {
+        let iters = iters.max(1);
+        let warmup = 5usize.min(iters.max(2));
+        let timer = HipEventTimer::new()?;
+        let mut rows = Vec::with_capacity(7);
+
+        // 1. q4k_gemv_m1 (M=1, N=6656, K=6656)
+        {
+            let (m, n, k) = (1usize, 6656usize, 6656usize);
+            let nblk = k.div_ceil(32);
+            let w_qs = vec![0x53_u8; n * (k / 2)];
+            let w_scales = vec![f32_to_f16_bits_bench(0.05); n * nblk];
+            let w_mins = vec![f32_to_f16_bits_bench(0.1); n * nblk];
+            let x = vec![f32_to_f16_bits_bench(0.25); m * k];
+            let d_w = DevBuf::upload(&w_qs)?;
+            let d_s = DevBuf::upload(&w_scales)?;
+            let d_m = DevBuf::upload(&w_mins)?;
+            let d_x = DevBuf::upload(&x)?;
+            let d_y = DevBuf::alloc(m * n * 4)?;
+            let bytes = (w_qs.len() + (w_scales.len() + w_mins.len() + x.len()) * 2 + m * n * 4) as f64;
+            let avg_ms = timer.time_stream_ms(std::ptr::null_mut(), warmup, iters, || unsafe {
+                rdna4_hip::launch_q4k_gemv_f16(
+                    d_w.ptr, d_s.ptr, d_m.ptr, d_x.ptr, d_y.ptr,
+                    m as c_int, n as c_int, k as c_int, std::ptr::null_mut(),
+                )
+            })?;
+            rows.push(ResidentBenchRow {
+                name: "q4k_gemv_m1 (1,6656,6656)".into(),
+                avg_ms,
+                gbps: if avg_ms > 0.0 { bytes / (avg_ms * 1e6) } else { 0.0 },
+            });
+        }
+
+        // 2. w8a8_gemv_i8 (M=1, N=6656, K=6656)
+        {
+            let (m, n, k) = (1usize, 6656usize, 6656usize);
+            let ngrp = k.div_ceil(128);
+            let w_q8 = vec![17_i8; n * k];
+            let w_scales = vec![0.02_f32; n * ngrp];
+            let x_q8 = vec![9_i8; m * k];
+            let x_scales = vec![0.05_f32; m * ngrp];
+            let d_w = DevBuf::upload(&w_q8)?;
+            let d_ws = DevBuf::upload(&w_scales)?;
+            let d_x = DevBuf::upload(&x_q8)?;
+            let d_xs = DevBuf::upload(&x_scales)?;
+            let d_y = DevBuf::alloc(m * n * 4)?;
+            let bytes = (w_q8.len() + x_q8.len() + (w_scales.len() + x_scales.len() + m * n) * 4) as f64;
+            let avg_ms = timer.time_stream_ms(std::ptr::null_mut(), warmup, iters, || unsafe {
+                rdna4_hip::launch_w8a8_gemv_i8(
+                    d_w.ptr, d_ws.ptr, d_x.ptr, d_xs.ptr, d_y.ptr,
+                    m as c_int, n as c_int, k as c_int, std::ptr::null_mut(),
+                )
+            })?;
+            rows.push(ResidentBenchRow {
+                name: "w8a8_gemv_i8 (1,6656,6656)".into(),
+                avg_ms,
+                gbps: if avg_ms > 0.0 { bytes / (avg_ms * 1e6) } else { 0.0 },
+            });
+        }
+
+        // 3. deltanet_step (52,128)
+        {
+            let (nh, hd) = (52usize, 128usize);
+            let state = vec![0.01_f32; nh * hd * hd];
+            let q = vec![0.1_f32; nh * hd];
+            let k = vec![0.1_f32; nh * hd];
+            let v = vec![0.1_f32; nh * hd];
+            let gate = vec![0.95_f32; nh];
+            let beta = vec![0.35_f32; nh];
+            let d_state = DevBuf::upload(&state)?;
+            let d_q = DevBuf::upload(&q)?;
+            let d_k = DevBuf::upload(&k)?;
+            let d_v = DevBuf::upload(&v)?;
+            let d_g = DevBuf::upload(&gate)?;
+            let d_b = DevBuf::upload(&beta)?;
+            let d_out = DevBuf::alloc(nh * hd * 4)?;
+            let bytes = ((2 * state.len() + q.len() + k.len() + v.len() + nh * hd + nh * 2) * 4) as f64;
+            let avg_ms = timer.time_stream_ms(std::ptr::null_mut(), warmup, iters, || unsafe {
+                rdna4_hip::launch_deltanet_step_f32(
+                    d_state.ptr, d_q.ptr, d_k.ptr, d_v.ptr, d_g.ptr, d_b.ptr, d_out.ptr,
+                    nh as c_int, hd as c_int, std::ptr::null_mut(),
+                )
+            })?;
+            rows.push(ResidentBenchRow {
+                name: "deltanet_step (52,128)".into(),
+                avg_ms,
+                gbps: if avg_ms > 0.0 { bytes / (avg_ms * 1e6) } else { 0.0 },
+            });
+        }
+
+        // 4. sandwich_rmsnorm_quant_i8 (16,6656)
+        {
+            let (r, h) = (16usize, 6656usize);
+            let ngrp = h.div_ceil(128);
+            let x = vec![0.25_f32; r * h];
+            let res = vec![0.1_f32; r * h];
+            let wp = vec![1.0_f32; h];
+            let wn = vec![1.0_f32; h];
+            let d_x = DevBuf::upload(&x)?;
+            let d_res = DevBuf::upload(&res)?;
+            let d_wp = DevBuf::upload(&wp)?;
+            let d_wn = DevBuf::upload(&wn)?;
+            let d_q = DevBuf::alloc(r * h)?;
+            let d_s = DevBuf::alloc(r * ngrp * 4)?;
+            let bytes = ((3 * r * h + 2 * h + r * ngrp) * 4 + r * h) as f64;
+            let avg_ms = timer.time_stream_ms(std::ptr::null_mut(), warmup, iters, || unsafe {
+                rdna4_hip::launch_sandwich_rmsnorm_quant_i8(
+                    d_x.ptr, d_res.ptr, d_wp.ptr, d_wn.ptr, d_q.ptr, d_s.ptr,
+                    r as c_int, h as c_int, 1e-6_f32, 1e-6_f32, std::ptr::null_mut(),
+                )
+            })?;
+            rows.push(ResidentBenchRow {
+                name: "sandwich_rmsnorm_quant_i8 (16,6656)".into(),
+                avg_ms,
+                gbps: if avg_ms > 0.0 { bytes / (avg_ms * 1e6) } else { 0.0 },
+            });
+        }
+
+        // 5. swiglu_quant_i8 (16,17408)
+        {
+            let (r, inter) = (16usize, 17_408usize);
+            let ngrp = inter.div_ceil(128);
+            let gate = vec![0.5_f32; r * inter];
+            let up = vec![0.25_f32; r * inter];
+            let d_g = DevBuf::upload(&gate)?;
+            let d_u = DevBuf::upload(&up)?;
+            let d_q = DevBuf::alloc(r * inter)?;
+            let d_s = DevBuf::alloc(r * ngrp * 4)?;
+            let bytes = ((2 * r * inter + r * ngrp) * 4 + r * inter) as f64;
+            let avg_ms = timer.time_stream_ms(std::ptr::null_mut(), warmup, iters, || unsafe {
+                rdna4_hip::launch_swiglu_quant_i8(
+                    d_g.ptr, d_u.ptr, d_q.ptr, d_s.ptr,
+                    r as c_int, inter as c_int, std::ptr::null_mut(),
+                )
+            })?;
+            rows.push(ResidentBenchRow {
+                name: "swiglu_quant_i8 (16,17408)".into(),
+                avg_ms,
+                gbps: if avg_ms > 0.0 { bytes / (avg_ms * 1e6) } else { 0.0 },
+            });
+        }
+
+        // 6. lm_head_q8_topk (32768,4096,16)
+        {
+            let (v, h, tk) = (32_768usize, 4096usize, 16usize);
+            let w_q8 = vec![1_i8; v * h];
+            let w_scale = vec![f32_to_f16_bits_bench(0.02); v];
+            let x_f16 = vec![f32_to_f16_bits_bench(0.1); h];
+            let scratch = LmHeadScratch::new(tk as c_int)?;
+            let d_w = DevBuf::upload(&w_q8)?;
+            let d_s = DevBuf::upload(&w_scale)?;
+            let d_x = DevBuf::upload(&x_f16)?;
+            let d_ids = DevBuf::alloc(tk * 4)?;
+            let d_vals = DevBuf::alloc(tk * 4)?;
+            let bytes = (w_q8.len() + (w_scale.len() + x_f16.len()) * 2 + tk * 8) as f64;
+            let avg_ms = timer.time_stream_ms(std::ptr::null_mut(), warmup.min(3), iters, || unsafe {
+                rdna4_hip::launch_lm_head_q8_topk(
+                    d_w.ptr, d_s.ptr, d_x.ptr,
+                    scratch.cand_ids_ptr(), scratch.cand_vals_ptr(),
+                    d_ids.ptr, d_vals.ptr,
+                    v as c_int, h as c_int, tk as c_int, std::ptr::null_mut(),
+                )
+            })?;
+            rows.push(ResidentBenchRow {
+                name: "lm_head_q8_topk (32768,4096,16)".into(),
+                avg_ms,
+                gbps: if avg_ms > 0.0 { bytes / (avg_ms * 1e6) } else { 0.0 },
+            });
+        }
+
+        // 7. Full Glimmer fused decode layer (M=1, hidden=6656, inter=17408, heads=52, d=128)
+        //    Captured in a single HIP Graph when `use_graph == true`.
+        {
+            let (h, inter, nh, hd) = (6656usize, 17_408usize, 52usize, 128usize);
+            let ngrp_h = h.div_ceil(128);
+            let ngrp_i = inter.div_ceil(128);
+
+            let d_x = DevBuf::upload(&vec![0.25_f32; h])?;
+            let d_res = DevBuf::upload(&vec![0.1_f32; h])?;
+            let d_wp = DevBuf::upload(&vec![1.0_f32; h])?;
+            let d_wn = DevBuf::upload(&vec![1.0_f32; h])?;
+            let d_q_h = DevBuf::alloc(h)?;
+            let d_s_h = DevBuf::alloc(ngrp_h * 4)?;
+
+            let d_w_hh = DevBuf::upload(&vec![11_i8; h * h])?;
+            let d_ws_hh = DevBuf::upload(&vec![0.02_f32; h * ngrp_h])?;
+            let d_y_h = DevBuf::alloc(h * 4)?;
+
+            let d_state = DevBuf::upload(&vec![0.01_f32; nh * hd * hd])?;
+            let d_gate_dn = DevBuf::upload(&vec![0.95_f32; nh])?;
+            let d_beta_dn = DevBuf::upload(&vec![0.35_f32; nh])?;
+            let d_dn_out = DevBuf::alloc(h * 4)?;
+
+            let d_w_ih = DevBuf::upload(&vec![11_i8; inter * h])?;
+            let d_ws_ih = DevBuf::upload(&vec![0.02_f32; inter * ngrp_h])?;
+            let d_ffn_g = DevBuf::alloc(inter * 4)?;
+            let d_ffn_u = DevBuf::alloc(inter * 4)?;
+            let d_q_i = DevBuf::alloc(inter)?;
+            let d_s_i = DevBuf::alloc(ngrp_i * 4)?;
+
+            let d_w_hi = DevBuf::upload(&vec![11_i8; h * inter])?;
+            let d_ws_hi = DevBuf::upload(&vec![0.02_f32; h * ngrp_i])?;
+
+            let launch_layer = |stream: ffi::hipStream_t| -> Result<(), BackendError> {
+                unsafe {
+                    rdna4_hip::launch_sandwich_rmsnorm_quant_i8(
+                        d_x.ptr, d_res.ptr, d_wp.ptr, d_wn.ptr, d_q_h.ptr, d_s_h.ptr,
+                        1, h as c_int, 1e-6_f32, 1e-6_f32, stream,
+                    )?;
+                    rdna4_hip::launch_w8a8_gemv_i8(
+                        d_w_hh.ptr, d_ws_hh.ptr, d_q_h.ptr, d_s_h.ptr, d_y_h.ptr,
+                        1, h as c_int, h as c_int, stream,
+                    )?;
+                    rdna4_hip::launch_deltanet_step_f32(
+                        d_state.ptr, d_y_h.ptr, d_y_h.ptr, d_y_h.ptr,
+                        d_gate_dn.ptr, d_beta_dn.ptr, d_dn_out.ptr,
+                        nh as c_int, hd as c_int, stream,
+                    )?;
+                    rdna4_hip::launch_w8a8_gemv_i8(
+                        d_w_hh.ptr, d_ws_hh.ptr, d_q_h.ptr, d_s_h.ptr, d_y_h.ptr,
+                        1, h as c_int, h as c_int, stream,
+                    )?;
+                    rdna4_hip::launch_sandwich_rmsnorm_quant_i8(
+                        d_y_h.ptr, d_res.ptr, d_wp.ptr, d_wn.ptr, d_q_h.ptr, d_s_h.ptr,
+                        1, h as c_int, 1e-6_f32, 1e-6_f32, stream,
+                    )?;
+                    rdna4_hip::launch_w8a8_gemv_i8(
+                        d_w_ih.ptr, d_ws_ih.ptr, d_q_h.ptr, d_s_h.ptr, d_ffn_g.ptr,
+                        1, inter as c_int, h as c_int, stream,
+                    )?;
+                    rdna4_hip::launch_w8a8_gemv_i8(
+                        d_w_ih.ptr, d_ws_ih.ptr, d_q_h.ptr, d_s_h.ptr, d_ffn_u.ptr,
+                        1, inter as c_int, h as c_int, stream,
+                    )?;
+                    rdna4_hip::launch_swiglu_quant_i8(
+                        d_ffn_g.ptr, d_ffn_u.ptr, d_q_i.ptr, d_s_i.ptr,
+                        1, inter as c_int, stream,
+                    )?;
+                    rdna4_hip::launch_w8a8_gemv_i8(
+                        d_w_hi.ptr, d_ws_hi.ptr, d_q_i.ptr, d_s_i.ptr, d_y_h.ptr,
+                        1, h as c_int, inter as c_int, stream,
+                    )
+                }
+            };
+
+            let layer_bytes =
+                (2 * h * h + 2 * inter * h + h * inter + 2 * nh * hd * hd * 4) as f64;
+            let (name, avg_ms) = if use_graph {
+                let graph = Rdna4HipGraph::capture(launch_layer)?;
+                let ms = timer.time_stream_ms(graph.stream(), warmup, iters, || graph.launch())?;
+                ("glimmer_decode_layer (graph)".to_string(), ms)
+            } else {
+                let ms = timer.time_stream_ms(std::ptr::null_mut(), warmup, iters, || {
+                    launch_layer(std::ptr::null_mut())
+                })?;
+                ("glimmer_decode_layer (stream)".to_string(), ms)
+            };
+            rows.push(ResidentBenchRow {
+                name,
+                avg_ms,
+                gbps: if avg_ms > 0.0 { layer_bytes / (avg_ms * 1e6) } else { 0.0 },
+            });
+        }
+
+        Ok(rows)
+    }
 }
 
 #[cfg(test)]
+
 mod tests {
     use super::*;
 
